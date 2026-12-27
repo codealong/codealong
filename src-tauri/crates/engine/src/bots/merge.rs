@@ -9,7 +9,8 @@
 //!   that merges through a queue picks the method itself, and the choice adds the PR to the queue.
 //!   The title is GitHub's, and the choice's description becomes Codealong's words for what it
 //!   does (`described`), which a device that doesn't know a merge shows in its place.
-//! - At your click (`pick_in`; calls.rs `bot_merge`, refused to an agent's session), GitHub is
+//! - At your click (`pick_in`; calls.rs `bot_merge`, refused to an agent's session), or your word for it
+//!   on a talk with your queue, with its time to stop it over (call/queue.rs), GitHub is
 //!   asked again, not a kept board, and it merges only while the PR is open, not a draft, at that
 //!   head, with no changes asked for and no review still required, its required checks passed
 //!   (`decide`): never past the rules, even where your sign-in may go past them.

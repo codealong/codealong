@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::engine::Handle;
 use crate::util::words;
 use crate::{actions, api, config, peers, prmerge, util};
 
@@ -101,19 +102,25 @@ pub(super) fn bot_op(c: &Ctx, mut op: crate::bots::Op, face: Option<crate::emble
 /// Merges a PR chosen on a bot's ask (`calls::bot_merge`).
 pub(super) fn bot_merge(c: &Ctx, bot: String, ask: String, head: String) -> Result<crate::bots::merge::Picked, String> {
     app_only(c, "A PR a bot's ask merges is merged only by your click on the ask in Codealong.")?;
-    if crate::peerfeed::split_remote(&bot).is_some() {
+    merge_for(&c.engine, &bot, &ask, &head)
+}
+
+/// `bot_merge`, once it's known to be yours: your click on the ask, or your word for it on a talk with your
+/// queue, its time to be stopped over (call/queue.rs).
+pub(crate) fn merge_for(on: &Handle, bot: &str, ask: &str, head: &str) -> Result<crate::bots::merge::Picked, String> {
+    if crate::peerfeed::split_remote(bot).is_some() {
         return Err("That bot runs on another machine: pick its merge in Codealong there.".into());
     }
-    let board = c.engine.board();
-    let engine = c.engine.clone();
+    let board = on.board();
+    let engine = on.clone();
     let tell = |key: &str, text: &str| crate::send::tell(&engine, key, text).map(|_| ()).map_err(words);
     let hands = crate::bots::merge::Hands { read: &prmerge::merge_box, act: &prmerge::act, tell: &tell };
-    let picked = crate::bots::merge::pick_in(&config::support_dir(), &board, &hands, &bot, &ask, &head, util::now_ms());
+    let picked = crate::bots::merge::pick_in(&config::support_dir(), &board, &hands, bot, ask, head, util::now_ms());
     match &picked {
         Ok(p) if p.merged => {
-            c.engine.merged(&p.repo, p.number);
+            on.merged(&p.repo, p.number);
         }
-        _ => c.engine.pr_changed(),
+        _ => on.pr_changed(),
     }
     picked
 }

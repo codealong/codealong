@@ -50,6 +50,10 @@ const GONE_MS: i64 = 20_000;
 const DEVICE_GONE_MS: i64 = 60_000;
 /// How long another device's asking how the call stands is kept back while nothing changes.
 const HELD: Duration = Duration::from_secs(10);
+/// How long it's kept back with something about to be done, and how long since it last asked a device is
+/// taken to be there to stop that (`Call::there`).
+const HELD_WITH_ACTS: Duration = Duration::from_secs(1);
+const THERE_MS: i64 = 4_000;
 /// How long nobody may say anything before the call hangs up by itself: while it's idle, and
 /// while who you called is at work on something.
 const QUIET_MS: i64 = 3 * 60_000;
@@ -431,19 +435,24 @@ fn speaks(a: &AccountCfg) -> bool {
 /// (`start::pick_account_where`). Where Auto keeps to a routing group with no such account in it,
 /// one is picked from them all: the group says where sessions start, and this starts none.
 fn voice_for<'a>(cfg: &'a Config, board: &Board, account: Option<&str>, bot: Option<&crate::bots::Item>, project: Option<&str>) -> Result<&'a AccountCfg> {
+    voice_where(cfg, board, project, |a| may_hear(cfg, board, a, account, bot))
+}
+
+/// `voice_for`, of the accounts that `hear` what's to be said.
+fn voice_where<'a>(cfg: &'a Config, board: &Board, project: Option<&str>, hear: impl Fn(&AccountCfg) -> bool) -> Result<&'a AccountCfg> {
     if !cfg.accounts.iter().any(speaks) {
         // Said on the device you call from, which may be another than the one whose accounts these are.
         let with_one: Vec<&str> = crate::harness::all().into_iter().filter(|h| h.speaks()).map(|h| h.harness().word()).collect();
         bail!("Talk needs an account with a voice, and there's none turned on where it runs: add one of {} there, signed in on a plan with voice.", with_one.join(" or "));
     }
-    let may = |a: &AccountCfg| speaks(a) && may_hear(cfg, board, a, account, bot);
+    let may = |a: &AccountCfg| speaks(a) && hear(a);
     if !cfg.accounts.iter().any(may) {
         bail!("Its boundary keeps what it says to accounts inside it, and none of those has a voice.");
     }
     let auto = config::auto_group(cfg, project);
     let group = cfg.routing.groups.iter().find(|g| !auto.is_empty() && g.name == auto).filter(|g| !g.members.is_empty());
     let in_group = |a: &AccountCfg| group.is_none_or(|g| g.members.iter().any(|m| m.account.trim() == a.name));
-    let pick = |cfg: &Config, project| crate::start::pick_account_where(cfg, project, &board.usage, &[], None, util::now_ms(), may);
+    let pick = |cfg: &Config, project| crate::start::pick_account_where(cfg, project, &board.usage, &[], None, util::now_ms(), &may);
     let picked = if cfg.accounts.iter().any(|a| may(a) && in_group(a)) {
         pick(cfg, project)
     } else {
@@ -615,7 +624,7 @@ impl Call {
     /// Whether where it's made from has what it's about to do on screen to stop: a window here is told at
     /// once, and a device once it has asked how the call stands since, as it does all along.
     fn there(&self, now: i64) -> bool {
-        self.by == By::Window || self.seen >= self.acts_at && now - self.alive_at < HELD.as_millis() as i64 + 5_000
+        self.by == By::Window || self.seen >= self.acts_at && now - self.alive_at < THERE_MS
     }
 
     /// Whether it has been too long since where it's made from said it's there, and what to say of it.
@@ -705,14 +714,15 @@ fn with_call<R>(id: &str, f: impl FnOnce(&mut Call) -> R) -> Option<R> {
 /// after `held` as it was. That it asks says it's there (`alive`). None for one that isn't on, nor the
 /// last to end.
 pub fn standing(id: &str, seen: u64, held: Duration) -> Option<Stands> {
-    let until = Instant::now() + held;
+    let from = Instant::now();
     let mut state = state();
     loop {
         let Some(call) = state.as_mut().filter(|c| c.id == id) else {
             return ended().clone().filter(|now| now.id == id).map(|call| Stands { change: seen + 1, call, now: util::now_ms() });
         };
         (call.alive_at, call.seen) = (util::now_ms(), call.seen.max(seen));
-        let left = until.saturating_duration_since(Instant::now());
+        let acts = call.queue.as_ref().is_some_and(|q| !q.desk.acts().is_empty());
+        let left = (if acts { held.min(HELD_WITH_ACTS) } else { held }).saturating_sub(from.elapsed());
         if call.change != seen || left.is_zero() {
             return Some(Stands { change: call.change, call: call.now(), now: util::now_ms() });
         }
@@ -915,8 +925,8 @@ pub fn end(id: &str, why: Option<String>) {
     let (call, now) = {
         let mut state = state();
         let Some(call) = state.take_if(|c| c.id == id) else { return };
-        // What a talk with the queue was about to do isn't done, which is said whoever ended it.
-        let undone = call.queue.as_ref().and_then(|q| q.desk.undone());
+        // What came of what a talk with the queue was about to do, or was doing, whoever ended it.
+        let undone = call.queue.as_ref().and_then(queue::Talking::left_open);
         let why = match (why, undone) {
             (Some(why), Some(undone)) => Some(format!("{}; {undone}", why.trim_end_matches('.'))),
             (why, undone) => why.or(undone),
@@ -1358,7 +1368,7 @@ mod tests {
         (call.change, call.acts_at) = (5, 5);
         assert!(!call.there(NOW), "it hasn't heard of what's about to be done");
         call.seen = 5;
-        assert!(call.there(NOW + 12_000) && !call.there(NOW + 20_000), "nor can it stop it once it has gone quiet");
+        assert!(call.there(NOW + 3_000) && !call.there(NOW + 5_000), "nor can it stop it once it has gone quiet");
         assert!(Call { by: By::Window, seen: 0, ..call }.there(NOW + 60_000));
     }
 

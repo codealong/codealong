@@ -22,6 +22,7 @@ use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, 
 mod archive_checks;
 use archive_checks::{check_archive_add_folder, check_archive_policy_change, check_archive_policy_text_change};
 mod bots;
+pub(crate) use bots::merge_for as merge_for_bot;
 #[cfg(test)]
 use bots::{attach_bot_session_in, put_away_there};
 mod who;

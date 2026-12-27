@@ -7,7 +7,7 @@
 use codealong_peer::api::Pending;
 use serde_json::{json, Map, Value};
 
-use super::desk::{Act, Intent, Item, Kind, What};
+use super::desk::{Act, Intent, Item, Kind, Request, What};
 use crate::autosnooze;
 use crate::jev;
 use crate::snoozewhen;
@@ -64,14 +64,15 @@ pub fn command(words: &str, c: &Context) -> Option<Intent> {
     let few = said.split(' ').count() <= 6;
     // Something's on its way: anything that sounds like stopping it does.
     if !c.acts.is_empty() && (is(&["wait", "stop", "stop it", "stop that", "no wait", "hold on", "never mind", "nevermind", "dont", "dont do that", "undo", "undo that", "hang on"]) || (few && said.split(' ').any(|w| w == "cancel"))) {
-        return Some(Intent::Cancel);
+        let named = named(&said, c.acts);
+        return Some(if named.is_empty() { Intent::Cancel } else { Intent::Stop(named) });
     }
     if !c.acts.is_empty() && is(&["send it", "right away", "do it right away", "do it", "send it right away"]) {
         return Some(Intent::Now);
     }
     // A bare yes or no is about what's on its way only while the talk stays on it: gone on to
     // another, it's that one's.
-    let about = c.acts.last().is_some_and(|a| c.on.is_some_and(|on| a.on.iter().any(|i| i.key == on.key)));
+    let about = c.acts.last().is_some_and(|a| c.on.is_some_and(|on| a.on.iter().any(|i| i.id() == on.id())));
     if about && is(&["no", "no no", "nope"]) {
         return Some(Intent::Cancel);
     }
@@ -98,7 +99,7 @@ pub fn command(words: &str, c: &Context) -> Option<Intent> {
     }
     let on = c.on?;
     let act = |what: What| Some(Intent::Do { what, on: vec![on.clone()] });
-    if on.kind == Kind::Merge && is(&["merge", "merge it", "merge that", "merge this", "merge this one", "ship it", "yes merge it", "go ahead and merge it", "yes merge"]) {
+    if (on.kind == Kind::Merge || on.merges().is_some()) && is(&["merge", "merge it", "merge that", "merge this", "merge this one", "ship it", "yes merge it", "go ahead and merge it", "yes merge"]) {
         return act(What::Merge);
     }
     if on.kind == Kind::Review && is(&["approve", "approve it", "approve that", "approve this", "approve this one", "yes approve it", "go ahead and approve it", "looks good approve it"]) {
@@ -106,10 +107,10 @@ pub fn command(words: &str, c: &Context) -> Option<Intent> {
     }
     if let Some(p) = c.call() {
         if is(&["allow", "allow it", "allow that", "let it", "let it run", "let it run that", "yes let it run that", "yes let it", "yes let it run", "run it", "yes run it", "yes", "yes go ahead", "go ahead"]) {
-            return act(What::Allow { id: p.id.clone(), call: call_of(p) });
+            return act(What::Allow { to: Request::of(p), call: call_of(p) });
         }
         if is(&["deny", "deny it", "deny that", "dont allow it", "dont let it", "dont run it", "no", "no dont"]) {
-            return act(What::Deny { id: p.id.clone(), words: None });
+            return act(What::Deny { to: Request::of(p), words: None });
         }
     }
     None
@@ -124,6 +125,18 @@ pub fn is_call(p: &Pending) -> bool {
 
 fn for_the_screen(p: &Pending) -> bool {
     p.plan || p.message || p.wake.is_some() || p.read.is_some() || p.leaves.is_some() || p.move_to.is_some() || p.link.is_some()
+}
+
+/// Which of several things on their way `said` stops, by id: every one, or those it names by a word of
+/// theirs ("cancel the merge"). None where it names none, or there's only one.
+fn named(said: &str, acts: &[Act]) -> Vec<String> {
+    if acts.len() < 2 {
+        return Vec::new();
+    }
+    let words: Vec<&str> = said.split(' ').filter(|w| w.len() > 3 && !matches!(*w, "cancel" | "that" | "this" | "wait" | "stop" | "please" | "actually")).collect();
+    let all = said.split(' ').any(|w| matches!(w, "all" | "both" | "everything"));
+    let is = |a: &Act| all || plain(&a.shown_label()).split(' ').any(|l| words.iter().any(|w| l == *w || (*w == "reply" || *w == "message") && l == "tell" || *w == "approval" && l == "approve"));
+    acts.iter().filter(|a| is(a)).map(|a| a.id.clone()).collect()
 }
 
 /// What a session waits to run, short: its call's own line.
@@ -150,6 +163,7 @@ fn groups(items: &[Item]) -> Vec<(String, String, Vec<Item>)> {
 
 fn card(item: &Item) -> Value {
     let what = match item.kind {
+        _ if item.ask.is_some() => "a question one of their bots, an agent kept going under a name, asks them",
         Kind::Needs => "a coding agent's session that needs an answer from them",
         Kind::Finished => "a coding agent's session whose turn has ended",
         Kind::Review => "a pull request waiting on their review",
@@ -176,7 +190,7 @@ const WHENS: [(&str, &str); 6] = [
 /// of where the talk stands, which can be less than `read` goes by.
 pub fn request(words: &str, c: &Context, about: &[String], model: &str) -> Value {
     let rows: Map<String, Value> = c.items.iter().take(ROWS).enumerate().map(|(i, item)| (format!("i{}", i + 1), card(item))).collect();
-    let here = c.on.and_then(|on| c.items.iter().take(ROWS).position(|i| i.key == on.key)).map(|i| format!("i{}", i + 1));
+    let here = c.on.and_then(|on| c.items.iter().take(ROWS).position(|i| i.id() == on.id())).map(|i| format!("i{}", i + 1));
     let mut which = rows.clone();
     which.insert("this".into(), json!("The one they're on (`on`): the words name no other, or say 'it', 'this' or 'that'."));
     for (id, says, _) in groups(c.items) {
@@ -276,7 +290,7 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
     // Which one is asked again only where it makes a difference to someone.
     let rows = rows.filter(|_| sure >= if lasting { VERY_SURE } else { SURE });
     let one = rows.as_ref().filter(|r| r.len() == 1).map(|r| r[0].clone());
-    let here = one.as_ref().is_some_and(|i| c.on.is_some_and(|on| on.key == i.key));
+    let here = one.as_ref().is_some_and(|i| c.on.is_some_and(|on| on.id() == i.id()));
     let act_on = |what: What| match rows.clone() {
         Some(on) => Intent::Do { what, on },
         None => Intent::Which,
@@ -297,7 +311,7 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
             let picked = c.question().filter(|_| here).and_then(|(p, q)| {
                 let (id, sure) = top("pick")?;
                 let option = id.strip_prefix('c')?.parse::<usize>().ok().and_then(|n| q.options.get(n.checked_sub(1)?)).filter(|_| sure >= VERY_SURE)?;
-                Some(What::Pick { id: p.id.clone(), question: q.question.clone(), label: option.label.clone() })
+                Some(What::Pick { to: Request::of(p), question: q.question.clone(), label: option.label.clone() })
             });
             // Neither an answer to what's asked on screen nor a no to it.
             if here && c.pending.is_some_and(|p| for_the_screen(p) && !p.plan) {
@@ -305,15 +319,15 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
             }
             let what = picked.unwrap_or_else(|| match c.pending.filter(|p| here && p.cannot.is_none()) {
                 // At a prompt, what you say instead turns it down, as typing there does.
-                Some(p) => What::Deny { id: p.id.clone(), words: Some(addressed(words)) },
+                Some(p) => What::Deny { to: Request::of(p), words: Some(addressed(words)) },
                 None => What::Reply(addressed(words)),
             });
             Intent::Do { what, on: vec![on] }
         }
         // Only the one it's on, whose call has been said to you: another's is yours to hear first.
         "allow" | "deny" => match c.call().filter(|_| here) {
-            Some(p) if act == "allow" => act_on(What::Allow { id: p.id.clone(), call: call_of(p) }),
-            Some(p) => act_on(What::Deny { id: p.id.clone(), words: None }),
+            Some(p) if act == "allow" => act_on(What::Allow { to: Request::of(p), call: call_of(p) }),
+            Some(p) => act_on(What::Deny { to: Request::of(p), words: None }),
             // Several at once are none of them heard.
             None if rows.as_ref().is_some_and(|r| r.len() > 1) => Intent::Which,
             None => one.map_or(Intent::Which, Intent::Go),
@@ -343,7 +357,7 @@ mod tests {
 
     fn item(key: &str, kind: Kind, project: &str) -> Item {
         let pr = matches!(kind, Kind::Review | Kind::Merge).then(|| Pr { repo: "northwind/shop".into(), number: 409, head: None });
-        Item { key: key.into(), kind, title: format!("{key} work"), project: project.into(), since: 1, ahead: None, device: None, pr, kept: false }
+        Item { key: key.into(), kind, title: format!("{key} work"), project: project.into(), since: 1, ahead: None, device: None, pr, ask: None, kept: false }
     }
 
     fn items() -> Vec<Item> {
@@ -391,8 +405,8 @@ mod tests {
     fn yes_and_no_are_to_what_it_waits_to_run() {
         let (all, call) = (items(), call());
         let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&call) };
-        assert_eq!(command("Yes, let it run that.", &c), Some(Intent::Do { what: What::Allow { id: "c1".into(), call: "npm run migrate".into() }, on: vec![all[0].clone()] }));
-        assert_eq!(command("No", &c), Some(Intent::Do { what: What::Deny { id: "c1".into(), words: None }, on: vec![all[0].clone()] }));
+        assert_eq!(command("Yes, let it run that.", &c), Some(Intent::Do { what: What::Allow { to: request_of("c1"), call: "npm run migrate".into() }, on: vec![all[0].clone()] }));
+        assert_eq!(command("No", &c), Some(Intent::Do { what: What::Deny { to: request_of("c1"), words: None }, on: vec![all[0].clone()] }));
     }
 
     #[test]
@@ -408,6 +422,28 @@ mod tests {
         assert!(matches!(command("No", &on_another), Some(Intent::Do { what: What::Deny { .. }, .. })));
         assert!(matches!(command("Yes", &on_another), Some(Intent::Do { what: What::Allow { .. }, .. })));
         assert_eq!(command("Wait", &on_another), Some(Intent::Cancel));
+    }
+
+    #[test]
+    fn one_of_several_on_their_way_is_stopped_by_its_name() {
+        let all = items();
+        let mut desk = Desk::default();
+        for (what, i) in [(What::Merge, 2), (What::Reply("Use staging".into()), 0)] {
+            desk.take(Intent::Do { what, on: vec![all[i].clone()] }, &all, NOW);
+        }
+        let acts = desk.acts().to_vec();
+        let ids: Vec<String> = acts.iter().map(|a| a.id.clone()).collect();
+        let c = Context { on: Some(&all[1]), items: &all, acts: &acts, pending: None };
+        let stops = |words: &str| command(words, &c).unwrap();
+        assert_eq!(stops("Wait, cancel the merge"), Intent::Stop(vec![ids[0].clone()]));
+        assert_eq!(stops("Cancel the reply to retry"), Intent::Stop(vec![ids[1].clone()]));
+        assert_eq!(stops("Cancel both of them"), Intent::Stop(ids));
+        // With no name, it's the one that was just said back.
+        assert_eq!([stops("Cancel that"), stops("Wait"), stops("No, cancel it please")], [const { Intent::Cancel }; 3]);
+    }
+
+    fn request_of(id: &str) -> Request {
+        Request { id: id.into(), instance: None }
     }
 
     fn answer(act: &str, p: f64, which: &str, more: &[(&str, &str)]) -> Value {
@@ -446,9 +482,9 @@ mod tests {
         let (all, q) = (items(), question());
         let c = Context { on: Some(&all[0]), items: &all, acts: &[], pending: Some(&q) };
         let read = |pick: &str, words: &str| read(&answer("tell", 0.9, "this", &[("pick", pick)]), words, &c, NOW, &Local);
-        assert_eq!(read("c1", "Thirty seconds"), Intent::Do { what: What::Pick { id: "q1".into(), question: "Which cap?".into(), label: "30 seconds".into() }, on: vec![all[0].clone()] });
+        assert_eq!(read("c1", "Thirty seconds"), Intent::Do { what: What::Pick { to: request_of("q1"), question: "Which cap?".into(), label: "30 seconds".into() }, on: vec![all[0].clone()] });
         // With more said, your own words answer it.
-        assert_eq!(read("own", "Thirty, but make it a setting"), Intent::Do { what: What::Deny { id: "q1".into(), words: Some("Thirty, but make it a setting".into()) }, on: vec![all[0].clone()] });
+        assert_eq!(read("own", "Thirty, but make it a setting"), Intent::Do { what: What::Deny { to: request_of("q1"), words: Some("Thirty, but make it a setting".into()) }, on: vec![all[0].clone()] });
         let asked = request("Thirty", &c, &[], "m");
         assert_eq!(asked["questions"]["pick"]["criteria"]["c2"], "5 minutes");
         assert_eq!((&asked["state"]["on"], &asked["state"]["rows"]["i3"]["number"]), (&json!("i1"), &json!(409)));
@@ -510,7 +546,7 @@ mod tests {
     fn a_model_is_told_whats_on_its_way_without_what_it_may_not_read() {
         let (all, call) = (items(), call());
         let mut desk = Desk::default();
-        desk.take(Intent::Do { what: What::Allow { id: "c1".into(), call: call_of(&call) }, on: vec![all[0].clone()] }, &all, NOW);
+        desk.take(Intent::Do { what: What::Allow { to: request_of("c1"), call: call_of(&call) }, on: vec![all[0].clone()] }, &all, NOW);
         let told = |kept: bool| desk.acts()[0].told(kept);
         assert_eq!((told(false).as_str(), told(true).as_str()), ("Letting retry work run npm run migrate", "Letting retry work run what it waits to"));
         // What it may not read of the row it's on isn't asked of it, and is gone by all the same.
