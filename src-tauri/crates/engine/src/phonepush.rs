@@ -39,8 +39,12 @@ use crate::peers::{Peers, Phone};
 /// Where the push key is in the OS secret store.
 const KEY: &str = "Codealong Apple push key";
 const SETUP: &str = "Run `codealong config apns <AuthKey_….p8>` in your own terminal to save your Apple push key.";
-/// What shows where the phone can't open what's sealed, and all Apple reads of what it says.
-const GENERAL: &str = "A session asks you something.";
+/// What shows where the phone can't open what's sealed, and all Apple reads of what it says: that a
+/// session asks you something, or that a Loud one `stopped`. A service `[paging]` names is told no
+/// more either, where it may not have a session's words (asknotify.rs).
+pub(crate) fn general(stopped: bool) -> &'static str {
+    if stopped { "A Loud session stopped." } else { "A session asks you something." }
+}
 /// The longest push Apple takes.
 const LONGEST: usize = 4096;
 /// A phone that's off or away gets it once it's back, for this long: a question older than that is
@@ -131,6 +135,8 @@ pub(crate) struct About<'a> {
     pub one: Option<&'a str>,
     /// The project of every session it's about; empty when they're in several.
     pub project: &'a str,
+    /// Loud sessions stopped, and none asks you anything.
+    pub stopped: bool,
 }
 
 /// Tells each of your phones that take notifications of `n`, and what it's about.
@@ -189,10 +195,12 @@ impl Sent<'_> {
         let sealed = seal(&at.seal, &Notice { title: self.n.title.clone(), body: self.n.body.clone(), link, project: self.about.project.to_string() })?;
         let body = json!({
             "aps": {
-                "alert": { "title": "Codealong", "body": GENERAL },
+                "alert": { "title": "Codealong", "body": general(self.about.stopped) },
                 "sound": "default",
                 "interruption-level": "active",
-                "category": "asks",
+                // What shows in place of the words where iOS hides them on a locked screen, which the
+                // app words for each (PhoneNotices.swift there). One it doesn't know has iOS's own.
+                "category": if self.about.stopped { "stopped" } else { "asks" },
                 // Has iOS hand it to the app's extension, which opens it, before it shows.
                 "mutable-content": 1,
             },
@@ -332,7 +340,7 @@ mod tests {
     }
 
     fn sent<'a>(n: &'a Notification, one: Option<&'a str>) -> Sent<'a> {
-        Sent { n, about: About { one, project: "Northwind" }, mac: "0123456789", now: NOW }
+        Sent { n, about: About { one, project: "Northwind", stopped: false }, mac: "0123456789", now: NOW }
     }
 
     #[test]
@@ -350,7 +358,7 @@ mod tests {
             assert!(!all.contains(said), "{said} in {all}");
         }
         let body: serde_json::Value = serde_json::from_str(&push.body).unwrap();
-        assert_eq!(body["aps"]["alert"]["body"], GENERAL);
+        assert_eq!((&body["aps"]["alert"]["body"], &body["aps"]["category"]), (&json!(general(false)), &json!("asks")));
         // An ordinary one: it rings as any app's does, and goes by your Focus.
         assert_eq!((&body["aps"]["sound"], &body["aps"]["interruption-level"], &body["aps"]["mutable-content"]), (&json!("default"), &json!("active"), &json!(1)));
         assert_eq!(body["mac"], "0123456789");

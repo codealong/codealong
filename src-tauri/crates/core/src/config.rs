@@ -179,7 +179,7 @@ impl NotifyThrough {
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct NotificationsCfg {
-    /// A session asks you something.
+    /// A session asks you something, or a Loud one stops.
     pub asks_you: bool,
     pub through: NotifyThrough,
 }

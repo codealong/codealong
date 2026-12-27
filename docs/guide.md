@@ -5421,7 +5421,9 @@ header have a Loud chip. A session is Quiet, Loud or neither: making it one take
 Loud until you uncheck it. Archived or marked done, it's out of the way as any is, and Loud again if
 you bring it back.
 
-It brings back nothing you've seen and wakes no snooze. What a helper of a Loud session asks you goes
+With notifications on (*A notification when a session asks you something*), your phone is told each
+time it stops, not only when it asks you something. It brings back nothing you've seen and wakes no
+snooze. What a helper of a Loud session asks you goes
 ahead with it, though the helper isn't Loud itself. A bot's sessions can't be Loud. One moved to
 another account stays Loud, and one on another device is made so on its Mac, which needs a Codealong
 that knows of it: a device from before lists a Loud session as one you moved to the top.
@@ -5625,10 +5627,13 @@ It's an ordinary notification, not a page: it rings once, goes by your Focus and
 silent switch, and repeats nothing. It needs no grant in `allow`. One goes out once a session has
 asked for 30 seconds and still does, so a question you read or answer at your computer in that time
 sends none, and each question is told once, each of a bot's open asks by itself. A call to allow, an error and a turn that only ended
-send none, nor does a session that's snoozed, archived or in a worktree kept out of sight, nor one
+send none, but from a Loud session (*Loud*), nor does a session that's snoozed, archived or in a worktree kept out of sight, nor one
 on another of your Macs, which tells your phone itself when it's set up there. Several at once
 come as one. When one can't be sent, a notice says why. Pages always go through the service
 `[paging]` names, whichever way these go.
+
+A **Loud** session tells your phone each time it stops, by the same rules: its turn ended, with the
+last of its reply, a call to allow, or an error, as well as its questions. Its helpers don't.
 
 **Through Codealong for iPhone**
 
@@ -5649,8 +5654,8 @@ a free Personal Team has no push notifications), so nothing goes through a serve
 4. On the phone, turn on **Notifications** in Codealong's Macs. It tells each linked machine where to
    send as it connects, and shows under a machine's name what's still missing there.
 
-What a notification says is the session's title and its question. The machine seals both, with the
-link, so that only that phone can open them: Apple gets “A session asks you something.”, which also
+What a notification says is the session's title and its question, or how a Loud one stopped. The machine seals both, with the
+link, so that only that phone can open them: Apple gets “A session asks you something.” (or “A Loud session stopped.”), which also
 shows if the phone can't open one, and which of your machines it's from. So `include_note` and
 `session_link` don't apply, and a session in a boundary is told like any other, as the phone already
 shows it whole. Whether the words show while the phone is locked is iOS's Show Previews, in its
@@ -5666,7 +5671,7 @@ the session's words, until you unlink the phone there too.
 
 With paging set up (above) and on, the service `[paging]` names carries them. As with a page, by
 default it gets only “A session asks you something.” `include_note`
-under `[paging]` adds the session's title and its question, and `session_link` makes a tap open the
+under `[paging]` adds the session's title and its question (or how a Loud one stopped), and `session_link` makes a tap open the
 session in Codealong for iPhone, or Queue there when several ask at once. For a session in a
 boundary, or a bot that has run or asked in one, no title or question is sent, and a tap opens Queue
 too, by a link that names no session, unless every such boundary has `session_link` itself (see

@@ -4840,7 +4840,7 @@ screen?: string | null, };
 
 export type NotificationsCfg = { 
 /**
- * A session asks you something.
+ * A session asks you something, or a Loud one stops.
  */
 asks_you: boolean, through: NotifyThrough, };
 
