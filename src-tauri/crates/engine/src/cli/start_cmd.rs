@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::actions::{self, params};
 use crate::api;
+use crate::model::{Disk, Load, LoadLevel};
 use crate::server::{self, Request};
 use crate::start::{self, Place, StartSpec};
 use crate::todos::{self, Todo, TodoOp};
@@ -63,7 +64,7 @@ pub(super) struct StartArgs {
     /// With --helper: this session is sent a message when the helper's turn ends, or when it waits on your user, saying so and how to read its reply (`session wait <key>`), so you can end your turn meanwhile, and once if its session hasn't shown up ten minutes after it started (its start likely failed). It's sent while this session runs and isn't itself waiting on your user; if this session has stopped meanwhile (Claude Code retires an idle background job after an hour), Codealong resumes it out of sight for an ended turn, a start that never showed up, or a usage limit on another account (`[sessions] resume_for_sessions_it_started` or `resume_for_any_session`). Without it, wait for the helper with `session wait`.
     #[arg(long, requires = "helper")]
     pub(super) report: bool,
-    /// Print what the start would do (the command and environment, or the link) without starting anything. With --device, where that device would start it and on what.
+    /// Print what the start would do (the command and environment, or the link) without starting anything. With --device, where that device would start it and on what; where Codealong picks the machine, which one and why.
     #[arg(long)]
     pub(super) dry_run: bool,
 }
@@ -117,13 +118,16 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         Destination::Target(target) => return start_in_target(c, a, &target, json),
     };
     let given = read_text(a.prompt.clone(), a.prompt_file.clone())?;
+    let mut why = None;
     if a.helper {
-        if let Some((name, short, spec)) = helper_pick(c, a, place)? {
-            return launch_there(c, a, given, name, short, spec, json);
+        let placed = helper_pick(c, a, place)?;
+        if let Some(there) = placed.there {
+            return launch_there(c, a, given, there, placed.why, json);
         }
+        why = placed.why;
     } else if let Some(device) = &a.device {
-        let (name, short, spec) = remote_pick(c, a, device, place)?;
-        return launch_there(c, a, given, name, short, spec, json);
+        let there = remote_pick(c, a, device, place)?;
+        return launch_there(c, a, given, there, None, json);
     }
     // Codealong's chats are a lane like any other, by their folder, which start.rs gives a chat
     // of its own.
@@ -216,11 +220,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
     if a.dry_run {
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
         let plan = start::plan_now(&cfg, account, spec.place, Path::new(&spec.lane_id), &spec.prompt, spec.model.as_deref(), spec.effort.as_deref(), spec.worktree, &crate::session_env::at(c.raw_board()?, &cfg, Path::new(&spec.lane_id)))?;
-        if json {
-            return print_json(&serde_json::json!({ "spec": spec, "plan": plan }));
-        }
-        println!("{}", serde_json::to_string_pretty(&plan)?);
-        return Ok(());
+        return print_dry_run(serde_json::json!({ "spec": spec, "plan": plan }), &serde_json::to_string_pretty(&plan)?, why, json);
     }
     // Without a primary session, the todo's next one becomes it: the one this starts.
     for (id, _) in &taken {
@@ -241,6 +241,22 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         return print_json(&started);
     }
     println!("{}", started_line(&started, ""));
+    Ok(())
+}
+
+/// What a dry run prints: `out` as JSON, or `text`, with why it starts on the machine it does where
+/// Codealong picked it.
+fn print_dry_run(mut out: Value, text: &str, why: Option<String>, json: bool) -> Result<()> {
+    if json {
+        if let Some(why) = why {
+            out["why"] = why.into();
+        }
+        return print_json(&out);
+    }
+    if let Some(why) = why {
+        println!("{why}");
+    }
+    println!("{text}");
     Ok(())
 }
 
@@ -520,11 +536,14 @@ fn start_in_target(c: &mut Client, a: &StartArgs, target: &crate::config::Sessio
     Ok(())
 }
 
+/// Another device a start goes to: its name, its short id, and what it picked for the start.
+type There = (String, String, StartSpec);
+
 /// `start --device`: the device picks where the session starts and on what, as `codealong start`
 /// run there would (`api::START_PICK`), and then starts it as it does a window's start from here
 /// (actions.rs `start_there`). Only through the app, which holds the link, so neither request can
 /// end up started on this Mac.
-fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, place: Option<Place>) -> Result<(String, String, StartSpec)> {
+fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, place: Option<Place>) -> Result<There> {
     if c.app.is_none() {
         bail!("Starting a session on another device needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
@@ -563,14 +582,10 @@ fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, place: Option<Place>
     Ok((name, short, spec))
 }
 
-fn launch_there(c: &mut Client, a: &StartArgs, prompt: Option<String>, name: String, short: String, mut spec: StartSpec, json: bool) -> Result<()> {
+fn launch_there(c: &mut Client, a: &StartArgs, prompt: Option<String>, (name, short, mut spec): There, why: Option<String>, json: bool) -> Result<()> {
     spec.prompt = prompt.ok_or_else(|| anyhow!("Give --prompt or --prompt-file."))?;
     if a.dry_run {
-        if json {
-            return print_json(&serde_json::json!({ "device": name, "spec": spec }));
-        }
-        println!("On {name}: {}", serde_json::to_string_pretty(&spec)?);
-        return Ok(());
+        return print_dry_run(serde_json::json!({ "device": name, "spec": spec }), &format!("On {name}: {}", serde_json::to_string_pretty(&spec)?), why, json);
     }
     let lane = spec.lane_id.clone();
     let method = if a.helper { api::HELPER_START } else { api::START };
@@ -583,9 +598,23 @@ fn launch_there(c: &mut Client, a: &StartArgs, prompt: Option<String>, name: Str
     Ok(())
 }
 
+/// Where a helper starts: `there` when it's another machine, and why, in a sentence for a dry run,
+/// where Codealong picked the machine.
+#[derive(Default)]
+struct Placed {
+    there: Option<There>,
+    why: Option<String>,
+}
+
+impl Placed {
+    fn here(why: &str) -> Placed {
+        Placed { there: None, why: Some(format!("Picked this machine: {why}.")) }
+    }
+}
+
 /// Existing checkouts may have uncommitted changes. Automatic placement only considers other
 /// machines for independent work. Never retry a launch on another device after a lost reply.
-fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Option<(String, String, StartSpec)>> {
+fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Placed> {
     let Some(me) = find_me(c)?.0 else { bail!("--helper needs a session to work for.") };
     orchestrator_guard(c, api::START)?;
     let board = c.raw_board()?;
@@ -593,12 +622,15 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Op
     let account = board.session(&me).map(|(_, s)| s.account.clone());
     let portable = portable_helper(a);
     let selected = a.device.as_deref().or_else(|| if portable { setting.as_deref() } else { None }).unwrap_or_default();
-    if selected.is_empty() || selected == "here" || (selected == "auto" && !portable) {
-        return Ok(None);
+    if selected.is_empty() || selected == "here" {
+        return Ok(Placed::default());
+    }
+    if selected == "auto" && !portable {
+        return Ok(Placed::here("work in an existing checkout stays on its machine"));
     }
     let cfg = c.cfg()?.clone();
     if account.as_deref().is_some_and(|a| crate::boundary::group_of(&cfg, a).is_some()) || setting.as_deref() == Some("") {
-        if selected == "auto" { return Ok(None) }
+        if selected == "auto" { return Ok(Placed::here("this session’s helpers stay on it, by its boundary or bot settings")) }
         bail!("This session’s helpers stay on this machine. Check its boundary or bot settings.");
     }
     if selected != "auto" {
@@ -606,27 +638,26 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Op
         if setting.as_deref().is_some_and(|key| key != "auto" && !key.starts_with(&picked.1)) {
             bail!("That machine isn't enabled for this bot’s helpers. Check Bot settings on its home machine.");
         }
-        return Ok(Some(picked));
+        return Ok(Placed { there: Some(picked), why: None });
     }
     if let Some(fixed) = setting.as_deref().filter(|s| *s != "auto") {
-        return remote_pick(c, a, fixed, place).map(Some);
+        return Ok(Placed { there: Some(remote_pick(c, a, fixed, place)?), why: None });
     }
-    if c.app.is_none() { return Ok(None) }
+    if c.app.is_none() { return Ok(Placed::here("the others are reached through Codealong’s server, which isn’t running")) }
     let view = ask_devices_summary()?;
+    let order = candidates(&view, a.new_worktree);
     let mut reasons = Vec::new();
-    for device in candidates(&view) {
-        if device.is_empty() {
+    for (i, m) in order.iter().enumerate() {
+        let there = if m.is_here() {
             let board = c.board()?;
             let asked = params::StartPick { chat: a.chat, folder: std::env::current_dir()?.to_string_lossy().into_owned(), account: a.account.clone(), place, model: a.model.clone(), effort: a.effort.clone(), helper: true, ..Default::default() };
-            match start::picked(board, &cfg, &asked, now_ms(), &util::home()) {
-                Ok(_) => return Ok(None),
-                Err(e) => reasons.push(e.to_string()),
-            }
+            start::picked(board, &cfg, &asked, now_ms(), &util::home()).map(|_| None).map_err(|e| e.to_string())
         } else {
-            match remote_pick(c, a, &device, place) {
-                Ok(pick) => return Ok(Some(pick)),
-                Err(e) => reasons.push(e.to_string()),
-            }
+            remote_pick(c, a, m.short, place).map(Some).map_err(|e| e.to_string())
+        };
+        match there {
+            Ok(there) => return Ok(Placed { there, why: Some(why_picked(&order, i, a.new_worktree, &reasons)) }),
+            Err(e) => reasons.push(e),
         }
     }
     bail!("No machine could start this helper. {}", reasons.join(" "))
@@ -636,17 +667,141 @@ fn portable_helper(a: &StartArgs) -> bool {
     a.chat || (a.new_worktree && a.worktree == ".")
 }
 
-fn candidates(view: &server::DevicesSummary) -> Vec<String> {
-    use codealong_peer::model::LoadLevel;
-    let level = |l: &Option<crate::model::Load>| l.as_ref().map_or(LoadLevel::Busy, |l| l.level);
-    let mut picks = vec![(level(&view.me.load), String::new())];
-    for d in view.devices.iter().map(|r| &r.device) {
-        if view.enabled && d.online && d.linked_back && d.remote_control && d.delegation && !d.loading {
-            picks.push((level(&d.load), d.short.clone()));
+/// A machine automatic placement may pick, with its load as it last said it.
+#[derive(Clone, Copy)]
+struct Machine<'a> {
+    /// Its short id, empty for this one.
+    short: &'a str,
+    name: &'a str,
+    load: Option<&'a Load>,
+}
+
+impl Machine<'_> {
+    fn is_here(&self) -> bool {
+        self.short.is_empty()
+    }
+
+    fn at(&self) -> String {
+        if self.is_here() { "here".into() } else { format!("on {}", self.name) }
+    }
+
+    fn disk(&self) -> Option<&Disk> {
+        self.load.and_then(|l| l.disk.as_ref())
+    }
+}
+
+/// Free disk past which more is no better: a worktree and its builds have all the room they need.
+const ROOM_ENOUGH: u64 = 100_000_000_000;
+
+/// What sets one machine ahead of another for a helper.
+#[derive(Clone, Copy)]
+enum By {
+    /// How short of room its disk is for a worktree and its builds (`load::room_level`).
+    Room,
+    /// Whether its disk is almost full, when what any session writes may fail.
+    Full,
+    /// Its level: calm, busy or strained.
+    Level,
+    PerCpu,
+    Free,
+}
+
+impl By {
+    /// What placement goes by, the first that sets two machines apart settling it. A new worktree
+    /// goes by disk before load: the checkout and its builds take tens of GB, and a disk that fills
+    /// stops them and everything else writing there, where a machine short of CPUs only takes
+    /// longer. So one that's almost full comes last, however idle. A chat writes next to nothing
+    /// and goes by load first; its disk counts before the numbers only when it's almost full.
+    /// Levels come before numbers, since they're where a difference starts to be felt.
+    fn order(worktree: bool) -> [By; 4] {
+        match worktree {
+            true => [By::Room, By::Level, By::Free, By::PerCpu],
+            false => [By::Level, By::Full, By::PerCpu, By::Free],
         }
     }
-    picks.sort();
-    picks.into_iter().map(|(_, key)| key).collect()
+
+    /// Whether `a` is clearly better than `b` by this. The numbers move all the time, so it takes a
+    /// quarter's difference, and for load half a task for each CPU too. What a machine doesn't say
+    /// (an older build its disk, Windows its load average) counts as the middle level, and as no
+    /// number, which sets nothing apart.
+    fn ahead(self, a: &Machine, b: &Machine) -> bool {
+        let room = |m: &Machine| m.disk().map_or(LoadLevel::Busy, crate::load::room_level);
+        let full = |m: &Machine| m.disk().is_some_and(|d| d.level == LoadLevel::Strained);
+        let level = |m: &Machine| m.load.map_or(LoadLevel::Busy, |l| l.level);
+        let per_cpu = |m: &Machine| m.load.and_then(|l| l.per_cpu);
+        let free = |m: &Machine| m.disk().map(|d| d.free.min(ROOM_ENOUGH));
+        match self {
+            By::Room => room(a) < room(b),
+            By::Full => !full(a) && full(b),
+            By::Level => level(a) < level(b),
+            By::PerCpu => per_cpu(a).zip(per_cpu(b)).is_some_and(|(a, b)| b - a >= 0.5 && b >= a * 1.25),
+            By::Free => free(a).zip(free(b)).is_some_and(|(a, b)| a > b && a >= b + b / 4),
+        }
+    }
+
+    /// What sets `a` ahead of `b` by this, in a few words.
+    fn words(self, a: &Machine, b: &Machine) -> String {
+        use crate::load::{gb_words, level_word};
+        match self {
+            By::Room | By::Full | By::Free => match (a.disk(), b.disk()) {
+                (Some(x), Some(y)) if x.free > y.free => format!("{} of disk free, against {} {}", gb_words(x.free), gb_words(y.free), b.at()),
+                (_, Some(y)) => format!("{}’s disk is short of room, with {} free", b.name, gb_words(y.free)),
+                (Some(x), None) => format!("{} of disk free, and {} doesn’t say", gb_words(x.free), b.name),
+                (None, None) => "more disk free".into(),
+            },
+            By::Level => match (a.load, b.load) {
+                (Some(x), Some(y)) => format!("{}, and {} is {}", level_word(x.level), b.name, level_word(y.level)),
+                (Some(x), None) => format!("{}, and {} doesn’t say how busy it is", level_word(x.level), b.name),
+                (None, _) => format!("{} is {}", b.name, level_word(b.load.map_or(LoadLevel::Busy, |l| l.level))),
+            },
+            By::PerCpu => {
+                let load = |m: &Machine| m.load.and_then(|l| l.per_cpu).unwrap_or_default();
+                format!("a load of {} per CPU, against {} {}", load(a), load(b), b.at())
+            }
+        }
+    }
+}
+
+/// The machines ready to take a helper, the one to try first at the front: by `By::order`, and this
+/// one where nothing sets them apart.
+fn candidates(view: &server::DevicesSummary, worktree: bool) -> Vec<Machine<'_>> {
+    let mut left = vec![Machine { short: "", name: "this machine", load: view.me.load.as_ref() }];
+    for d in view.devices.iter().map(|r| &r.device) {
+        if view.enabled && d.online && d.linked_back && d.remote_control && d.delegation && !d.loading {
+            left.push(Machine { short: &d.short, name: &d.name, load: d.load.as_ref() });
+        }
+    }
+    // This one first, its id being empty.
+    left.sort_by_key(|m| m.short);
+    // The best of what's left, one at a time, rather than a sort: a difference too small to matter
+    // may add up to one that does over three machines, which no order between two can say.
+    let mut order = Vec::new();
+    while !left.is_empty() {
+        let mut best: Vec<usize> = (0..left.len()).collect();
+        for by in By::order(worktree) {
+            best = best.iter().copied().filter(|&i| !best.iter().any(|&o| by.ahead(&left[o], &left[i]))).collect();
+        }
+        order.push(left.remove(best[0]));
+    }
+    order
+}
+
+/// Why the machine at `i` of `order` was picked, for a dry run: what sets it ahead of the next (for
+/// another machine, of the first it's clearly ahead of, which says why it isn't this one), or that
+/// those before it couldn't start the helper, and what they said (`refused`).
+fn why_picked(order: &[Machine], i: usize, worktree: bool, refused: &[String]) -> String {
+    let (m, behind) = (&order[i], &order[i + 1..]);
+    if i > 0 {
+        let before: Vec<&str> = order[..i].iter().map(|m| m.name).collect();
+        return format!("Picked {}: {} came first and couldn’t start it. {}", m.name, before.join(" and "), refused.join(" "));
+    }
+    let Some(next) = behind.first() else { return format!("Picked {}: no other machine is ready to take it.", m.name) };
+    let ahead_of = |o: &Machine| By::order(worktree).into_iter().find(|by| by.ahead(m, o)).map(|by| by.words(m, o));
+    let why = match m.is_here() {
+        true => ahead_of(next).unwrap_or_else(|| format!("little sets it apart from {}, so it stays here", next.name)),
+        false => behind.iter().find_map(ahead_of).unwrap_or_else(|| format!("little sets it apart from {}", next.name)),
+    };
+    format!("Picked {}: {why}.", m.name)
 }
 
 /// What the app said of a request it put to the device `name`: a device or an app from before the
@@ -688,24 +843,142 @@ mod tests {
         assert!(!portable(&["--prompt", "Review"]));
     }
 
+    const GB: u64 = 1_000_000_000;
+
+    fn load(level: LoadLevel, per_cpu: Option<f64>, disk: Option<Disk>) -> Option<Load> {
+        Some(Load { level, cpus: 10, per_cpu, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, disk })
+    }
+
+    /// A disk of `size` GB with `free` of them free, at the level load.rs puts it at.
+    fn disk(free: u64, size: u64) -> Option<Disk> {
+        let s = crate::os::system::System { cpus: 10, free_percent: Some(60), disk_free: Some(free * GB), disk_size: Some(size * GB), ..Default::default() };
+        crate::load::load_of(&s, Default::default()).unwrap().0.disk
+    }
+
+    fn worker(name: &str, load: Option<Load>) -> server::DeviceSummary {
+        let device = crate::peers::DeviceView { short: name.to_lowercase(), name: name.into(), load, online: true, remote_control: true, linked_back: true, delegation: true, ..Default::default() };
+        server::DeviceSummary { device, ..Default::default() }
+    }
+
+    fn machines(here: Option<Load>, devices: Vec<server::DeviceSummary>) -> server::DevicesSummary {
+        let mut view = server::DevicesSummary { enabled: true, devices, ..Default::default() };
+        view.me.load = here;
+        view
+    }
+
+    fn order(view: &server::DevicesSummary, worktree: bool) -> Vec<&str> {
+        candidates(view, worktree).iter().map(|m| m.short).collect()
+    }
+
+    fn why(view: &server::DevicesSummary, worktree: bool) -> String {
+        why_picked(&candidates(view, worktree), 0, worktree, &[])
+    }
+
     #[test]
     fn placement_prefers_here_on_a_tie_and_only_considers_connected_ready_workers() {
-        use codealong_peer::model::LoadLevel::*;
-        let load = |level| Some(crate::model::Load { level, cpus: 4, per_cpu: None, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, disk: None });
-        let mut view = server::DevicesSummary { enabled: true, ..Default::default() };
-        view.me.load = load(Busy);
-        let worker = |short: &str, level| server::DeviceSummary { device: crate::peers::DeviceView {
-            short: short.into(), load: load(level), online: true, remote_control: true, linked_back: true, delegation: true, ..Default::default()
-        }, ..Default::default() };
-        view.devices = vec![worker("busy", Busy), worker("free", Calm), worker("strained", Strained)];
-        assert_eq!(candidates(&view), ["free", "", "busy", "strained"]);
+        use LoadLevel::*;
+        let at = |level| load(level, None, None);
+        let mut view = machines(at(Busy), vec![worker("Busy", at(Busy)), worker("Free", at(Calm)), worker("Strained", at(Strained))]);
+        for worktree in [false, true] {
+            assert_eq!(order(&view, worktree), ["free", "", "busy", "strained"]);
+        }
         view.devices[0].device.online = false;
         view.devices[1].device.remote_control = false;
         view.devices[2].device.delegation = false;
-        assert_eq!(candidates(&view), [""]);
-        view.devices = vec![worker("ready", Calm)];
+        assert_eq!(order(&view, false), [""]);
+        view.devices = vec![worker("Ready", at(Calm))];
         view.enabled = false;
-        assert_eq!(candidates(&view), [""]);
+        assert_eq!(order(&view, false), [""]);
+        assert_eq!(why(&view, false), "Picked this machine: no other machine is ready to take it.");
+    }
+
+    /// Two strained machines, one with a small disk that's filling up: the tie on load kept a
+    /// helper on it, whichever machine asked.
+    #[test]
+    fn placement_leaves_a_machine_short_of_disk_where_load_is_a_tie() {
+        use LoadLevel::Strained;
+        let small = load(Strained, Some(5.0), disk(22, 228));
+        let roomy = load(Strained, Some(5.0), disk(93, 995));
+        let from_small = machines(small.clone(), vec![worker("Atlas", roomy.clone())]);
+        let from_roomy = machines(roomy, vec![worker("Kestrel", small)]);
+        for worktree in [false, true] {
+            assert_eq!(order(&from_small, worktree), ["atlas", ""]);
+            assert_eq!(order(&from_roomy, worktree), ["", "kestrel"]);
+        }
+        assert_eq!(why(&from_small, true), "Picked Atlas: 93 GB of disk free, against 22 GB here.");
+        assert_eq!(why(&from_roomy, true), "Picked this machine: 93 GB of disk free, against 22 GB on Kestrel.");
+    }
+
+    #[test]
+    fn placement_goes_by_disk_first_for_a_worktree_and_load_first_for_a_chat() {
+        use LoadLevel::*;
+        // Idle and almost full, against strained with room.
+        let full = machines(load(Calm, Some(0.1), disk(8, 1000)), vec![worker("Atlas", load(Strained, Some(9.0), disk(400, 1000)))]);
+        assert_eq!(order(&full, true), ["atlas", ""]);
+        assert_eq!(order(&full, false), ["", "atlas"]);
+        assert_eq!(why(&full, false), "Picked this machine: calm, and Atlas is strained.");
+        // Almost full comes last for a worktree, after one getting full and one that doesn't say.
+        let view = machines(load(Calm, Some(0.1), disk(8, 1000)), vec![worker("Atlas", load(Strained, Some(9.0), disk(30, 1000))), worker("Kestrel", load(Strained, Some(9.0), None))]);
+        assert_eq!(order(&view, true), ["atlas", "kestrel", ""]);
+        // Both calm: a chat passes over the one that's almost full, though it's the idler.
+        let calm = machines(load(Calm, Some(0.1), disk(8, 1000)), vec![worker("Atlas", load(Calm, Some(0.7), disk(400, 1000)))]);
+        assert_eq!(order(&calm, false), ["atlas", ""]);
+        // 45 GB is more room than 30, though it's the bigger disk that's called getting full.
+        let sizes = machines(load(Calm, Some(0.1), disk(30, 250)), vec![worker("Atlas", load(Calm, Some(0.1), disk(45, 1000)))]);
+        assert_eq!(order(&sizes, true), ["atlas", ""]);
+    }
+
+    #[test]
+    fn placement_lets_the_numbers_settle_a_tie_only_by_a_difference_that_matters() {
+        use LoadLevel::*;
+        let pair = |here: (f64, u64), there: (f64, u64)| machines(load(Busy, Some(here.0), disk(here.1, 2000)), vec![worker("Atlas", load(Busy, Some(there.0), disk(there.1, 2000)))]);
+        // The load per CPU, and nothing in its last tenths.
+        assert_eq!(order(&pair((3.0, 300), (1.2, 300)), false), ["atlas", ""]);
+        assert_eq!(why(&pair((3.0, 300), (1.2, 300)), false), "Picked Atlas: a load of 1.2 per CPU, against 3 here.");
+        assert_eq!(order(&pair((1.4, 300), (1.2, 300)), false), ["", "atlas"]);
+        assert_eq!(why(&pair((1.4, 300), (1.2, 300)), false), "Picked this machine: little sets it apart from Atlas, so it stays here.");
+        // Free disk, by a quarter more, and not past what a worktree needs.
+        for worktree in [false, true] {
+            assert_eq!(order(&pair((1.2, 60), (1.2, 90)), worktree), ["atlas", ""]);
+            assert_eq!(order(&pair((1.2, 80), (1.2, 90)), worktree), ["", "atlas"]);
+            assert_eq!(order(&pair((1.2, 150), (1.2, 1500)), worktree), ["", "atlas"]);
+        }
+        // Where they point apart: disk for a worktree while room is short, load for a chat.
+        assert_eq!(order(&pair((3.0, 90), (1.2, 60)), true), ["", "atlas"]);
+        assert_eq!(order(&pair((3.0, 90), (1.2, 60)), false), ["atlas", ""]);
+        assert_eq!(order(&pair((3.0, 150), (1.2, 110)), true), ["atlas", ""]);
+        // Two others alike: why it's one of them and not this one.
+        let two = machines(load(Strained, None, None), vec![worker("Atlas", load(Calm, None, None)), worker("Kestrel", load(Calm, None, None))]);
+        assert_eq!(why(&two, false), "Picked Atlas: calm, and this machine is strained.");
+        // A little busier than Atlas and clearly busier than Kestrel: a tie with the middle one
+        // doesn't keep it here.
+        let busy = |per_cpu| load(Busy, Some(per_cpu), None);
+        let steps = machines(busy(1.8), vec![worker("Atlas", busy(1.4)), worker("Kestrel", busy(1.0))]);
+        assert_eq!(order(&steps, false), ["atlas", "kestrel", ""]);
+    }
+
+    /// A machine from before the disk was read, or one that says no load at all.
+    #[test]
+    fn placement_takes_a_disk_it_is_not_told_of_as_neither_full_nor_empty() {
+        use LoadLevel::Calm;
+        let with = |here: Option<Disk>, there: Option<Disk>| machines(load(Calm, Some(0.2), here), vec![worker("Atlas", load(Calm, Some(0.2), there))]);
+        assert_eq!(order(&with(None, disk(400, 1000)), true), ["atlas", ""]);
+        assert_eq!(why(&with(None, disk(400, 1000)), true), "Picked Atlas: 400 GB of disk free, and this machine doesn’t say.");
+        assert_eq!(order(&with(disk(8, 1000), None), true), ["atlas", ""]);
+        assert_eq!(why(&with(disk(8, 1000), None), true), "Picked Atlas: this machine’s disk is short of room, with 8.0 GB free.");
+        // Against one getting full, or another that doesn't say, nothing to go by.
+        assert_eq!(order(&with(disk(40, 1000), None), true), ["", "atlas"]);
+        assert_eq!(order(&with(None, disk(40, 1000)), true), ["", "atlas"]);
+        assert_eq!(order(&with(None, None), true), ["", "atlas"]);
+        let silent = machines(None, vec![worker("Atlas", load(Calm, Some(0.2), None))]);
+        assert_eq!(why(&silent, false), "Picked Atlas: calm, and this machine doesn’t say how busy it is.");
+    }
+
+    #[test]
+    fn a_machine_picked_after_others_refused_says_what_they_said() {
+        let view = machines(load(LoadLevel::Busy, None, None), vec![worker("Atlas", load(LoadLevel::Calm, None, None))]);
+        let said = ["Atlas: There's no account named work.".to_string()];
+        assert_eq!(why_picked(&candidates(&view, true), 1, true, &said), "Picked this machine: Atlas came first and couldn’t start it. Atlas: There's no account named work.");
     }
 
     /// A remote start may be a helper, while todos stay here. Errors say

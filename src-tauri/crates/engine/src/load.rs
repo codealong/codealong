@@ -164,6 +164,20 @@ fn disk_level(free: u64, size: u64, was: Option<LoadLevel>) -> LoadLevel {
     }
 }
 
+/// How short of room a disk is for something as big as a new worktree and its builds, which is what
+/// automatic placement goes by (cli/start_cmd.rs): the level it's at, or the one its GB lines alone
+/// put it at when that's higher. A build takes as many GB on a small disk as on a big one, so 15 GB
+/// is too little on either, though a small disk, whose level goes by its share, isn't called almost
+/// full with that much free.
+pub fn room_level(d: &Disk) -> LoadLevel {
+    let by_gb = match d.free {
+        f if f <= DISK_STRAINED.1 * GB => LoadLevel::Strained,
+        f if f <= DISK_BUSY.1 * GB => LoadLevel::Busy,
+        _ => LoadLevel::Calm,
+    };
+    d.level.max(by_gb)
+}
+
 /// A count to its first two figures (123 GB is 120 GB, 8.34 GB is 8.3 GB), so what's free on a disk
 /// that builds write to and clean changes only when it moves.
 fn two_figures(n: u64) -> u64 {
@@ -175,7 +189,7 @@ fn two_figures(n: u64) -> u64 {
 }
 
 /// A disk's bytes as the command says them: in GB, to a tenth under 10, and in TB from a thousand.
-fn gb_words(bytes: u64) -> String {
+pub fn gb_words(bytes: u64) -> String {
     let gb = bytes as f64 / GB as f64;
     if gb >= 1000.0 {
         format!("{:.1} TB", gb / 1000.0)
@@ -186,14 +200,19 @@ fn gb_words(bytes: u64) -> String {
     }
 }
 
-/// A load in words, for the command: `strained: 27 per CPU of 10, 40% of memory free, 120 GB of
-/// 995 GB disk free`.
-pub fn words(l: &Load) -> String {
-    let level = match l.level {
+/// A level in a word, as the windows say it.
+pub fn level_word(l: LoadLevel) -> &'static str {
+    match l {
         LoadLevel::Calm => "calm",
         LoadLevel::Busy => "busy",
         LoadLevel::Strained => "strained",
-    };
+    }
+}
+
+/// A load in words, for the command: `strained: 27 per CPU of 10, 40% of memory free, 120 GB of
+/// 995 GB disk free`.
+pub fn words(l: &Load) -> String {
+    let level = level_word(l.level);
     let mut parts = Vec::new();
     if let Some(p) = l.per_cpu {
         parts.push(format!("{p} per CPU of {}", l.cpus));
@@ -381,6 +400,18 @@ mod tests {
         r.on_tick(0, at(15));
         r.on_tick(30_000, at(23));
         assert_eq!(r.now().unwrap().disk.unwrap().level, LoadLevel::Strained);
+    }
+
+    #[test]
+    fn room_for_a_worktree_goes_by_gb_on_a_disk_of_any_size() {
+        let room = |free: u64, size: u64, level| room_level(&Disk { free: free * GB, size: size * GB, level });
+        // A small disk's level goes by its share, and a build doesn't.
+        assert_eq!(room(15, 250, LoadLevel::Busy), LoadLevel::Strained);
+        assert_eq!(room(30, 250, LoadLevel::Calm), LoadLevel::Busy);
+        assert_eq!(room(60, 250, LoadLevel::Calm), LoadLevel::Calm);
+        assert_eq!(room(45, 1000, LoadLevel::Busy), LoadLevel::Busy);
+        // Still called almost full, a little over the line: so it is here.
+        assert_eq!(room(23, 1000, LoadLevel::Strained), LoadLevel::Strained);
     }
 
     #[test]

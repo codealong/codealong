@@ -8237,12 +8237,28 @@ codealong start --helper --report --device auto --chat --prompt "Compare the two
 ```
 
 Replace the name with one from `codealong devices`. Both machines need a version that supports
-linked helpers. Automatic placement considers connected machines with remote control enabled,
-tries the least busy first and favors this one on a tie. Each checks its own checkout, accounts,
-limits and available ways to run the session. An existing checkout or an explicit folder stays
-here unless the command names a device. Nothing copies uncommitted work between machines.
-Helpers for sessions in a boundary stay on their machine. Use `--dry-run` to check a
-choice. Once a start goes out, a lost reply never causes a second launch on another machine.
+linked helpers. Automatic placement considers connected machines with remote control enabled
+and tries the best placed first, by how much room its disk has and how busy it is:
+
+- **A new worktree** goes by disk first, since the checkout and its builds can take tens of GB.
+  Machines with room to spare come first, then those whose disk is getting full (50 GB free or
+  less), then those almost full (20 GB or less), however idle they are. A small disk is held to
+  the same GB as a big one, since a build takes as much on either. Among machines alike in that,
+  the calmer one comes first (calm, busy, strained), then the one with more free disk (past
+  100 GB more is no better), then the one with less load for each CPU.
+- **A chat** goes by load first: the calmer machine, then one whose disk isn't almost full, then
+  less load for each CPU, then more free disk.
+
+The numbers only count when they differ enough to matter: by a quarter, and for load by half a
+task for each CPU too. When nothing sets them apart, it's this machine. A machine on an older
+Codealong may not say how much disk it has free: that counts as neither full nor empty.
+
+Each machine checks its own checkout, accounts, limits and available ways to run the session, and
+the next is tried when it can't. An existing checkout or an explicit folder stays here unless the
+command names a device. Nothing copies uncommitted work between machines. Helpers for sessions in
+a boundary stay on their machine. Use `--dry-run` to check a choice: it says which machine was
+picked and why, such as *Picked Atlas: 93 GB of disk free, against 22 GB here.* Once a start goes
+out, a lost reply never causes a second launch on another machine.
 
 Use the returned `@<short>:` key with `codealong session wait`, `session send` and `session done`.
 The command carries the sending agent's return address. Only the parent can finish a remote
