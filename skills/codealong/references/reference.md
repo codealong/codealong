@@ -3587,6 +3587,11 @@ Options:
       --verbose
           Say on stderr whether Codealong's server or the files answered
 
+      --allow-boundary
+          Let this bot (across its future sessions while attached) read this session and
+          receive its messages across its boundary. User-only; for non-sensitive
+          sessions
+
   -h, --help
           Print help
 ```

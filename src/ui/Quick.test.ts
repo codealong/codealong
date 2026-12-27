@@ -1211,5 +1211,35 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(offlineCalls.some((c) => c.startsWith('send_to_bot') || c.startsWith('start_from_quick'))).toBe(false);
     const [, offlineTab] = await key('Tab');
     expect(offlineTab.some((c) => c.startsWith('show_waiting') || c.startsWith('show_main'))).toBe(false);
+
+    // 7. Starting under a local bot across a boundary shows a non-blocking boundary note with a
+    // user-only override toggle that sends allowBoundary=true and resets after starting.
+    engine.answer('bot_boundary_check', { boundaries: ['work'] });
+    engine.answer('start_from_quick', { key: 'claude:northwind:b1', live: true });
+    await panel({ board: underBoard, open: { project: 'Northwind' } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const note = () => document.querySelector<HTMLElement>('.ca-quick-boundary');
+    expect(note()?.textContent).toContain('is in the boundary work');
+    expect(note()?.classList.contains('is-allowed')).toBe(false);
+    // Starting without toggling keeps it inside the boundary (no allowBoundary flag).
+    await write(PROMPT);
+    const [, keepBoundaryCalls] = await key('Cmd+Enter');
+    const keepStart = keepBoundaryCalls.find((c) => c.startsWith('start_from_quick '));
+    expect(keepStart).toBeTruthy();
+    expect(JSON.parse(keepStart!.slice('start_from_quick '.length)).allowBoundary).toBeUndefined();
+    // Clicking Allow across work toggles the override on and sends allowBoundary=true.
+    const toggleBtn = () => note()?.querySelector<HTMLButtonElement>('button');
+    act(() => toggleBtn()!.click());
+    expect(note()?.classList.contains('is-allowed')).toBe(true);
+    expect(note()?.textContent).toContain('will be allowed to read this session across the boundary work');
+    await write(PROMPT);
+    const [, allowBoundaryCalls] = await key('Cmd+Enter');
+    const allowStart = allowBoundaryCalls.find((c) => c.startsWith('start_from_quick '));
+    expect(allowStart).toBeTruthy();
+    expect(JSON.parse(allowStart!.slice('start_from_quick '.length)).allowBoundary).toBe(true);
+    // After starting, the override resets to false so the next start isn't silently overridden.
+    expect(note()?.classList.contains('is-allowed')).toBe(false);
   });
 });

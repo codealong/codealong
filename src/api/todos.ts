@@ -77,12 +77,26 @@ export async function botMerge(bot: string, ask: string, head: string): Promise<
   return serverCall('bot_merge', { bot, ask, head });
 }
 
+/** Checks which boundary groups keep `session` (Put under bot) or a new helper on `account`
+ *  (Start under bot) from `bot` (calls.rs `bot_boundary_check`). */
+export async function botBoundaryCheck(bot: string, session: string | null = null, account: string | null = null): Promise<{ boundaries: string[] }> {
+  if (!inTauri) return { boundaries: [] };
+  return serverCall('bot_boundary_check', { bot, session, account });
+}
+
 /** Puts an existing local session under a bot as its helper (calls.rs `attach_bot_session`),
  *  reporting its turns to the bot as they finish, and optionally wakes the bot with a handoff
- *  message (and an optional note). */
-export async function attachBotSession(bot: string, session: string, note: string | null = null, wake = true): Promise<number | null> {
+ *  message (and an optional note). With `allowBoundary`, also lets the bot (across its future
+ *  sessions while attached) read the session across its boundary. */
+export async function attachBotSession(
+  bot: string,
+  session: string,
+  note: string | null = null,
+  wake = true,
+  allowBoundary = false,
+): Promise<number | null> {
   if (!inTauri) return null;
-  return serverCall('attach_bot_session', { bot, session, note, wake });
+  return serverCall('attach_bot_session', allowBoundary ? { bot, session, note, wake, allowBoundary } : { bot, session, note, wake });
 }
 
 /** A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before its

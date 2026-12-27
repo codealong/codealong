@@ -27,7 +27,44 @@ pub(super) fn put_away_there(c: &Ctx, op: &crate::bots::Op) -> Option<Result<cra
     crate::bots::home::remote_put_away(&c.peers, op, mine).map(|r| r.map_err(words))
 }
 
+/// Checks which boundary groups keep `session` (for Put under bot) or a new helper on `account`
+/// (for Start under bot) from `bot`.
+pub(super) fn bot_boundary_check_in(
+    board: &crate::model::Board,
+    cfg: &config::Config,
+    bot: &str,
+    session: Option<&str>,
+    account: Option<&str>,
+    now: i64,
+) -> crate::bots::BotBoundaryCheck {
+    let Some(item) = crate::bots::find_item(&board.bots, bot) else {
+        return crate::bots::BotBoundaryCheck::default();
+    };
+    let boundaries = if let Some(key) = session {
+        let listed = board.session(key).map(|(_, s)| s);
+        let acct = listed.map(|s| s.account.as_str()).or_else(|| crate::boundary::account_of_key(key));
+        let shown = listed.and_then(crate::transcript::shows).and_then(|k| crate::boundary::account_of_key(&k).map(String::from));
+        match acct {
+            Some(a) => crate::bots::attach_boundary_groups(cfg, board, item, a, shown.as_deref(), now),
+            None => Vec::new(),
+        }
+    } else if let Some(acct) = account.filter(|a| !a.trim().is_empty()) {
+        crate::bots::attach_boundary_groups(cfg, board, item, acct, None, now)
+    } else {
+        Vec::new()
+    };
+    crate::bots::BotBoundaryCheck { boundaries }
+}
+
+/// Checks which boundary groups keep a session or account from a bot (`calls::bot_boundary_check`).
+pub(super) fn bot_boundary_check(c: &Ctx, bot: String, session: Option<String>, account: Option<String>) -> Result<crate::bots::BotBoundaryCheck, String> {
+    let cfg = config::current().map_err(words)?;
+    let board = c.engine.board();
+    Ok(bot_boundary_check_in(&board, &cfg, &bot, session.as_deref(), account.as_deref(), util::now_ms()))
+}
+
 /// Core implementation of `attach_bot_session` parameterized by `support` and `cfg` for testing.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn attach_bot_session_in(
     c: &Ctx,
     support: &Path,
@@ -36,28 +73,40 @@ pub(super) fn attach_bot_session_in(
     session: &str,
     note: Option<&str>,
     wake: bool,
+    allow_boundary: bool,
     now: i64,
 ) -> Result<Option<i64>, String> {
     ensure_user_caller(c)?;
     let board = c.engine.board();
-    let (item, lane, sess) = crate::bots::check_attach(&board, cfg, bot, session, now)?;
+    let (item, lane, sess, boundaries) = crate::bots::check_attach(&board, cfg, bot, session, now)?;
     let bot_id = item.bot.id.clone();
     let _guard = crate::bots::home::lock(support).map_err(words)?;
     crate::bots::home::stationary(support, &bot_id).map_err(words)?;
     let may_send = item.bot.may.send;
     let lane = lane.clone();
     let sess = sess.clone();
+    let allow_boundary = allow_boundary && !boundaries.is_empty();
+    let granted = if allow_boundary {
+        crate::letout::grant_bot_in(support, &bot_id, &sess.key, &boundaries, now).map_err(words)?
+    } else {
+        Vec::new()
+    };
     let Some((at, prev)) = c.engine.attach_bot(sess.key.clone(), bot_id.clone()) else {
+        crate::letout::revoke_bot_in(support, &bot_id, &sess.key, Some(&granted));
         return Err("Codealong's engine didn't answer in time.".into());
     };
     let queued = if wake {
-        crate::bots::post_attached(support, &bot_id, &lane, &sess, note, may_send, now).map(|_| ())
+        crate::bots::post_attached(support, &bot_id, &lane, &sess, note, may_send, &boundaries, allow_boundary, now).map(|_| ())
     } else {
-        crate::bots::queue_attached(support, &bot_id, &lane, &sess, note, may_send)
+        crate::bots::queue_attached(support, &bot_id, &lane, &sess, note, may_send, &boundaries, allow_boundary)
     };
     if let Err(e) = queued {
         let _ = c.engine.restore_bot_attach(sess.key.clone(), prev);
+        crate::letout::revoke_bot_in(support, &bot_id, &sess.key, Some(&granted));
         return Err(words(e));
+    }
+    if let Some(old_bot) = prev.bot.as_deref().filter(|old| *old != bot_id) {
+        crate::letout::revoke_bot_in(support, old_bot, &sess.key, None);
     }
     Ok(Some(at))
 }
@@ -137,10 +186,27 @@ pub(super) fn bot_conversation(c: &Ctx, bot: String, before: Option<u32>, limit:
 }
 
 /// Attaches a local session under a bot as its helper (`calls::attach_bot_session`).
-pub(super) fn attach_bot_session(c: &Ctx, bot: String, session: String, note: Option<String>, wake: Option<bool>) -> Result<Option<i64>, String> {
+pub(super) fn attach_bot_session(
+    c: &Ctx,
+    bot: String,
+    session: String,
+    note: Option<String>,
+    wake: Option<bool>,
+    allow_boundary: Option<bool>,
+) -> Result<Option<i64>, String> {
     ensure_user_caller(c)?;
     let cfg = config::current().map_err(words)?;
-    attach_bot_session_in(c, &config::support_dir(), &cfg, &bot, &session, note.as_deref(), wake.unwrap_or(true), util::now_ms())
+    attach_bot_session_in(
+        c,
+        &config::support_dir(),
+        &cfg,
+        &bot,
+        &session,
+        note.as_deref(),
+        wake.unwrap_or(true),
+        allow_boundary.unwrap_or(false),
+        util::now_ms(),
+    )
 }
 
 /// Normalizes a bot identifier from windows or routes: strips an optional `bot:` prefix on either
@@ -210,9 +276,9 @@ fn parse_bot_parent(raw: &str) -> Option<(Option<String>, String)> {
 
 /// Starts a session from the quick panel, either standalone or as a reporting helper under a local
 /// or linked bot when `spec.from` names one with `spec.helper && spec.report`.
-pub(super) fn start_from_quick(c: &Ctx, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+pub(super) fn start_from_quick(c: &Ctx, spec: crate::start::StartSpec, allow_boundary: Option<bool>) -> Result<crate::start::Started, String> {
     let started = if spec.helper && spec.report && spec.from.as_deref().and_then(parse_bot_parent).is_some() {
-        start_under_bot(c, spec.clone())?
+        start_under_bot(c, spec.clone(), allow_boundary.unwrap_or(false))?
     } else {
         actions::typed(actions::run(&c.engine, &c.peers, api::START, &spec.lane_id, actions::params::Start { spec: spec.clone() })?)?
     };
@@ -222,12 +288,12 @@ pub(super) fn start_from_quick(c: &Ctx, spec: crate::start::StartSpec) -> Result
     Ok(started)
 }
 
-fn start_under_bot(c: &Ctx, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+fn start_under_bot(c: &Ctx, spec: crate::start::StartSpec, allow_boundary: bool) -> Result<crate::start::Started, String> {
     let cfg = config::current().map_err(words)?;
-    start_under_bot_with_cfg(c, &cfg, spec)
+    start_under_bot_with_cfg(c, &config::support_dir(), &cfg, spec, allow_boundary)
 }
 
-fn start_under_bot_with_cfg(c: &Ctx, cfg: &config::Config, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+fn start_under_bot_with_cfg(c: &Ctx, support: &Path, cfg: &config::Config, spec: crate::start::StartSpec, allow_boundary: bool) -> Result<crate::start::Started, String> {
     app_only(c, "Starting a session under a bot from the quick panel is for Codealong's windows: use `codealong start --helper --report` from the bot itself.")?;
     let (mut bot_device, bare_id) = spec.from.as_deref().and_then(parse_bot_parent).ok_or("Missing target bot.")?;
     let board = c.engine.board();
@@ -245,13 +311,24 @@ fn start_under_bot_with_cfg(c: &Ctx, cfg: &config::Config, spec: crate::start::S
     match (bot_device, lane_remote) {
         // Case A: local bot + local lane.
         (None, None) => {
-            let item = crate::bots::check_start_under(&board, cfg, &bare_id, &spec.account, now)?;
+            let (item, boundaries) = crate::bots::check_start_under(&board, cfg, &bare_id, &spec.account, now)?;
             let lane_label = board.lanes.iter().find(|l| l.id == spec.lane_id).map(|l| l.callsign.clone()).unwrap_or_default();
             let run_spec = crate::start::StartSpec { from: Some(format!("bot:{}", item.bot.id)), helper: true, report: true, ..spec };
             let author = crate::acp::QueueAuthor::from_sender(&crate::send::Sender::You);
             let started = crate::start::start_here_as(&c.engine, &run_spec, author, None).map_err(words)?;
             if let Some(ref key) = started.key {
-                let _ = crate::bots::queue_started_under(&config::support_dir(), &item.bot.id, key, &lane_label, Some(key), None);
+                let granted = if allow_boundary && !boundaries.is_empty() {
+                    match crate::letout::grant_bot_in(support, &item.bot.id, key, &boundaries, now) {
+                        Ok(_) => true,
+                        Err(e) => {
+                            eprintln!("Couldn't grant bot boundary override in let-out.json: {e:#}");
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
+                let _ = crate::bots::queue_started_under(support, &item.bot.id, key, &lane_label, Some(key), None, &boundaries, granted);
             }
             Ok(started)
         }
@@ -288,7 +365,7 @@ fn start_under_bot_with_cfg(c: &Ctx, cfg: &config::Config, spec: crate::start::S
             crate::delegation::register(&ticket, &lane_dev, &owner, session)?;
             let remote_spec = crate::start::StartSpec { lane_id: own_lane, todos: Vec::new(), from: None, helper: true, report: true, ..spec };
             let started = actions::linked::remote_start_helper(c, &lane_dev, item.bot.id.clone(), Some(ticket.clone()), remote_spec)?;
-            let _ = crate::bots::queue_started_under(&config::support_dir(), &item.bot.id, started.key.as_deref().unwrap_or(&ticket), &lane_dev, started.key.as_deref(), Some(&lane_dev));
+            let _ = crate::bots::queue_started_under(support, &item.bot.id, started.key.as_deref().unwrap_or(&ticket), &lane_dev, started.key.as_deref(), Some(&lane_dev), &[], false);
             Ok(started)
         }
         // Case E: bot on Mac B, lane on Mac C.
@@ -404,23 +481,24 @@ mod tests {
             reviews: Default::default(),
             caller: crate::calls::Caller::Agent("claude:a:1".into()),
         };
-        assert!(start_under_bot(&cmd_ctx, spec.clone()).unwrap_err().contains("Codealong's windows"));
+        assert!(start_under_bot(&cmd_ctx, spec.clone(), false).unwrap_err().contains("Codealong's windows"));
 
         let user_ctx = Ctx { caller: crate::calls::Caller::User, ..cmd_ctx };
+        let dir = crate::fixtures::scratch("start-under-bot-calls");
         // Case E (two distinct remote devices) is refused clearly.
         let case_e = crate::start::StartSpec { lane_id: "@studio:/p/api".into(), from: Some("@mini:bot:b-1".into()), ..spec.clone() };
-        assert!(start_under_bot(&user_ctx, case_e).unwrap_err().contains("On its own"));
+        assert!(start_under_bot(&user_ctx, case_e, false).unwrap_err().contains("On its own"));
 
         // Case C refuses when local lane is missing (without needing a connected peer) or account is in a boundary.
         let missing_lane = crate::start::StartSpec { lane_id: "/p/missing".into(), account: "personal".into(), from: Some("@mini:bot:b-1".into()), ..spec.clone() };
-        let err = start_under_bot_with_cfg(&user_ctx, &cfg, missing_lane).unwrap_err();
+        let err = start_under_bot_with_cfg(&user_ctx, &dir, &cfg, missing_lane, false).unwrap_err();
         assert!(err.contains("worktree"), "{err}");
         let boundary_c = crate::start::StartSpec { from: Some("@mini:bot:b-1".into()), ..spec.clone() };
-        let err = start_under_bot_with_cfg(&user_ctx, &cfg, boundary_c).unwrap_err();
+        let err = start_under_bot_with_cfg(&user_ctx, &dir, &cfg, boundary_c, false).unwrap_err();
         assert!(err.contains("boundary"), "{err}");
 
         // Case A refuses archived bot.
-        let err = start_under_bot_with_cfg(&user_ctx, &cfg, spec).unwrap_err();
+        let err = start_under_bot_with_cfg(&user_ctx, &dir, &cfg, spec, false).unwrap_err();
         assert!(err.contains("archived"), "{err}");
     }
 }

@@ -237,7 +237,7 @@ fn register_helper_in(engine: &Handle, support: &std::path::Path, cfg: &crate::c
     let owner = format!("bot:{}", item.bot.id);
     let session = item.session.as_deref().or(item.kept.as_deref()).unwrap_or("");
     crate::delegation::register_in(support, &req.ticket, caller_device, &owner, session)?;
-    let _ = local::queue_started_under(support, &item.bot.id, &format!("ticket:{}", req.ticket), &req.lane_label, None, Some(caller_device));
+    let _ = local::queue_started_under(support, &item.bot.id, &format!("ticket:{}", req.ticket), &req.lane_label, None, Some(caller_device), &[], false);
     to_value(Reply::Registered)
 }
 
@@ -263,13 +263,13 @@ fn start_helper_in(engine: &Handle, support: &std::path::Path, cfg: &crate::conf
         let started = crate::start::start_here_as(engine, &spec, author, None).map_err(words)?;
         return to_value(Reply::Started(started));
     }
-    let item = local::check_start_under(&board, cfg, &req.bot_id, &spec.account, now)?;
+    let (item, boundaries) = local::check_start_under(&board, cfg, &req.bot_id, &spec.account, now)?;
     spec.from = Some(format!("bot:{}", item.bot.id));
     let lane_label = board.lanes.iter().find(|l| l.id == spec.lane_id).map(|l| l.callsign.clone()).unwrap_or_default();
     let author = crate::acp::QueueAuthor::from_sender(&send::Sender::You);
     let started = crate::start::start_here_as(engine, &spec, author, None).map_err(words)?;
     if let Some(ref key) = started.key {
-        let _ = local::queue_started_under(support, &item.bot.id, key, &lane_label, Some(key), None);
+        let _ = local::queue_started_under(support, &item.bot.id, key, &lane_label, Some(key), None, &boundaries, false);
     }
     to_value(Reply::Started(started))
 }

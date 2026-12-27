@@ -4,6 +4,7 @@
 
 import type { ReactNode, RefObject } from 'react';
 import { hideQuick, showQuick } from '../api';
+import { boundaryWords } from '../boundary';
 import { CODEALONG_PROJECT, type improveWords } from '../improve';
 import { deviceLabel } from '../devices';
 import { CALMER_CHORD, loadSentence, type Calmer } from '../machineLoad';
@@ -13,6 +14,7 @@ import { COMPOSE } from '../quickRows';
 import { sureness } from '../route';
 import { startHappens, type StartPlan } from '../start';
 import type { AppStartChoice } from './startInApp';
+import type { StartUnderBoundary } from './useQuickBots';
 import type { BotItem, DeviceView, Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
 import { MEETING_ROLES } from '../listening';
 import { ListenChoices } from './Listening';
@@ -152,8 +154,10 @@ export function TodoStrip({ todo, forTodos, blocked, waitsOn, held, marked, show
 }
 
 /** What the panel has to say, under the list, the first of: what went wrong, what a menu did,
- *  where Improve Codealong's source is, and a calm machine while the start's is strained. */
-export function QuickNotes({ error, info, improveNote, addCodealongProject, calmer, startsOnLoad, startsOnName, takeCalmer }: { error: string | null; info: string | null; improveNote: ReturnType<typeof improveWords>; addCodealongProject: () => void; calmer: Calmer | null; startsOnLoad: Load | null | undefined; startsOnName: string; takeCalmer: (c: Calmer) => void }) {
+ *  a boundary note for starting under a bot, where Improve Codealong's source is, and a calm
+ *  machine while the start's is strained. */
+export function QuickNotes({ error, info, startUnderBoundary, improveNote, addCodealongProject, calmer, startsOnLoad, startsOnName, takeCalmer }: { error: string | null; info: string | null; startUnderBoundary?: StartUnderBoundary | null; improveNote: ReturnType<typeof improveWords>; addCodealongProject: () => void; calmer: Calmer | null; startsOnLoad: Load | null | undefined; startsOnName: string; takeCalmer: (c: Calmer) => void }) {
+  const boundaryNames = startUnderBoundary ? startUnderBoundary.boundaries.join(', ') : '';
   return (
     <>
       {error && (
@@ -168,7 +172,20 @@ export function QuickNotes({ error, info, improveNote, addCodealongProject, calm
           <span>{info}</span>
         </p>
       )}
-      {improveNote && !error && !info && (
+      {startUnderBoundary && !error && !info && (
+        <p className={cx('ca-quick-error', 'is-info', 'ca-quick-boundary', startUnderBoundary.allowed && 'is-allowed')} role="status">
+          <Icon name={startUnderBoundary.allowed ? 'shield-off' : 'shield'} size={14} />
+          <span>
+            {startUnderBoundary.allowed
+              ? `${startUnderBoundary.bot.name} will be allowed to read this session across ${boundaryWords(startUnderBoundary.boundaries)}.`
+              : `${startUnderBoundary.account} is in ${boundaryWords(startUnderBoundary.boundaries)}: ${startUnderBoundary.bot.name} gets turn-end notices and asks before reading it.`}
+          </span>
+          <Button size="sm" onMouseDown={(e) => e.preventDefault()} onClick={startUnderBoundary.onToggle}>
+            {startUnderBoundary.allowed ? `Keep in ${boundaryNames}` : `Allow across ${boundaryNames}`}
+          </Button>
+        </p>
+      )}
+      {improveNote && !error && !info && !startUnderBoundary && (
         <p className="ca-quick-error is-info ca-quick-improve" role="status">
           <Icon name="bulb" size={14} />
           <span>{improveNote.text}</span>
@@ -179,7 +196,7 @@ export function QuickNotes({ error, info, improveNote, addCodealongProject, calm
           )}
         </p>
       )}
-      {calmer && startsOnLoad && !error && !info && !improveNote && (
+      {calmer && startsOnLoad && !error && !info && !startUnderBoundary && !improveNote && (
         <p className="ca-quick-error is-info ca-quick-calmer" role="status">
           <Icon name="gauge" size={14} />
           <span>

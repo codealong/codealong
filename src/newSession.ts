@@ -28,6 +28,8 @@ export interface NewSession {
   /** What it was started on, as written, when the quick panel started it on a prompt
    *  (`showsStart`): it's on its way as it opens, on `spec.prompt`. */
   sent?: string;
+  /** User-confirmed boundary override for starting this session under a local bot (`start_from_quick`). */
+  allowBoundary?: boolean;
 }
 
 /** A place a new session can be switched to in its box, as its account offers it, with the start

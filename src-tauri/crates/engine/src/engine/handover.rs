@@ -1161,6 +1161,7 @@ impl Engine {
         let (todos_ok, side_ok, boards_ok, schedules_ok) = if from != target {
             let todos_ok = io.hand_over_todos(self, lanes, from, target, now);
             let _ = self.seen.hand_over(from, target, was_pinned, now);
+            crate::letout::transfer_bot_grants(from, target);
             // Terminals must follow before any close of `from`.
             io.follow_terminals(from, target);
             let side_ok = io.follow_side(from, target);

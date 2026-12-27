@@ -290,10 +290,18 @@ fn parent_may_read_account(cfg: Option<&crate::config::Config>, board: &Board, p
     crate::boundary::may_read(cfg, Some(&reader), helper_account)
 }
 
+/// Whether `parent` (a session key, a bot's current session, or a bot stand-in key `bot:<id>`)
+/// was explicitly allowed by the user to read `helper` across a boundary (`letout.rs`).
+fn letout_for(board: &Board, parent: &str, helper: &str) -> bool {
+    crate::letout::lets(parent, helper)
+        || parent.strip_prefix(crate::bots::PREFIX).is_some_and(|id| crate::letout::lets_bot(id, helper))
+        || crate::bots::active_bot_id(board, parent).is_some_and(|id| crate::letout::lets_bot(id, helper))
+}
+
 /// Strips `News::OnUser` excerpts that `parent` is not authorized to read under `cfg`'s boundary
 /// groups (for example when a parent moves to an outside account while an excerpt is queued).
 fn strip_unauthorized_excerpts(cfg: Option<&crate::config::Config>, board: &Board, parent: &str, notes: &mut [Note], now: i64) {
-    strip_excerpts(board, notes, |helper, account| crate::letout::lets(parent, helper) || parent_may_read_account(cfg, board, parent, account, now));
+    strip_excerpts(board, notes, |helper, account| letout_for(board, parent, helper) || parent_may_read_account(cfg, board, parent, account, now));
 }
 
 /// Strips `News::OnUser` excerpts of helpers that `may_read`, given the helper's key and account,
@@ -645,7 +653,7 @@ impl Reporter {
             // Recheck excerpt boundary access for the destination parent (e.g. if the parent
             // moved to an outside account while `OnUser` was queued).
             // Or one you let it read (letout.rs).
-            strip_excerpts(board, &mut notes, |helper, account| crate::letout::lets(k, helper) || reads(k, account));
+            strip_excerpts(board, &mut notes, |helper, account| letout_for(board, k, helper) || reads(k, account));
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !matches!(to, Route::Runs) });
         }
@@ -1041,7 +1049,9 @@ fn plan_delivery_with(origins: &Store, board: &Board, archived: &crate::archived
         Route::Bot(bot) if bot.bot.archived_at.is_some() => return DeliveryPlan::Defer(target),
         Route::Bot(bot) => {
             let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, archived, origins, n)).cloned().collect();
-            strip_excerpts(board, &mut notes, |_, account| bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now)));
+            strip_excerpts(board, &mut notes, |helper, account| {
+                crate::letout::lets_bot(&bot.bot.id, helper) || bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now))
+            });
             return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
         }
         Route::Copy | Route::Nowhere => return DeliveryPlan::Skip,

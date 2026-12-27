@@ -292,6 +292,9 @@ pub(super) struct BotAttachArgs {
     /// Attach quietly without waking the bot now; it learns of the session on its next turn end or scheduled wake.
     #[arg(long)]
     pub(super) no_wake: bool,
+    /// Let this bot (across its future sessions while attached) read this session and receive its messages across its boundary. User-only; for non-sensitive sessions.
+    #[arg(long)]
+    pub(super) allow_boundary: bool,
 }
 
 /// What a message given as an argument or a file says: `-` as either reads it from stdin.
@@ -753,21 +756,38 @@ fn attach(c: &mut Client, a: BotAttachArgs, json: bool) -> Result<()> {
     let wake = !a.no_wake;
     let board = c.board()?.clone();
     let cfg = c.cfg()?.clone();
-    let (item, _, sess) = bots::check_attach(&board, &cfg, &a.bot, &key, now_ms()).map_err(|e| anyhow!("{e}"))?;
+    let (item, _, sess, boundaries) = bots::check_attach(&board, &cfg, &a.bot, &key, now_ms()).map_err(|e| anyhow!("{e}"))?;
     let bot_id = item.bot.id.clone();
     let bot_name = item.bot.name.clone();
     let title = sess.title.clone();
+    let boundary_allowed = a.allow_boundary && !boundaries.is_empty();
     c.call_server_typed::<Option<i64>>(
         "attach_bot_session",
-        serde_json::json!({ "bot": bot_id, "session": key, "note": note, "wake": wake }),
+        serde_json::json!({ "bot": bot_id, "session": key, "note": note, "wake": wake, "allowBoundary": boundary_allowed }),
     )?;
     if json {
-        return print_json(&serde_json::json!({ "bot": bot_id, "session": key, "woke": wake }));
+        return print_json(&serde_json::json!({
+            "bot": bot_id,
+            "session": key,
+            "woke": wake,
+            "boundaries": boundaries,
+            "boundaryAllowed": boundary_allowed,
+        }));
     }
-    if wake {
-        println!("Put “{title}” under {bot_name}, and told {bot_name} about it.");
+    let boundary_note = if boundaries.is_empty() {
+        String::new()
+    } else if boundary_allowed {
+        format!(" Allowed {bot_name} to read it across {}.", bots::named_boundaries(&boundaries))
     } else {
-        println!("Put “{title}” under {bot_name} quietly: its turns will report to {bot_name} as they finish.");
+        format!(
+            " Kept inside {} ({bot_name} asks before reading it; pass --allow-boundary next time to let it read).",
+            bots::named_boundaries(&boundaries)
+        )
+    };
+    if wake {
+        println!("Put “{title}” under {bot_name}, and told {bot_name} about it.{boundary_note}");
+    } else {
+        println!("Put “{title}” under {bot_name} quietly: its turns will report to {bot_name} as they finish.{boundary_note}");
     }
     Ok(())
 }

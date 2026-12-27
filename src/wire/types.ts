@@ -1664,6 +1664,12 @@ merge?: AskMerge | null,
  */
 helpers?: Array<string>, };
 
+export type BotBoundaryCheck = { 
+/**
+ * Boundary groups keeping the session/account's words from the bot, in config order.
+ */
+boundaries: Array<string>, };
+
 export type BotConversation = { 
 /**
  * Oldest first.

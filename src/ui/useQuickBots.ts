@@ -3,7 +3,8 @@
 // reachable bots at the top of Send to (deduplicating their sessions below), and finds stand-in
 // bots during search.
 
-import { useEffect, useMemo, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { botBoundaryCheck } from '../api';
 import { ALL_PROJECTS, FOUND_SESSIONS, sendTargets, type Archived, type PrRow, type SessionRow, type TodoRow } from '../quick';
 import { composePromptRows, findStandInBots, projectDefaultBot, sendBotTargets, startUnderTarget, withoutListedBotSessions } from '../quickBots';
 import type { MoreRow, SendToRow, SuggestRow } from '../quickRows';
@@ -18,19 +19,27 @@ export interface UnderBotOption {
   onToggle: () => void;
 }
 
+export interface StartUnderBoundary {
+  bot: BotItem;
+  account: string;
+  boundaries: string[];
+  allowed: boolean;
+  onToggle: () => void;
+}
+
 export interface QuickBotsArgs {
   board: Board | null;
   searchBoard: Board | null;
   devicesOn: DevicesView | null;
   deviceLanes: readonly Lane[];
-  start: { standalone: boolean; setStandalone: Dispatch<SetStateAction<boolean>>; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string };
+  start: { standalone: boolean; setStandalone: Dispatch<SetStateAction<boolean>>; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string; account: string | null; opens: number };
   prompt: { query: string; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
   send: { inSendTo: boolean; sendTo: string | null; jevPicks: readonly RoutePick[] | undefined; said: ReadonlyMap<string, TextHit>; archivedMode: Archived; withArchived: boolean; extraCount: number; now: number; sendableSessions: number };
   list: { suggested: SuggestRow[]; asSearch: boolean; routeFor: string | null; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[] };
 }
 
 export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start, prompt, send, list }: QuickBotsArgs) {
-  const { standalone, setStandalone, deviceNow, lane, forTodosCount, appSelected, current } = start;
+  const { standalone, setStandalone, deviceNow, lane, forTodosCount, appSelected, current, account, opens } = start;
   const { query, attachedCount, todo, slash, listen, searching, improve, improveProject, improveShots } = prompt;
   const { inSendTo, sendTo, jevPicks, said, archivedMode, withArchived, extraCount, now, sendableSessions } = send;
   const { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs } = list;
@@ -51,6 +60,37 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start
   const underCandidate = useMemo(() => startUnderTarget(startBot, devicesOn, { deviceNow, lane, forTodos: forTodosCount, listen, appSelected }), [startBot, devicesOn, deviceNow, lane, forTodosCount, listen, appSelected]);
   const startUnder = underCandidate && !standalone ? underCandidate : null;
   const underBotOption: UnderBotOption | null = underCandidate ? { ...underCandidate, standalone, onToggle: () => setStandalone((v) => !v) } : null;
+
+  const localUnderBot = startUnder && !startUnder.device && !deviceNow ? startUnder.bot : null;
+  const localUnderBotId = localUnderBot?.id ?? null;
+  const [underBoundaries, setUnderBoundaries] = useState<string[]>([]);
+  const [allowUnderBoundary, setAllowUnderBoundary] = useState(false);
+  useEffect(() => {
+    setAllowUnderBoundary(false);
+    if (!localUnderBotId || !account) {
+      setUnderBoundaries([]);
+      return;
+    }
+    let live = true;
+    botBoundaryCheck(localUnderBotId, null, account).then(
+      (res) => {
+        if (live) setUnderBoundaries(res?.boundaries ?? []);
+      },
+      // Preflight is advisory; the engine re-checks boundaries on start.
+      () => {
+        if (live) setUnderBoundaries([]);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [localUnderBotId, account, opens]);
+  const toggleUnderBoundary = useCallback(() => setAllowUnderBoundary((v) => !v), []);
+  const resetUnderBoundary = useCallback(() => setAllowUnderBoundary(false), []);
+  const startUnderBoundary: StartUnderBoundary | null =
+    localUnderBot && account && underBoundaries.length > 0
+      ? { bot: localUnderBot, account, boundaries: underBoundaries, allowed: allowUnderBoundary, onToggle: toggleUnderBoundary }
+      : null;
   const sendScope = improve ? (improveProject ?? ALL_PROJECTS) : current;
   const foundStandInBots = useMemo(() => (searchBoard && searching ? findStandInBots(searchBoard, devicesOn, knownLanes, current, query) : []), [searchBoard, devicesOn, knownLanes, current, query, searching]);
   const sendableBots = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendBotTargets(board, devicesOn, knownLanes, sendScope, '', []).length : 0), [board, devicesOn, knownLanes, sendScope, query, inSendTo]);
@@ -90,6 +130,8 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start
   return {
     defaultBot,
     startUnder,
+    startUnderBoundary,
+    resetUnderBoundary,
     underBotOption,
     foundStandInBots,
     sendable,

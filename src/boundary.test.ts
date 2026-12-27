@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { boundaryOf, boundaryOfGroup, emblemsLabel, outsideMembers } from './boundary';
+import { boundaryOf, boundaryOfGroup, boundaryWords, emblemsLabel, outsideMembers } from './boundary';
 import type { BoundaryCfg, RoutingGroupCfg, SignIn } from './types';
 
 const boundary = (name: string, accounts: string[], overrides: Partial<BoundaryCfg> = {}): BoundaryCfg => ({
@@ -73,5 +73,12 @@ describe('boundaryOf and boundaryOfGroup', () => {
     const strict = boundary('strict', ['atlas-team', 'kestrel-team'], { require_commercial: true });
     expect(boundaryOf([loose, strict], 'atlas-team')?.name).toBe('strict');
     expect(boundaryOfGroup([loose, strict], group('g', ['atlas-team', 'solo']))).toBeUndefined();
+  });
+
+  it('formats boundary names in prose', () => {
+    expect(boundaryWords([])).toBe('');
+    expect(boundaryWords(['work'])).toBe('the boundary work');
+    expect(boundaryWords(['work', 'client'])).toBe('the boundaries work and client');
+    expect(boundaryWords(['work', 'client', 'legal'])).toBe('the boundaries work, client and legal');
   });
 });

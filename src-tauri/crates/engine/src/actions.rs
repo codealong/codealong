@@ -1203,18 +1203,23 @@ fn boundary_keeper(
     else {
         return Err(format!("Couldn't verify the account of “{key}” against this machine's boundaries. {}", crate::boundary::REFUSED));
     };
-    // The session that asks, for what you let it read (letout.rs) while it isn't archived.
+    // The session that asks, for what you let it read (letout.rs) while it isn't archived, and
+    // the bot it currently runs for (when a user allowed that bot to read `key` across a boundary).
     let caller = match from {
         From::Command(Some(caller)) if !(archived.contains(caller) || board.session(caller).is_some_and(|(_, s)| s.archived)) => Some(caller.as_str()),
         _ => None,
     };
+    let caller_bot = caller.and_then(|c| crate::bots::active_bot_id(board, c));
     // A copy that hasn't written its own record shows the one it was made from, which can be
     // another account's: that one's to read too, and another group's to let read.
     let shown = listed.and_then(transcript::shows).and_then(|k| crate::boundary::account_of_key(&k).map(String::from));
     for account in std::iter::once(account).chain(shown) {
         let Some(group) = crate::boundary::group_of(cfg, &account) else { continue };
         let group = group.name.trim();
-        if caller.is_some_and(|caller| crate::letout::lets_in(caller, key, group)) {
+        if caller.is_some_and(|caller| {
+            crate::letout::lets_in(caller, key, group)
+                || caller_bot.is_some_and(|bot_id| crate::letout::lets_bot_in(bot_id, key, group))
+        }) {
             continue;
         }
         let reader = boundary_reader_for(cfg, board, archived, from);
