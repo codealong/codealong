@@ -614,10 +614,19 @@ impl Handle {
         let _ = self.raise(vec![key.to_string()], true, page);
     }
 
-    /// How the page a session sent at `at` went, or none where it was called off, which takes the
-    /// session back to its place (`SeenState::page_went`).
+    /// How the page a session sent at `at` went, or none where it was called off or answered, which
+    /// takes the session back to its place (`SeenState::page_went`).
     pub fn page_went(&self, key: &str, at: i64, went: Option<PageWent>) {
         let _ = self.tx.send(Msg::PageWent(key.to_string(), at, went));
+    }
+
+    /// Takes up the page a session had out by `by`, when you answered what it waits on. The boards
+    /// say so too, wherever you answer, but not of a No that ends its turn (`board::page_answered`).
+    pub fn page_answered(&self, key: &str, by: i64) {
+        let out = self.read(|b| b.session(key).and_then(|(_, s)| s.paged.as_ref().map(|r| r.at)));
+        if let Some(at) = out.filter(|at| *at <= by) {
+            self.page_went(key, at, None);
+        }
     }
 
     /// Moves a session to `place` once its turn ends and nothing waits on you, or with none, lets

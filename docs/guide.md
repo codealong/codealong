@@ -5530,11 +5530,13 @@ tell whether you heard it.
 A session that pages you goes to the top of what waits on you at once, after any you moved there
 yourself, with a **Paged you** chip that says when and why. One whose turn goes on is under Needs you
 meanwhile, still working, so you can answer it or stop it as you can any. It's there until you take it
-up: send it something, answer what it asks, mark it seen, snooze it or put it **Back in line**. If the
-phone may not have rung (the service couldn't be reached, or another page went out in the five
-minutes before), the session goes to the top all the same and its chip says **Tried to page you**,
-unless an earlier page of its that rang still stands. A page you haven't allowed moves nothing. The
-note shows on the session here even with `include_note` off, which is about what the service is sent.
+up: send it something, answer what it asks, mark it seen, snooze it or put it **Back in line** (after a
+No in its own terminal, tell it what to do instead or mark it seen). An agent putting it back in line
+doesn't take the page away. If the phone may not have rung (the service couldn't be reached, or
+another page went out in the five minutes before), the session goes to the top all the same and its
+chip says **Tried to page you**, unless an earlier page of its that rang still stands. A page you
+haven't allowed moves nothing. The note shows on the session here even with `include_note` off, which
+is about what the service is sent.
 
 #### A notification when a session asks you something
 

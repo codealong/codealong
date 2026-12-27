@@ -763,11 +763,16 @@ pub fn share_urgency(sessions: &mut [Session]) {
 /// agent's that nobody has ended or said again for a day (`URGENT_MS`), but for while the session
 /// waits on you, when it would leave its place unseen. Yours stays until you clear it or the work
 /// is finished. Your clearing is over once it holds no more (`urgent_refused`).
+///
+/// Most harnesses don't say when a turn ended. There it's when the session came to its status, but
+/// no later than it last did anything: a page, a move to the top and Mark as unread all put a new
+/// time on the status of a turn that ended before (`apply_raise`, `apply_unread`).
 pub fn urgency_over(s: &Session, r: &Raise, now: i64) -> bool {
     if let Some(cleared) = r.lowered {
         return now - cleared >= URGENT_MS;
     }
-    let finished = s.finished.is_some() && s.turn_ended.is_some_and(|t| t > r.raised.at);
+    let ended = s.turn_ended.unwrap_or_else(|| s.status_since.map_or(s.last_activity, |t| t.min(s.last_activity)));
+    let finished = s.finished.is_some() && ended > r.raised.at;
     let waits = matches!(s.status, Status::Needs | Status::Error | Status::Unread);
     s.archived || finished || (r.raised.agent && now - r.raised.at >= URGENT_MS && !waits)
 }
@@ -783,7 +788,9 @@ pub fn seen_takes_up(s: &Session) -> bool {
 
 /// Whether you've taken up a page by answering what its session came to wait on, a call or its
 /// questions, from the board before (`was`) to this one: that's an answer to whoever paged you,
-/// wherever you gave it, though it's no prompt.
+/// wherever you gave it, though it's no prompt. A No that ends the turn doesn't show here, where it
+/// could be an agent's as well: one you give in Codealong is told of as you give it
+/// (`Handle::page_answered`).
 pub fn page_answered(was: &Session, is: &Session) -> bool {
     let page = |s: &Session| s.paged.as_ref().map(|r| r.at);
     page(is).is_some() && page(was) == page(is) && was.waits_at_a_prompt() && is.status == Status::Working
@@ -1596,6 +1603,23 @@ mod tests {
             assert!(!urgency_over(&s(waits), &its(9 * URGENT_MS), NOW));
         }
         assert!(!urgency_over(&s(Status::Idle), &yours(9 * URGENT_MS), NOW), "yours is yours to clear");
+    }
+
+    #[test]
+    fn urgent_ends_with_the_work_where_the_harness_doesnt_say_when_a_turn_ended() {
+        use crate::model::Finished;
+        // Its turn ended an hour ago, as its status and its record say.
+        let ended = NOW - HOUR;
+        let s = Session { status: Status::Unread, turn_ended: None, finished: Some(Finished::default()), status_since: Some(ended), last_activity: ended, ..crate::fixtures::session("k") };
+        let marked = |at: i64| ahead(RaisedAs::Urgent, at, false);
+        assert!(urgency_over(&s, &marked(ended - 1), NOW), "marked before it ended");
+        assert!(!urgency_over(&s, &marked(ended + 1), NOW), "marked since, for what comes next");
+        // A page, a move or Mark as unread puts a later time on the status, and ends no turn.
+        let mut moved = Session { status: Status::Idle, ..s.clone() };
+        apply_raise(&mut moved, &[&ahead(RaisedAs::Move, NOW, false)]);
+        assert_eq!(moved.status_since, Some(NOW));
+        assert!(!urgency_over(&moved, &marked(ended + 1), NOW));
+        assert!(urgency_over(&moved, &marked(ended - 1), NOW));
     }
 
     #[test]

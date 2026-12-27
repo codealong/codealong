@@ -1945,6 +1945,27 @@ mod tests {
     }
 
     #[test]
+    fn your_answer_takes_a_page_up_though_a_no_ends_the_turn_and_an_agents_doesnt() {
+        use crate::model::{Board, Raised, RaisedAs, Session, Status};
+        const KEY: &str = "claude:claude:k";
+        // Whether its page still stands once `from` answered at `at` what it paged about at 10. No
+        // board shows it working in between, as none does when a No ends the turn.
+        let stands = |from: From, at: i64| {
+            let page = Raised { at: 10, kind: RaisedAs::Paged, agent: true, ..Default::default() };
+            let s = Session { status: Status::Needs, paged: Some(page.clone()), ..crate::fixtures::session(KEY) };
+            let (engine, seen) = Handle::for_tests_raises(Board { lanes: vec![crate::fixtures::lane("/r", vec![s])], ..Board::default() });
+            engine.paged(KEY, page);
+            prompts::page_taken_up(&engine, &Call { key: KEY, params: &Value::Null, from: &from }, KEY, at);
+            engine.seen_at(KEY);
+            let left = seen.lock().unwrap().raises_of(KEY).len();
+            left == 1
+        };
+        assert!(!stands(From::Here, 20) && !stands(From::Phone, 20));
+        assert!(stands(From::Command(Some("claude:claude:other".into())), 20) && stands(From::Command(None), 20) && stands(From::Device, 20));
+        assert!(stands(From::Here, 5), "a page it sent after you answered");
+    }
+
+    #[test]
     fn a_label_answers_the_command_with_the_labels_a_session_wears_once_shown() {
         let mut s = crate::fixtures::session("claude:claude:a");
         s.labels = vec![crate::model::Label { id: "l1".into(), name: "Bug".into(), color: "red".into() }, crate::model::Label { id: "l2".into(), name: "Release".into(), color: "blue".into() }];

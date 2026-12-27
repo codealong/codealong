@@ -5,7 +5,7 @@
 import { byRaise, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
 import { asksYou, heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
-import { outOfLine, pagedMidturn, takenUp, withUrgent, type Ahead as AheadOf } from './raised';
+import { outOfLine, pageAnswered, pagedMidturn, takenUp, withUrgent, type Ahead as AheadOf } from './raised';
 import type { Answers, BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, PrItem, Question, QueuedMessage, Raised, Session, SnoozeWake, Status, TodoQueue, Verdict } from './types';
 
 /** A message the board shows no sign of this long after it went stops showing its session as
@@ -283,7 +283,7 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
     else if (c.kind === 'unread' && unreadable(out)) out = { ...out, status: 'unread', statusSince: a.at };
     else if (c.kind === 'archive' && out.archived !== c.archived) out = { ...out, archived: c.archived };
     else if (c.kind === 'rename' && out.title !== c.title) out = { ...out, title: c.title, bot: out.bot?.current ? { ...out.bot, name: c.title } : out.bot };
-    else if (c.kind === 'answer' && stillAsked(out, out.statusSince, c)) out = { ...out, status: 'working', statusSince: a.at, stalledSince: null };
+    else if (c.kind === 'answer' && stillAsked(out, out.statusSince, c)) out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, ...pageAnswered(out) };
     // Quieted, a finished turn is idle (board.rs, `apply_quiet`). Made heard again, one you
     // haven't seen is Your turn again, which only the engine knows: the board brings it.
     else if (c.kind === 'quiet' && !!out.quiet !== c.quiet) out = { ...out, quiet: c.quiet, ...(c.quiet && out.status === 'unread' ? { status: 'idle' as const } : {}) };
@@ -308,8 +308,9 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
       // has published that, and the board says what's archived, an archive after it too.
       if (out.archived && a.doneAt == null && a.takenAt == null && !a.lapsed) out = { ...out, archived: false };
       // A prompt sent to a snoozed session ends its snooze: you took it up (board.rs, `apply_snooze`).
-      // So does its move to the top (board.rs, `apply_raise`), and a page, whose turn may go on.
-      if (pagedMidturn(out) && c.starts && !a.lapsed) out = { ...out, ...takenUp(out) };
+      // So does its move to the top (board.rs, `apply_raise`), and a page, whose turn may go on: one
+      // that was there as it went, not one sent while it waits in the queue.
+      if (pagedMidturn(out) && out.paged!.at <= a.at && c.starts && !a.lapsed) out = { ...out, ...takenUp(out) };
       if (holdsWorking(a, s) && out.status !== 'working') out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, asks: false, snoozedUntil: undefined, ...takenUp(out), lastPromptAt: Math.max(out.lastPromptAt, a.at) };
     }
   }
@@ -539,12 +540,13 @@ function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
       changed = true;
       continue;
     }
-    const m = moved(i) ?? goesOn(i);
+    const sent = moved(i);
+    const m = sent ?? goesOn(i);
     const until = snooze(i.key);
     const aside = asideAt(i.key);
     if (m && i.group !== 'working') {
       changed = true;
-      items.push({ ...i, group: 'working', status: 'working', asks: false, since: m.at });
+      items.push({ ...i, group: 'working', status: 'working', asks: false, since: m.at, ...(sent ? takenUp(i) : pageAnswered(i)) });
     } else if (aside != null && i.group === 'needs' && i.status === 'needs') {
       // Set aside, it's with what's working, drawn waiting, as barfeed.rs lists it.
       changed = true;

@@ -192,8 +192,8 @@ pub enum Msg {
     /// The reply is the time of the board that shows it, published at once, or why an agent's was
     /// turned down.
     Raise(Vec<String>, bool, Raised, Sender<Result<i64, String>>),
-    /// How a session's page went, the one put ahead at that time, or none where it was called off
-    /// (`SeenState::page_went`).
+    /// How a session's page went, the one put ahead at that time, or none where it was called off or
+    /// you answered it (`SeenState::page_went`).
     PageWent(String, i64, Option<crate::model::PageWent>),
     /// A session to move to another place once it's free, or to stay where it runs with none
     /// (placemove.rs). The reply is the time of the board that shows it.

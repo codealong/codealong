@@ -277,6 +277,26 @@ describe('lanesAhead', () => {
     expect(settled(change({ kind: 'seen', keys: ['p'] }, { doneAt: NOW }), boardView(NOW, [lanes]), NOW)).not.toBeNull();
   });
 
+  it('leaves a page that came while your message waits in the queue', () => {
+    const page = { at: NOW + 500, kind: 'paged' as const, agent: true };
+    const lanes = [lane([session('p', 'working', { paged: page, raised: page })])];
+    const [l] = lanesAhead(lanes, [send('p', { doneAt: NOW + 100, queued: true }, true)]);
+    expect([l.sessions[0].paged, l.sessions[0].raised, l.bay]).toEqual([page, page, 'needs']);
+  });
+
+  it('takes a page up as you answer the call it waits on, and leaves your move and urgent work', () => {
+    const page = { at: NOW - 9_000, kind: 'paged' as const, agent: true };
+    const urgent = { at: NOW - 9_000, kind: 'urgent' as const, agent: true };
+    const moved = { at: NOW - 9_000 };
+    const answered = (extra: Partial<Session>) => {
+      const [l] = lanesAhead([lane([session('p', 'needs', { paged: page, ...extra })])], [change({ kind: 'answer', key: 'p', since: NOW })]);
+      return [l.sessions[0].status, l.sessions[0].paged, l.sessions[0].raised, l.bay];
+    };
+    expect(answered({ raised: page })).toEqual(['working', undefined, undefined, 'working']);
+    expect(answered({ raised: page, urgent })).toEqual(['working', undefined, urgent, 'working']);
+    expect(answered({ raised: moved })).toEqual(['working', undefined, moved, 'working']);
+  });
+
   it('names a renamed session, in its headline and its lane’s', () => {
     const lanes = [lane([session('a', 'working'), session('b', 'idle')])];
     const [l] = lanesAhead(lanes, [change({ kind: 'rename', key: 'a', title: 'Fix the login redirect' })]);
@@ -664,6 +684,15 @@ describe('barAhead', () => {
     const order = (f: BarFeed) => barAhead(f, [send('x', { at: NOW + 1 })]).items.map((i) => i.key);
     expect(order(feed(items))).toEqual(['u', 'done', 'later', 'x']);
     expect(order({ ...feed(items), queueNewest: true })).toEqual(['u', 'later', 'done', 'x']);
+  });
+
+  it('takes a page up as you answer or write to its session, and the mark’s color with it', () => {
+    const page = { at: NOW - 9_000, kind: 'paged' as const, agent: true };
+    const f = feed([item('p', 'needs', NOW - 9_000, { status: 'needs', paged: page, raised: page })]);
+    for (const c of [change({ kind: 'answer', key: 'p', since: NOW }), send('p')]) {
+      const out = barAhead(f, [c]);
+      expect([out.items[0].group, out.items[0].paged, out.items[0].raised, out.logoStatus]).toEqual(['working', undefined, undefined, 'working']);
+    }
   });
 
   it('moves a session sent a message to the end of Working, and colors the mark', () => {
