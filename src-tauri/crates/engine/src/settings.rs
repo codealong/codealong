@@ -1312,6 +1312,11 @@ start = \" terminal \"
         assert_eq!(check(&cfg), Ok(()));
         cfg.boundaries[0].emblems = Some("none".into());
         assert_eq!(check(&cfg), Ok(()));
+        // What's in config.toml alone stays through a save.
+        cfg.boundaries[0].session_link = true;
+        let out = with_config(&out, &cfg).unwrap();
+        assert!(out.contains("session_link = true"), "{out}");
+        assert_eq!(parse(&out).unwrap(), cfg);
         cfg.boundaries[0].emblems = Some("orbit-team".into());
         assert!(check(&cfg).unwrap_err().contains("use \"emoji\", \"none\", or one of its own accounts"));
     }

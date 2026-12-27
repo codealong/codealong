@@ -160,6 +160,49 @@ describe('BoundariesPane', () => {
     expect(saved[0].boundaries?.[0]).toMatchObject({ name: 'authorized', emblems: 'codex-work' });
   });
 
+  it('keeps what only config.toml sets when a boundary is edited, and gives a new one none of it', async () => {
+    const saved: Config[] = [];
+    const linked = () => {
+      const cfg = baseConfig();
+      return { ...cfg, boundaries: cfg.boundaries?.map((b) => ({ ...b, session_link: true, emblems: 'emoji' })) };
+    };
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    }, [], linked);
+    await settle();
+
+    act(() => button('Edit').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const emblems = modal.querySelectorAll<HTMLSelectElement>('select')[1];
+    const name = modal.querySelector<HTMLInputElement>('input[placeholder="authorized"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(emblems, '');
+      emblems.dispatchEvent(new Event('change', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'work');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => button('Save boundary', modal).click());
+    await settle();
+
+    // Set back to its default here, the emblems line does go.
+    expect(saved[0].boundaries).toEqual([
+      { name: 'work', accounts: ['claude-work', 'codex-work'], require_commercial: true, decisions: 'jev', session_link: true },
+    ]);
+
+    act(() => button('Add boundary').click());
+    const added = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const fresh = added.querySelector<HTMLInputElement>('input[placeholder="authorized"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(fresh, 'personal');
+      fresh.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => added.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    act(() => button('Add boundary', added).click());
+    await settle();
+    expect(saved[1].boundaries?.[1]).not.toHaveProperty('session_link');
+  });
+
   it('closes only the boundary modal on Escape and keeps it open on save error', async () => {
     const { onSettingsClose } = renderBoundaries(async () => false);
     await settle();

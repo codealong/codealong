@@ -4643,6 +4643,7 @@ accounts = ["claude-work", "codex-work"]
 require_commercial = true
 decisions = "jev"
 # emblems = ""  # "", a drawing account in this boundary, "emoji", or "none"
+# session_link = false  # alerts on your phone may link to its sessions
 ```
 
 - **Disjoint from routing groups.** Routing groups (`[[routing.groups]]`) pick where new sessions
@@ -4701,6 +4702,13 @@ decisions = "jev"
   - `"emoji"`: picks emoji using the boundary's decision model (if one is allowed) even when
     global emblems are drawn.
   - `"none"`: gives sessions in this boundary no automatic emblems.
+- **Links in alerts.** `session_link = true` on a boundary, with `session_link` on under
+  `[paging]` too, has a page or a notification of one of its sessions open that session (*Paging your
+  phone with Bark or Pushover*). What leaves is the session's key, which the paging service gets: its
+  harness, its account's name and its id. Its title, its questions and an agent's note never do,
+  whatever `include_note` says. It's off by default, when a tap opens Queue instead. A bot that has
+  run or asked in several boundaries has its session linked only if each of them has it on. Set it in
+  config.toml: Settings › Boundaries keeps the line but has no control for it.
 - **Letting things out.** What the boundary keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
   card naming the session across the boundary (a link to it) and the boundary. Only you answer it,
@@ -5519,9 +5527,11 @@ By default the service gets “An agent needs your attention.” To send a short
 `codealong session page me --note "The build failed"`, add `include_note = true` under
 `[paging]`. To have a tap open the session in Codealong for iPhone, add `session_link = true`. Those
 options share the first line of the note (up to 240 characters) or the session key with the service,
-and a note can appear on your lock screen. A session in a boundary shares neither: its page has no
-note, and with `session_link` on a tap opens Queue in the app, where the session is first or near it.
-That link names no session.
+and a note can appear on your lock screen. The key holds the session's harness, its account's name and
+its id, not its title. A session in a boundary shares neither: its page has no note, and with
+`session_link` on a tap opens Queue in the app, where the session is first or near it, by a link that
+names no session. To have its page open the session itself, let its boundary share the key (see
+*Boundaries*).
 
 Pushover repeats the page every 30 seconds for up to five minutes. Acknowledge it in Pushover
 to stop it. The running server also asks Pushover to stop when you reply in Codealong, snooze
@@ -5570,7 +5580,9 @@ As with a page, by default the service gets only “A session asks you something
 under `[paging]` adds the session's title and its question, and `session_link` makes a tap open the
 session in Codealong for iPhone, or Queue there when several ask at once. For a session in a
 boundary, or a bot that has run or asked in one, no title or question is sent, and a tap opens Queue
-too: that link names no session. When one can't be
+too, by a link that names no session, unless every such boundary has `session_link` itself (see
+*Boundaries*): the link then opens the session, and sends its key: its harness, its account's name
+and its id. When one can't be
 sent, a notice says why.
 
 Through Bark it has Codealong's icon, with Bark's as a small badge on it. The icon is sent as an

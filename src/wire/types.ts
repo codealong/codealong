@@ -2067,7 +2067,14 @@ decisions?: string,
  * boundary; an account name in `accounts` draws with that account; `"emoji"` picks emoji via
  * this boundary's decision model; `"none"` turns automatic emblems off here.
  */
-emblems?: string, };
+emblems?: string, 
+/**
+ * With `[paging] session_link` on, a page or a notification of one of its sessions links to
+ * that session, which sends the session's key (harness, account name and id) to the paging
+ * service. Off, the link opens Queue and names none. Never its title or words, either way.
+ * In config.toml only: Settings keeps it but has no control for it.
+ */
+session_link?: boolean, };
 
 export type BrowserCfg = { 
 /**

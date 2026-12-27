@@ -22,8 +22,11 @@ interface BoundaryDraft {
   emblems: string;
 }
 
-function draftToEntry(draft: BoundaryDraft): BoundaryCfg {
+/** What's saved for `draft`. `was`, the boundary it edits, keeps what only config.toml sets
+ *  (`session_link`). */
+function draftToEntry(draft: BoundaryDraft, was?: BoundaryCfg): BoundaryCfg {
   return {
+    ...was,
     name: draft.name.trim(),
     accounts: draft.accounts,
     require_commercial: draft.require_commercial,
@@ -181,7 +184,7 @@ export function BoundariesPane({
   };
   const submitBoundary = async () => {
     if (!draft || !draft.name.trim() || draft.accounts.length === 0 || saving) return;
-    const entry = draftToEntry(draft);
+    const entry = draftToEntry(draft, boundaries.find((b) => b.name === draft.original));
     const nextBoundaries = draft.original ? boundaries.map((b) => (b.name === draft.original ? entry : b)) : [...boundaries, entry];
     setSaving(true);
     const ok = await onSave({ ...cfg, boundaries: nextBoundaries });

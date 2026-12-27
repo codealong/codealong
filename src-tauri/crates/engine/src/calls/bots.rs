@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn start_under_bot_enforces_window_caller_boundaries_and_machine_topology() {
         let mut cfg = crate::config::Config::default();
-        cfg.boundaries.push(crate::config::BoundaryCfg { name: "corp".into(), accounts: vec!["corp-claude".into()], require_commercial: false, decisions: None, emblems: None });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "corp".into(), accounts: vec!["corp-claude".into()], require_commercial: false, decisions: None, emblems: None, session_link: false });
         let archived_bot = crate::bots::Item {
             bot: crate::bots::Bot { id: "b-arch".into(), slug: "arch".into(), name: "Archived".into(), archived_at: Some(10), ..Default::default() },
             ..Default::default()
