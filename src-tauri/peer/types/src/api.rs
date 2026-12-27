@@ -399,6 +399,13 @@ pub const BOT_FRESH: &str = "bot-fresh";
 /// Refused when it's been answered or dismissed since. Only your phone asks for it, as
 /// `BOT_SEND`. Answers `bots::BotChanged`. A Mac from before it refuses it, as `BOT_PAUSE`.
 pub const BOT_DISMISS: &str = "bot-dismiss";
+/// Your phone says where Apple's push service takes what the machine asked tells it
+/// (`params::NotifyMe`), or that it takes none any more, for the ordinary notifications
+/// `[notifications]` there sends through Codealong's own app (the engine's phonepush.rs). Kept with
+/// the phone's link there, so unlinking forgets it. Asked each time the phone connects, only of a
+/// Mac that says `proto::PHONE_NOTICES`, and taken only from a phone or a tablet. Answers
+/// `NotifyStands`.
+pub const NOTIFY_ME: &str = "notify-me";
 
 /// What each request carries, as its makers write it (the engine's windows and command, and a
 /// device that only watches, client.rs) and the device asked reads it (the engine's actions.rs).
@@ -427,7 +434,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 107] = [
+pub const REQUESTS: [(&str, Reach); 108] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -496,6 +503,8 @@ pub const REQUESTS: [(&str, Reach); 107] = [
     (SESSION_SUGGEST, Reach::Organize),
     (SESSION_TAG, Reach::Organize),
     (PR_SNOOZE, Reach::Organize),
+    // What the phone that asks is told, which it could read there anyway.
+    (NOTIFY_ME, Reach::Organize),
     (SESSION_SEND, Reach::Control),
     (SESSION_ANSWER, Reach::Control),
     (SESSION_CANCEL, Reach::Control),
@@ -554,6 +563,34 @@ pub const REQUESTS: [(&str, Reach); 107] = [
     // And dismissing its ask, which tells it to drop it.
     (BOT_DISMISS, Reach::Control),
 ];
+
+/// Whether a machine tells the phone that asked (`NOTIFY_ME`) what asks you something there.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NotifyStands {
+    /// Why it tells it nothing as it's set up now, in words for the phone to show under its name;
+    /// none when it does.
+    pub why: Option<String>,
+}
+
+/// What a machine tells your phone in one notification (the engine's phonepush.rs), which only the
+/// phone reads: Apple's push service carries it under `sealed` in the push, beside general words
+/// that show if it can't be opened. It's this as JSON, under ChaCha20-Poly1305 with the key the
+/// phone made for that machine (`params::NotifyMe::seal`), as base64 of the 12-byte nonce, the text
+/// and the 16-byte tag, which is what CryptoKit calls combined. `mac` beside it is the machine's
+/// short id, which says whose key opens it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+    /// What a tap opens in the app: `codealong://session/@<short>:<key>`, or `codealong://queue`.
+    pub link: String,
+    /// The project of the session it's about, as the phone's Queue has it, for a Focus that narrows
+    /// Queue to some; empty when it's about several.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub project: String,
+}
 
 /// What a session shows beside its title once `SESSION_EMBLEM` is done: its emblem, none while it
 /// has none, and whether it's one given by hand, which shows whatever kind of emblem is on.

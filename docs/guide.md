@@ -4708,7 +4708,9 @@ decisions = "jev"
   harness, its account's name and its id. Its title, its questions and an agent's note never do,
   whatever `include_note` says. It's off by default, when a tap opens Queue instead. A bot that has
   run or asked in several boundaries has its session linked only if each of them has it on. Set it in
-  config.toml: Settings › Boundaries keeps the line but has no control for it.
+  config.toml: Settings › Boundaries keeps the line but has no control for it. A notification through
+  Codealong for iPhone (*A notification when a session asks you something*) isn't held to it: no
+  service can read what one says.
 - **Letting things out.** What the boundary keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
   card naming the session across the boundary (a link to it) and the boundary. Only you answer it,
@@ -5559,13 +5561,14 @@ is about what the service is sent.
 
 *`[notifications]` in config.toml*
 
-With paging set up (above) and on, Codealong can tell your phone by itself each time a session
-comes to be labeled *Asks you*: its reply asks for what its work stops for, its agent asks with its
-harness's question tool, or a bot asks you.
+Codealong can tell your phone by itself each time a session comes to be labeled *Asks you*: its
+reply asks for what its work stops for, its agent asks with its harness's question tool, or a bot
+asks you.
 
 ```toml
 [notifications]
 asks_you = true
+through = "codealong"   # Codealong for iPhone, or "paging", the service [paging] names (the default)
 ```
 
 It's an ordinary notification, not a page: it rings once, goes by your Focus and your phone's
@@ -5574,16 +5577,51 @@ asked for 30 seconds and still does, so a question you read or answer at your co
 sends none, and each question is told once, each of a bot's open asks by itself. A call to allow, an error and a turn that only ended
 send none, nor does a session that's snoozed, archived or in a worktree kept out of sight, nor one
 on another of your Macs, which tells your phone itself when it's set up there. Several at once
-come as one.
+come as one. When one can't be sent, a notice says why. Pages always go through the service
+`[paging]` names, whichever way these go.
 
-As with a page, by default the service gets only “A session asks you something.” `include_note`
+**Through Codealong for iPhone**
+
+Your own build of [Codealong for iPhone](https://github.com/codealong/codealong-ios) shows them, with
+`[paging]` on or off. A tap opens the session, or Queue when several came as one. Each machine sends
+to Apple's push service itself, with a push key from your Apple developer account (a paid membership:
+a free Personal Team has no push notifications), so nothing goes through a server of Codealong's.
+
+1. In your [Apple developer account](https://developer.apple.com/account/resources/authkeys/list),
+   under Keys, add a key for Apple Push Notifications service. Configure it for the **Sandbox**
+   environment, which an app you build and install yourself goes by, and as **Team Scoped**, or for
+   the app's ID alone once it's listed there. Download it. Apple gives you the file once.
+2. On each machine that should tell your phone, run
+   `codealong config apns ~/Downloads/AuthKey_ABC123DEFG.p8` in your own terminal, with your file's
+   name. It puts the key in the OS secret store and sends nothing. Then keep the file somewhere safe
+   or delete it.
+3. Set `asks_you` and `through` as above on each of them.
+4. On the phone, turn on **Notifications** in Codealong's Macs. It tells each linked machine where to
+   send as it connects, and shows under a machine's name what's still missing there.
+
+What a notification says is the session's title and its question. The machine seals both, with the
+link, so that only that phone can open them: Apple gets “A session asks you something.”, which also
+shows if the phone can't open one, and which of your machines it's from. So `include_note` and
+`session_link` don't apply, and a session in a boundary is told like any other, as the phone already
+shows it whole. Whether the words show while the phone is locked is iOS's Show Previews, in its
+Settings › Notifications › Codealong.
+
+A Focus that narrows the phone's Queue to some projects (its Codealong filter) silences the others'
+too.
+
+Unlinking the phone stops them. Unlinked on the phone while the machine is away, they go on, without
+the session's words, until you unlink the phone there too.
+
+**Through Bark or Pushover**
+
+With paging set up (above) and on, the service `[paging]` names carries them. As with a page, by
+default it gets only “A session asks you something.” `include_note`
 under `[paging]` adds the session's title and its question, and `session_link` makes a tap open the
 session in Codealong for iPhone, or Queue there when several ask at once. For a session in a
 boundary, or a bot that has run or asked in one, no title or question is sent, and a tap opens Queue
 too, by a link that names no session, unless every such boundary has `session_link` itself (see
 *Boundaries*): the link then opens the session, and sends its key: its harness, its account's name
-and its id. When one can't be
-sent, a notice says why.
+and its id.
 
 Through Bark it has Codealong's icon, with Bark's as a small badge on it. The icon is sent as an
 address, so your phone fetches the picture from codealong.com, which Bark does once and then keeps;

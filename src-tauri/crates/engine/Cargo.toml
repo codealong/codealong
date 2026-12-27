@@ -23,9 +23,9 @@ aho-corasick = { workspace = true }
 anyhow = { workspace = true }
 blake3 = "1"
 ring = "0.17"
-# Decision models' requests, over connections kept open between them (decisions.rs `post`):
-# iroh builds all three with these features already.
-reqwest = { workspace = true, features = ["rustls-no-provider"] }
+# Requests over connections kept open between them (open_http.rs): the decision models', and
+# Apple's push service's, which takes only HTTP/2. iroh builds all three with these features already.
+reqwest = { workspace = true, features = ["http2", "rustls-no-provider"] }
 rustls = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uuid = { workspace = true }

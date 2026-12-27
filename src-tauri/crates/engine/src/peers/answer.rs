@@ -89,6 +89,9 @@ impl Inner {
         if method == codealong_peer::api::SESSION_ACCEPT_ALL && !watching && !knows.iter().any(|k| k == peerproto::MAC_ACCEPT_ALL) {
             return Err(format!("Update Codealong on {them} to toggle Accept all on {me} from there."));
         }
+        if method == codealong_peer::api::NOTIFY_ME {
+            return self.notify_me(from, watching, params);
+        }
         let by_window = !watching && crate::actions::asked_by_window(method, &params, &knows);
         let yours = watching || by_window;
         if by_window {

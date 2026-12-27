@@ -4766,7 +4766,9 @@ export type NotificationsCfg = {
 /**
  * A session asks you something.
  */
-asks_you: boolean, };
+asks_you: boolean, through: NotifyThrough, };
+
+export type NotifyThrough = "paging" | "codealong";
 
 export type NudgeAbout = "everything" | "feedback" | "feedback-and-checks" | "feedback-and-merges" | "feedback-checks-and-merges";
 

@@ -968,8 +968,9 @@ env = {}                       # environment variables for every session Codealo
 # include_note = false         # share the first line of `--note` (up to 240 chars) with the service; always off for boundaries
 # session_link = false         # a tap opens the session in Codealong for iPhone (shares its key with the service); one in a boundary opens Queue there, by a link that names no session, unless its boundary has session_link too
 
-# [notifications]              # ordinary notifications on your phone, through the service [paging] names while it's enabled, saying only what it allows (config.toml only)
+# [notifications]              # ordinary notifications on your phone (config.toml only)
 # asks_you = false             # one when a session has asked you something for 30 seconds
+# through = "paging"           # "paging": the service [paging] names while it's enabled, saying only what it allows; or "codealong": Codealong for iPhone, with [paging] on or off (needs your Apple push key, `codealong config apns`)
 
 [[boundaries]]                 # Settings › Boundaries (disjoint trust boundaries; legacy `[[routing.groups]]` with `boundary = true` are read as these too)
 name = "authorized"            # `codealong account check --boundary authorized` (or `--group authorized`) for a repo's guard hook

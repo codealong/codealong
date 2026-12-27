@@ -3,10 +3,12 @@
 //! agent asked with its harness's question tool, or a bot asked with `codealong bot ask`. Just what
 //! the windows label *Asks you*: a call to allow, an error and a turn that only ended send nothing.
 //!
-//! It goes through the service `[paging]` names (paging.rs `notify`), and what it says goes to that
-//! service, so it says only what a page may: that a session asks, with its title and question under
-//! `include_note` and a link to it under `session_link` (paging.rs `link`). One in a boundary never
-//! has its words sent, and its link opens Queue on the phone unless its boundary lets it be named.
+//! It goes the way `[notifications] through` names. Through the service `[paging]` names (paging.rs
+//! `notify`), what it says goes to that service, so it says only what a page may: that a session
+//! asks, with its title and question under `include_note` and a link to it under `session_link`
+//! (paging.rs `link`). One in a boundary never has its words sent, and its link opens Queue on the
+//! phone unless its boundary lets it be named. Through Codealong for iPhone (phonepush.rs), only your
+//! phone reads it, so it says all of that of any session, whatever `[paging]` and a boundary say.
 //!
 //! To stay out of your way, it's sent only once the session has asked for `WAIT_MS` and still does.
 //! One you read or answer in that time, as you do at the machine, sends nothing. What's asked is
@@ -22,10 +24,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::automate::{self, WakeTimer};
 use crate::boundary::Reader;
-use crate::config::Config;
+use crate::config::{Config, NotifyThrough};
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Need};
-use crate::paging::{link, may_name, notify, Notification};
+use crate::paging::{link, link_to, may_name, notify, Notification, QUEUE};
+use crate::peers::Peers;
+use crate::phonepush::About;
 use crate::util::{now_ms, one_line};
 
 /// How long a session asks before your phone is told.
@@ -46,6 +50,7 @@ struct Ask {
     named: bool,
     title: String,
     question: String,
+    project: String,
     since: i64,
 }
 
@@ -57,10 +62,10 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         .lanes
         .iter()
         .filter(|l| l.device.is_none() && !l.hidden)
-        .flat_map(|l| &l.sessions)
-        .filter(|s| s.visitor.is_none() && !s.archived && s.snoozed_until.is_none() && s.aside.is_none());
+        .flat_map(|l| l.sessions.iter().map(|s| (l.project.as_str(), s)))
+        .filter(|(_, s)| s.visitor.is_none() && !s.archived && s.snoozed_until.is_none() && s.aside.is_none());
     let mut out = Vec::new();
-    for s in listed {
+    for (project, s) in listed {
         let bot = s.bot.as_ref().filter(|b| b.current).and_then(|b| board.bots.iter().find(|i| i.bot.id == b.id));
         let open = bot.map_or(&[][..], |i| &i.asks);
         // A bot's session carries what its earlier ones asked, and works from their notes and
@@ -70,7 +75,7 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         let private = crate::boundary::group_of(cfg, &s.account).is_some() || bot.is_some_and(|i| crate::bots::kept_out(cfg, &outside, i));
         let named = may_name(cfg, board, s);
         if let Some(i) = bot {
-            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at }));
+            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), project: project.into(), since: a.at }));
         }
         // With asks open, a need its reply would have is theirs, laid over it. Its harness's
         // question tool holds its turn, which nothing is laid over.
@@ -81,7 +86,7 @@ fn asking(cfg: &Config, board: &Board) -> Vec<Ask> {
         };
         if own {
             let question = s.excerpt.as_deref().and_then(|e| e.split_once(" · ")).map(|(_, q)| one_line(q, 240)).unwrap_or_default();
-            out.push(Ask { id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question, since: s.status_since.unwrap_or(s.last_activity) });
+            out.push(Ask { id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question, project: project.into(), since: s.status_since.unwrap_or(s.last_activity) });
         }
     }
     out
@@ -137,19 +142,25 @@ impl Asks {
 
 /// What your phone says of `asks`: one with its title and question, several in one notification.
 fn words(cfg: &Config, asks: &[Ask]) -> Notification {
+    let own = cfg.notifications.through == NotifyThrough::Codealong;
     let note = cfg.paging.as_ref().is_some_and(|p| p.include_note);
-    let opens = |named: Option<&str>| cfg.paging.as_ref().and_then(|p| link(p, named));
+    // Whether it may have a session's words, and where a tap goes: the session, or Queue for several.
+    let says = |a: &Ask| own || (note && !a.private);
+    let opens = |one: Option<&Ask>| match one {
+        _ if !own => cfg.paging.as_ref().and_then(|p| link(p, one.filter(|a| a.named).map(|a| a.key.as_str()))),
+        one => one.and_then(|a| link_to(&a.key)).or_else(|| Some(QUEUE.to_string())),
+    };
     if let [a] = asks {
-        let (title, body) = match note && !a.private {
+        let (title, body) = match says(a) {
             true if a.question.is_empty() => (a.title.clone(), "Asks you something.".to_string()),
             true => (a.title.clone(), a.question.clone()),
             false => ("Codealong".into(), "A session asks you something.".to_string()),
         };
-        return Notification { title, body, link: opens(Some(a.key.as_str()).filter(|_| a.named)) };
+        return Notification { title, body, link: opens(Some(a)) };
     }
     let sessions = asks.iter().map(|a| a.key.as_str()).collect::<HashSet<_>>().len();
     let said = if sessions == 1 { format!("A session asks you {} things", asks.len()) } else { format!("{sessions} sessions ask you something") };
-    let mut titles: Vec<&str> = asks.iter().filter(|a| note && !a.private).map(|a| a.title.as_str()).collect();
+    let mut titles: Vec<&str> = asks.iter().filter(|a| says(a)).map(|a| a.title.as_str()).collect();
     titles.dedup();
     let body = if titles.is_empty() { format!("{said}.") } else { one_line(&format!("{said}: {}", titles.join(", ")), 240) };
     Notification { title: "Codealong".into(), body, link: opens(None) }
@@ -159,14 +170,27 @@ fn path() -> PathBuf {
     crate::config::support_dir().join("phone-asks.json")
 }
 
+/// Sends your phone `asks` the way `[notifications]` names, and no other when that fails.
+fn send(cfg: &Config, peers: &Peers, asks: &[Ask]) -> anyhow::Result<()> {
+    let n = words(cfg, asks);
+    let one = match asks {
+        [a] => Some(About { id: &a.id, project: &a.project }),
+        _ => None,
+    };
+    match cfg.notifications.through {
+        NotifyThrough::Paging => notify(cfg, &n),
+        NotifyThrough::Codealong => crate::phonepush::notify(peers, &n, one),
+    }
+}
+
 /// Tells your phone of `due` from a worker. Not tried again when it fails, as it may have arrived:
 /// the notice says why, until one goes through.
-fn tell(engine: &Handle, asks: &Arc<Mutex<Asks>>, due: Vec<Ask>) {
+fn tell(engine: &Handle, peers: &Peers, asks: &Arc<Mutex<Asks>>, due: Vec<Ask>) {
     if due.is_empty() {
         return;
     }
     let told = asks.lock().ok().and_then(|a| a.told.clone()).unwrap_or_default();
-    let engine = engine.clone();
+    let (engine, peers) = (engine.clone(), peers.clone());
     automate::spawn_worker("codealong-ask-notify", move || {
         // Unsaved, a question told just before the server starts again is only told twice.
         let _ = crate::store::save(&path(), &told);
@@ -175,29 +199,37 @@ fn tell(engine: &Handle, asks: &Arc<Mutex<Asks>>, due: Vec<Ask>) {
         if due.is_empty() {
             return;
         }
-        let sent = crate::config::current().and_then(|cfg| notify(&cfg, &words(&cfg, &due)));
+        let sent = crate::config::current().and_then(|cfg| send(&cfg, &peers, &due));
         engine.went(Trouble::AskNotify, sent.map_err(crate::util::words));
     });
 }
 
 /// Looks again at `at`, whether a board comes by then or not.
-fn look_at(engine: &Handle, asks: &Arc<Mutex<Asks>>, at: i64) {
-    let (engine, asks) = (engine.clone(), asks.clone());
+fn look_at(engine: &Handle, peers: &Peers, asks: &Arc<Mutex<Asks>>, at: i64) {
+    let (engine, peers, asks) = (engine.clone(), peers.clone(), asks.clone());
     automate::spawn_wake_loop("codealong-ask-notify-wake", at, move |at| {
         // Looked at even when it's been turned off meanwhile, so that the timer knows it woke.
         let cfg = crate::config::current().unwrap_or_default();
         let board = engine.board();
         let (due, next) = asks.lock().ok()?.woke(at, &cfg, &board, now_ms());
         if cfg.notifications.asks_you {
-            tell(&engine, &asks, due);
+            tell(&engine, &peers, &asks, due);
         }
         next
     });
 }
 
 /// Tells your phone what asks you something, on each board and as each has waited (serve.rs).
-#[derive(Default)]
-pub struct AskNotifyAutomation(Arc<Mutex<Asks>>);
+pub struct AskNotifyAutomation {
+    asks: Arc<Mutex<Asks>>,
+    peers: Peers,
+}
+
+impl AskNotifyAutomation {
+    pub fn new(peers: Peers) -> Self {
+        AskNotifyAutomation { asks: Default::default(), peers }
+    }
+}
 
 impl automate::Automation for AskNotifyAutomation {
     fn name(&self) -> &'static str {
@@ -207,12 +239,12 @@ impl automate::Automation for AskNotifyAutomation {
     fn on_board(&mut self, engine: &Handle, board: &Board) -> Result<(), String> {
         let Some(cfg) = crate::config::current().ok().filter(|c| c.notifications.asks_you) else { return Ok(()) };
         let (due, wake) = {
-            let mut a = self.0.lock().map_err(|_| "Your phone isn't told what asks you something after an internal error. Quitting Codealong and its server starts it afresh.".to_string())?;
+            let mut a = self.asks.lock().map_err(|_| "Your phone isn't told what asks you something after an internal error. Quitting Codealong and its server starts it afresh.".to_string())?;
             (a.due(&cfg, board, now_ms(), || crate::store::read_or_default(&path())), a.wake.take_wake())
         };
-        tell(engine, &self.0, due);
+        tell(engine, &self.peers, &self.asks, due);
         if let Some(at) = wake {
-            look_at(engine, &self.0, at);
+            look_at(engine, &self.peers, &self.asks, at);
         }
         Ok(())
     }
@@ -385,5 +417,28 @@ mod tests {
         assert_eq!(said(&unlinked, &linked), ("Codealong".into(), "A session asks you something.".into(), None));
         let two = asking(&all, &board(vec![asks(KEY, NOW), Session { account: "kestrel".into(), title: "Release notes".into(), ..asks("claude:kestrel:elm", NOW) }]));
         assert_eq!(said(&all, &two).1, "2 sessions ask you something: Release notes");
+        // Through Codealong's own app only your phone reads it, which has all of it in the feed.
+        for paging in [None, all.paging.clone()] {
+            let own = Config { paging, notifications: through(NotifyThrough::Codealong), ..all.clone() };
+            assert_eq!(said(&own, &one), ("Fix the login".into(), "Shall I land it?".into(), Some(format!("codealong://session/{KEY}"))));
+            assert_eq!(said(&own, &two), ("Codealong".into(), "2 sessions ask you something: Fix the login, Release notes".into(), Some("codealong://queue".into())));
+        }
+    }
+
+    fn through(through: NotifyThrough) -> crate::config::NotificationsCfg {
+        crate::config::NotificationsCfg { asks_you: true, through }
+    }
+
+    /// Either way is asked by itself: paging off holds nothing back from Codealong's own app, and
+    /// what's set from before there was another goes through the service `[paging]` names.
+    #[test]
+    fn it_goes_the_way_notifications_names_and_no_other() {
+        let asks = asking(&Config::default(), &board(vec![asks(KEY, NOW)]));
+        let went = |cfg: &Config| crate::util::words(send(cfg, &Peers::for_tests(), &asks).unwrap_err());
+        let set = crate::config::from_text("[notifications]\nasks_you = true\n").unwrap();
+        assert_eq!(set.notifications, through(NotifyThrough::Paging));
+        assert!(went(&set).starts_with("[paging] is off"));
+        let own = crate::config::from_text("[notifications]\nasks_you = true\nthrough = \"codealong\"\n").unwrap();
+        assert!(went(&own).starts_with("No phone takes notifications"));
     }
 }
