@@ -84,18 +84,27 @@ pub fn jobs_in(home: &Path, path: &Path) -> Vec<String> {
 /// leaves the job alone.
 const FINISHED: [&str; 4] = ["done", "stopped", "failed", "blocked"];
 
+/// Why a `blocked` job stays while its account's background service isn't running: `claude rm`
+/// refuses it at once then ("the background service may be restarting"), every time, and drops it
+/// while the service runs. The other finished ones go either way (2.1.358, 2026-12-27). The service
+/// runs only while it has a job or a client, so a refusal a day could go on finding it stopped.
+const NEEDS_SERVICE: &str = "it ended waiting on you, and Claude Code drops such a job only while its account's background service runs";
+
 /// The account's background jobs that aren't at work, by their records. A `done` job's process
 /// waits an hour for its next message before the service retires it, so the record alone doesn't
 /// say nothing runs it (`running`).
 pub fn finished_jobs(account: &AccountCfg) -> Vec<Finished> {
     let home = account.home_path();
     let own = std::env::var_os("CLAUDE_JOB_DIR").map(PathBuf::from);
-    finished_in(account, &running(&home), own.as_deref())
+    // Where the service's socket is on Windows isn't known, so there it's asked whatever it says.
+    let service = crate::os::is_windows() || super::daemon::daemon_socket(&home).is_some();
+    finished_in(account, &running(&home), own.as_deref(), service)
 }
 
-/// `finished_jobs`, with `running` what says a process runs a job, its id or its session's, and
-/// `own` the folder of the job this process runs in.
-fn finished_in(account: &AccountCfg, running: &HashSet<String>, own: Option<&Path>) -> Vec<Finished> {
+/// `finished_jobs`, with `running` what says a process runs a job, its id or its session's, `own`
+/// the folder of the job this process runs in, and `service` whether the account's background
+/// service runs.
+fn finished_in(account: &AccountCfg, running: &HashSet<String>, own: Option<&Path>, service: bool) -> Vec<Finished> {
     let Ok(entries) = std::fs::read_dir(account.home_path().join("jobs")) else { return Vec::new() };
     let real = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let own = own.map(real);
@@ -106,7 +115,8 @@ fn finished_in(account: &AccountCfg, running: &HashSet<String>, own: Option<&Pat
             let record = e.path().join("state.json");
             let v: Value = serde_json::from_slice(&std::fs::read(&record).ok()?).ok()?;
             let says = |key: &str| v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
-            if !is_job_id(&job) || !FINISHED.contains(&says("state")?) {
+            let state = says("state")?;
+            if !is_job_id(&job) || !FINISHED.contains(&state) {
                 return None;
             }
             let (folder, session) = (real(&e.path()), says("sessionId")?.to_string());
@@ -114,6 +124,7 @@ fn finished_in(account: &AccountCfg, running: &HashSet<String>, own: Option<&Pat
                 changed: mtime_ms(&record)?,
                 worktree: says("worktreePath").map(PathBuf::from),
                 running: running.contains(&job) || running.contains(&session) || own.as_ref() == Some(&folder),
+                held: (state == "blocked" && !service).then(|| NEEDS_SERVICE.to_string()),
                 forget: forget(account, &job),
                 job,
                 folder,
@@ -250,11 +261,12 @@ mod tests {
         assert_eq!(running(&home), HashSet::from(["1df9ebbd".to_string()]));
 
         let account = account(&home, None);
-        let listed = |running: &[&str], own: Option<&Path>| {
-            let mut jobs = finished_in(&account, &running.iter().map(|s| s.to_string()).collect(), own);
+        let listed_with = |running: &[&str], own: Option<&Path>, service: bool| {
+            let mut jobs = finished_in(&account, &running.iter().map(|s| s.to_string()).collect(), own, service);
             jobs.sort_by(|a, b| a.session.cmp(&b.session));
             jobs
         };
+        let listed = |running: &[&str], own: Option<&Path>| listed_with(running, own, true);
         let jobs = listed(&["1df9ebbd"], Some(&home.join("jobs/3c2d1e0f")));
         let seen: Vec<(&str, &str, bool)> = jobs.iter().map(|j| (j.job.as_str(), j.session.as_str(), j.running)).collect();
         assert_eq!(seen, [("1df9ebbd", "s1", true), ("0e342c51", "s2", false), ("2b1c0d9e", "s3", false), ("3c2d1e0f", "s4", true)]);
@@ -263,6 +275,9 @@ mod tests {
         assert_eq!(Some(jobs[0].changed), mtime_ms(&home.join("jobs/1df9ebbd/state.json")));
         assert_eq!((jobs[0].worktree.as_deref(), jobs[1].worktree.as_deref()), (None, Some(Path::new("/Users/me/projects/atlas/.claude/worktrees/brave-otter"))));
         assert_eq!(jobs[0].forget.command, "claude rm 1df9ebbd");
+        // `claude rm` refuses a blocked one, and only that, while the service isn't running.
+        let held = |service: bool| -> Vec<String> { listed_with(&[], None, service).into_iter().filter(|j| j.held.is_some()).map(|j| j.session).collect() };
+        assert_eq!((held(true), held(false)), (vec![], vec!["s2".to_string()]));
         let _ = std::fs::remove_dir_all(&home);
     }
 

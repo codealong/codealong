@@ -173,9 +173,12 @@ over all seven. Before changing one of them, read the file that names it below; 
   not; the transcript stays, and `claude --resume` lists it. It ends with an error, changing
   nothing, as `No session matching '<job>'` where the account's service doesn't list the job, and
   as `couldn't remove <job> — the background service may be restarting. Try again in a moment.`
-  for about one call in seven with four at once, but also every time, retried, for 20 `blocked`
-  jobs of one account, while the other accounts' `blocked` ones went (why wasn't looked into), so
-  one refused waits a day. `claude agents --json --all` lists an account's jobs, finished ones
+  for about one call in seven with four at once, so one refused waits a day, and every time for a
+  `blocked` job while its account's service isn't running (2.1.358, 2026-12-27, in a config folder
+  of its own with made-up records: `done` and `stopped` ones went without the service, in 4 s, and
+  a `blocked` one was refused in 0.3 s, then went in 4 s with `claude daemon run` up; the last three
+  refused here had each found the service stopped). So the sweep leaves those until it runs
+  (`teardown.rs` `NEEDS_SERVICE`). `claude agents --json --all` lists an account's jobs, finished ones
   included, with `id`, `sessionId`, `state` and `cwd`: it and the folders agreed on all four. Each
   account's service answers for its own jobs alone, and which one a plain `claude` asks goes by
   the `CLAUDE_CONFIG_DIR` it inherits: from a shell that had another account's, `claude rm` found
