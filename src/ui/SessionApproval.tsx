@@ -22,7 +22,7 @@ import { dialogUp } from './focusTrap';
 import { HeldMessages, useHeldMessages } from './HeldMessages';
 import { Markdown, MarkdownLine } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
-import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
+import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks, writeAnswersDraft } from './QuestionList';
 import { QuestionsCard } from './QuestionsCard';
 import { RunContext } from './RunButton';
 import { boundedSet } from './replyWays';
@@ -858,7 +858,12 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
   // only where nothing was kept (storage turned down, or the suggested picks sent untouched).
   const [kept] = useState(() => readAnswers(readDraft(draft), call));
   const offered = (q: Question): string[] => (suggested?.picks?.[q.question] ?? []).filter((l) => q.options.some((o) => o.label === l));
-  const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { ...givenBack(questions, given), at: 0 }), offered);
+  const p = useQuestionPicks(
+    questions,
+    () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { ...givenBack(questions, given), at: 0 }),
+    offered,
+    (next) => writeAnswersDraft(draft, call, next),
+  );
   const { at } = p;
   const suggesting = !!suggested && questions.some((q) => offered(q).length > 0);
   // The note the picks came with, opened from their sparkle.
