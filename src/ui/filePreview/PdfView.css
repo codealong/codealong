@@ -18,8 +18,11 @@
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
+/* As big as its page, whatever size it was drawn at: stretched while the page is being zoomed. */
 .ca-pdf-canvas {
   display: block;
+  width: 100%;
+  height: 100%;
 }
 /* PDF.js TextLayer overlay: invisible positioned spans aligned with the rendered canvas so text
    selects and copies naturally in both light and dark themes. */

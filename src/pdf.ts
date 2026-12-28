@@ -47,6 +47,12 @@ export function effectiveZoom(zoom: PdfZoom, pageWidthPt: number, stageWidthPx: 
   return zoom === 'fit' ? fitZoom(pageWidthPt, stageWidthPx) : zoom;
 }
 
+/** A zoom the wheel asks for, kept to what the buttons go to; and to the fitted size where that's
+ *  smaller still, which a wheel turned the other way starts from. */
+export function keptZoom(zoom: number, fit: number): number {
+  return Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], Math.max(Math.min(ZOOM_STEPS[0], fit), zoom));
+}
+
 /** Next zoom stop above (`1`) or below (`-1`) `current`. */
 export function stepZoom(current: number, dir: 1 | -1): number {
   if (dir > 0) return ZOOM_STEPS.find((s) => s > current + 0.01) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];

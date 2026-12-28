@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveZoom, fitZoom, isPdfCancelled, openPdfDocument, pdfErrorKind, PDF_TO_CSS_UNITS, renderPixelRatio, safePdfUrl, stepZoom, visiblePage, ZOOM_STEPS } from './pdf';
+import { effectiveZoom, fitZoom, isPdfCancelled, keptZoom, openPdfDocument, pdfErrorKind, PDF_TO_CSS_UNITS, renderPixelRatio, safePdfUrl, stepZoom, visiblePage, ZOOM_STEPS } from './pdf';
 
 /** Builds a minimal valid two-page PDF with selectable text, for parsing tests without fixtures. */
 function minimalPdf(pages: string[]): Uint8Array {
@@ -52,6 +52,11 @@ describe('PDF zoom and layout helpers', () => {
     expect(stepZoom(1.13, -1)).toBe(1);
     expect(stepZoom(ZOOM_STEPS[ZOOM_STEPS.length - 1], 1)).toBe(ZOOM_STEPS[ZOOM_STEPS.length - 1]);
     expect(stepZoom(ZOOM_STEPS[0], -1)).toBe(ZOOM_STEPS[0]);
+  });
+
+  it('keeps the wheel to what the buttons go to, and to a fitted size that’s smaller still', () => {
+    expect([keptZoom(1.13, 1.2), keptZoom(9, 1.2), keptZoom(0.1, 1.2)]).toEqual([1.13, 3, 0.5]);
+    expect([keptZoom(0.1, 0.3), keptZoom(0.31, 0.3)]).toEqual([0.3, 0.31]);
   });
 
   it('clamps canvas pixel ratios to keep memory bounded on high-zoom Retina pages', () => {
