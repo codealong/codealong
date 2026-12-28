@@ -82,4 +82,22 @@ describe('useCanvasWheel', () => {
     h.unmount();
     el.remove();
   });
+
+  it('leaves a plain wheel to the page’s own scrolling where nothing pans, and still zooms', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const zoomAt = vi.fn();
+    const h = mountHook(() => {
+      const rootRef = useRef<HTMLDivElement | null>(el);
+      const camRef = useRef<Camera>({ x: 0, y: 0, zoom: 1 });
+      useCanvasWheel({ rootRef, camRef, zoomAt });
+    });
+    const plain = new WheelEvent('wheel', { deltaY: 20, bubbles: true, cancelable: true });
+    el.dispatchEvent(plain);
+    expect([plain.defaultPrevented, zoomAt.mock.calls.length]).toEqual([false, 0]);
+    const zooming = new WheelEvent('wheel', { deltaY: 20, metaKey: true, bubbles: true, cancelable: true });
+    el.dispatchEvent(zooming);
+    expect([zooming.defaultPrevented, zoomAt.mock.calls.length]).toEqual([true, 1]);
+    h.unmount();
+    el.remove();
+  });
 });

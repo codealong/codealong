@@ -1,13 +1,15 @@
-// Each kind of file in the preview, with its own controls along the foot: a picture (fitted or at its
-// own size, and the way to the next), a film or a recording in its player, a Markdown document as a
-// reply is drawn or its source, code and text with its lines numbered, an HTML page in a frame that
-// reaches nothing (filepage.rs) or its source. A folder's is FolderView.tsx.
+// Each kind of file in the preview, with its own controls along the foot: a picture (fitted, at its
+// own size or zoomed, by usePictureZoom.ts, and the way to the next), a film or a recording in its
+// player, a Markdown document as a reply is drawn or its source, code and text with its lines
+// numbered, an HTML page in a frame that reaches nothing (filepage.rs) or its source. A folder's is
+// FolderView.tsx.
 
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { fileText, pageUrl, sentFileUrl } from '../../api';
 import { shortOf } from '../../devices';
 import { isFullPath } from '../../filePaths';
 import { count } from '../../format';
+import { keysIn } from '../../platform';
 import { errorText } from '../../report';
 import { useSyntax, type Run } from '../../syntax';
 import type { FileAt } from '../../types';
@@ -17,28 +19,40 @@ import { Markdown } from '../Markdown';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { CantShow, factsOf, Foot, Note, type StageProps } from './FileStage';
 import { FilesHereContext, NamesAt, type FilesHere } from './filesHere';
+import { usePictureZoom, type PictureSize } from './usePictureZoom';
 
 type Here = StageProps & { path: string };
 
-const FIT = [
-  { id: 'fit', label: 'Fit', title: 'As much as fits' },
-  { id: 'full', label: '100%', title: 'At its own size' },
-] as const;
+const sizes = (): { id: PictureSize; label: string; title: string }[] => [
+  { id: 'fit', label: 'Fit', title: keysIn('As much as fits (⌘-scroll or pinch to zoom)') },
+  { id: 1, label: '100%', title: keysIn('At its own size (⌘-scroll or pinch to zoom)') },
+];
 
 export function ImageView({ path, name, file, asked, nth, of, onTurn, from }: Here) {
-  const [zoom, setZoom] = useState<'fit' | 'full'>('fit');
-  const [dims, setDims] = useState<string | null>(null);
+  const { frame, stage, pic, size, setSize, own, onLoad, width } = usePictureZoom();
   const [failed, setFailed] = useState(false);
   const turns = nth >= 0 && of > 1;
   const src = sentFileUrl(path, file.entry?.changed ?? 0, asked || from.away);
+  const percent = size === 'fit' ? null : Math.round(size * 100);
   return (
     <>
-      <div className={cx('ca-fileview-stage is-image', zoom === 'fit' && 'is-fit')}>
-        {failed ? (
-          <p className="ca-fileview-unshown">This picture doesn’t read as one.</p>
-        ) : (
-          <img className="ca-fileview-pic" src={src} alt={name} draggable={false} onLoad={(e) => setDims(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} onError={() => setFailed(true)} />
-        )}
+      <div ref={frame} className="ca-fileview-frame">
+        <div ref={stage} className={cx('ca-fileview-stage is-image', size === 'fit' && 'is-fit')}>
+          {failed ? (
+            <p className="ca-fileview-unshown">This picture doesn’t read as one.</p>
+          ) : (
+            <img
+              ref={pic}
+              className="ca-fileview-pic"
+              src={src}
+              alt={name}
+              draggable={false}
+              style={{ width }}
+              onLoad={onLoad}
+              onError={() => setFailed(true)}
+            />
+          )}
+        </div>
         {turns && (
           <>
             <button type="button" className="ca-fileview-turn is-prev" tabIndex={-1} aria-hidden="true" onClick={() => onTurn(-1)}>
@@ -51,7 +65,7 @@ export function ImageView({ path, name, file, asked, nth, of, onTurn, from }: He
         )}
       </div>
       <Foot
-        facts={factsOf(name, file.entry, dims)}
+        facts={factsOf(name, file.entry, own && `${own.w} × ${own.h}`)}
         middle={
           turns && (
             <span className="ca-fileview-nth">
@@ -64,7 +78,8 @@ export function ImageView({ path, name, file, asked, nth, of, onTurn, from }: He
           )
         }
       >
-        <Seg options={FIT} value={zoom} onPick={setZoom} label="Size" />
+        {percent !== null && percent !== 100 && <span>{percent}%</span>}
+        <Seg options={sizes()} value={percent === 100 ? 1 : size} onPick={setSize} label="Size" />
       </Foot>
     </>
   );

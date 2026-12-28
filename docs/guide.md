@@ -1127,9 +1127,10 @@ read (a plan, a walkthrough, with the images they hold) show the same way. The s
 counts them (*4 files, 2 folders*: what was presented, however much its folders hold), and a click
 there opens the **file preview** on its list.
 
-The file preview shows any file a session presents or names, in one window: an image fitted or at
-its own size, a film or a recording in its player, a PDF rendered page by page with selectable
-text, page controls and zoom, a Markdown document drawn as a reply is or as its
+The file preview shows any file a session presents or names, in one window: an image fitted, at
+its own size or zoomed (⌘-scroll or pinch, about the pointer, up to 800%; the foot says how far, and
+**Fit** and **100%** put it back), a film or a recording in its player, a PDF rendered page by page
+with selectable text, page controls and zoom, a Markdown document drawn as a reply is or as its
 source, code and text with its lines numbered and in its colors (**Wrap lines**, **Copy content**),
 an HTML page or its source, and a folder as a grid of its images with its other files under them, or
 a list. Beside it, a list of all the session presented, together as it presented them, with folders
