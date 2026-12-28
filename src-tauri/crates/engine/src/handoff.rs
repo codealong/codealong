@@ -956,12 +956,10 @@ pub(crate) fn deferred_stale_reason(s: &Session, at: i64) -> Option<String> {
 /// answered its user, and the one that wasn't the bot's was left in the list as a session of its own.
 fn one_move(board: &Board, origins: &crate::origins::Store, key: &str, now: i64) -> std::result::Result<crate::placemove::Claim, String> {
     let claim = crate::placemove::claim(key).ok_or_else(|| "It's moving already.".to_string())?;
-    let lately = |at: i64| now - at < crate::origins::LAUNCHING_TIMEOUT_MS;
-    // A copy that names itself only once it has started (Codex) is still on its way.
-    if origins.waiting().any(|p| p.from == key && lately(p.at) && origins.handovers.get(&p.at).is_some_and(|h| !h.keep)) {
-        return Err("It's moving already.".into());
+    if let Some(account) = origins.moving_out(key, now) {
+        return Err(format!("It's moving to {account} already, and hasn't started there yet. To move it elsewhere, mark that start as done first."));
     }
-    let there = |k: &str| board.session(k).is_some() || origins.sessions.get(k).is_some_and(|e| lately(e.at));
+    let there = |k: &str| board.session(k).is_some() || origins.sessions.get(k).is_some_and(|e| now - e.at < crate::origins::LAUNCHING_TIMEOUT_MS);
     match origins.moved_to(key, there) {
         Some(copy) => {
             let title = board.session(key).map_or(key, |(_, s)| s.title.as_str());
@@ -1304,6 +1302,16 @@ pub fn unwrap_prior_handoff(text: &str) -> Option<(Vec<PriorHandoff>, Option<Str
     });
 
     Some((earlier, residual))
+}
+
+/// Whether `prompt` is a handoff's (`build_packet`) that goes on with a turn that was stopped: at a
+/// usage limit, cut off, on an API error, or as it waited on you (`withdrew_note`). One handed off
+/// between turns, or by a harness's own copy (`native_prompt`), isn't. It goes without Codealong's
+/// line over it, so it reads as a prompt of yours (`Item::kind`).
+pub fn carries_on(prompt: &str) -> bool {
+    let Some((_, next)) = unwrap_prior_handoff(prompt) else { return false };
+    let reason = prompt.lines().take_while(|l| !l.starts_with("## ")).find_map(|l| l.strip_prefix("- Reason: "));
+    reason.is_some_and(|r| r != Reason::Manual.line()) || next.is_some_and(|n| glance(&n).is_some())
 }
 
 fn parse_prior_line(line: &str) -> Option<PriorHandoff> {
@@ -2279,13 +2287,22 @@ mod tests {
         assert!(one_move(&board, &moved, copy, now).is_ok());
         assert!(one_move(&board, &moved, key, now + crate::origins::LAUNCHING_TIMEOUT_MS + 1_000).is_ok());
 
-        // One whose copy names itself only once it has started (Codex) is moving until it does; a
-        // copy kept beside it isn't a move.
-        for (keep, moving) in [(false, true), (true, false)] {
-            let mut waits = crate::origins::Store::default();
-            waits.pending.push(crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: now, helper: false, report: false, opens: None, terminal: true });
-            waits.handovers.insert(now, crate::origins::PendingHandover { keep, was_pinned: false, seen_through: None });
-            assert_eq!(one_move(&board, &waits, key, now).is_err(), moving);
-        }
+        // One whose copy names itself only once it has started (Codex) is moving until it does: in
+        // a terminal however long that takes, unless its start is stopped or ended; anywhere else,
+        // where nothing says it was given up on, for its first moments. A copy kept beside it
+        // isn't a move.
+        let waits = |keep: bool, terminal: bool| {
+            let start = crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: now, helper: false, report: false, opens: Some("# Handoff".into()), terminal };
+            let handover = crate::origins::PendingHandover { keep, was_pinned: false, seen_through: None };
+            crate::origins::Store { pending: vec![start], handovers: [(now, handover)].into(), ..Default::default() }
+        };
+        let turned_down = |store: &crate::origins::Store, after: i64| one_move(&board, store, key, now + after).err();
+        let long = crate::origins::LAUNCHING_TIMEOUT_MS + 60_000;
+        assert!(turned_down(&waits(false, true), 0).unwrap().starts_with("It's moving to codex already"));
+        assert!(turned_down(&waits(false, true), long).is_some(), "its terminal waits on a screen of its own");
+        assert!(turned_down(&crate::origins::Store { ended: [now].into(), ..waits(false, true) }, long).is_none());
+        assert!(turned_down(&waits(false, false), 0).is_some());
+        assert!(turned_down(&waits(false, false), long).is_none());
+        assert!(turned_down(&waits(true, true), 0).is_none());
     }
 }

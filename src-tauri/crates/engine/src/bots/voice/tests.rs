@@ -45,6 +45,40 @@ fn a_turn_told_to_carry_on_yours_closes_with_your_reply() {
     assert_eq!(said(&read_turns(&carried, &[], &[], "copy", 1, false, Some(Kind::Turn), false)), [(Kind::Turn, "It's ready: merge it.".to_string(), None), noted]);
 }
 
+/// The same through the looks that write the log, as your message is stopped by a limit in one
+/// session and answered in the copy it moved to, which keeps its number: by a word to carry on, or,
+/// to another harness, by a handoff's packet, which goes without Codealong's line over it. A packet
+/// for a session handed off between turns carries nothing on.
+#[test]
+fn your_reply_is_read_from_the_copy_your_turn_moved_to() {
+    use crate::handoff::{build_packet, PacketInput, Reason};
+    let packet = |reason: Reason, directive: &str| {
+        let input = PacketInput { source_key: "claude:claude:old", source_title: "Atlas", source_harness: "Claude Code", source_account: "claude", cwd: "/w", branch: None, repo: None, pr: None, todos: vec![], reason, directive, transcript_file: None, budget: crate::handoff::CLI_BUDGET, read_capped: false };
+        build_packet(&input, &[item(1_000, "you", "Is it ready to merge?")]).prompt
+    };
+    let withdrew = "This conversation moved here while it waited for your user to allow Bash, and the move withdrew that request unanswered: nothing it waited on went ahead.";
+    let page = |items: &[Item]| { let items = items.to_vec(); move |_: Option<u64>| Ok(crate::transcript::Page { items: items.clone(), before: None, after: 0 }) };
+    let answer = "It's ready: merge it.";
+    for (name, kind, prompt, closes) in [
+        ("word", "codealong", crate::start::GO_ON.to_string(), Kind::Reply),
+        ("limit", "you", packet(Reason::Limit("Stopped at claude's 5-hour limit".into()), ""), Kind::Reply),
+        ("cut-off", "you", packet(Reason::CutOff, ""), Kind::Reply),
+        ("api-error", "you", packet(Reason::ApiError("Overloaded".into()), ""), Kind::Reply),
+        ("withdrew", "you", packet(Reason::Manual, withdrew), Kind::Reply),
+        ("manual", "you", packet(Reason::Manual, ""), Kind::Turn),
+    ] {
+        let dir = crate::fixtures::scratch(&format!("voice-moved-{name}"));
+        heard_in(&dir, "b-1", "claude:claude:old", 3, "Is it ready to merge?", 900).unwrap();
+        let stopped = [item(1_000, "you", "Is it ready to merge?"), item(1_300, "agent", "You've hit your 5-hour limit.")];
+        take_in(&dir, "b-1", "claude:claude:old", 3, 500, false, page(&stopped)).unwrap();
+        let copy = [item(11_000, kind, &prompt), item(12_000, "agent", answer)];
+        take_in(&dir, "b-1", "codex:codex:new", 3, 1_300, false, page(&copy)).unwrap();
+        let log = read_in(&dir, "b-1");
+        assert_eq!(log.iter().map(|e| e.kind).collect::<Vec<_>>(), [Kind::You, Kind::Reply, closes], "{name}");
+        assert_eq!(log[2].text, answer, "{name}");
+    }
+}
+
 /// Prompts in a row are one turn, whatever woke it (a schedule you made goes as yours, its line
 /// saying which); a turn that posted or failed speaks; what ended a turn read before is passed
 /// over; and what you sent while it worked is answered by the turn after, not the one going on.
