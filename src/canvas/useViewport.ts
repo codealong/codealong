@@ -1,4 +1,5 @@
-// Shared spatial viewport controller for CanvasView and WorkingSetCanvas: camera clamping,
+// Shared spatial viewport controller for CanvasView and WorkingSetCanvas, and a picture in the file
+// preview (ui/filePreview/usePictureZoom.ts), for the same wheel and pinch: camera clamping,
 // zoom-about-cursor math, screen-to-world projection, wheel/pinch/WebKit gesture zoom and pan,
 // and Space-bar pan state (clearing cleanly on keyup or window blur).
 
@@ -49,9 +50,10 @@ export function useSpacePan(): [boolean, (held: boolean) => void] {
 export interface CanvasWheelOptions {
   rootRef: RefObject<HTMLDivElement | null>;
   camRef: RefObject<Camera>;
-  ignoreSelector: string;
+  ignoreSelector?: string;
   zoomAt: (sx: number, sy: number, nextZoom: number) => void;
-  onPan: (next: Camera) => void;
+  /** Without it a plain wheel is left to the root's own scrolling. */
+  onPan?: (next: Camera) => void;
   /** Also listen to WebKit gesturestart/gesturechange/gestureend pinch events. */
   webkitGestures?: boolean;
 }
@@ -64,16 +66,18 @@ export function useCanvasWheel({ rootRef, camRef, ignoreSelector, zoomAt, onPan,
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (ignoreSelector && (e.target as HTMLElement).closest(ignoreSelector)) return;
+      const zooms = zoomWheel(e);
+      if (!zooms && !onPan) return;
       e.preventDefault();
       const line = e.deltaMode === 1 ? 16 : 1;
-      if (zoomWheel(e)) {
+      if (zooms) {
         if (webkitGestures && gestureZoom.current) return;
         const rect = el.getBoundingClientRect();
         zoomAt(e.clientX - rect.left, e.clientY - rect.top, camRef.current.zoom * wheelZoomFactor(e));
         return;
       }
       const c = camRef.current;
-      onPan({ ...c, x: c.x - e.deltaX * line, y: c.y - e.deltaY * line });
+      onPan?.({ ...c, x: c.x - e.deltaX * line, y: c.y - e.deltaY * line });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     if (!webkitGestures) return () => el.removeEventListener('wheel', onWheel);

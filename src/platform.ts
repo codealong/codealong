@@ -263,7 +263,7 @@ export function keysIn(text: string | undefined): string | undefined {
   return (
     text
       // A modifier's click: ⌘-click is Ctrl-click, ⇧-click Shift-click.
-      .replace(/([⌃⌥⇧⌘]+)-(click|drag)/gu, (_, mods: string, what: string) => `${linuxWords(mods)}-${what}`)
+      .replace(/([⌃⌥⇧⌘]+)-(click|drag|scroll)/gu, (_, mods: string, what: string) => `${linuxWords(mods)}-${what}`)
       // Modifiers and a key: ⌃⌘S, ⇧⌘↑, ⌥⏎, ⌘,, ⌃Tab. A key named in a word goes before a letter,
       // or ⌃Tab would be ⌃T and "ab".
       .replace(/([⌃⌥⇧⌘]+)(Tab|Space|Enter|esc|Esc|[A-Za-z0-9]|[↑↓←→⏎↩⌫⇥`\-=[\],./;'\\])/gu, (all: string) => keysSaid(all))

@@ -190,6 +190,7 @@ describe('on Linux', () => {
   it('says the keys a sentence names as Linux names them', () => {
     setPlatform('linux');
     expect(keysIn('Hide the sidebar (⌃⌘S)')).toBe('Hide the sidebar (Ctrl+Alt+S)');
+    expect(keysIn('As much as fits (⌘-scroll or pinch to zoom)')).toBe('As much as fits (Ctrl-scroll or pinch to zoom)');
     expect(keysIn('⌘-click adds a todo or leaves it out, ⇧-click adds a run of them.')).toBe('Ctrl-click adds a todo or leaves it out, Shift-click adds a run of them.');
     expect(keysIn('Send now (⌃⏎), into the turn it’s taking')).toBe('Send now (Ctrl+Shift+Enter), into the turn it’s taking');
     expect(keysIn('⌃Tab goes to the next view')).toBe('Ctrl+Tab goes to the next view');

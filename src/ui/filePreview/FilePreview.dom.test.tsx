@@ -147,6 +147,42 @@ describe('the file preview', () => {
     expect(document.querySelector('.ca-fileview')).toBeNull();
   });
 
+  it('zooms a picture with ⌘-scroll about the pointer, and out again to fit', async () => {
+    await panel(null);
+    await click(el.querySelector('.ca-fileschip'));
+    await click(row('hero.png'));
+    // A stage 800 by 600 with a picture of 1600 by 1200 in it, laid out as the browser would.
+    const [stage, pic] = [q('.ca-fileview-stage')!, q('.ca-fileview-pic') as HTMLImageElement];
+    const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+    Object.defineProperties(stage, { offsetWidth: { value: 800 }, offsetHeight: { value: 600 } });
+    Object.defineProperties(pic, { naturalWidth: { value: 1600 }, naturalHeight: { value: 1200 } });
+    q('.ca-fileview-frame')!.getBoundingClientRect = stage.getBoundingClientRect = () => box(100, 50, 800, 600);
+    pic.getBoundingClientRect = () => {
+      const w = parseFloat(pic.style.width) || 800;
+      return box(100 - stage.scrollLeft, 50 - stage.scrollTop, w, w * 0.75);
+    };
+    // Its load isn't heard first: it can be zoomed as soon as it shows.
+    const wheel = (deltaY: number, metaKey: boolean) => {
+      const e = new WheelEvent('wheel', { deltaY, metaKey, clientX: 700, clientY: 350, bubbles: true, cancelable: true });
+      act(() => void pic.dispatchEvent(e));
+      return e;
+    };
+    const size = () => [...dialog().querySelectorAll('.ca-fileview-ways [aria-checked="true"]')].map((b) => b.textContent).join();
+
+    expect(wheel(-120, false).defaultPrevented).toBe(false);
+    expect([size(), pic.style.width]).toEqual(['Fit', '']);
+    // Twice as big: what was 600 along and 300 down is still there.
+    expect(wheel(-Math.log(2) / 0.0025, true).defaultPrevented).toBe(true);
+    expect([size(), parseFloat(pic.style.width)]).toEqual(['100%', expect.closeTo(1600)]);
+    expect([stage.scrollLeft, stage.scrollTop]).toEqual([expect.closeTo(600), expect.closeTo(300)]);
+    wheel(-Math.log(1.5) / 0.0025, true);
+    expect([size(), foot().includes('150%')]).toEqual(['', true]);
+    wheel(-10_000, true);
+    expect(foot()).toContain('800%');
+    wheel(10_000, true);
+    expect([size(), pic.style.width]).toEqual(['Fit', '']);
+  });
+
   it('keeps the local session’s folders and the page token for sibling images', async () => {
     const tour = file(`${DIR}/pages/tour.html`);
     engine.answer('session_files', () => ({ bundles: [{ cursor: 7, n: 0, at: 0, files: [tour] }] }));
