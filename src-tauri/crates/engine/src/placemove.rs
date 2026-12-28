@@ -76,8 +76,9 @@ pub fn ask(engine: &Handle, cfg: &Config, key: &str, place: Place, sender: &crat
     Ok(said(format!("It goes on {words} once {when}.")))
 }
 
-/// The sessions being moved, or whose move is being let go: by the automation, or by Move now
-/// (`session-place` with `stop`), so neither starts a move the other is making.
+/// The sessions being moved, or whose move is being let go: by the automation, by Move now
+/// (`session-place` with `stop`), or to another account or folder (handoff.rs `one_move`), so none
+/// starts a move another is making.
 fn underway() -> &'static Mutex<HashSet<String>> {
     static UNDERWAY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     UNDERWAY.get_or_init(Default::default)
@@ -97,6 +98,11 @@ impl Drop for Claim {
 /// Takes the move of session `key` on, unless it's under way already.
 pub fn claim(key: &str) -> Option<Claim> {
     underway().lock().ok()?.insert(key.to_string()).then(|| Claim(key.to_string()))
+}
+
+/// Whether session `key` is being moved now (`claim`).
+pub fn moving(key: &str) -> bool {
+    underway().lock().is_ok_and(|u| u.contains(key))
 }
 
 /// The moves on `board` that are due or to let go, by session key, with its title and place.

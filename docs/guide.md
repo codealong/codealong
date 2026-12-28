@@ -652,8 +652,11 @@ list, rather than going on to the next that waits on you; a PR opened from its c
 its way back going to the copy. Moved from the peek, a kept window, the notch or the waiting window,
 that window stays open on it and shows the copy once it's listed, rather than closing and bringing
 the copy's terminal forward. A session moving offers no second move in the window it's moved
-from, so a double-click doesn't make two copies, and once moved it offers none anywhere, whichever
-window or command moved it and across relaunches, while its copy is on the board. Its panel's box is
+from, so a double-click doesn't make two copies; a second move asked for elsewhere meanwhile (Move
+on its limit and on a bot's question whether to move, another window, your phone) is turned down,
+saying it's moving already, and a bot's question isn't asked again while it moves. Once moved it
+offers none anywhere, whichever window or command moved it and across relaunches, while its copy is
+on the board. Its panel's box is
 the copy's: a line above it says *Moved to* the copy's account, with a chip that shows the copy, and
 what you write there goes to the copy. One handed off with **Keep original open** isn't moved: it
 goes on as itself, and can be moved or handed off again. For a move into a terminal or a background

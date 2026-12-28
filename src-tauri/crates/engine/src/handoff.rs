@@ -623,6 +623,7 @@ pub(crate) fn run_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
         target.ensure_on().map_err(words)?;
     }
     if !to.lane.is_empty() {
+        let _moving = one_move(&before, &crate::origins::current(), key, now_ms())?;
         let stopped = stop_to_move(engine, cfg, key, &crate::stops::who(&before, from))?;
         let board = engine.board();
         let withdrew = match &stopped {
@@ -791,6 +792,7 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
     if let Some(why) = deferred_stale_reason(s, req.at) {
         return Err(why);
     }
+    let _moving = one_move(&board, &crate::origins::current(), &req.session, now_ms())?;
     let ask = Ask {
         account: req.target_account.clone(),
         model: req.model.clone(),
@@ -946,9 +948,34 @@ pub(crate) fn deferred_stale_reason(s: &Session, at: i64) -> Option<String> {
     None
 }
 
+/// Takes the move of session `key` on, until what it returns goes: a session goes on in one place,
+/// so a second move of it is refused while one is under way, whichever button, window or command
+/// asked for it, and once it has moved. `board` can be from before the first was done, so a copy
+/// made in the last moments counts though it isn't there yet; one that's gone since doesn't, and
+/// the session may move again. A bot's session was once moved twice, a second apart: both copies
+/// answered its user, and the one that wasn't the bot's was left in the list as a session of its own.
+fn one_move(board: &Board, origins: &crate::origins::Store, key: &str, now: i64) -> std::result::Result<crate::placemove::Claim, String> {
+    let claim = crate::placemove::claim(key).ok_or_else(|| "It's moving already.".to_string())?;
+    let lately = |at: i64| now - at < crate::origins::LAUNCHING_TIMEOUT_MS;
+    // A copy that names itself only once it has started (Codex) is still on its way.
+    if origins.waiting().any(|p| p.from == key && lately(p.at) && origins.handovers.get(&p.at).is_some_and(|h| !h.keep)) {
+        return Err("It's moving already.".into());
+    }
+    let there = |k: &str| board.session(k).is_some() || origins.sessions.get(k).is_some_and(|e| lately(e.at));
+    match origins.moved_to(key, there) {
+        Some(copy) => {
+            let title = board.session(key).map_or(key, |(_, s)| s.title.as_str());
+            Err(format!("“{title}” has moved to {} already.", copy.split(':').nth(1).unwrap_or(&copy)))
+        }
+        None => Ok(claim),
+    }
+}
+
 fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, mut ask: Ask, from: &crate::actions::From) -> std::result::Result<Started, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let before = engine.board();
+    // A copy kept beside it leaves it where it is, so there can be as many as you like.
+    let _moving = if ask.keep { None } else { Some(one_move(&before, &crate::origins::current(), key, now_ms())?) };
     let stopped = if ask.keep { Stopped::Nothing } else { stop_to_move(engine, cfg, key, &crate::stops::who(&before, from))? };
     if let Stopped::Withdrew(waited) = &stopped {
         ask.withdrew = Some(waited.clone());
@@ -2214,5 +2241,51 @@ mod tests {
         // Direct execute_as refused even with keep = true.
         let err = execute_as(&board, &cfg, &s.key, &Ask { account: "claude".into(), keep: true, ..Default::default() }, None).unwrap_err().to_string();
         assert!(err.contains("Atlas Desktop"), "{err}");
+    }
+
+    /// A session a move takes elsewhere moves once, however many ask: not while another move of it
+    /// is under way, nor once it has moved, though the board doesn't show its copy yet. Two clicks
+    /// a second apart once made two copies of a bot's session, and both answered.
+    #[test]
+    fn a_session_is_moved_once_however_many_ask() {
+        let dir = crate::fixtures::scratch("handoff-once");
+        let acct = |name: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = Config { accounts: vec![acct("claude"), acct("claude2")], ..Config::default() };
+        let key = "claude:claude:moves-once";
+        let s = Session { title: "Atlas".into(), cwd: dir.to_string_lossy().into_owned(), status: crate::model::Status::Idle, ..crate::fixtures::session(key) };
+        let board = Board { lanes: vec![crate::fixtures::lane(&dir.to_string_lossy(), vec![s])], ..Board::default() };
+        let engine = crate::engine::Handle::over(board.clone());
+
+        // While one is under way, every other way to move it is turned down before it starts one.
+        let first = one_move(&board, &Default::default(), key, now_ms()).unwrap();
+        let account = crate::actions::params::Move { account: "claude2".into(), ..Default::default() };
+        let folder = crate::actions::params::Move { lane: dir.to_string_lossy().into_owned(), ..Default::default() };
+        for to in [account, folder] {
+            assert_eq!(run_move(&engine, &cfg, key, to, &crate::actions::From::Here).unwrap_err(), "It's moving already.");
+        }
+        let queued = crate::agentmove::MoveRequest { session: key.into(), target_account: "claude2".into(), at: now_ms(), ..Default::default() };
+        assert_eq!(run_deferred_move(&engine, &cfg, &queued).unwrap_err(), "It's moving already.");
+        // One that came to nothing leaves it free to move.
+        drop(first);
+        drop(one_move(&board, &Default::default(), key, now_ms()).unwrap());
+
+        // Moved: not again, though the board is from before its copy.
+        let (path, copy) = (dir.join("origins.json"), "claude:claude2:copy");
+        crate::origins::write_handoff_in(&path, copy, key, true, None, true, false).unwrap();
+        let moved: crate::origins::Store = crate::store::read_or_default(&path);
+        let now = now_ms();
+        assert_eq!(one_move(&board, &moved, key, now).err().unwrap(), "“Atlas” has moved to claude2 already.");
+        // Its copy moves on from there, and a copy long gone doesn't keep it from moving again.
+        assert!(one_move(&board, &moved, copy, now).is_ok());
+        assert!(one_move(&board, &moved, key, now + crate::origins::LAUNCHING_TIMEOUT_MS + 1_000).is_ok());
+
+        // One whose copy names itself only once it has started (Codex) is moving until it does; a
+        // copy kept beside it isn't a move.
+        for (keep, moving) in [(false, true), (true, false)] {
+            let mut waits = crate::origins::Store::default();
+            waits.pending.push(crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: now, helper: false, report: false, opens: None, terminal: true });
+            waits.handovers.insert(now, crate::origins::PendingHandover { keep, was_pinned: false, seen_through: None });
+            assert_eq!(one_move(&board, &waits, key, now).is_err(), moving);
+        }
     }
 }
