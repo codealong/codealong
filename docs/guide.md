@@ -8710,8 +8710,28 @@ going at a time, gives it a folder for notes it keeps between its sessions, and 
 sent to it: by the schedules that wake it, by you, by other sessions and by the helpers it starts.
 `codealong bot add <name> --prompt …` makes one in the worktree you're in (`--worktree`, `--chat`),
 `bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|attach|remove` do the rest.
-So rather than fill in New bot, you can start a session and ask it for the bot you want, as New
+So rather than use New bot, you can start a session and ask it for the bot you want, as New
 bot's page says: it makes one with these.
+
+**New bot** asks what it should take care of. Say it in your own words, as you'd ask someone to do
+it, or start from a job: Morning brief, Inbox triage, My pull requests, Watch a page, Weekly report,
+or Keep watch, which makes an orchestrator (*An orchestrator*) and is offered while no bot keeps
+watch over All projects. A job fills in its name, its face, its instructions and when it runs, and
+you change what you like. With words of your own in the box the jobs wait until you clear it.
+
+- **Runs** is every weekday, day, week, month or hour, other times you write as a schedule's, or only
+  when you write to it. The page says when it runs next.
+- **Do a first run now** has it start on its job as soon as it's made, so you see how it goes and can
+  answer what it asks. It's ticked for a bot that runs by itself.
+- **Where** is a worktree, or a chat of its own, whose folder all its sessions share, so what
+  you've let it do from then on (*don't ask again*) holds for its next session too.
+- **Reads** shows for a job that needs a connector (Inbox triage needs your mail). The bot goes on an
+  account that has it, unless you picked one, and the page says so where none has.
+- **All settings** has everything else a bot's settings do.
+
+**Make bot** makes it with the schedule that wakes it, named after it, all at once, and shows its
+conversation. A time that can't be read makes nothing and says why. It may do what its account's
+permissions let any session do, without asking you first about more than they say.
 
 A session of yours can become a bot too, when what it's on has grown into something that goes on: an
 epic it should see through, say. Drag it onto the **Bots** heading in Sessions or onto **New bot** in
@@ -8822,7 +8842,7 @@ reply doesn't take its row and the panel away, until you pick another) and,
 with Started sessions set to Under their session, the sessions it started as yours (`codealong
 start` without `--helper`), whatever they wait on, as under a pinned session (listed on their own,
 each wears a "Started by" chip with the bot's face, double-click to open the bot); a bot with no session has a row of its own all the same, its glyph a dashed ring,
-saying what wakes it next. New bot makes one (Bot settings: its face,
+saying what wakes it next. New bot makes one, and Bot settings changes one (its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`; a new session of it starts out of sight when
 none of the accounts it starts on can start there, the place kept for later, and a start fails,
@@ -8854,8 +8874,8 @@ model picks for it, as the settings do. A bot's settings are a page in place of 
 panel or Edit bot… in its menu, with the way back at its top left (or Escape) and **Open
 conversation** at its right. Going anywhere else from the sidebar leaves them too; with something
 changed, they ask first whether to save it, discard it or keep editing. They
-label none of their fields: each says what it is in its tooltip, and only a new bot's say what a bot
-is. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
+label none of their fields: each says what it is in its tooltip. Only New bot's page says what a bot
+is, and labels what it asks. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
 ones last, each a click from its panel in Schedules (once what you changed in the settings is saved
 or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes

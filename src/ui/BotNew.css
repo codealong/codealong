@@ -1,0 +1,143 @@
+/* New bot's page (BotNew.tsx): what it should take care of, the jobs to start from, and a card of
+   what comes of it, a line each. */
+
+.ca-botnew-ask {
+  display: grid;
+  gap: var(--space-2);
+}
+.ca-botnew-ask h3 {
+  margin: 0;
+  font: var(--type-heading-lg);
+  color: var(--ink);
+}
+.ca-botnew-or {
+  margin: var(--space-1) 0 0;
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+.ca-botnew-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2);
+}
+/* Its emoji beside its name, what it does under both. */
+.ca-botnew-job {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 2px var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-botnew-job strong {
+  font: var(--type-body-strong);
+}
+.ca-botnew-job small {
+  grid-column: 2;
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+.ca-botnew-job:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.ca-botnew-job:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: var(--shadow-focus);
+}
+.ca-botnew-job.is-on {
+  border-color: var(--focus);
+}
+.ca-botnew-job:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ca-botnew-card {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.ca-botnew-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.ca-botnew-row + .ca-botnew-row {
+  border-top: 1px solid var(--line);
+}
+.ca-botnew-row > span {
+  font: var(--type-meta-strong);
+  color: var(--ink-3);
+}
+.ca-botnew-when {
+  display: grid;
+  gap: var(--space-2);
+}
+.ca-botnew-when small {
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+.ca-botnew-times {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ca-botnew-times > .ca-start-select {
+  flex: none;
+}
+.ca-botnew-field {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-body);
+  outline: none;
+}
+.ca-botnew-field.is-rule {
+  flex: 1 1 160px;
+  min-width: 0;
+  font: var(--type-code);
+}
+.ca-botnew-field:focus {
+  border-color: var(--focus);
+  box-shadow: var(--shadow-focus);
+}
+.ca-botnew-needs {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font: var(--type-body);
+  color: var(--ink-2);
+}
+.ca-botnew-needs svg {
+  flex: none;
+  margin-top: 2px;
+}
+.ca-botnew-needs.is-missing svg {
+  color: var(--attn);
+}
+
+.ca-botnew-all > summary {
+  width: fit-content;
+  font: var(--type-meta-strong);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.ca-botnew-settings {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}

@@ -680,9 +680,9 @@ you, suggests replies and flags agents getting in each other's way, without mess
 and speaks only for what you don't see already ([its skill](skills/codealong/references/orchestrate.md)).
 Each orchestrator is a bot: an agent Codealong keeps going under a name of its own, with notes it
 keeps between its sessions and a conversation view of its own apart from its sessions' records.
-Make your own with **New bot** in the sidebar (or drag a session onto Bots or New bot, or run
-`codealong bot add`), and wake it with schedules or write to
-it by name (`bot:triage`). Any bot or session can delegate work to [helpers](skills/codealong/SKILL.md#helpers)
+Make your own with **New bot** in the sidebar: say what it should take care of, or start from a job
+like a morning brief or inbox triage, and when it runs. (Or drag a session onto Bots or New bot, or
+run `codealong bot add`.) Wake it with more schedules, or write to it by name (`bot:triage`). Any bot or session can delegate work to [helpers](skills/codealong/SKILL.md#helpers)
 that report back to it (`codealong start --helper --report`). Helpers can use an existing worktree
 or start in a new one.
 

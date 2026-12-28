@@ -1152,9 +1152,9 @@ fn with_instead(message: Option<String>, instead: Option<String>) -> Option<Stri
 /// (`Adapter::names_at_start`) or Codealong's agent one as a title. Returns whether it took it.
 #[allow(clippy::too_many_arguments)]
 fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>) -> Result<(Started, bool)> {
-    // A session in no project gets a folder of its own among Codealong's chats, made once the
-    // start is known to be good.
-    let chat = lane.starts_chats.then(|| chat_folder_in(Path::new(&lane.path)));
+    // A session in no project gets a folder of its own among Codealong's chats (a bot's, the bot's),
+    // made once the start is known to be good.
+    let chat = lane.starts_chats.then(|| tools.map_or_else(|| chat_folder_in(Path::new(&lane.path)), |t| crate::bots::chat_folder_in(Path::new(&lane.path), &t.bot)));
     let folder = chat.as_deref().unwrap_or(Path::new(&lane.path));
     if chat.is_none() && !folder.is_dir() {
         bail!("{} isn't there any more.", tilde(folder));

@@ -1,11 +1,12 @@
 // Modal dialogs and background hosts rendered at the root of the main window (App.tsx).
 
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { showQuick, windowLabel, type Reveal } from '../api';
 import { availableBots } from '../quickBots';
 import { homeOf } from '../lanes';
+import { useLatest } from '../latest';
 import { askWords } from '../snooze';
-import type { Board, DevicesView, Lane, TeamFile } from '../types';
+import type { Board, BotItem, DevicesView, Lane, TeamFile } from '../types';
 import type { useBoardEdits } from '../boards/useBoardEdits';
 import type { useMainWindowChrome } from '../useMainWindowChrome';
 import type { useSchedulesView } from '../useSchedulesView';
@@ -83,12 +84,27 @@ interface BotPageHostProps {
   onShowSession: (laneId: string, key: string) => void;
 }
 
+/** Shows a bot that was just made, its first run in its conversation, once the board has it: it
+ *  comes a moment after it's made. Not once you've opened another bot's page meanwhile. */
+function useShowMade(bots: readonly BotItem[] | undefined, open: boolean, onShowBot: (id: string) => void): (id: string) => void {
+  const [made, setMade] = useState<string | null>(null);
+  const show = useLatest(onShowBot);
+  const there = !!made && !!bots?.some((b) => b.id === made);
+  useEffect(() => {
+    if (!made || !(there || open)) return;
+    setMade(null);
+    if (!open) show.current(made);
+  }, [made, there, open, show]);
+  return setMade;
+}
+
 /** A bot's settings, or a new one's, where something asked for them (botDialog.ts `openBotDialog`):
  *  a page over the list and the panel, which stay as they were under it (App.css). */
 export function BotPageHost({ board, devices, now, back, report, onShowSchedule, onShowBot, onShowSession }: BotPageHostProps) {
   const on = useBotDialog();
+  const showMade = useShowMade(board?.bots, on !== null, onShowBot);
   if (!isBotPage(on) || !board) return null;
-  if (on === 'new') return <BotDialog key="new" page={{ back }} bot={null} board={board} devices={devices} now={now} />;
+  if (on === 'new') return <BotDialog key="new" page={{ back }} bot={null} onMade={showMade} board={board} devices={devices} now={now} />;
   if ('adding' in on) return <BotDialog key={on.adding.id} page={{ back }} bot={null} adding={on.adding} onMade={() => report.info(`You have a copy of ${on.adding.name}.`)} board={board} devices={devices} now={now} />;
   if (!isBotThere(on)) {
     const { session, lane } = on.of;
