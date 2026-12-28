@@ -241,6 +241,9 @@ struct Hosted {
     options: Value,
     /// Its agent has it on no model, and what to put it on once it can (`modelless.rs`).
     no_model: Option<NoModel>,
+    /// The mode it was in when its agent lost it (`lost::forget`), which it's put back in as it's
+    /// picked up (`start_mode::picked_up`), and not loaded until it is.
+    mode_back: Option<String>,
     /// It's in hosted.json, which notes its turn while it runs (`note_turn`).
     remembered: bool,
     /// Test-only override for `hosted.json` so unit tests can exercise `note_turn` / `sync_turn`
@@ -1453,7 +1456,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
     let (answer, mode_seq) = start_mode::picked_up(ag, key, id, answer, &gate, base_meta, asked_model, tools.is_some_and(|t| t.asks_first))?;
     let final_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), mode_seq.unwrap_or(*s)));
     let options = answer.get("configOptions").cloned().unwrap_or_default();
-    set(key, |h| { h.loaded = true; options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
+    set(key, |h| { (h.loaded, h.mode_back) = (true, None); options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
     Ok((answer, final_meta))
 }
 
