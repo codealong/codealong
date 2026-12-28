@@ -261,6 +261,7 @@ fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &
         out.push(entry);
     }
     let mut unheard = yours.iter().peekable();
+    let mut before = prior;
     let last = turns.len().saturating_sub(1);
     for (i, t) in turns.iter().enumerate() {
         let going_on = open && i == last;
@@ -287,15 +288,24 @@ fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &
         let words = last_words.map(|d| d.text.trim().to_string()).unwrap_or_default();
         let made = posts.iter().filter(|&&p| p + SLACK_MS >= began && p <= ended + SLACK_MS).count() as u32;
         let base = Entry { at: ended, session: session.to_string(), n, from: Some(began), to: Some(ended), failed: failed && i == last, posts: made, ..Entry::default() };
-        out.push(match heard {
-            Some(_) => Entry { kind: Kind::Reply, text: words, heard, ..base },
+        let kind = if heard.is_some() || (before == Some(Kind::Reply) && carries_on(t)) { Kind::Reply } else { Kind::Turn };
+        before = Some(kind);
+        out.push(match kind {
+            Kind::Reply => Entry { kind, text: words, heard, ..base },
             // A dash in a turn you didn't start says nothing (an orchestrator's run with nothing
             // new answered with one, as it was once asked to: listen.rs `says_nothing`); your
             // reply is what it said, whatever it was.
-            None => Entry { kind: Kind::Turn, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: woke_by(&t.prompts), ..base },
+            _ => Entry { kind, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: woke_by(&t.prompts), ..base },
         });
     }
     out
+}
+
+/// Whether Codealong had `t` carry on what stopped the turn before it (a usage limit its session
+/// moved away from or waited out, a lost connection, a turn cut off): it goes on with that turn,
+/// so where that one was yours, this one's last words are your reply.
+fn carries_on(t: &Turn) -> bool {
+    t.prompts.iter().any(|p| p.kind == "codealong" && p.glance.as_ref().map_or_else(|| crate::glance::of(&p.text).about, |g| g.about) == crate::glance::About::CarryOn)
 }
 
 /// What turn `t` said along the way once it had taken the first of what you sent (`taken`, oldest

@@ -9015,7 +9015,10 @@ The panel of a bot's session now shows its conversation: what you wrote at the r
 to you whole at the left, as a session's replies read, with no name over each (a post's sessions,
 todos and PRs as links under it), in the order they happened, the turns in a row
 that said nothing to you folded into a line (what woke the first, how many more; a click opens a line
-each), a turn that failed in full, and a line across where another session took over. Its answer to
+each), a turn that failed in full, and a line across where another session took over. What you write
+as you deny what it asks (a move off an account at its limit, say) shows as yours too. Where a usage
+limit, a lost connection or the like stopped a turn of yours and Codealong had it carry on, on
+another account or the same one, what it says then is its reply to you. Its answer to
 a message you sent while it was at work shows under that message, and what else it said on the way
 through a turn of yours is folded into a line (how many updates, and the latest; a click opens each in
 full). Files it presents show as the same card a session's do, where it presented them: above its

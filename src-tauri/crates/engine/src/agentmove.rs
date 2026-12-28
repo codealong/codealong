@@ -1672,8 +1672,10 @@ mod tests {
         assert!(pending_for(key).is_some());
 
         // Build the board with the active move-ask overlay (`Status::Needs`, `waits_on_you == true`).
+        let bot = crate::model::SessionBot { id: "b-deny".into(), slug: "atlas".into(), name: "Atlas".into(), n: 2, current: true, ..Default::default() };
         let mut overlaid = session(key, Status::Idle);
         overlaid.live = true;
+        overlaid.bot = Some(bot.clone());
         overlay(&mut overlaid);
         assert_eq!(overlaid.status, Status::Needs);
         assert!(crate::send::waits_on_you(&overlaid));
@@ -1691,6 +1693,7 @@ mod tests {
             }
             let mut refreshed = session(key, Status::Idle);
             refreshed.live = true;
+            refreshed.bot = Some(bot.clone());
             overlay(&mut refreshed);
             board_with(vec![refreshed])
         });
@@ -1699,6 +1702,7 @@ mod tests {
         let delivered_in = delivered.clone();
         let polls_in = polls.clone();
         let cfg_in = cfg.clone();
+        let dir = crate::fixtures::scratch("agentmove-deny-bot");
         let call = crate::actions::Call { from: &crate::actions::From::Here, key, params: &serde_json::Value::Null };
         let res = answer_with(&engine, &call, key, &id, api::Answer::Deny, Some("Stay here and use a helper instead"), |e, c, k, m, said| {
             crate::actions::sent_after_with(
@@ -1707,6 +1711,7 @@ mod tests {
                 k,
                 m,
                 said,
+                &dir,
                 || {
                     let (lock, cv) = &*polls_in;
                     let mut n = lock.lock().unwrap();
@@ -1716,7 +1721,7 @@ mod tests {
                 },
                 |to, text, sender| {
                     delivered_in.lock().unwrap().push((to.to_string(), text.to_string(), matches!(sender, crate::send::Sender::You)));
-                    Ok("Sent.".into())
+                    Ok(crate::send::sent("Sent.".into()))
                 },
             )
         });
@@ -1726,5 +1731,9 @@ mod tests {
         let sent = delivered.lock().unwrap();
         assert_eq!(sent.len(), 1, "replacement text must be delivered exactly once");
         assert_eq!(sent[0], (key.to_string(), "Stay here and use a helper instead".to_string(), true));
+        // A bot's session: what you wrote is in its conversation as yours. It once wasn't, and was
+        // nowhere to be seen once its turn had ended.
+        let heard: Vec<_> = crate::bots::voice::read_in(&dir, "b-deny").into_iter().map(|e| (e.kind, e.text, e.session)).collect();
+        assert_eq!(heard, [(crate::bots::voice::Kind::You, "Stay here and use a helper instead".to_string(), key.to_string())]);
     }
 }

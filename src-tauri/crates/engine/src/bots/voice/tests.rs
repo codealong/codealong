@@ -27,6 +27,24 @@ fn a_turn_of_yours_is_closed_by_its_reply_and_any_other_by_a_note_of_what_woke_i
     assert!(got[1].speaks());
 }
 
+/// A turn of yours a usage limit stopped goes on in the turn told to carry on, in the copy its
+/// session moved to too: that turn's last words are your reply. They were once folded away as a
+/// turn you didn't start. Carrying on a turn that wasn't yours still says nothing.
+#[test]
+fn a_turn_told_to_carry_on_yours_closes_with_your_reply() {
+    let stopped = [item(1_000, "you", "Is it ready to merge?"), item(1_300, "agent", "You've hit your 5-hour limit.")];
+    let carried = [item(11_000, "codealong", crate::start::GO_ON), item(12_000, "agent", "It's ready: merge it."), item(20_000, "codealong", "A helper's report."), item(21_000, "agent", "Noted.")];
+    let yours = [(900, "Is it ready to merge?".to_string())];
+    let said = |got: &[Entry]| got.iter().map(|e| (e.kind, e.text.clone(), e.heard)).collect::<Vec<_>>();
+    let reply = (Kind::Reply, "It's ready: merge it.".to_string(), None);
+    let noted = (Kind::Turn, "Noted.".to_string(), None);
+    // Read at once, and with the stopped turn already in the log, as after a move.
+    let whole = closing(&[&stopped[..], &carried[..]].concat(), &yours, &[], "k", 1, false);
+    assert_eq!(said(&whole), [(Kind::Reply, "You've hit your 5-hour limit.".to_string(), Some(900)), reply.clone(), noted.clone()]);
+    assert_eq!(said(&read_turns(&carried, &[], &[], "copy", 1, false, Some(Kind::Reply), false)), [reply, noted.clone()]);
+    assert_eq!(said(&read_turns(&carried, &[], &[], "copy", 1, false, Some(Kind::Turn), false)), [(Kind::Turn, "It's ready: merge it.".to_string(), None), noted]);
+}
+
 /// Prompts in a row are one turn, whatever woke it (a schedule you made goes as yours, its line
 /// saying which); a turn that posted or failed speaks; what ended a turn read before is passed
 /// over; and what you sent while it worked is answered by the turn after, not the one going on.
