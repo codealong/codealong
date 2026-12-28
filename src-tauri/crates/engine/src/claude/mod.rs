@@ -601,6 +601,22 @@ impl crate::harness::Acp for ClaudeCode {
     fn session_ended(&self, error: &Value) -> bool {
         error.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("process exited unexpectedly"))
     }
+
+    /// "Internal error: The Claude Agent session has ended. Please start a new session.", once the
+    /// stream from its `claude` ended or broke with the process not seen to die (0.114.0,
+    /// `queryClosed`).
+    fn session_over(&self, error: &Value) -> bool {
+        error.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("The Claude Agent session has ended"))
+    }
+
+    /// `Session <id>: Claude Agent process died: Claude Code process terminated by signal SIGKILL`,
+    /// or `… exited with code 1`, with `. stderr: …` where its `claude` said something (it takes a
+    /// SIGTERM itself, and exits with code 143); `Session <id>: query stream error: …` for a stream
+    /// that broke (0.114.0).
+    fn end_logged<'a>(&self, line: &'a str, id: &str) -> Option<&'a str> {
+        let (_, said) = line.split_once(&format!("Session {id}: "))?;
+        ["Claude Agent process died: ", "query stream error: "].into_iter().find_map(|lead| said.strip_prefix(lead)).map(str::trim).filter(|why| !why.is_empty())
+    }
 }
 
 
@@ -981,6 +997,18 @@ fn holds_in(mode: Option<&str>) -> bool {
 mod tests {
     use super::*;
     use super::start::{claude_resume_input, resume_job_command};
+
+    /// The lines claude-agent-acp 0.114.0's log has for a session whose `claude` ended.
+    #[test]
+    fn its_adapters_log_says_why_a_sessions_process_ended() {
+        let acp = crate::harness::Adapter::acp(&ClaudeCode).unwrap();
+        let why = |line: &str| acp.end_logged(line, "aa-1").map(String::from);
+        assert_eq!(why("Session aa-1: Claude Agent process died: Claude Code process terminated by signal SIGKILL").as_deref(), Some("Claude Code process terminated by signal SIGKILL"));
+        assert_eq!(why("Session aa-1: Claude Agent process died: Claude Code process exited with code 1. stderr: out of memory").as_deref(), Some("Claude Code process exited with code 1. stderr: out of memory"));
+        assert_eq!(why("Session aa-1: query stream error: socket hang up").as_deref(), Some("socket hang up"));
+        assert_eq!(why("Session aa-12: Claude Agent process died: Claude Code process exited with code 1"), None, "another session's");
+        assert_eq!(why("Session aa-1: resumed"), None);
+    }
 
     /// Clean up worktree…, Archive and the sweep take a job that held the worktree with it, but
     /// not one whose scratch folder holds work that's nowhere else, which `claude rm` would delete

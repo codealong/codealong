@@ -160,7 +160,7 @@ fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStep
         }
         TurnStart::Prompt(text, author, turn) => {
             let sent = send_prompt(ag, key, &text, author, turn)?;
-            if sent.4.as_ref().is_err_and(lost::not_held) { lost::send_again(ag, key, &text, author, sent) } else { Some(sent) }
+            lost::answered(ag, key, &text, author, sent)
         }
     }
 }

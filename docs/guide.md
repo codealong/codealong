@@ -870,8 +870,10 @@ than an hour before is left for you, since Codealong was gone a while. Each cut 
 session cut off again straight after a few times running (its agent dies as it's picked up) is
 left for you, with a notice. A Claude Code session Codealong runs has a process of its own: one
 that ends partway through a turn (killed, crashed) is carried on the same way, and one that ends
-between turns is picked up again by your next message, or by a model or mode you pick for it. An
-automatic review is carried on by its round instead (*Automatic reviews*).
+between turns is picked up again by your next message, or by a model or mode you pick for it.
+`server.log` (*Codealong's server*) says when Codealong found one gone, and what the account's own
+log beside it (`acp-<account>.log`) last says ended its process: a signal, or an exit code and what
+it printed. An automatic review is carried on by its round instead (*Automatic reviews*).
 `codealong session wait` on such a session (a Codex helper, say) waits through the restart and
 the carrying on, rather than coming back with the cut. `[sessions] continue_after_restart = false`
 (Settings › Automation) turns that off.
