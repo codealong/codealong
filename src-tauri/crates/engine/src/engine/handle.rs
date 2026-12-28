@@ -88,7 +88,9 @@ impl Handle {
                         let _ = reply.send(Ok(1));
                     }
                     Msg::Quiet(keys, quiet, reply) => {
-                        keys.iter().for_each(|k| drop(seen.set_quiet(k, quiet)));
+                        for k in &keys {
+                            seen.set_quiet(k, quiet);
+                        }
                         let _ = reply.send(1);
                     }
                     Msg::PageWent(key, at, went) => seen.page_went(&key, at, went),

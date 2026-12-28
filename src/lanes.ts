@@ -333,7 +333,7 @@ export function sideTitle(g: Pick<SideGlance, 'question'>): string {
 
 /** Where what a session is ahead for comes: moved by you, having paged you, urgent, Loud, moved by
  *  an agent. */
-const raiseRank = (r: Raised) => (r.kind ? { paged: 1, urgent: 2, loud: 3, move: 0 }[r.kind] : r.agent ? 4 : 0);
+const raiseRank = (r: Raised) => (r.kind && r.kind !== 'move' ? { paged: 1, urgent: 2, loud: 3 }[r.kind] : r.agent ? 4 : 0);
 
 /**
  * The sessions ahead of the rest of what waits on you (`Session.raised`), in order: the ones you
