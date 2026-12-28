@@ -776,8 +776,10 @@ fn finish_idle_switch(key: &str, owner: &Arc<ConfigOwner>, is_model: bool, start
 /// (`send::switch_mode`): its config option in the category `mode`, which claude-agent-acp
 /// passes on to its `claude` at once, mid-turn too, as Shift+Tab does in a terminal. Returns the
 /// mode it's in now, as its agent says: claude-agent-acp offers Auto to a model that doesn't take
-/// it, and puts the session in Accept edits instead.
+/// it, and puts the session in Accept edits instead. It's picked up in that one from then on
+/// (`modes.rs`).
 pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path>) -> Result<String> {
+    let pick = super::modes::Pick::new(key, mode);
     let (owner, confirmed) = super::lost::again(|| set_option(a, key, "mode", mode, fallback))?;
     let options = state()
         .sessions
@@ -785,7 +787,9 @@ pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path
         .filter(|h| Arc::ptr_eq(&h.config_owner.0, &owner))
         .map(|h| h.options.clone())
         .ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-    Ok(current_option(&options, "mode").or_else(|| current_option(&confirmed, "mode")).unwrap_or_else(|| mode.to_string()))
+    let mode = current_option(&options, "mode").or_else(|| current_option(&confirmed, "mode")).unwrap_or_else(|| mode.to_string());
+    pick.keep(&mode);
+    Ok(mode)
 }
 
 /// Picks session `key` up in the account's process when needed and returns its leased agent, id,
@@ -857,15 +861,7 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>, owner: Opti
 /// `ConfigOwner` write sequence so mode switches never race model/effort replies, and fails if
 /// release invalidates the hosted instance before the RPC is confirmed.
 fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<(Arc<ConfigOwner>, Value)> {
-    let owner = {
-        let mut st = state();
-        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        // One its agent lost goes in the mode you pick now, not back in the one it was in.
-        if category == "mode" && h.mode_back.is_some() && offered_option(&h.options, "mode", value).is_some() {
-            h.mode_back = Some(value.to_string());
-        }
-        Arc::clone(&h.config_owner.0)
-    };
+    let owner = state().sessions.get(key).map(|h| Arc::clone(&h.config_owner.0)).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     let (ag, id, options, _) = ready_options(a, key, fallback, Some(&owner))?;
     let Some(config_id) = offered_option(&options, category, value) else {
         drop(ag);

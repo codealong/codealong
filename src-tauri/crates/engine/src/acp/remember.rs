@@ -57,11 +57,14 @@ pub(super) struct Remembered {
     /// user's behalf (`acp::set_accept_all`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) accept_all: bool,
+    /// The mode it was last switched to (`modes.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mode: Option<super::modes::Picked>,
 }
 
 impl Remembered {
     pub(super) fn new(harness: Harness, account: String, id: String, cwd: String) -> Self {
-        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), priority_next: Vec::new(), priority_next_ids: Vec::new(), in_flight: None, returned: Vec::new(), accept_all: false }
+        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), priority_next: Vec::new(), priority_next_ids: Vec::new(), in_flight: None, returned: Vec::new(), accept_all: false, mode: None }
     }
 
     fn needs_migration(&self) -> bool {

@@ -16,7 +16,7 @@
 //!   up afresh, and the prompt, which may have got to the process, is yours to send again
 //!   (`give_up`).
 //!
-//! However it's picked up, it's put back in the mode it was in first (`Hosted::mode_back`).
+//! However it's picked up, it's put back in the mode it was in first (`modes.rs`).
 //!
 //! The adapter writes why a process ended only in its own log, among all else and with no time, so
 //! the server's log gets it too as Codealong finds the session gone (`forget`).
@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use super::queue::{self, QueueAuthor, StartingPrompt};
 use super::remember::note_queue_and_turn_locked;
 use super::turn::{send_prompt, TurnStepOutcome};
-use super::{current, current_option, handover, load, lock_turn_sync, log_path, notify, release, resume_cwd, slot, state, Agent, Change, Claim, TurnMark};
+use super::{current, handover, load, lock_turn_sync, log_path, notify, release, resume_cwd, slot, state, Agent, Change, Claim, TurnMark};
 use crate::config::AccountCfg;
 
 /// The protocol's error for a request about a session, or anything else, its agent doesn't have.
@@ -66,7 +66,7 @@ pub(super) fn not_held(e: &anyhow::Error) -> bool {
 }
 
 /// Marks session `id` as one `ag` doesn't hold, so its next use picks it up again, and says so in
-/// the server's log the first time, with why its process ended. The mode it's in is kept for then.
+/// the server's log the first time, with why its process ended.
 pub(super) fn forget(ag: &Agent, id: &str) {
     let mut lost = Vec::new();
     {
@@ -75,10 +75,7 @@ pub(super) fn forget(ag: &Agent, id: &str) {
             return;
         }
         for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == ag.account && h.id == id) {
-            if h.loaded {
-                lost.push(key.clone());
-                h.mode_back = current_option(&h.options, "mode");
-            }
+            if h.loaded { lost.push(key.clone()); }
             (h.loaded, h.held) = (false, false);
         }
     }
@@ -224,11 +221,12 @@ fn give_back(key: &str, text: &str, author: Option<QueueAuthor>, turn: &Claim) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
     use super::super::options::Switched;
+    use super::super::current_option;
     use super::super::tests::{cleanup_session, heard, stand_in, test_account, wait_until};
     use super::super::{cancel, carry_on, init, key_of, overlay_at, send_as, switch, switch_mode, CarriedOn, Hosted, Remembered};
     use super::*;
@@ -241,7 +239,7 @@ mod tests {
     /// the session; a prompt saying "die" ends its process under the turn, one saying "over" finds it
     /// ended by itself, which the session stays as until it's closed, and one saying "said" is
     /// answered so after the agent spoke.
-    fn adapter(gone: bool, resume: &str) -> String {
+    pub(in crate::acp) fn adapter(gone: bool, resume: &str) -> String {
         format!(
             r#"gone={gone} over=0
 while IFS= read -r line; do
@@ -274,11 +272,21 @@ done"#,
 
     /// Picks the session up again.
     fn picks_up() -> String {
-        format!(r#"gone=0; ok '{{"configOptions":{}}}'"#, options("default"))
+        picks_up_in("default")
+    }
+
+    pub(in crate::acp) fn picks_up_in(mode: &str) -> String {
+        format!(r#"gone=0; ok '{{"configOptions":{}}}'"#, options(mode))
+    }
+
+    fn was_put_in(key: &str, mode: &str) {
+        let mut st = state();
+        st.sessions.get_mut(key).unwrap().options = options(mode);
+        st.modes.insert(key.to_string(), super::super::modes::Picked { mode: mode.into(), at: crate::util::now_ms() });
     }
 
     /// What it lists of a session in `mode`.
-    fn options(mode: &str) -> Value {
+    pub(in crate::acp) fn options(mode: &str) -> Value {
         json!([
             { "id": "model", "category": "model", "currentValue": "opus", "options": [{ "value": "opus" }, { "value": "sonnet" }] },
             { "id": "mode", "category": "mode", "currentValue": mode, "options": [{ "value": "default" }, { "value": "plan" }] },
@@ -287,7 +295,7 @@ done"#,
 
     /// Session s1 on `account`, loaded in a stand-in running `script`, as Codealong has it whose
     /// agent said nothing of its process's end.
-    fn hosted(account: &str, script: &str) -> (PathBuf, String, Arc<Agent>) {
+    pub(in crate::acp) fn hosted(account: &str, script: &str) -> (PathBuf, String, Arc<Agent>) {
         init(|_| {});
         let dir = store::test_dir(account);
         let file = dir.join("hosted.json");
@@ -300,17 +308,17 @@ done"#,
         (dir, key, ag)
     }
 
-    fn say(account: &str, key: &str, text: &str) {
+    pub(in crate::acp) fn say(account: &str, key: &str, text: &str) {
         assert_eq!(send_as(&test_account(account, "claude"), key, text, None, Some(QueueAuthor::User)).unwrap().message, "Sent.");
     }
 
-    fn ends(key: &str) -> Hosted {
+    pub(in crate::acp) fn ends(key: &str) -> Hosted {
         wait_until("the turn to end", 30, || !state().sessions[key].running);
         state().sessions[key].clone()
     }
 
     /// What the agent was asked, by its method, a prompt with its text.
-    fn asked(dir: &Path) -> Vec<String> {
+    pub(in crate::acp) fn asked(dir: &Path) -> Vec<String> {
         heard(dir)
             .iter()
             .map(|l| {
@@ -407,7 +415,7 @@ done"#,
     fn a_message_goes_in_the_mode_its_session_was_in() {
         let account = "test-lost-mode";
         let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
-        state().sessions.get_mut(&key).unwrap().options = options("plan");
+        was_put_in(&key, "plan");
         say(account, &key, "continue");
         let h = ends(&key);
         assert_eq!(asked(&dir), ["prompt continue", "resume", "set_config_option", "prompt continue"]);
@@ -417,7 +425,7 @@ done"#,
         // One it isn't put back in isn't loaded, and the message comes back: sent again, it's put
         // back first again.
         let (dir, key, _ag) = hosted(account, &adapter(true, &format!("refuse=${{refuse:-1}}; {}", picks_up())));
-        state().sessions.get_mut(&key).unwrap().options = options("plan");
+        was_put_in(&key, "plan");
         say(account, &key, "continue");
         let h = ends(&key);
         assert_eq!(asked(&dir), ["prompt continue", "resume", "set_config_option"]);
@@ -425,17 +433,18 @@ done"#,
         say(account, &key, "continue");
         let h = ends(&key);
         assert_eq!(asked(&dir)[3..], ["resume", "set_config_option", "prompt continue"]);
-        assert_eq!((h.error, h.mode_back, current_option(&h.options, "mode").as_deref()), (None, None, Some("plan")));
+        assert_eq!((h.error, current_option(&h.options, "mode").as_deref()), (None, Some("plan")));
         cleanup_session(account, &key, &dir);
 
-        // A mode its agent doesn't offer any more: nothing goes until you pick another.
-        let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
-        state().sessions.get_mut(&key).unwrap().options = options("gone");
+        // A mode its agent doesn't offer any more, where it would skip your prompts instead: nothing
+        // goes until you pick another.
+        let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up_in("bypassPermissions")));
+        was_put_in(&key, "gone");
         say(account, &key, "continue");
-        assert!(ends(&key).error.is_some_and(|e| e.contains("(gone). Pick one")));
+        assert!(ends(&key).error.is_some_and(|e| e.contains("(gone)")));
         // It isn't open now, so the next is turned down as it's sent, and stays in the reply box.
         let e = send_as(&test_account(account, "claude"), &key, "continue", None, Some(QueueAuthor::User)).unwrap_err();
-        assert!(e.to_string().contains("(gone). Pick one"), "{e}");
+        assert!(e.to_string().contains("(gone)"), "{e}");
         assert_eq!(asked(&dir), ["prompt continue", "resume", "resume"]);
         assert_eq!(switch_mode(&test_account(account, "claude"), &key, "plan", None).unwrap(), "plan");
         say(account, &key, "continue");

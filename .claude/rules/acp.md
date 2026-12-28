@@ -289,6 +289,12 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   closed first (`Acp::session_over`). codex-acp 2.14.1 answers `-32002` "Session <id> not found"
   with `data.sessionId`, also before a turn starts; what OpenCode's, Antigravity's and Cursor's
   answer isn't checked.
+- What a session is picked up in after `session/close` or a new adapter, asked of each on 2026-12-28
+  (a mode set, a prompt, then another mode set and no prompt, `session/resume` after each):
+  claude-agent-acp 0.114.0 goes by the last prompt, so a mode set since is gone; codex-acp 2.14.1 is
+  back in `agent` and `agy acp` in `default` whatever was set or prompted in. So the mode a session
+  was last switched to is kept in hosted.json and set again at the pick-up (`acp/modes.rs`,
+  `Acp::resumes_in_mode`).
 - What ended them all at once (2026-12-28: the 22 Claude Code sessions four adapters held, all but the
   one whose agent did it) was an agent's `pkill -f "xcodebuild …" -u $(id -u)`: BSD's `pkill` reads
   no options after the first pattern, so `-u` and `501` were patterns too, and with `-f` they're in
