@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { dueWants, queueFoot, queueListed, queueSections, quickReply } from './queueView';
-import { ALL_PROJECTS } from './quick';
+import { dueWants, queueFoot, queueListed, queueSections, queueWants, quickReply } from './queueView';
+import { ALL_PROJECTS, WINDOW_READS, projectCounts } from './quick';
+import { bot } from './testing/fixtures';
+import { listedStatus, waitsOnYou } from './lanes';
 import type { Board, Lane, PrItem, Session, Todo } from './types';
 
 const NOW = new Date(2026, 10, 3, 15, 0).getTime();
@@ -33,6 +35,36 @@ describe('the Queue page', () => {
       ['Due', ['todo:t-1']],
       ['Your turn', ['done']],
     ]);
+  });
+
+  it('queues a working bot once for all its open questions and keeps its turn running', () => {
+    const askedAt = NOW - 2 * HOUR;
+    const mark = { id: 'b-watch', n: 4, name: 'Watch', slug: 'watch', current: true, askedAt };
+    const busy = session('watch', { status: 'working', statusSince: NOW, bot: mark, detail: 'Building', quiet: true });
+    const question = (question: string) => ({ question, options: [], multiSelect: false });
+    const asks = [
+      { id: 'one', at: NOW - 3 * HOUR, title: 'Storage', questions: [question('Which disk?'), question('How much?')] },
+      { id: 'two', at: askedAt, questions: [question('When to start?')] },
+    ];
+    const bots = [bot({ session: busy.key, asks })];
+    const other = session('later', { status: 'needs', statusSince: NOW - HOUR });
+    const b = board([lane('Northwind', [other, busy])], { bots });
+    const { waiting, rows } = queueListed(b, ALL_PROJECTS);
+    expect([waiting, rows.map((r) => r.key)]).toEqual([2, ['watch', 'later']]);
+    expect(queueSections(rows).map((s) => s.label)).toEqual(['Needs you']);
+    expect(WINDOW_READS.sinceOf(rows[0])).toBe(askedAt);
+    expect(queueWants(busy, bots, NOW)).toBe('3 questions · Storage');
+    expect(queueWants(busy, [bot({ asks: asks.slice(1) })], NOW)).toBe('When to start?');
+    expect(projectCounts(b, ['Northwind']).Northwind.needs).toBe(2);
+    expect(queueFoot(b, ALL_PROJECTS, NOW).working).toBe(0);
+    expect([busy.status, busy.statusSince, waitsOnYou(busy)]).toEqual(['working', NOW, false]);
+    const held = { ...busy, status: 'needs' as const, need: 'approval' as const, detail: 'Run the build?' };
+    expect(queueWants(held, bots, NOW)).toBe('Run the build?');
+    expect(listedStatus({ ...busy, bot: { ...mark, current: false } })).toBe('working');
+    expect(listedStatus({ ...busy, snoozedUntil: NOW + HOUR })).toBe('working');
+    busy.bot = { ...mark, askedAt: undefined };
+    expect(queueListed(b, ALL_PROJECTS).rows.map((r) => r.key)).toEqual(['later']);
+    expect(queueFoot(b, ALL_PROJECTS, NOW).working).toBe(1);
   });
 
   it('says when a due todo was due with what it wants, which its row’s age has no room for', () => {

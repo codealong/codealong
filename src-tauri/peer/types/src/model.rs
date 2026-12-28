@@ -825,6 +825,10 @@ pub struct SessionBot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub current: bool,
+    /// When the newest still-open question was asked, on the bot's current session only.
+    /// It waits in the queue even while the session's turn goes on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
     /// The bot is paused: the schedules that wake it are skipped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
@@ -1011,6 +1015,17 @@ impl Session {
     /// `src/lanes.ts` `listedStatus` says the same for the windows.
     pub fn paged_midturn(&self) -> bool {
         self.paged.is_some() && self.status == Status::Working
+    }
+
+    /// When it asked for you while still working. A page has its own place ahead of the
+    /// queue. An open bot question waits in the usual order and can be snoozed.
+    pub fn midturn_wait(&self) -> Option<i64> {
+        if self.status != Status::Working {
+            return None;
+        }
+        self.paged.as_ref().map(|p| p.at).or_else(|| {
+            self.bot.as_ref().filter(|b| b.current && !self.held_back()).and_then(|b| b.asked_at)
+        })
     }
 
     /// Whether it waits on its user as an agent watching it hears (a helper's report, `codealong

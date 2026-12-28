@@ -2,7 +2,7 @@
 // actions on top of a board or bar feed so every window shows changes immediately, and deciding
 // when each change has landed in a newer board or transcript and can be dropped.
 
-import { byRaise, madeQuiet, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
+import { byRaise, madeQuiet, midturnWait, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable, type ListedSession } from './lanes';
 import { asksYou, heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
 import { outOfLine, pageAnswered, pagedMidturn, takenUp, withLoud, withUrgent, type Ahead as AheadOf } from './raised';
@@ -358,7 +358,7 @@ export function lanesAhead(lanes: Lane[], changes: Ahead[]): Lane[] {
     changed = true;
     // The lane's status and sentence come from its sessions' statuses and headlines; a snooze
     // alone leaves them.
-    const moved = sessions.some((s, i) => s.status !== l.sessions[i].status || s.archived !== l.sessions[i].archived || s.title !== l.sessions[i].title || !!s.paged !== !!l.sessions[i].paged);
+    const moved = sessions.some((s, i) => s.status !== l.sessions[i].status || s.archived !== l.sessions[i].archived || s.title !== l.sessions[i].title || midturnWait(s) !== midturnWait(l.sessions[i]));
     return moved ? relaned(l, sessions) : { ...l, sessions };
   });
   return changed ? out : lanes;
@@ -367,9 +367,9 @@ export function lanesAhead(lanes: Lane[], changes: Ahead[]): Lane[] {
 const LOGO_RANK: LogoStatus[] = ['error', 'needs', 'unread', 'working', 'idle'];
 
 /** A session's color on the mark: a snoozed one only while it works, one set aside as its side
- *  conversation works for it, and one that paged you while its turn goes on as one that needs you. */
-function logoColor(s: { status: Status; snoozedUntil?: number | null; aside?: number | null; paged?: Raised }): LogoStatus {
-  if (pagedMidturn(s)) return 'needs';
+ *  conversation works for it, and one that asks for you while working as one that needs you. */
+function logoColor(s: ListedSession): LogoStatus {
+  if (midturnWait(s) != null) return 'needs';
   if (s.status === 'working') return 'working';
   if (s.snoozedUntil || s.status === 'stopped') return 'idle';
   return s.aside ? 'working' : s.status;

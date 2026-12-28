@@ -29,17 +29,27 @@ export type BoardRow = AgentItem | LaneItem;
  *  review or needs work. Several narrow it to what's in any of them; none, to nothing. */
 export type Filter = Bay | 'work';
 
+export type ListedSession = Pick<Session, 'status'> & Partial<Pick<Session, 'paged' | 'bot' | 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>;
+
+/** A session can need you while its turn goes on. A page comes first. A bot's questions
+ *  wait from the newest open one, as between turns (Session::midturn_wait). */
+export function midturnWait(s: ListedSession): number | null {
+  if (pagedMidturn(s)) return s.paged!.at;
+  return s.status === 'working' && s.bot?.current && !heldBack(s) ? (s.bot.askedAt ?? null) : null;
+}
+
+const needsMidturn = (s: ListedSession) => midturnWait(s) != null;
+
 /** When a session began waiting on you, for one that needs you, as the engine has it
  *  (`waiting_since`): Needs you is a queue, the longest wait first, so a new one can't keep
  *  pushing an old one down. */
 export function waitingSince(s: Session): number | null {
-  if (pagedMidturn(s)) return s.paged!.at;
-  return s.status === 'needs' || s.status === 'error' ? (s.statusSince ?? s.lastActivity) : null;
+  return s.status === 'needs' || s.status === 'error' ? (s.statusSince ?? s.lastActivity) : midturnWait(s);
 }
 
-/** When a session's status began, as it's listed (when it paged you, or when its earliest active
- *  reporting helper began). */
-export const statusAt = (s: Session) => (pagedMidturn(s) ? s.paged!.at : waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
+/** When a session's status began, as it's listed (when it asked for you, or when its earliest
+ *  active reporting helper began). */
+export const statusAt = (s: Session) => midturnWait(s) ?? (waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
 
 /** Since when a working session has worked on what you last asked, as the engine counts it: a
  *  prompt sent while it works goes on in the same status. Null when its status doesn't say. */
@@ -101,12 +111,12 @@ export function waitingHelpersWords(w: Pick<WaitingHelpers, 'working' | 'waiting
   return `${base} · ${w.waiting} ${w.waiting === 1 ? 'needs' : 'need'} you`;
 }
 
-/** The status a session is listed under: one that paged you while its turn goes on is with what
- *  needs you (raised.ts `pagedMidturn`), and one set aside, waiting for Jev's read of its reply, or
+/** The status a session is listed under: one that asks for you while working is with what
+ *  needs you (`midturnWait`), and one set aside, waiting for Jev's read of its reply, or
  *  waiting on active reporting helpers with what's working (`setAside`, `readingReply`,
  *  `waitingOnHelpers`). */
-export function listedStatus(s: Pick<Session, 'status'> & Partial<Pick<Session, 'paged' | 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): Session['status'] {
-  if (pagedMidturn(s)) return 'needs';
+export function listedStatus(s: ListedSession): Session['status'] {
+  if (needsMidturn(s)) return 'needs';
   return setAside(s) || readingReply(s) || waitingOnHelpers(s) ? 'working' : s.status;
 }
 
@@ -382,7 +392,7 @@ export function byStatusTime(a: Session, b: Session, newestFirst = false): numbe
  */
 export function bySession(a: Session, b: Session): number {
   return (
-    URGENCY[pagedMidturn(a) ? 'needs' : a.status] - URGENCY[pagedMidturn(b) ? 'needs' : b.status] ||
+    URGENCY[needsMidturn(a) ? 'needs' : a.status] - URGENCY[needsMidturn(b) ? 'needs' : b.status] ||
     byRaise(a.raised, b.raised) ||
     finishedLast(a, b) ||
     (waitingSince(a) ?? 0) - (waitingSince(b) ?? 0) ||
@@ -600,7 +610,7 @@ export function prNeedsWork(pr: Pick<Pr, 'state' | 'checks'> | null | undefined)
  *  PR. A PR that needs work doesn't make the worktree need you; PR needs work finds it. */
 export function bayOf(sessions: Session[], pr: Pr | null): [Bay, Status] {
   const has = (st: Status) => sessions.some((s) => s.status === st);
-  if (has('needs') || sessions.some(pagedMidturn)) return ['needs', 'needs'];
+  if (has('needs') || sessions.some(needsMidturn)) return ['needs', 'needs'];
   if (has('error')) return ['needs', 'error'];
   if (has('working')) return ['working', 'working'];
   if (has('unread')) return ['unread', 'unread'];
@@ -618,7 +628,7 @@ function headlineFor(bay: Bay, own: Session[], pr: Pr | null, since: string): [s
   // (ahead.ts) keeps its sessions where they were.
   const ordered = [...own].sort(bySession);
   const first = (...statuses: Status[]) => statuses.map((st) => ordered.find((s) => s.status === st)).find((s) => s != null);
-  const agent = bay === 'needs' ? (ordered.find(pagedMidturn) ?? first('needs', 'error')) : bay === 'working' || bay === 'unread' ? first(bay) : undefined;
+  const agent = bay === 'needs' ? (ordered.find(needsMidturn) ?? first('needs', 'error')) : bay === 'working' || bay === 'unread' ? first(bay) : undefined;
   if (agent) return [agent.headline, agent.detail];
   if (pr && bay === 'merged') return [`#${pr.number} ${pr.state === 'closed' ? 'closed' : 'merged'}`, null];
   if (pr && bay === 'review') return [pr.checks.failed > 0 ? `#${pr.number} · checks failing` : `#${pr.number} ${pr.title}`, null];
@@ -701,6 +711,7 @@ export function sessionHeadline(s: Session): [string, string | null] {
   if (setAside(s)) return [`${acct} waits on its side conversation · ${s.title}`, s.excerpt?.startsWith(ASKING_ON_THE_SIDE) ? s.excerpt.slice(ASKING_ON_THE_SIDE.length) : null];
   // What it's doing meanwhile is on its row; why it wants you is what a page is for.
   if (pagedMidturn(s)) return [`${acct} paged you · ${s.title}`, s.paged!.note ?? s.excerpt];
+  if (needsMidturn(s)) return [`${acct} asks you · ${s.title}`, null];
   // Every headline names the session: its title after what it's doing.
   switch (s.status) {
     case 'needs':
@@ -910,7 +921,7 @@ export function relaned(lane: Lane, sessions: Session[]): Lane {
   const [bay, glyph] = bayOf(own, lane.pr);
   const next = { ...lane, sessions, bay, glyph };
   if (bay === 'needs' || bay === 'working' || bay === 'unread') {
-    const first = (bay === 'needs' ? own.find(pagedMidturn) : undefined) ?? own.find((s) => s.status === glyph) ?? (bay === 'needs' ? own.find((s) => s.status === 'error') : undefined);
+    const first = (bay === 'needs' ? own.find(needsMidturn) : undefined) ?? own.find((s) => s.status === glyph) ?? (bay === 'needs' ? own.find((s) => s.status === 'error') : undefined);
     if (first) return { ...next, headline: first.headline, detail: first.detail };
   }
   if (bay === 'idle') {

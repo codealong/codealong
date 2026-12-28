@@ -401,9 +401,10 @@ pub fn feed(shown: Shown) -> BarFeed {
                 continue;
             }
             let waiting_helpers = s.waiting_on_helpers();
+            let midturn = s.midturn_wait();
             let group = match group_of(s.status) {
-                // It paged you while its turn goes on: it needs you now.
-                _ if s.paged_midturn() => Group::Needs,
+                // A page or a bot's open question can wait on you while it works.
+                _ if midturn.is_some() => Group::Needs,
                 Some(Group::Working) => Group::Working,
                 _ if s.snoozed_until.is_some() => Group::Snoozed,
                 // Set aside, its side conversation is at work for it: with what's working, drawn
@@ -428,12 +429,11 @@ pub fn feed(shown: Shown) -> BarFeed {
             });
             // One set aside has been waiting on its side conversation since you set it aside;
             // one waiting on reporting helpers since the earliest helper began.
-            let paged_at = s.paged.as_ref().filter(|_| s.paged_midturn()).map(|p| p.at);
-            let at = paged_at.or(s.aside).or_else(|| waiting_helpers.then(|| s.waiting_helpers.as_ref().map(|w| w.since)).flatten()).unwrap_or(s.status_since.unwrap_or(s.last_activity));
+            let at = midturn.or(s.aside).or_else(|| waiting_helpers.then(|| s.waiting_helpers.as_ref().map(|w| w.since)).flatten()).unwrap_or(s.status_since.unwrap_or(s.last_activity));
             let item = BarItem {
                 key: s.key.clone(),
                 group,
-                status: if s.paged_midturn() { Status::Needs } else if s.aside.is_some() || s.reading.is_some() || waiting_helpers { Status::Working } else { s.status },
+                status: if midturn.is_some() { Status::Needs } else if s.aside.is_some() || s.reading.is_some() || waiting_helpers { Status::Working } else { s.status },
                 waiting: s.waits_in_background() || s.aside.is_some() || waiting_helpers,
                 asks: s.asks,
                 cut_off: s.cut_off,
@@ -614,6 +614,22 @@ mod tests {
         let got: Vec<(String, Group)> = feed(Shown::here(&b)).items.into_iter().map(|i| (i.key, i.group)).collect();
         let want = [("n1", Group::Needs), ("e1", Group::Needs), ("u2", Group::Unread), ("u1", Group::Unread), ("u3", Group::Unread), ("w1", Group::Working), ("w2", Group::Working)];
         assert_eq!(got, want.map(|(k, g)| (k.to_string(), g)));
+    }
+
+    #[test]
+    fn a_working_bot_with_open_questions_waits_once_from_its_latest_ask() {
+        let bot = crate::model::SessionBot { current: true, asked_at: Some(NOW - 20), ..Default::default() };
+        let working = Session { bot: Some(bot), background: Some("Building".into()), ..session("bot", Status::Working, NOW - 50) };
+        let mut b = board(vec![lane("/a", vec![working, session("first", Status::Needs, NOW - 30)], false)], vec![]);
+        let f = feed(Shown::here(&b));
+        assert_eq!(queued(&f).len(), 2);
+        let i = &f.items[1];
+        assert_eq!((i.key.as_str(), i.group, i.status, i.since), ("bot", Group::Needs, Status::Needs, NOW - 20));
+        let s = &mut b.lanes[0].sessions[0];
+        assert!(crate::changes::waits_on_user(s) && crate::automate::in_turn(s) && !s.waits_at_a_prompt());
+        s.snoozed_until = Some(NOW + 60);
+        assert!(!crate::changes::waits_on_user(s));
+        assert_eq!(queued(&feed(Shown::here(&b))).len(), 1);
     }
 
     #[test]

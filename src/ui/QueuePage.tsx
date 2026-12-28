@@ -10,14 +10,13 @@
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
 import { openCall, type Reveal } from '../api';
 import { ago } from '../format';
-import { sessionWhy } from '../lanes';
 import { useVoice } from '../listening';
 import type { View } from '../mainViews';
 import { bare, platform } from '../platform';
 import { queueWith, useFollowTalk, useQueueTalk } from '../queueTalk';
 import { waitOrder } from '../queue';
 import { errorText } from '../report';
-import { dueWants, queueFoot, queueListed, queueSections, quickReply } from '../queueView';
+import { dueWants, queueFoot, queueListed, queueSections, queueWants, quickReply } from '../queueView';
 import { reviewSince, statusTime, type WindowRow } from '../quick';
 import type { Board, DevicesView, Lane } from '../types';
 import { CallActs } from './CallActs';
@@ -185,7 +184,7 @@ interface Said {
   device?: ReactNode;
 }
 
-function saidOf(r: WindowRow, now: number): Said {
+function saidOf(r: WindowRow, now: number, bots: Board['bots']): Said {
   if (r.kind === 'todo') {
     const { todo } = r;
     return { glyph: <TodoGlyph status="todo" />, title: todo.title || 'Untitled todo', project: todo.project, place: todo.callsign ?? '', tile: <ProjectTile project={todo.project} more={[todo.callsign]} />, wants: dueWants(todo.due, now), since: '' };
@@ -202,7 +201,7 @@ function saidOf(r: WindowRow, now: number): Said {
     project: lane.project,
     place: lane.callsign,
     tile: <Place lane={lane} session={s} />,
-    wants: sessionWhy(s.detail, s.headline, now),
+    wants: queueWants(s, bots, now),
     since: ago(statusTime(s), now),
     ahead: <AheadChips of={s} now={now} brief />,
     device: lane.device && <DeviceBadge device={lane.device} now={now} />,
@@ -281,7 +280,7 @@ function ReplyPill({ text, onSend }: { text: string; onSend: () => void }) {
 }
 
 function QueueRow({ r, q, slim, selected, talking }: { r: WindowRow; q: WaitingList; slim: boolean; selected: boolean; talking: boolean }) {
-  const said = saidOf(r, q.now);
+  const said = saidOf(r, q.now, q.board?.bots);
   const text = r.kind === 'session' ? quickReply(r.session) : null;
   const reply = text && r.kind === 'session' && <ReplyPill text={text} onSend={() => q.reply(r.session, text)} />;
   return (

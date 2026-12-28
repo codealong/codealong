@@ -7512,6 +7512,11 @@ n: number,
  */
 current?: boolean, 
 /**
+ * When the newest still-open question was asked, on the bot's current session only.
+ * It waits in the queue even while the session's turn goes on.
+ */
+askedAt?: number, 
+/**
  * The bot is paused: the schedules that wake it are skipped.
  */
 paused?: boolean, 

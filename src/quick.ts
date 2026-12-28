@@ -11,11 +11,10 @@
 import { shortOf } from './devices';
 import { agoPhrase, middleTruncate } from './format';
 import { askedSince, asksYou, heldForAgent, questions } from './prStatus';
-import { branchLabel, byStatusTime, readingReply, sessionHomes, setAside, snoozedApart, unattended, waitingOnHelpers, waitsFinished } from './lanes';
+import { branchLabel, byStatusTime, listedStatus, midturnWait, sessionHomes, snoozedApart, unattended, waitsFinished } from './lanes';
 import { asQueued, inQueueOrder, queueKinds, statusWaits, todoRowKey, type Reads } from './queue';
 import { itemSection, sectionOf, todoItem, type TodoItem, type TodoSectionId } from './todos';
 import { prFlag } from './prStatus';
-import { pagedMidturn } from './raised';
 import { newWorkIn, takesNewWork } from './reusable';
 import type { Codec } from './stored';
 import type { Attachment, BarTodo, Board, DeviceFound, DeviceView, FolderLook, Lane, PrItem, PrState, RoutePick, Session, TextHit, Todo } from './types';
@@ -67,12 +66,9 @@ export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Default bot', su
  *  (barfeed.rs). */
 function groupOf(s: Session): 'needs' | 'unread' | 'working' | null {
   if (unattended(s) || snoozedApart(s)) return null;
-  // Set aside, its side conversation is at work for it: it's back once that's done. Waiting for
-  // Jev's read of its reply, or on active reporting helpers, it's with working meanwhile.
-  if (setAside(s) || readingReply(s) || waitingOnHelpers(s)) return 'working';
-  if (pagedMidturn(s) || s.status === 'needs' || s.status === 'error') return 'needs';
-  if (s.status === 'unread' || s.status === 'working') return s.status;
-  return null;
+  const status = listedStatus(s);
+  if (status === 'needs' || status === 'error') return 'needs';
+  return status === 'unread' || status === 'working' ? status : null;
 }
 
 export interface SessionRow {
@@ -178,7 +174,7 @@ function sessionsIn(board: Pick<Board, 'lanes'>, project: string, archived: Arch
 
 /** When a session's status last changed, as the queue keeps it for the ones dealt with
  *  (queue.ts `Handled`). */
-export const statusTime = (s: Session) => s.statusSince ?? s.lastActivity;
+export const statusTime = (s: Session) => midturnWait(s) ?? s.statusSince ?? s.lastActivity;
 
 /** How the queue (queue.ts) reads the waiting window's rows, and the empty panel's: a session's
  *  row by its session, a review's by its PR. */

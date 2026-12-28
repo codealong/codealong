@@ -736,7 +736,7 @@ fn waits(status: Status) -> bool {
 
 /// Waits on its user as Codealong's queue has it (`sessions --waiting`).
 pub(crate) fn waits_on_user(s: &Session) -> bool {
-    !s.archived && (s.paged_midturn() || matches!(s.status, Status::Needs | Status::Error | Status::Unread)) && !s.held_back()
+    !s.archived && (s.status == Status::Unread || crate::board::waiting_since(s).is_some()) && !s.held_back()
 }
 
 /// What happened to `s` since its mark, or with none since `since`. Archived sessions are left

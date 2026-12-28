@@ -1369,7 +1369,7 @@ pub fn sessions(bots: &File, runs: &Runs) -> HashMap<String, crate::model::Sessi
     let mut out = HashMap::new();
     for bot in &bots.bots {
         let Some(t) = runs.of.get(&bot.id) else { continue };
-        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused, asks_first: bot.asks_first, heard: bot.heard };
+        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, asked_at: None, paused: bot.paused, asks_first: bot.asks_first, heard: bot.heard };
         for past in &t.was {
             out.insert(past.key.clone(), of(past.n, false));
         }
