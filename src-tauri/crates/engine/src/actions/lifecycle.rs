@@ -12,7 +12,17 @@ pub(super) fn start_options(engine: &Handle, _: &Call) -> Result<Value, String> 
 /// Where `codealong start` run here would start what the command on another device was given.
 pub(super) fn start_pick(engine: &Handle, c: &Call) -> Result<Value, String> {
     let asked: params::StartPick = c.read()?;
-    to_value(crate::start::picked_for_device(&engine.board(), &*cfg()?, &asked, crate::util::now_ms(), &crate::util::home()).map_err(words)?)
+    to_value(picked_for_device(&engine.board(), &*cfg()?, &asked, crate::util::now_ms(), &crate::util::home())?)
+}
+
+/// `start::picked`, but for a helper in a boundary, which is only ever started from this device: what
+/// it's handed and says back stays here.
+fn picked_for_device(board: &crate::model::Board, cfg: &crate::config::Config, asked: &params::StartPick, now: i64, home: &std::path::Path) -> Result<crate::start::StartSpec, String> {
+    let spec = crate::start::picked(board, cfg, asked, now, home).map_err(words)?;
+    if asked.helper && crate::boundary::group_of(cfg, &spec.account).is_some() {
+        return Err("A helper in a boundary stays on its own machine.".into());
+    }
+    Ok(spec)
 }
 
 /// Starts a session in a worktree here and links it to its todos.
@@ -180,6 +190,24 @@ pub(super) fn close(engine: &Handle, c: &Call) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A repo's project may default to a boundary's account: its helper starts here, and nowhere else.
+    #[test]
+    fn a_helper_in_a_boundary_is_picked_here_and_refused_to_another_device() {
+        use crate::config::{AccountCfg, BoundaryCfg, Config};
+        let home = std::path::Path::new("/Users/sam");
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/Users/sam/northwind", Vec::new())], ..Default::default() };
+        let work = AccountCfg { name: "work".into(), harness: "codex".into(), home: "/Users/sam/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let mut cfg = Config { accounts: vec![work], ..Config::default() };
+        let helper = params::StartPick { folder: "~/northwind".into(), account: "work".into(), helper: true, ..Default::default() };
+        let there = |cfg: &Config, asked: &params::StartPick| picked_for_device(&board, cfg, asked, 0, home).map(|s| s.account);
+        assert_eq!(there(&cfg, &helper).as_deref(), Ok("work"));
+        cfg.boundaries.push(BoundaryCfg { name: "Work".into(), accounts: vec!["work".into()], ..Default::default() });
+        assert_eq!(crate::start::picked(&board, &cfg, &helper, 0, home).unwrap().account, "work");
+        assert_eq!(there(&cfg, &helper).unwrap_err(), "A helper in a boundary stays on its own machine.");
+        // A session of your own started there from another of your machines isn't a helper.
+        assert_eq!(there(&cfg, &params::StartPick { helper: false, ..helper }).as_deref(), Ok("work"));
+    }
 
     /// A fork opens on your words only where it copied nothing and you wrote its first message
     /// yourself, at a window or on your phone.

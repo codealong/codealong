@@ -847,23 +847,13 @@ pub fn picked(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::
     Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: asked.helper, report: false })
 }
 
-/// `picked`, for another device that asks (`api::START_PICK`): a helper in a boundary is only ever
-/// started from this one, where what it's handed and says back stays.
-pub fn picked_for_device(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::StartPick, now: i64, home: &Path) -> Result<StartSpec> {
-    let spec = picked(board, cfg, asked, now, home)?;
-    if asked.helper && crate::boundary::group_of(cfg, &spec.account).is_some() {
-        bail!("A helper in a boundary stays on its own machine.");
-    }
-    Ok(spec)
-}
-
 /// The main checkout of `repo` (`owner/name`, as either name GitHub has for it) among the board's
 /// worktrees, or why there's no one to take.
 fn main_checkout(board: &Board, repo: &str) -> Result<String> {
     if repo.is_empty() {
         bail!("Name a folder to start in.");
     }
-    let of_repo: Vec<&Lane> = board.lanes.iter().filter(|l| [&l.repo_slug, &l.repo_slug_now].iter().any(|s| s.as_deref() == Some(repo))).collect();
+    let of_repo: Vec<&Lane> = board.lanes.iter().filter(|l| [&l.repo_slug, &l.repo_slug_now].into_iter().flatten().any(|s| s.eq_ignore_ascii_case(repo))).collect();
     let main: Vec<&Lane> = of_repo.iter().copied().filter(|l| l.origin == Origin::Main).collect();
     let paths = |lanes: &[&Lane]| lanes.iter().map(|l| tilde(Path::new(&l.path))).collect::<Vec<_>>().join(", ");
     match main.as_slice() {
@@ -3231,6 +3221,8 @@ accounts = ["work"]
         assert_eq!(lane_of(&cfg, &asked("~/elsewhere", "")), Err("~/elsewhere isn't in a worktree Codealong knows.".into()));
         // No folder: the repo's main checkout there, or why there's none to take.
         assert_eq!(lane_of(&cfg, &asked("", "acme/northwind")).as_deref(), Ok("/Users/sam/northwind"));
+        // GitHub takes either case, and a remote may be written in another there.
+        assert_eq!(lane_of(&cfg, &asked("", "Acme/Northwind")).as_deref(), Ok("/Users/sam/northwind"));
         assert_eq!(lane_of(&cfg, &asked("", "acme/kestrel")), Err("acme/kestrel has no checkout Codealong knows.".into()));
         assert_eq!(lane_of(&cfg, &asked("", "acme/atlas")), Err("acme/atlas has no main checkout Codealong knows. Name one of its worktrees: /Users/sam/atlas-fix.".into()));
         // A chat goes in a folder of its own, as one started there does.
@@ -3256,22 +3248,6 @@ accounts = ["work"]
         assert_eq!(picked(&board, &cfg, &nobody_there, NOW, home).unwrap_err().to_string(), "There's no account named claude9.");
         // A helper here starts out of sight, without a place asked for.
         assert_eq!(super::pick(&cfg, None, "claude", None, None, None, None, true, NOW, home).unwrap().place, Place::Background);
-    }
-
-    /// A repo's project may default to a boundary's account: its helper starts here, and nowhere else.
-    #[test]
-    fn a_helper_in_a_boundary_is_picked_here_and_refused_to_another_device() {
-        use codealong_peer::api::params::StartPick;
-        let home = Path::new("/Users/sam");
-        let board = Board { lanes: vec![Lane { repo_slug: Some("acme/northwind".into()), origin: Origin::Main, ..Lane::new("/Users/sam/northwind", "Northwind", "northwind") }], ..Board::default() };
-        let mut cfg = Config { accounts: vec![account("work", "codex", "/Users/sam/.codex", None)], ..Config::default() };
-        let helper = StartPick { folder: "~/northwind".into(), account: "work".into(), helper: true, ..StartPick::default() };
-        assert_eq!(picked_for_device(&board, &cfg, &helper, NOW, home).unwrap().account, "work");
-        cfg.boundaries.push(config::BoundaryCfg { name: "Work".into(), accounts: vec!["work".into()], ..Default::default() });
-        assert_eq!(picked(&board, &cfg, &helper, NOW, home).unwrap().account, "work");
-        assert_eq!(picked_for_device(&board, &cfg, &helper, NOW, home).unwrap_err().to_string(), "A helper in a boundary stays on its own machine.");
-        // A session of your own started there from another of your machines isn't a helper.
-        assert_eq!(picked_for_device(&board, &cfg, &StartPick { helper: false, ..helper }, NOW, home).unwrap().account, "work");
     }
 
     #[test]
