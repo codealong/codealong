@@ -130,6 +130,38 @@ function pageTitleOf(p: PageStop, a: BoardHistoryArgs): string | null {
   return pr ? title(`#${pr.number} ${pr.title}`) : null;
 }
 
+/** Reopen a page in the project where it was visited. A mounted Queue can revisit the
+ *  card in place, keeping track of what's been handled. */
+function restorePage(p: PageStop, args: BoardHistoryArgs, queue: WaitingHandle | null, setCard: (card: PageStop) => void) {
+  const { current, view } = args;
+  const { project, key, sessionKey } = p;
+  if (key && (p.view === 'prs' || p.view === 'todo' || p.view === 'schedules')) {
+    // A row that's already in sight needs no reveal, which would clear a search or filter.
+    const row = p.view === 'prs' ? `pr:${key}` : key;
+    if (view === p.view && project === current && args.visible.some((r) => r.key === row)) {
+      args.setSelectedKey(row);
+      return;
+    }
+    if (p.view === 'prs') args.reveal({ kind: 'pr', key });
+    else if (p.view === 'todo') args.reveal({ kind: 'todo', id: key.slice('todo:'.length) });
+    else {
+      args.reveal({ kind: 'schedule', id: key });
+      args.schedules.setScheduleSession(sessionKey);
+    }
+    // Reveal can choose the item's home. Restore the scope it was visited in (including
+    // All projects) without clearing the selection we just made.
+    if (project !== current) args.setProject(project);
+    return;
+  }
+  if (project !== current) args.pickProject(project);
+  if (p.view === 'queue') {
+    setCard(p);
+    const to = sessionKey ?? key;
+    if (project === current && to) queue?.revisit(to);
+  } else if (p.view === 'dashboards' && key) args.dashboards.pick(key, project);
+  args.setView(p.view);
+}
+
 export function useBoardHistory(args: BoardHistoryArgs) {
   const { view, shownBoard, selected, selectedKey, pendingKanbanNonAgent, setPendingKanbanNonAgent, kanbanVisible, allBoards, homeOf, current } = args;
   const lastKanbanTodo = useRef<Map<string, string>>(new Map());
@@ -162,41 +194,13 @@ export function useBoardHistory(args: BoardHistoryArgs) {
     handle: queue, initialKey: card?.sessionKey ?? card?.key ?? null, onShown, remember: history.remember,
     archived: archived?.session.archived ? archived : undefined,
   };
-  const showPage = (p: PageStop) => {
-    const { project, key, sessionKey } = p;
-    if (key && (p.view === 'prs' || p.view === 'todo' || p.view === 'schedules')) {
-      // A row that's already in sight needs no reveal, which would clear a search or filter.
-      const row = p.view === 'prs' ? `pr:${key}` : key;
-      if (view === p.view && project === current && args.visible.some((r) => r.key === row)) {
-        args.setSelectedKey(row);
-        return;
-      }
-      if (p.view === 'prs') args.reveal({ kind: 'pr', key });
-      else if (p.view === 'todo') args.reveal({ kind: 'todo', id: key.slice('todo:'.length) });
-      else {
-        args.reveal({ kind: 'schedule', id: key });
-        args.schedules.setScheduleSession(sessionKey);
-      }
-      // Reveal can choose the item's home. Restore the scope it was visited in (including
-      // All projects) without clearing the selection we just made.
-      if (project !== current) args.setProject(project);
-      return;
-    }
-    if (project !== current) args.pickProject(project);
-    if (p.view === 'queue') {
-      setCard(p);
-      const to = sessionKey ?? key;
-      if (project === current && to) queue.current?.revisit(to);
-    } else if (p.view === 'dashboards' && key) args.dashboards.pick(key, project);
-    args.setView(p.view);
-  };
   const travel = useLatest((dir: 'back' | 'forward', box: boolean) => {
     // From a bot's session's record, back is to its conversation first, where the record was
     // opened from (botConversation.ts).
     if (dir === 'back' && backToConversation(view === 'queue' ? card?.sessionKey ?? null : args.shownSession)) return;
     const raw = dir === 'back' ? history.goBack() : history.goForward();
     travelToStop(raw, box, {
-      showPage,
+      showPage: (p) => restorePage(p, args, queue.current, setCard),
       boards: allBoards,
       current: args.current,
       activeSessions: args.activeSessions,
