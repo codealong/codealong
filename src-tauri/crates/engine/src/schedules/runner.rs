@@ -32,6 +32,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::archived::ArchivedIndex;
 use crate::engine::Handle;
 use crate::model::Board;
 use crate::send::Sender;
@@ -105,6 +106,8 @@ pub struct Scheduler {
 
 /// What a plan goes by beyond the schedules and the board.
 pub struct Cx<'a> {
+    /// Taken with the board, to tell a just-started session from one already marked done.
+    pub archived: &'a ArchivedIndex,
     pub cfg: &'a crate::config::Config,
     /// For each shared schedule, its time that's due and when this machine first saw it due.
     pub noticed: &'a HashMap<String, (i64, i64)>,
@@ -273,7 +276,8 @@ pub fn spawn(engine: Handle, peers: crate::peers::Peers) {
         .spawn(move || loop {
             let _ = rx.recv_timeout(TICK);
             while rx.try_recv().is_ok() {}
-            let (board, team) = (engine.board(), crate::sharing::team::summaries(crate::sharing::network::running_sessions()));
+            let (board, archived) = engine.snapshot();
+            let team = crate::sharing::team::summaries(crate::sharing::network::running_sessions());
             // Until the first scan is over, the board would make things there already look new.
             if board.loading {
                 continue;
@@ -282,7 +286,7 @@ pub fn spawn(engine: Handle, peers: crate::peers::Peers) {
             let jobs = match scheduler.lock() {
                 Ok(mut s) => {
                     crate::bots::home::tick(&engine, &peers, &s.busy);
-                    s.due(&board, &team, now_ms(), &rule::Local)
+                    s.due(&board, &archived, &team, now_ms(), &rule::Local)
                 }
                 Err(_) => continue,
             };
@@ -326,7 +330,7 @@ fn fetch_pictures(engine: &Handle, peers: &crate::peers::Peers, board: &Board, a
 impl Scheduler {
     /// What's due now, with what's noted along the way saved, and each schedule with a job
     /// marked busy until it's done.
-    pub fn due(&mut self, board: &Board, team: &[TeamSessionSummary], now: i64, zone: &dyn Zone) -> Vec<Job> {
+    pub fn due(&mut self, board: &Board, archived: &ArchivedIndex, team: &[TeamSessionSummary], now: i64, zone: &dyn Zone) -> Vec<Job> {
         // Long after the last look: what was noticed is stale, and so may the other machines'
         // feeds be until they're heard from again.
         if now - self.last_tick > WOKE_AFTER_MS {
@@ -337,7 +341,7 @@ impl Scheduler {
         let Ok((_guard, busy)) = crate::bots::home::planning(&self.busy) else { return Vec::new() };
         sync(&board.machines, now, &self.files);
         let (Ok(file), Ok(runs), Ok(cfg)) = (self.files.all(), self.files.runs(), crate::config::current()) else { return Vec::new() };
-        let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move, crossing: crate::bots::cross::holding, team };
+        let cx = Cx { archived, cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at, moving: crate::bots::run::asked_to_move, crossing: crate::bots::cross::holding, team };
         let (jobs, notes, noticed) = plan_in(&file, &runs, board, &busy, &cx, now, zone);
         for (id, due) in noticed {
             let last_due = runs.of.get(&id).and_then(|t| t.last_due);
@@ -377,7 +381,7 @@ impl Scheduler {
 #[cfg(test)]
 pub fn plan(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, now: i64, zone: &dyn Zone) -> (Vec<Job>, Vec<Note>) {
     let cfg = crate::config::Config::default();
-    let (jobs, notes, _) = plan_in(file, runs, board, busy, &Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] }, now, zone);
+    let (jobs, notes, _) = plan_in(file, runs, board, busy, &Cx { archived: &Default::default(), cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] }, now, zone);
     (jobs, notes)
 }
 
@@ -444,7 +448,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
     }
     for s in &file.schedules {
         let track = runs.of.get(&s.id);
-        if s.bot_archived || busy.contains(&s.id) {
+        if s.bot_archived || busy.contains(&s.id) || awaiting_bot(board, cx.archived, s, track, now) {
             continue;
         }
         // Resumed since: nothing more for it until its record goes from then.
@@ -1743,6 +1747,19 @@ fn retire_for(engine: &Handle, before: &str, next: &str) -> std::result::Result<
     crate::actions::retire_session(engine, before)
 }
 
+/// The launcher can return a bot's new key before the first scan that sees it. Leave both new
+/// messages and queued deliveries where they are until it shows. Otherwise the missing target
+/// looks done and the next message starts a second session. A real archive ends this wait at once.
+fn awaiting_bot(board: &Board, archived: &ArchivedIndex, s: &Schedule, track: Option<&Track>, now: i64) -> bool {
+    let Some(t) = track.filter(|_| hands_over(s)) else { return false };
+    let Some(key) = t.thread.as_deref() else { return false };
+    t.confirmed_start.as_deref() == Some(key)
+        && t.thread_since.is_some_and(|since| now.saturating_sub(since) <= PENDING_MS)
+        && !archived.contains(key)
+        && board.session(key).is_none()
+        && target(board, s, Some(t)).is_none()
+}
+
 /// Whether a schedule that keeps a session going has one starting that hasn't shown: its first,
 /// one in place of a session that's gone, or a bot's that takes over from the one it still has
 /// (`thread_after`). A run then would start another.
@@ -2014,6 +2031,31 @@ mod tests {
     }
 
     #[test]
+    fn bot_turnover_waits_for_a_launch_with_a_known_key_to_show() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 10, 20, 9, 0);
+        let file = File { schedules: vec![Schedule { when: When::Fired, ..bots() }], ..File::default() };
+        let track = Track { thread: Some("new".into()), thread_since: Some(now), confirmed_start: Some("new".into()), ..armed(now - DAY_MS) };
+        let mut runs = Runs { of: [("b".into(), track)].into(), fired: vec![Fired { id: "answer".into(), schedule: "b".into(), text: "Go ahead.".into(), ..Default::default() }], ..Default::default() };
+        let jobs = |runs: &Runs, b: &Board, elapsed| plan(&file, runs, b, &HashSet::new(), now + elapsed, &z).0;
+        let shown = Board { lanes: vec![lane("/r", vec![Session { status: Status::Idle, ..session("new") }])], ..board() };
+        assert!(jobs(&runs, &board(), 1000).is_empty(), "leave the answer in place until the new session shows");
+        assert!(matches!(&jobs(&runs, &shown, 2000)[..], [Job::Fire { cause, .. }] if cause.fired == ["answer"]));
+
+        runs.fired.clear();
+        let queued = Queued { at: now, messages: vec!["Check the build.".into()], ..Default::default() };
+        runs.of.get_mut("b").unwrap().queued = Some(queued.clone());
+        assert!(jobs(&runs, &board(), 1000).is_empty(), "what was queued cannot start a second session either");
+        let deliver = vec![Job::Deliver { id: "b".into(), queued }];
+        assert_eq!(jobs(&runs, &shown, 2000), deliver);
+        let mut closed = Board { lanes: vec![lane("/r", vec![Session { archived: true, ..session("new") }])], ..board() };
+        let archive = ArchivedIndex::extract(&mut closed);
+        let cx = Cx { archived: &archive, cfg: &Default::default(), noticed: &Default::default(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
+        assert_eq!(plan_in(&file, &runs, &closed, &HashSet::new(), &cx, now + 2000, &z).0, deliver, "already marked done");
+        assert_eq!(jobs(&runs, &board(), PENDING_MS + 1), deliver, "a launch that never shows cannot block the bot forever");
+    }
+
+    #[test]
     fn a_bot_start_matched_later_retires_the_old_session_with_its_successor() {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
@@ -2115,7 +2157,7 @@ mod tests {
         let s = schedule("a", When::spare());
         let file = File { schedules: vec![s.clone()], ..File::default() };
         let noticed = HashMap::new();
-        let cx = Cx { cfg: &cfg, noticed: &noticed, woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
+        let cx = Cx { archived: &Default::default(), cfg: &cfg, noticed: &noticed, woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
         let plan = |file: &File, runs: &Runs| plan_in(file, runs, &b, &HashSet::new(), &cx, now, &z);
         assert_eq!(plan(&file, &Runs::default()).1, vec![Note::Arm { id: "a".into(), at: now, seen: Vec::new() }]);
         let runs = Runs { of: [("a".to_string(), armed(now))].into(), ..Runs::default() };
@@ -2352,7 +2394,7 @@ mod tests {
         let cfg = crate::config::Config { accounts: vec![account], ..crate::config::Config::default() };
         let held = Session { live: true, status: Status::Needs, pid: Some(3_999_999), turn_ended: Some(now - 60_000), excerpt: Some(format!("{}“Review 12”", crate::model::HELD_MESSAGE)), ..Session::new(crate::model::Harness::Claude, "atlas", "abc") };
         let at = Board { lanes: vec![lane("/r", vec![held.clone()])], ..board() };
-        let cx = Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
+        let cx = Cx { archived: &Default::default(), cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, crossing: |_| false, team: &[] };
         let goes = |prompt: &str| {
             let s = Schedule { run: Run { to: To::Session, session: held.key.clone(), prompt: prompt.into(), ..Run::default() }, ..schedule("a", When::Fired) };
             let queued = Track { queued: Some(Queued { at: now - 1000, why: vec!["8:00".into()], ..Queued::default() }), ..armed(now - DAY_MS) };
@@ -2425,7 +2467,7 @@ mod tests {
         let cfg = crate::config::Config::default();
         let jobs = |q: &Queued, moving: fn(&str) -> bool| {
             let runs = Runs { of: [("b-1".to_string(), track(q))].into(), ..Runs::default() };
-            plan_in(&file, &runs, &at, &HashSet::new(), &Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving, crossing: |_| false, team: &[] }, now, &z).0
+            plan_in(&file, &runs, &at, &HashSet::new(), &Cx { archived: &Default::default(), cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving, crossing: |_| false, team: &[] }, now, &z).0
         };
         assert!(jobs(&waited, |k| k == "claude:claude2:s").is_empty());
         // Nor once it has waited a day: it goes once you've answered, not dropped meanwhile.
@@ -2449,7 +2491,7 @@ mod tests {
         let cfg = crate::config::Config::default();
         let jobs = |q: &Queued, crossing: fn(&str) -> bool| {
             let runs = Runs { of: [("b-1".to_string(), Track { queued: Some(q.clone()), ..armed(now - DAY_MS) })].into(), ..Runs::default() };
-            plan_in(&file, &runs, &board(), &HashSet::new(), &Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, crossing, team: &[] }, now, &z).0
+            plan_in(&file, &runs, &board(), &HashSet::new(), &Cx { archived: &Default::default(), cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, crossing, team: &[] }, now, &z).0
         };
         assert!(jobs(&waited, |id| id == "b-1").is_empty());
         assert_eq!(jobs(&waited, |_| false), vec![Job::Deliver { id: "b-1".into(), queued: waited.clone() }]);
@@ -2990,7 +3032,7 @@ mod tests {
         fn plan_at(s: &Schedule, runs: &Runs, b: &Board, noticed: &HashMap<String, (i64, i64)>, woke_at: i64, now: i64) -> (Vec<Job>, Vec<Note>, Vec<(String, i64)>) {
             let mut cfg = crate::config::Config::default();
             cfg.accounts = vec![crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }];
-            plan_in(&File { schedules: vec![s.clone()], ..File::default() }, runs, b, &HashSet::new(), &Cx { cfg: &cfg, noticed, woke_at, moving: |_| false, crossing: |_| false, team: &[] }, now, &Fake::utc())
+            plan_in(&File { schedules: vec![s.clone()], ..File::default() }, runs, b, &HashSet::new(), &Cx { archived: &Default::default(), cfg: &cfg, noticed, woke_at, moving: |_| false, crossing: |_| false, team: &[] }, now, &Fake::utc())
         }
 
         fn fire(why: &str, said: &str, due: i64) -> Vec<Job> {
