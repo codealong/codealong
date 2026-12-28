@@ -1785,7 +1785,8 @@ along?: BotAlong | null,
 /**
  * What it put in front of you before this entry that no entry before it has, oldest first (the
  * engine's voice.rs `hand_over`): each shows where it was handed over, whatever this entry
- * folds into. A device without it shows none.
+ * folds into. A device without it shows none, and a bot moved to one loses these cards, not
+ * the files: it could only have named them.
  */
 handed?: Array<BotHanded>, };
 

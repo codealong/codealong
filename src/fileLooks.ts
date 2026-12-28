@@ -58,6 +58,9 @@ export function heardOf(from: FilesFrom, bundles: FileBundle[]) {
   for (const b of bundles) for (const f of b.files) hear(lookKey(from, { cursor: b.cursor, n: b.n, path: f.path }), f);
 }
 
+/** What was heard of the file at `at`, for what's done once it shows: as `useLooked` says it. */
+export const heardAt = (from: FilesFrom, at: FileAt): FileEntry | null | undefined => heard.get(lookKey(from, at))?.entry;
+
 /** What the file at `at` is: null for nothing there, undefined until it's heard. */
 export function useLooked(from: FilesFrom | null, at: FileAt | null): FileEntry | null | undefined {
   const [, again] = useReducer((n: number) => n + 1, 0);

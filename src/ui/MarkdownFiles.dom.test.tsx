@@ -280,7 +280,7 @@ describe('local file links, images and Markdown previews', () => {
       const view = mount(
         <div onContextMenu={message}>
           <Markdown text={`![shot](${LOCAL})\n\n![pasted](images/${KEPT})`} />
-          <SentFiles sent={{ files: [SENT], caption: '' }} cursor={3} n={0} />
+          <SentFiles sent={{ files: [SENT], caption: '' }} cursor={3} n={0} at={0} />
         </div>,
       );
       await settle();

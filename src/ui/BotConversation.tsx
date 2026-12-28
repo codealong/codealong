@@ -323,7 +323,7 @@ function BotSaid({ entry: e, now, onShow }: { entry: BotEntry; now: number; onSh
  *  moved since has them only named, unless they're here. */
 function Files({ row, bot, now, onShow }: { row: Extract<BotRow, { kind: 'files' }>; bot: BotItem; now: number; onShow?: () => void }) {
   const { entry: e, handed, alone } = row;
-  const card = <SentFiles sent={handed.sent} cursor={e.at} n={BOT_SAID} />;
+  const card = <SentFiles sent={handed.sent} cursor={e.at} n={BOT_SAID} at={handed.at} />;
   return (
     <div className="ca-botconv-said">
       {saidOn(bot, e.session) === shortOf(bot.id) ? card : <FilesHereContext.Provider value={null}>{card}</FilesHereContext.Provider>}
@@ -471,7 +471,7 @@ function Answering({ bot, session: s, entries, now, onGrow }: { bot: BotItem; se
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
       {/* Still only in its session's record, so what it names is asked for from there. */}
       {handed.map((it) => (
-        <SentFiles key={`${it.cursor}:${it.n}`} sent={it.sent!} cursor={it.cursor} n={it.n} />
+        <SentFiles key={`${it.cursor}:${it.n}`} sent={it.sent!} cursor={it.cursor} n={it.n} at={it.at} />
       ))}
       {recorded && (
         <PicturesOf session={s.key}>

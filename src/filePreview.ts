@@ -236,6 +236,14 @@ export function parentOf(shown: string): string {
   return parts.length > 6 ? [...parts.slice(0, 3), '…', ...parts.slice(-2)].join('/') : folder;
 }
 
+/** A session's list, with the files the one opened is `among` where the list hasn't got them all: a
+ *  card of an earlier session of a bot's, in its conversation, or of a machine that can't list them. */
+export function listWith(bundles: FileBundle[], among?: FileBundle): FileBundle[] {
+  const has = (path: string) => bundles.some((b) => b.files.some((f) => f.path === path));
+  if (!among || among.files.every((f) => has(f.path))) return bundles;
+  return [...bundles, among].sort((a, b) => a.at - b.at);
+}
+
 /** Where a file is in a session's list, when it's one it presented, however it was named: a path in
  *  a reply, or in a document. So the list says it's the one shown, and the arrows go on from it. */
 export function listedAt(bundles: FileBundle[], at: FileAt, entry?: FileEntry): { at: FileAt; entry?: FileEntry } {

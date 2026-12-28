@@ -310,7 +310,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
         </span>
       </>
     );
-  if (item.sent && presentsFiles(item, result, state)) return <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} />;
+  if (item.sent && presentsFiles(item, result, state)) return <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} at={item.at} />;
   return (
     <div className={cx('ca-thread-tool', compact && 'is-compact', open && 'is-open', failed && 'is-failed', state === 'asks' && 'is-asks', state === 'running' && 'is-running')}>
       {named && file ? (
@@ -355,7 +355,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       <FileWhy why={files.why} />
       {link && <MadeLine link={link} />}
       {files.dialog}
-      {link && item.sent && <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} />}
+      {link && item.sent && <SentFiles sent={item.sent} cursor={item.cursor} n={item.n} at={item.at} />}
       {state === 'asks' && onOpen && (
         <div className="ca-thread-askrow">
           <span>{questions ? 'It’s asking you.' : 'It’s waiting for your approval.'}</span>

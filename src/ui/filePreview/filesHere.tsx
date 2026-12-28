@@ -10,7 +10,7 @@ import { useLooked } from '../../fileLooks';
 import { isFullPath, usePathKind } from '../../filePaths';
 import { fileView } from '../../filePreview';
 import { isTeammateKey } from '../../teammates';
-import type { DeviceTag, FileAt, FileEntry, PathKind, SessionFiles } from '../../types';
+import type { DeviceTag, FileAt, FileBundle, FileEntry, PathKind, SessionFiles } from '../../types';
 import { ImagesFrom } from '../DescriptionEditor';
 import { FilePreview } from './FilePreview';
 
@@ -24,6 +24,8 @@ export interface PreviewAsk {
   line?: number | null;
   /** Open on the session's list beside it. */
   side?: boolean;
+  /** The files it was handed over with, to list where the session's list hasn't got them. */
+  among?: FileBundle;
   /** What stands in for a picture until it has come from another machine. */
   poster?: string;
 }
