@@ -667,7 +667,20 @@ impl Engine {
     /// back, then archived) doesn't make it Done.
     fn with_done_with(&self, mut sessions: Vec<Session>, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let wait_ms = crate::worktree_sweep::wait_ms(&self.cfg);
-        for s in sessions.iter_mut().filter(|s| s.archived) {
+        for s in &mut sessions {
+            // A retired bot can finish writing its last reply after Mark as done. That advances
+            // last_activity past the archive, but only a new input or an explicit reopen should
+            // bring it back. Keep active work and questions visible.
+            if !s.archived && s.bot.as_ref().is_some_and(|b| !b.current)
+                && !crate::automate::in_turn(s) && !s.waits_on_its_user()
+                && seen.done_at(&s.key).is_some_and(|at| !board::agent_seen_spent(s, at))
+                && self.seen.archived_moved(&s.key, harness::adapter(s.harness).has_own_archive())
+            {
+                s.archived = true;
+            }
+            if !s.archived {
+                continue;
+            }
             board::apply_done(s, seen.done_at(&s.key), wait_ms, self.done_waiting.get(&s.key).map(Option::as_deref));
             if let Some(done) = s.done.as_mut() {
                 done.by_starter = seen.done_by_starter(&s.key);
@@ -1475,6 +1488,34 @@ mod tests {
         e.bots.bots.clear();
         let out = e.apply_origins(vec![sess("bot2", false), sess("h", false)], &store);
         assert_eq!(out.iter().find(|x| x.key == "claude:claude:h").unwrap().helper, None);
+    }
+
+    #[test]
+    fn bot_turnover_keeps_a_retired_session_done_after_its_last_reply() {
+        use super::*;
+        use crate::model::Status;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let old = Session { status: Status::Idle, last_prompt_at: 50, last_activity: 200, turn_ended: Some(200), ..Session::new(Harness::Claude, "atlas", "old") };
+        let current = Session { id: "new".into(), key: "claude:atlas:new".into(), ..old.clone() };
+        let mut track = crate::schedules::Track { thread: Some(old.key.clone()), ..Default::default() };
+        crate::schedules::took_over(&mut track, &current.key, Some(crate::schedules::Ended::Stale), true, 100);
+        track.thread = Some(current.key.clone());
+        e.bots.bots.push(crate::bots::Bot { id: "b-1".into(), ..Default::default() });
+        e.schedule_runs.of.insert("b-1".into(), track);
+        let composed = |e: &Engine, s| e.with_done_with(e.with_bots(vec![s]), &e.seen.index()).pop().unwrap();
+        for s in [&old, &current] {
+            e.seen.set_archived(&s.key, true, 100, false);
+            e.seen.mark_done(std::slice::from_ref(&s.key), false);
+        }
+        let late = composed(&e, old.clone());
+        assert!(late.archived && late.done.is_some_and(|d| d.at == 100), "a trailing reply cannot put it back in Idle");
+        assert!(!composed(&e, current).archived, "only earlier sessions");
+        assert!(!composed(&e, Session { status: Status::Working, live: true, ..old.clone() }).archived);
+        assert!(!composed(&e, Session { last_prompt_at: 150, ..old.clone() }).archived);
+        assert!(!composed(&e, Session { input_at: Some(150), ..old.clone() }).archived);
+        e.seen.set_archived(&old.key, false, 250, false);
+        assert!(!composed(&e, old).archived, "explicitly reopened");
     }
 
     #[test]
