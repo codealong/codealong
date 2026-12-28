@@ -347,6 +347,11 @@ html.is-notch body {
 .ca-notch-card .ca-composer > .ca-composer-field:focus-within {
   border-color: var(--line-strong);
 }
+/* So does the capsule over a PR's box (PrBox.css). */
+.ca-notch-card .ca-prbox-standing {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
 .ca-notch-card .ca-composer:last-child {
   padding-bottom: 14px;
 }
