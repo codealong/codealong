@@ -12,7 +12,7 @@ pub(super) fn start_options(engine: &Handle, _: &Call) -> Result<Value, String> 
 /// Where `codealong start` run here would start what the command on another device was given.
 pub(super) fn start_pick(engine: &Handle, c: &Call) -> Result<Value, String> {
     let asked: params::StartPick = c.read()?;
-    to_value(crate::start::picked(&engine.board(), &*cfg()?, &asked, crate::util::now_ms(), &crate::util::home()).map_err(words)?)
+    to_value(crate::start::picked_for_device(&engine.board(), &*cfg()?, &asked, crate::util::now_ms(), &crate::util::home()).map_err(words)?)
 }
 
 /// Starts a session in a worktree here and links it to its todos.
