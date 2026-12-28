@@ -31,6 +31,9 @@
   // Ctrl and the wheel is a pinch too, four times as quick.
   const step = linux ? 10 : 40;
 
+  // A picture that's kept shows as soon as it's drawn, a moment before its wheel is heard. Out from
+  // fitted, it stays so.
+  await until(() => wheel(step, true), 5000, 'the wheel heard');
   const fitted = rect(pic).width;
   check('it opens fitted', size() === 'Fit' && fitted < pic.naturalWidth, `${fitted} of ${pic.naturalWidth}`);
   check('a plain scroll is the page’s own', !wheel(-step, false) && rect(pic).width === fitted);
