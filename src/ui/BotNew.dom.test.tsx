@@ -84,6 +84,35 @@ describe('New bot', () => {
     expect(p.made()).toMatchObject([{ bot: { name: 'Build watch', prompt: 'Tell me when the Kestrel build breaks.' }, wakes: [{ rule: 'every 1h' }] }]);
   });
 
+  it('keeps what you add to a job it was started from, its own card pressed again too', async () => {
+    const p = await page();
+    click(byText(p.el, '.ca-botnew-job', 'Watch a page'));
+    write(p.box(), `${p.box().value}https://kestrel.example/pricing`);
+    const picked = byText(p.el, '.ca-botnew-job', 'Watch a page') as HTMLButtonElement;
+    expect([picked.disabled, picked.getAttribute('aria-pressed')]).toEqual([true, 'true']);
+    act(() => picked.click());
+    expect(p.box().value).toContain('https://kestrel.example/pricing');
+  });
+
+  it('keeps what you add to a watch’s instructions', async () => {
+    engine.answer('bot_template', { ...fx.bot(), id: '', slug: '', name: 'Orchestrator', emoji: '🧭', prompt: 'Run a tick.', may: { send: false, start: false, wake: false } });
+    const p = await page();
+    click(byText(p.el, '.ca-botnew-job', 'Keep watch'));
+    await settle();
+    const card = () => byText(p.el, '.ca-botnew-job', 'Morning brief') as HTMLButtonElement;
+    expect([p.box().value, card().disabled]).toEqual(['Run a tick.', false]);
+    write(p.box(), 'Run a tick. Leave Kestrel alone.');
+    expect(card().disabled).toBe(true);
+    // Cleared, it's no watch any more, and may do what any new bot may.
+    write(p.box(), '');
+    expect(p.el.querySelector<HTMLSelectElement>('select[aria-label="What it keeps watch over"]')!.value).toBe('');
+    write(p.box(), 'Tell me when the Kestrel build breaks.');
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()).toMatchObject([{ bot: { may: { send: true, start: true } }, wakes: [] }]);
+    expect(engine.sent('schedule_op')).toEqual([]);
+  });
+
   it('keeps where it works as you go from job to job, and drops what the last one filled in', async () => {
     const p = await page({ lanes: [fx.lane({ path: '/Users/me/projects/northwind-app', project: 'Northwind' })] });
     click(byText(p.el, '.ca-botnew-job', 'Weekly report'));
@@ -109,6 +138,16 @@ describe('New bot', () => {
     act(() => p.el.querySelector('form')!.requestSubmit());
     await settle();
     expect(p.made()[1].bot).toMatchObject({ name: 'Morning brief', account: '' });
+    // Cleared for a job of your own, neither the account nor the mail comes back with it.
+    act(() => openBotDialog('new'));
+    await settle();
+    click(byText(p.el, '.ca-botnew-job', 'Inbox triage'));
+    write(p.box(), '');
+    write(p.box(), 'Tell me when the Kestrel build breaks.');
+    expect(p.el.querySelector('.ca-botnew-needs, .ca-botnew-job.is-on')).toBeNull();
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()[2].bot.account).toBe('');
     // With none that can, it says so, and makes it all the same.
     act(() => openBotDialog('new'));
     p.draw({ mcp: [has('atlas', 'Figma')] });

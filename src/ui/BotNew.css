@@ -54,8 +54,10 @@
   border-color: var(--focus);
 }
 .ca-botnew-job:disabled {
-  opacity: 0.5;
   cursor: default;
+}
+.ca-botnew-job:disabled:not(.is-on) {
+  opacity: 0.5;
 }
 
 .ca-botnew-card {

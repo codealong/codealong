@@ -46,6 +46,8 @@ export function useBotWatch(bot: BotItem | null, board: Board, draft: Bot, setDr
     value,
     choices,
     pick,
+    /** Whether these are the instructions a watch filled in, with nothing of yours in them. */
+    wrote: (prompt: string) => !!filled.current && prompt.trim() === filled.current.prompt.trim(),
     /** Saved, it would keep watch over something other than it does now. */
     changed: value !== watchValue(was),
     /** Has the bot saved as `id` keep watch over what was picked. */

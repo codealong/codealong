@@ -46,7 +46,7 @@
     .then(function () {
       write(q('select[aria-label="On which day"]', dialog()), 'thu');
       write(q('input[type="time"]', dialog()), '08:30');
-      return wait(100);
+      return until(function () { return sent('schedule_times').some(function (a) { return a.rule === 'thu 8:30'; }); }, 3000, 'the new time read back');
     })
     .then(function () {
       make().click();
