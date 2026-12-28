@@ -771,6 +771,8 @@ impl At<'_> {
     fn run(&self, act: &Act) {
         // A merge takes a while, with its button gone: the next look has this as it is then.
         with_call(self.id, |c| c.talk.working = true);
+        // One done at once has never been on its way.
+        self.with(|t| t.doing = t.doing.take().or_else(|| Some(act.shown_label())));
         let (said, wrong) = does(self.engine, act);
         let next = self.with(|t| {
             t.doing = None;
@@ -812,11 +814,7 @@ impl At<'_> {
             && self.board.session(&on.key).is_none_or(|(l, s)| decider.carries(decisions::of_session(self.cfg, &self.board.lanes, l, s).as_ref()))
             && bot_of(self.board, &on.key).is_none_or(|b| decider.carries(decisions::for_bot(self.cfg, &self.board.lanes, &b.bot).as_ref()))
             // A question stays with whoever asked it, which another session may have taken over from.
-            && on.ask.as_ref().is_none_or(|a| match (self.board.session(&a.ask.session), boundary::account_of_key(&a.ask.session)) {
-                (Some((l, s)), _) => decider.carries(decisions::of_session(self.cfg, &self.board.lanes, l, s).as_ref()),
-                (None, Some(account)) => decider.carries(decisions::for_session_anywhere(self.cfg, account).as_ref()),
-                (None, None) => true,
-            });
+            && on.ask.as_ref().is_none_or(|a| decisions::carries_writers(&decider, self.cfg, &self.board.lanes, &a.ask.session, None));
         let asks: Vec<(String, String)> = c.items.iter().filter(|i| may(i)).filter_map(|i| Some((i.id(), util::clip(i.ask.as_ref().map(|a| a.ask.title.trim()).filter(|t| !t.is_empty())?, 200)))).collect();
         let about: Vec<String> = c.acts.iter().map(|a| a.told(!a.on.iter().all(may))).collect();
         let told = words::Context { on: c.on, items: c.items, asks: &asks, acts: c.acts, pending: c.pending.filter(|_| c.on.is_some_and(may)) };

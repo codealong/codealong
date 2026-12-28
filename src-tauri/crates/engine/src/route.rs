@@ -746,11 +746,7 @@ fn bot_status_allowed(board: &Board, item: &crate::bots::Item, cfg: Option<&crat
     }
     let Some(cfg) = cfg else { return true };
     let Some(decider) = decider else { return false };
-    if let Some((lane, s)) = crate::decisions::own_row(&board.lanes, writer) {
-        return decider.carries(crate::decisions::of_session(cfg, &board.lanes, lane, s).as_ref());
-    }
-    let account = crate::boundary::account_of_key(writer).unwrap_or(item.bot.account.as_str());
-    decider.carries(crate::decisions::for_session_anywhere(cfg, account).as_ref())
+    crate::decisions::carries_writers(decider, cfg, &board.lanes, writer, Some(item.bot.account.as_str()))
 }
 
 /// Pre-authorized description and local-text permission for a bot item (`takes`, or boundary-

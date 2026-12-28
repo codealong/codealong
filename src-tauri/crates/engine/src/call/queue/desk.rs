@@ -639,11 +639,12 @@ impl Desk {
         if !there || self.working_out || now - self.spoke_at < SPEAKING_MS {
             return None;
         }
-        if let Some(act) = self.acts.first_mut().filter(|a| a.held) {
-            (act.left_ms, act.at, act.held, act.seen) = (act.left_ms.max(AFTER_MS), now, false, false);
-        }
+        // Of ones whose time was running at the look before: what's `seen` is how things stood then.
         for act in self.acts.iter_mut().filter(|a| !a.held && !a.seen) {
             (act.seen, act.at) = (seen, now);
+        }
+        if let Some(act) = self.acts.first_mut().filter(|a| a.held) {
+            (act.left_ms, act.at, act.held, act.seen) = (act.left_ms.max(AFTER_MS), now, false, false);
         }
         let at = self.acts.iter().position(|a| a.now || a.seen && !a.held && a.left(now) + SETTLE_MS <= 0)?;
         Some(self.acts.remove(at))
@@ -789,7 +790,7 @@ mod tests {
 
     /// What's due at a look, seen all along by where it's stopped.
     fn due(d: &mut Desk, now: i64, there: bool) -> Vec<Act> {
-        // Told of it at a look, and its time begins at the next.
+        // Its time runs from one look, which where it's stopped has by the next.
         let first = d.due(now, there, there);
         first.or_else(|| d.due(now, there, there)).into_iter().collect()
     }
@@ -939,6 +940,10 @@ mod tests {
             assert_eq!(d.due(NOW + t, true, false), None);
             assert_eq!(d.shown(vec![]).acts[0].left_ms - (NOW + t - d.shown(vec![]).acts[0].at), REPLY_MS);
         }
+        // What it had seen as the time began to run was the one before it did.
+        let mut again = on("retry");
+        again.take(on_one(What::Reply("Yes".into()), "retry"), &items, NOW);
+        assert_eq!((again.due(NOW, true, true), again.due(NOW + REPLY_MS + SETTLE_MS, true, false)), (None, None));
         // It has it now: from here it's five seconds, whatever else comes to be on its way.
         assert_eq!(d.due(NOW + 9_250, true, true), None);
         d.take(on_one(What::Reply("No".into()), "export"), &items, NOW + 10_000);

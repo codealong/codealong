@@ -317,7 +317,8 @@ pub fn read(answer: &Value, words: &str, c: &Context, now: i64, zone: &dyn Zone)
             // The choice that merges is a merge, and takes being as sure of; short of that nothing's said to
             // the bot, whose question any words would answer.
             let merge = c.question().filter(|_| here).zip(on.merges()).and_then(|((_, q), m)| q.options.iter().position(|o| o.label == m.option));
-            if (p_act < VERY_SURE || sure < VERY_SURE) && merge.is_some_and(|i| top("pick").is_some_and(|(id, _)| id == format!("c{}", i + 1))) {
+            let picks = merge.and_then(|i| top("pick").filter(|(id, _)| *id == format!("c{}", i + 1)));
+            if picks.is_some_and(|(_, pick)| p_act.min(sure).min(pick) < VERY_SURE) {
                 return Intent::Unclear;
             }
             let picked = c.question().filter(|_| here).and_then(|(p, q)| {
@@ -563,6 +564,8 @@ mod tests {
         assert_eq!(read(&answer("tell", 0.6, "this", &[("pick", "c2")]), "The second", &c, NOW, &Local), Intent::Unclear);
         let which = json!({ "answers": { "act": { "probabilities": { "tell": 0.9 } }, "which": { "probabilities": { "this": 0.55 } }, "pick": { "probabilities": { "c2": 0.9 } } } });
         assert_eq!(read(&which, "The second", &c, NOW, &Local), Intent::Unclear);
+        let pick = json!({ "answers": { "act": { "probabilities": { "tell": 0.9 } }, "which": { "probabilities": { "this": 0.9 } }, "pick": { "probabilities": { "c2": 0.6 } } } });
+        assert_eq!(read(&pick, "The second", &c, NOW, &Local), Intent::Unclear);
         // Said outright, it's one as well.
         assert_eq!(command("Merge it", &c), Some(Intent::Do { what: What::Merge, on: vec![all[0].clone()] }));
         // Which of a bot's it is, is told where it may be.
