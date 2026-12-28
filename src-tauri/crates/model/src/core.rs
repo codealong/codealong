@@ -322,6 +322,51 @@ pub struct TeamAsk {
     pub draft: Option<AskDraft>,
 }
 
+/// What a PR asks you that nothing has answered yet, with answers suggested, over its box
+/// (board/asked.rs): in the card of a bot of yours that asks you about it, else in the words of the
+/// agent that reviewed it for you (autoreview/questions.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PrAsked {
+    /// How many questions there are.
+    pub count: usize,
+    /// Since when they wait.
+    pub at: i64,
+    /// The reviewer's, with its suggested answers: none where a bot's card asks (`bot`), whose
+    /// questions are its own (`bots::Item::asks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<codealong_peer_types::pr::PrQuestion>,
+    /// Who suggests `questions`' answers, as `PrQuestions::agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub agent: Option<String>,
+    /// The session that wrote `questions`, by its key, whose boundary group keeps them in
+    /// (boundary.rs `veil_drafts`); none for one on another machine of yours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub session: Option<String>,
+    /// The bot of yours that asks you, or that has them to ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub bot: Option<AskingBot>,
+}
+
+/// The bot of yours that asks you what a PR does (`PrAsked::bot`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AskingBot {
+    /// By its id, and its name.
+    pub id: String,
+    pub name: String,
+    /// It hasn't asked yet: it was told of the questions, and has a while to put them to you
+    /// itself (pranswers.rs) before the reviewer's words do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub preparing: bool,
+}
+
 /// A bot of yours on a teammate's agent's question (`Bot::drafts_replies`): it has the question
 /// first, and what it writes is yours to post (sharing/network/drafts.rs).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -409,6 +454,12 @@ pub struct PrItem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub team_asks: Vec<TeamAsk>,
+    /// What it asks you in its description or its discussion, with answers suggested
+    /// (board/asked.rs). It says what the PR's review needs of you, and has it wait on you no more
+    /// than it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub asked: Option<PrAsked>,
     /// You snoozed your review from Codealong until then (`board::apply_review_snoozes`): it's
     /// out of Review requested, the floating bar's reviews and the mark until the time comes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -559,6 +610,11 @@ pub struct LastReview {
     /// The commit it was of; none where GitHub doesn't say.
     pub commit: Option<String>,
     pub at: Option<i64>,
+    /// It has text of your own, not an agent's review sent as yours: an approval without says
+    /// nothing of what the PR asks you (board/asked.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub words: bool,
 }
 
 /// What your last review of a PR said. One GitHub dismissed (by hand, or by new commits where the

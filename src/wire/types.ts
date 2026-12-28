@@ -729,6 +729,17 @@ online: boolean,
  */
 again: boolean, };
 
+export type AskingBot = { 
+/**
+ * By its id, and its name.
+ */
+id: string, name: string, 
+/**
+ * It hasn't asked yet: it was told of the questions, and has a while to put them to you
+ * itself (pranswers.rs) before the reviewer's words do.
+ */
+preparing?: boolean, };
+
 export type AtLogin = "off" | "on" | "approve";
 
 export type Attachment = { kind: AttachmentKind, 
@@ -4262,7 +4273,12 @@ export type LastReview = { state: LastReviewState,
 /**
  * The commit it was of; none where GitHub doesn't say.
  */
-commit: string | null, at: number | null, };
+commit: string | null, at: number | null, 
+/**
+ * It has text of your own, not an agent's review sent as yours: an approval without says
+ * nothing of what the PR asks you (board/asked.rs).
+ */
+words?: boolean, };
 
 export type LastReviewState = "approved" | "changes" | "commented" | "dismissed";
 
@@ -5370,6 +5386,34 @@ export type Pr = { number: number, title: string, url: string, state: PrState, c
  */
 staleApproval?: StaleApproval, };
 
+export type PrAsked = { 
+/**
+ * How many questions there are.
+ */
+count: number, 
+/**
+ * Since when they wait.
+ */
+at: number, 
+/**
+ * The reviewer's, with its suggested answers: none where a bot's card asks (`bot`), whose
+ * questions are its own (`bots::Item::asks`).
+ */
+questions?: Array<PrQuestion>, 
+/**
+ * Who suggests `questions`' answers, as `PrQuestions::agent`.
+ */
+agent?: string, 
+/**
+ * The session that wrote `questions`, by its key, whose boundary group keeps them in
+ * (boundary.rs `veil_drafts`); none for one on another machine of yours.
+ */
+session?: string, 
+/**
+ * The bot of yours that asks you, or that has them to ask.
+ */
+bot?: AskingBot, };
+
 export type PrAt = { pr: PrItem, lanes: Array<Lane>, apps: AppNames, };
 
 export type PrAutoMerge = { method: PrMethod | null, by: string | null, at: number | null, };
@@ -5469,6 +5513,12 @@ reviewersAsked?: Array<string>,
  * review, and starts no automatic review of its own (`review_requested`).
  */
 teamAsks?: Array<TeamAsk>, 
+/**
+ * What it asks you in its description or its discussion, with answers suggested
+ * (board/asked.rs). It says what the PR's review needs of you, and has it wait on you no more
+ * than it does.
+ */
+asked?: PrAsked, 
 /**
  * You snoozed your review from Codealong until then (`board::apply_review_snoozes`): it's
  * out of Review requested, the floating bar's reviews and the mark until the time comes.
@@ -5583,6 +5633,21 @@ color: string,
 description?: string | null, };
 
 export type PrMethod = "merge" | "squash" | "rebase";
+
+export type PrQuestion = { question: Question, 
+/**
+ * What each choice says on the PR as your reply, in the choices' order.
+ */
+replies: Array<string>, 
+/**
+ * What its reviewer couldn't check that the answer rests on.
+ */
+unchecked?: string, 
+/**
+ * When it was first asked in these words: the start of the earliest review in a row that
+ * lists it so. What you were asked about the PR since then can have been this.
+ */
+since: number, };
 
 export type PrQueued = { position: number | null, 
 /**

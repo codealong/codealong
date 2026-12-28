@@ -162,6 +162,7 @@
 @import '../ui/QuestionList.css';
 @import '../ui/QuestionsCard.css';
 @import '../ui/BotAsk.css';
+@import '../ui/PrAsked.css';
 @import '../ui/BotMergeChoice.css';
 @import '../ui/BotArchiveChoice.css';
 @import '../ui/DesktopBot.css';

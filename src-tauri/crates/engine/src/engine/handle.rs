@@ -793,8 +793,9 @@ impl Handle {
         let _ = self.tx.send(Msg::Terminals);
     }
 
-    /// What teammates' agents ask you about PRs changed (sharing/network/requests.rs).
-    pub fn team_asks_changed(&self) {
+    /// What you're asked about PRs changed: by teammates' agents (sharing/network/requests.rs), or by
+    /// the PRs themselves (pranswers.rs).
+    pub fn asks_changed(&self) {
         let _ = self.tx.send(Msg::TeamAsks);
     }
 

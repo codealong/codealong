@@ -31,6 +31,11 @@
 // or one picked there with its model and effort (review.ts `askOn`). A verdict goes with Review's
 // text from either side, so asking never loses a review half written.
 //
+// What the PR asks you itself shows over the box too, with answers suggested (PrAsked.tsx): while a
+// card of it waits, its button is the filled one and ⌘⏎ is its key, and Approve steps back to a
+// click. Once you've picked an answer to each, a verdict here takes them with it, ahead of what's
+// written: Approve reads Approve with reply.
+//
 // A window says what a verdict does to it (`PrBoxHost`): a card goes on to what waits next at
 // once and brings the PR back with what was written if GitHub refuses it; the panel stays, the
 // box empty and sending, what was written back in it with why if GitHub refuses it. A verdict on
@@ -38,7 +43,7 @@
 // before GitHub answers is still sending and takes no second one, and what was written, kept by
 // PR, comes back to whichever box shows the PR then; with none, the window says why.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
 import { reviewAhead, reviewOnItsWay, useReviewOnItsWay } from '../ahead';
 import { agentsVerdict, agentsWords, type PrTab } from '../agentReview';
 import { prSideAsk } from '../api';
@@ -53,12 +58,13 @@ import { askedSide, beingRead, notAsked, showSides, startingSide, useClosing, us
 import { useStartAccounts, useStartGroups } from '../startAccounts';
 import { AUTO, effortPhrase, isAuto, modelName, ownModels } from '../start';
 import { asText, readStored, writeStored } from '../stored';
-import type { Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, TeamAsk, Usage, Verdict } from '../types';
+import type { BotItem, Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, TeamAsk, Usage, Verdict } from '../types';
 import { AgentMenu, type AgentPick } from './AgentMenu';
 import { prIsOpen } from './PrsView';
 import { BoxText, Button, cx, Icon, Seg } from './primitives';
 import { BlockerCard } from './SessionBlocker';
 import { prSides, SideStrip } from './SideStrip';
+import { answeredBy, PrAsked, usePrAsked, type Asked } from './PrAsked';
 import { TeamAsks, usePrAsks, type AsksLeft, type PrAsks } from './TeamAsks';
 import { PR_CHORDS } from '../menus';
 import { bare, chordPressed, keysIn } from '../platform';
@@ -111,6 +117,8 @@ export interface PrBoxHost {
   onFailed?: (why: string) => void;
   /** The last of what teammates' agents asked about it was put away or answered. */
   onAsksLeft?: AsksLeft;
+  /** The board's bots, for the one that asks you about the PR. */
+  bots?: readonly BotItem[];
   /** Puts the cursor in the box. */
   autoFocus?: boolean;
   /** The board doesn't list the PR: there's no Ask, which reads it by the board's record. */
@@ -153,6 +161,11 @@ export interface PrBox {
   agents: Verdict | null;
   /** What teammates' agents asked you about it. */
   teamAsks: PrAsks;
+  /** What it asks you itself. */
+  asked: Asked;
+  /** What a verdict says of yours: your answers to what the PR asks, then what's written. */
+  saying: string;
+  report: Report;
   /** The bot's draft of a reply Comment posts, with nothing of yours to say. */
   reply: TeamAsk | null;
   accounts: StartAccount[];
@@ -169,7 +182,7 @@ export interface PrBox {
   tryAgain: () => void;
 }
 
-export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onAsksLeft, autoFocus, unlisted = false }: PrBoxHost): PrBox {
+export function usePrBox(pr: PrItem, { report, usage, now, bots, onSent, onFailed, onAsksLeft, autoFocus, unlisted = false }: PrBoxHost): PrBox {
   const [picked, setSide] = useState<BoxSide>(() => boxSides.get(pr.key) ?? 'review');
   const side = unlisted ? 'review' : picked;
   const asking = side === 'ask';
@@ -230,10 +243,12 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
   // it needs nothing written, the review saying it (agentReview.ts `agentsVerdict`).
   const agents = agentsVerdict(pr, !!draft);
   const teamAsks = usePrAsks(pr, report, onAsksLeft);
-  const reply = agents === 'comment' || saysSomething('comment', reviewText, draft) ? null : (teamAsks.asks.find((a) => a.draft?.text) ?? null);
+  const asked = usePrAsked(pr, bots);
+  const saying = [asked.reply, reviewText.trim()].filter(Boolean).join('\n\n');
+  const reply = agents === 'comment' || saysSomething('comment', saying, draft) ? null : (teamAsks.asks.find((a) => a.draft?.text) ?? null);
   const review = (verdict: Verdict) => {
     if (sent.current || reviewOnItsWay(pr.key)) return;
-    const body = reviewText.trim();
+    const body = saying;
     const withAgents = verdict === agents;
     if (verdict === 'comment' && reply) {
       teamAsks.post(reply);
@@ -248,6 +263,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     setNote(null);
     // What's written goes with it: out of the box now, and back if GitHub refuses it.
     setDraft(pr.key, '');
+    const answers = answeredBy(pr, asked, body);
     if (onSent) {
       sent.current = true;
       onSent(verdict);
@@ -255,10 +271,12 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     reviewAhead(pr, verdict, body, withAgents, draft?.commit ?? (withAgents ? (pr.autoReview?.head ?? null) : null))
       .then(
         (done) => {
+          answers?.went();
           report.info(reviewedWords(verdict, pr.number, done, withAgents));
           if (!onSent) readAgain(pr);
         },
         (e: unknown) => {
+          answers?.refused();
           const why = notReviewedWords(verdict, pr.number, errorText(e));
           // Before anything written since.
           setDraft(pr.key, [reviewText, drafts.get(pr.key) ?? ''].filter((t) => t.trim()).join('\n\n'));
@@ -317,7 +335,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     writeStored(ASK_EFFORT, asText, auto ? '' : (pick.effort ?? ''));
   };
 
-  return { unlisted, side, asking, reviewText, setReviewText, askText, setAskText, note, setNote, box, draft, reviewable, stillOpen, conversation, shown, kept, answerer, bound, asker, starting, sending, agents, teamAsks, reply, accounts, groups, usage, now, switchTo, review, ask, pickAnswerer, tryAgain: () => tryAgain(pr, report) };
+  return { unlisted, side, asking, reviewText, setReviewText, askText, setAskText, note, setNote, box, draft, reviewable, stillOpen, conversation, shown, kept, answerer, bound, asker, starting, sending, agents, teamAsks, asked, saying, report, reply, accounts, groups, usage, now, switchTo, review, ask, pickAnswerer, tryAgain: () => tryAgain(pr, report) };
 }
 
 /** The model and effort an open conversation about a PR answers on, as its chip says them; null
@@ -444,8 +462,10 @@ const ASK_AUTO = 'The account the quick panel’s Auto would start, among those 
 /** What each of the box's verdicts does by its key, under it. Where the agent's review goes in one
  *  press, or a teammate's agent waits on an answer, it says that press first, and that approving
  *  is still there. */
-function verdictsLine(pr: PrItem, on: { agents: Verdict | null; reply: TeamAsk | null; reviewable: boolean; stillOpen: boolean; notReviewable: string; approvedNow: boolean; withDraft: string; onward: string }, keys: PrBoxProps['keys']): string {
+function verdictsLine(pr: PrItem, on: { asked: Asked; agents: Verdict | null; reply: TeamAsk | null; reviewable: boolean; stillOpen: boolean; notReviewable: string; approvedNow: boolean; withDraft: string; onward: string }, keys: PrBoxProps['keys']): string {
   const { agents, reviewable, stillOpen, withDraft, onward } = on;
+  if (on.asked.reply) return `Your answers go with ${reviewable ? 'any of these' : 'a comment'} too`;
+  if (on.asked.first) return `The questions above come first${reviewable ? '; Approve still works with a click' : ''}`;
   if (agents === 'request-changes') return `Request changes sends the agent’s review${onward} · ${keys.approve} approves anyway · ${keys.comment} comments`;
   if (agents === 'comment') return `${keys.comment} comments with the agent’s review${onward} · ${keys.approve} approves anyway`;
   if (!stillOpen) return 'It’s closed; a comment still goes to the PR';
@@ -458,10 +478,30 @@ function verdictsLine(pr: PrItem, on: { agents: Verdict | null; reply: TeamAsk |
  *  none is with a draft of the answer to post from over the box. */
 const answerLead = (question: boolean, reply: TeamAsk | null): Verdict | null => (!question ? 'approve' : reply ? null : 'comment');
 
+/** The filled button's verdict: none while what the PR asks comes first, its card having the filled
+ *  one, but for words of yours to post in answer (`writing`), which a bot's card doesn't take. */
+function leadVerdict(b: PrBox, question: boolean, writing: boolean): Verdict | null {
+  if (b.asked.first) return writing && !b.asked.bot ? 'comment' : null;
+  return b.agents ?? answerLead(question, b.reply);
+}
+
 /** Puts a bot's draft of a reply in Review, after what's written there. */
 function editReply(b: PrBox, draft: string) {
   b.setReviewText([b.reviewText.trimEnd(), draft].filter(Boolean).join('\n\n'));
   b.switchTo('review');
+}
+
+/** Whether ⌘⏎ in the box (`approve`) isn't Approve's, as what the PR asks waits over it: it's the
+ *  card's in a window whose keys are the card's from anywhere, but with words of yours in the box,
+ *  which it might be meant for, or in a panel, it says what comes first. */
+function questionsFirst(b: PrBox, e: KeyboardEvent<HTMLTextAreaElement>, approve: boolean, ownKeys: boolean): boolean {
+  if (!approve || !b.asked.first) return false;
+  if (ownKeys || e.currentTarget.value.trim()) {
+    e.preventDefault();
+    const answers = b.reviewText.trim() && !b.asked.bot;
+    b.setNote({ text: answers ? `The questions above still wait. Comment posts this as your answer, or click Approve to approve with it.` : 'Answer or dismiss the questions above first, or click Approve.', error: true });
+  }
+  return true;
 }
 
 /** The switch between Review and Ask, and the way back to Ask's earlier questions, while nothing
@@ -490,6 +530,23 @@ function BoxSides({ pr, box: b, sideShown }: { pr: PrItem; box: PrBox; sideShown
   );
 }
 
+interface VerdictButton {
+  icon?: string;
+  title: string;
+  label: string;
+}
+
+/** The Approve button: with your answers to what the PR asks once you've picked them all, Approved
+ *  or Approve again where you approved the commit the PR's at, else plain. */
+function approveButton(button: (v: Verdict, label: string, base: string) => VerdictButton, pr: PrItem, b: PrBox, withDraft: string): VerdictButton {
+  if (b.sending !== 'approve') {
+    if (b.asked.reply) return button('approve', 'Approve with reply', 'Approve it, with your answers as the review’s text');
+    const approved = b.reviewable ? yourApproval(pr) : null;
+    if (approved) return { ...button('approve', pr.reviewRequested ? 'Approve again' : 'Approved', 'Approve'), title: approvedWords(approved, b.now, reAskedWords(pr, b.now)?.text, withDraft) };
+  }
+  return button('approve', 'Approve', 'Approve');
+}
+
 export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, tab, unanswered, className }: PrBoxProps) {
   const { asking, draft, reviewable, stillOpen, conversation, shown, answerer, starting, note, sending, agents } = b;
   const text = asking ? b.askText : b.reviewText;
@@ -498,7 +555,6 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   // You approved the commit it's at: Approve steps back as Approved unless your review was asked
   // for again on it, when Approve stays filled as Approve again to clear the request.
   const approvedNow = reviewable ? yourApproval(pr) : null;
-  const reAsked = approvedNow ? reAskedWords(pr, b.now) : null;
   const alreadyDone = !!approvedNow && !pr.reviewRequested;
   // The button the agent's suggestion is, marked as such.
   const suggested = (v: Verdict) => (suggests === v ? { icon: 'sparkles', why: `The agent suggests this. ` } : null);
@@ -508,10 +564,11 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   // written not to go as an approval. With a bot's draft of one and nothing written, Post reply is
   // the filled one, over the box.
   const question = !!pr.teamAsks?.length;
-  const lead: Verdict | null = agents ?? answerLead(question, b.reply);
+  const writing = saysSomething('comment', b.reviewText, null);
+  const lead = leadVerdict(b, question, writing);
   const onward = after ? ` and goes ${after}` : '';
   const withDraft = draft ? ` with your draft review${draft.count > 0 ? ` and its ${commentsWord(draft.count)}` : ''}` : '';
-  const verdicts = verdictsLine(pr, { agents, reply: b.reply, reviewable, stillOpen, notReviewable, approvedNow: !!approvedNow, withDraft, onward }, keys);
+  const verdicts = verdictsLine(pr, { asked: b.asked, agents, reply: b.reply, reviewable, stillOpen, notReviewable, approvedNow: !!approvedNow, withDraft, onward }, keys);
   const answering = conversation?.running && !asking ? `${conversation.account ?? 'Ask'} is answering on Ask · ` : '';
   const line = reviewLineWords(pr, draft);
   const said = note?.text ?? (sending ? 'Sending to GitHub…' : starting ? 'Reading the PR…' : asking ? [keysIn(`⏎ asks${answerer ? ` ${answerer}` : ''}`), reviewable && `${keys.approve} approves${onward}`].filter(Boolean).join(' · ') : answering + verdicts);
@@ -519,7 +576,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   // on Ask, that ⏎ asks where ⌘⏎ approves on GitHub.
   const keysOnly = !note && !sending && !starting && !answering && !draft && !asking && reviewable && !agents;
   const sideShown = !!conversation || (!!shown && shown.kind !== 'starting') || starting;
-  const button = (v: Verdict, label: string, base: string) => {
+  const button = (v: Verdict, label: string, base: string): VerdictButton => {
     const s = suggested(v);
     const label2 = sending === v ? 'Sending…' : label;
     // The agent's verdict submits its review, what you wrote going first.
@@ -531,14 +588,12 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   };
   const changes = button('request-changes', 'Request changes', 'Ask for changes, with what’s written');
   const comment = button('comment', 'Comment', 'Comment with what’s written');
-  const approve =
-    approvedNow && sending !== 'approve'
-      ? { ...button('approve', pr.reviewRequested ? 'Approve again' : 'Approved', 'Approve'), title: approvedWords(approvedNow, b.now, reAsked?.text, withDraft) }
-      : button('approve', 'Approve', 'Approve');
+  const approve = approveButton(button, pr, b, withDraft);
   return (
     <>
       {asking && <SideStrip key={`side:${pr.key}`} sideKey={pr.key} words={prSides(pr, answerer)} />}
       {unanswered && <Unanswered />}
+      <PrAsked pr={pr} asked={b.asked} report={b.report} now={b.now} keys={!ownKeys} compact={!ownKeys} writing={writing} onEdit={(reply) => editReply(b, reply)} />
       <TeamAsks pr={pr} asks={b.teamAsks} now={b.now} main={agents ? null : b.reply} onAnswer={() => b.switchTo('review')} onEdit={(draft) => editReply(b, draft)} />
       <div className={cx('ca-composer', 'ca-prreview-box', asking && 'is-aside', className)}>
         {line && <ReviewLine pr={pr} words={line} now={b.now} onShow={onShow} onTryAgain={b.tryAgain} reviewsShown={tab === 'review'} />}
@@ -564,7 +619,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
               // ⌘⏎ and ⌥⌘⏎ are the window's chords, or the box's own where it has none.
               const approve = chordPressed(PR_CHORDS.approve ?? '', e);
               if (approve || chordPressed(PR_CHORDS.comment ?? '', e)) {
-                if (!ownKeys) return;
+                if (questionsFirst(b, e, approve, ownKeys) || !ownKeys) return;
                 e.preventDefault();
                 b.review(reviewable && approve ? 'approve' : 'comment');
                 return;
@@ -612,15 +667,15 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
               {/* The agent's verdict, when its review goes in one press, is the filled one, and
                   needs nothing written; Approve steps back beside it. */}
               {reviewable && (
-                <Button variant={lead === 'request-changes' ? 'primary' : 'secondary'} size="sm" icon={changes.icon} disabled={!!sending || (agents !== 'request-changes' && !saysSomething('request-changes', b.reviewText, draft))} title={changes.title} onClick={() => b.review('request-changes')}>
+                <Button variant={lead === 'request-changes' ? 'primary' : 'secondary'} size="sm" icon={changes.icon} disabled={!!sending || (agents !== 'request-changes' && !saysSomething('request-changes', b.saying, draft))} title={changes.title} onClick={() => b.review('request-changes')}>
                   {changes.label}
                 </Button>
               )}
-              <Button variant={lead === 'comment' ? 'primary' : 'secondary'} size="sm" icon={comment.icon} disabled={!!sending || (agents !== 'comment' && !saysSomething('comment', b.reviewText, draft))} title={`${comment.title} (${keys.comment})`} onClick={() => b.review('comment')}>
+              <Button variant={lead === 'comment' ? 'primary' : 'secondary'} size="sm" icon={comment.icon} disabled={!!sending || (agents !== 'comment' && !saysSomething('comment', b.saying, draft))} title={`${comment.title} (${keys.comment})`} onClick={() => b.review('comment')}>
                 {comment.label}
               </Button>
               {reviewable && (
-                <Button variant={lead !== 'approve' || alreadyDone ? 'secondary' : 'primary'} size="sm" icon={approve.icon ?? 'check'} disabled={!!sending} title={`${approve.title} (${keys.approve})`} onClick={() => b.review('approve')}>
+                <Button variant={lead !== 'approve' || alreadyDone ? 'secondary' : 'primary'} size="sm" icon={approve.icon ?? 'check'} disabled={!!sending} title={b.asked.first ? approve.title : `${approve.title} (${keys.approve})`} onClick={() => b.review('approve')}>
                   {approve.label}
                 </Button>
               )}

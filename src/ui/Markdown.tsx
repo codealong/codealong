@@ -40,7 +40,7 @@ import { tildePath } from '../format';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN, mathBlockAt, opensMathBlock, useMath, type MathBlock } from '../math';
 import { splitPath } from '../prFiles';
 import { prLabel, prRefOf } from '../prLinks';
-import { commentsIn, commentsSaid, REVIEW_FENCE, VERDICTS, verdictOf, withLead, type Verdict } from '../reviewReply';
+import { commentsIn, commentsSaid, QUESTIONS_FENCE, questionsIn, REVIEW_FENCE, VERDICTS, verdictOf, withLead, type SuggestedAnswer, type Verdict } from '../reviewReply';
 import { isHash } from '../repoRefs';
 import { fenceNamesLanguage, useSyntax, type Run, type Syntax } from '../syntax';
 import { isKeptFile, keptImageOf } from '../todos';
@@ -195,6 +195,7 @@ type Block =
   /** A review an agent wrote for Codealong (reviewReply.ts): its comments on lines, and the
    *  verdict it ends on, once it's written. */
   | { kind: 'review'; comments: LineComment[]; verdict: Verdict | null }
+  | { kind: 'asked'; questions: SuggestedAnswer[] }
   /** A standalone display math block (`$$ … $$` or `\[ … \]`, math.ts). */
   | ({ kind: 'math' } & MathBlock);
 
@@ -286,9 +287,9 @@ export function blocks(src: string, written = false): Block[] {
       }
       // Not in a prompt, which shows as it was typed: one can quote a review whole, for an agent to
       // check.
-      const comments = closed && !written && lang === REVIEW_FENCE ? commentsIn(text) : null;
-      if (comments) {
-        out.push({ kind: 'review', comments, verdict: null });
+      const review = closed && !written ? reviewBlock(lang, text) : null;
+      if (review) {
+        out.push(review);
         continue;
       }
       const session = closed && (lang === '' || SHELLS.has(lang)) && text.trimStart().startsWith('!');
@@ -715,6 +716,15 @@ function boldHeading(text: string): string | null {
   return m && !/[.!?]$/.test(m[1]) ? m[1] + m[2] : null;
 }
 
+/** A fenced block of a review an agent wrote for Codealong (reviewReply.ts): its comments on lines,
+ *  or what the PR asks you. Null for any other, and for one that doesn't read, which shows as written. */
+function reviewBlock(lang: string, text: string): Block | null {
+  const comments = lang === REVIEW_FENCE ? commentsIn(text) : null;
+  if (comments) return { kind: 'review', comments, verdict: null };
+  const questions = lang === QUESTIONS_FENCE ? questionsIn(text) : null;
+  return questions && { kind: 'asked', questions };
+}
+
 /** A reply's blocks, the verdict it ends on (reviewReply.ts) drawn on its review's card, or on one of
  *  its own when it has no comments on lines. */
 function replyBlocks(text: string): Block[] {
@@ -749,6 +759,25 @@ function Review({ comments, verdict }: { comments: LineComment[]; verdict: Verdi
       </div>
       {comments.map((c, i) => (
         <ReviewComment key={i} comment={c} />
+      ))}
+    </div>
+  );
+}
+
+/** What a PR asks you, as its reviewer passes it on (reviewReply.ts), each with the answer it would
+ *  pick: you answer over the PR's box (PrAsked.tsx), and none of it is posted. */
+function SuggestedAnswers({ questions }: { questions: SuggestedAnswer[] }) {
+  return (
+    <div className="ca-md-card is-review">
+      <div className="ca-md-review-head">
+        <Icon name="help" size={12} />
+        <span>{questions.length === 1 ? '1 question for you, shown over the PR’s box' : `${questions.length} questions for you, shown over the PR’s box`}</span>
+      </div>
+      {questions.map((q, i) => (
+        <div key={i} className="ca-md-review-comment">
+          <div className="ca-md-review-body">{blocks(q.question).map(drawBlock)}</div>
+          {q.answer && <div className="ca-md-review-where">Suggests: {q.answer}</div>}
+        </div>
       ))}
     </div>
   );
@@ -1040,6 +1069,8 @@ function drawBlock(b: Block, i: number): ReactNode {
       return <Carousel key={i} slides={b.slides} />;
     case 'review':
       return <Review key={i} comments={b.comments} verdict={b.verdict} />;
+    case 'asked':
+      return <SuggestedAnswers key={i} questions={b.questions} />;
     case 'math':
       return <MathDisplay key={i} block={b} />;
   }

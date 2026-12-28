@@ -163,6 +163,45 @@ pub struct SharedReview {
     /// Its latest review of a PR of yours that another machine owns, for that machine to keep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handed: Option<HandedReview>,
+    /// What someone else's PR asks you, as its latest review of it found, with the answers that
+    /// review suggests: every machine of yours shows them, whichever reviewed the PR. None from
+    /// machines before 2026-12-28.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<PrQuestions>,
+}
+
+/// What someone else's PR asks you, as an agent's review of it for you found (the engine's
+/// autoreview/questions.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PrQuestions {
+    /// When the review that found them began: what it read of the PR's discussion is from then.
+    pub from: i64,
+    /// When that review was done.
+    pub at: i64,
+    /// Who suggests the answers: the reviewer's harness, and its model where that's known.
+    pub agent: String,
+    pub questions: Vec<PrQuestion>,
+}
+
+/// A question a PR asks you. Its choices are the answers suggested, the one its reviewer would
+/// pick marked `Choice::recommended`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PrQuestion {
+    pub question: crate::api::Question,
+    /// What each choice says on the PR as your reply, in the choices' order.
+    pub replies: Vec<String>,
+    /// What its reviewer couldn't check that the answer rests on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub unchecked: Option<String>,
+    /// When it was first asked in these words: the start of the earliest review in a row that
+    /// lists it so. What you were asked about the PR since then can have been this.
+    #[serde(default)]
+    pub since: i64,
 }
 
 /// A review a machine wrote of a PR of yours for the machine that owns it (`SharedReview::owner`),

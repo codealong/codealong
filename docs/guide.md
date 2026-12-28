@@ -2042,7 +2042,7 @@ either way, each launch, until its heading's caret opens it. On one line, as it
 starts, a row is the PR's number and title, then what stands in its way and whose move it is: one of
 yours by what holds it up (1 check fails, Conflicts), who it waits on, or that no review is asked;
 someone else's by its author, in grey since it isn't yours to fix, and that it waits on your
-review where no heading says so. A question a teammate's agent asked you about it comes before either. Its icon says a failing check or
+review where no heading says so. A question a teammate's agent asked you about it, or one the PR asks you itself (*What a PR asks you*), comes before either. Its icon says a failing check or
 an approval; its panel has the checks, the labels and the diff. Any other heading's caret folds its PRs
 (Pinned's too), and they stay folded across launches until it opens them, a search, or a PR of
 theirs shown from elsewhere.
@@ -2605,6 +2605,42 @@ when your draft holds words of yours (the part of its text that isn't the agent'
 instead; a draft of only your own line comments isn't told apart. It never merges. A config.toml
 from before, with `auto_approve = true`, reads as `submit = "approve"`. A review of a PR of yours
 whose agent would approve it isn't handed back to its session.
+
+#### What a PR asks you
+
+A PR can ask you something no review answers: a decision, a rating, a sign-off, in its description
+or its discussion. The agent that reviews someone else's PR for you (*Automatic reviews*, Review
+with…) looks for those questions as it reads, and suggests answers. They're for you alone. They're
+taken out of its review before that goes anywhere, and nobody on the PR sees them.
+
+They show over the PR's box, in its panel, the notch and the waiting window, one at a time: what's
+asked, in plain words, two to four answers with what each means, the one the agent would pick marked
+**Recommended**, and what it couldn't check. Pick one, or write your own. Your picks make one
+reply, which shows as it will be posted:
+
+- **Post reply** posts it on the PR as your comment. Nothing is posted before that.
+- **Approve with reply**, in the box, approves the PR with the reply as your review's text, ahead of
+  anything you've written there. Request changes and Comment take it with them too.
+- **Edit** puts it in the box, for you to change and post with Comment.
+- **Dismiss** puts the questions away on that computer, and nobody is told.
+
+While a question waits, ⌘⏎ goes to the next question and then posts the reply, rather than approving
+the PR. Approve still works with a click. In lists the PR says **Answers ready**. The questions go once
+you say something on the PR, here or on GitHub, and once it merges or closes. An approval without
+a word doesn't answer them. After new commits or a reply from the author, the next
+review lists only what still waits, so what you answered or put away isn't asked again unless it changed.
+Whichever of your linked machines reviewed the PR, they show on all of them.
+
+One of your bots may ask you about the PR instead, and then its card shows in their place:
+
+- A bot's open question about a PR (`bot ask --about <pr>`) shows over that PR's box as it does in the
+  bot's conversation, answered in either. The PR's row says which bot asks.
+- A bot that has the PR (it was handed it, it or its helper works on it, or it asked you about it
+  before) is told that the PR asks you something, and has ten minutes to ask you itself, since it
+  knows what you told it before. Until then the box says so, with **See the reviewer's** to not wait.
+  With no card by then, the reviewer's answers show. It's told once for each question.
+- What a bot has asked you, or has your answer to, isn't asked again in the reviewer's words for a
+  day, while its reply goes on the PR.
 
 #### Reviewing again
 
@@ -9434,7 +9470,9 @@ reusable or not in `worktrees.json`, worktrees Codealong created for sessions in
 `made-worktrees.json`, done sessions' worktrees waiting for the sweep to remove them in
 `done-worktrees.json`, and the finished background jobs that stayed when they were due, with why,
 in `finished-jobs.json`; the limit resets you said to let expire, and the ones Codealong used by
-itself, in `expiring-resets.json`; where each PR's automatic reviews stand in `reviews.json`;
+itself, in `expiring-resets.json`; where each PR's automatic reviews stand in `reviews.json`; the
+questions PRs asked you that you answered or put away, and the bots told of them, in
+`pr-answers.json`;
 replies suggested for sessions, until the sessions move on, in `suggestions.json`; agent tags on
 sessions in `tags.json`; each session's
 emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; files and

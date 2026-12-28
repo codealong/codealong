@@ -70,7 +70,7 @@ mod tests {
     }
 
     fn reviewed(at: i64) -> PrRaw {
-        PrRaw { last_review: Some(LastReview { state: LastReviewState::Commented, commit: None, at: Some(at) }), ..pr() }
+        PrRaw { last_review: Some(LastReview { state: LastReviewState::Commented, commit: None, at: Some(at), words: false }), ..pr() }
     }
 
     #[test]

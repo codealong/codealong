@@ -2794,6 +2794,7 @@ mod tests {
             state: PrState::Open, author: None, mine: true, review_requested: false,
             requested_by: None, requested_at: None, reviewers_asked: vec![],
             team_asks: Vec::new(),
+            asked: None,
             snoozed_until: None, snoozed_wake: None, nudge: false, nudge_by_default: false,
             watched: false, review_first: false, waits_to_merge: false, taken_over: false,
             primary: Some("helper".into()), primary_by: None, head: "h".into(), base: None,

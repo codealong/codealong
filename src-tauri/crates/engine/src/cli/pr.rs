@@ -533,6 +533,7 @@ mod tests {
 
     /// What a bot drafted for you, with its note to you, is on its PR for whoever may read the bot's
     /// session that wrote it, and cut for a session outside its boundary group, though that one's gone.
+    /// So are the answers its reviewer suggests to what the PR asks you.
     #[test]
     fn pr_show_has_a_bots_draft_and_note_only_for_whoever_may_read_its_session() {
         use super::super::tests::{boundary_cfg, session};
@@ -543,10 +544,12 @@ mod tests {
         let shown = |me: Option<&str>, cfg: crate::config::Config, by: Option<&str>| {
             let mut pr = pr_item(crate::model::PrState::Open, false);
             pr.team_asks = serde_json::from_value(json!([{ "id": "q", "project": "Atlas", "from": "Sam", "text": "Why five?", "at": 1, "draft": { "bot": "b-1", "name": "Triage", "session": by, "at": 2, "text": "It backs off.", "note": "Unsure." } }])).unwrap();
+            pr.asked = serde_json::from_value(json!({ "count": 1, "at": 1, "session": by, "questions": [{ "question": { "question": "Now?", "options": [] }, "replies": [] }] })).unwrap();
             let board = Board { lanes: lanes.clone(), prs: vec![pr], ..Board::default() };
             let mut c = Client::over_server(crate::engine::Handle::over(board), Some(cfg), me);
             let pr = serde_json::to_value(find_pr(c.board().unwrap(), "o/r#7").unwrap()).unwrap();
             let ask = &pr["teamAsks"][0];
+            assert_eq!((&pr["asked"]["count"], pr["asked"]["questions"].is_array()), (&json!(1), ask["draft"]["text"].is_string()), "that it asks something is the PR's to say");
             assert_eq!((ask["text"].as_str(), ask["draft"]["name"].as_str()), (Some("Why five?"), Some("Triage")));
             (ask["draft"]["text"].as_str().map(String::from), ask["draft"]["note"].as_str().map(String::from))
         };

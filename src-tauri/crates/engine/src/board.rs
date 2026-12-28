@@ -15,6 +15,7 @@
 //! - `board/done.rs`: whether a session you've finished with is Done or Archived.
 //! - `board/prs.rs`: PRs with their worktrees and sessions, and whose move a PR is.
 //! - `board/teamasks.rs`: what teammates' agents asked you about a PR, and whether you answered.
+//! - `board/asked.rs`: what a PR itself asks you, and which of your bots or its reviewer puts it to you.
 //! - `board/worktrees.rs`: whether a worktree is reusable, and whether it can go.
 //! - `board/headlines.rs`: a lane's bay and its headline, a session's headline, and where a
 //!   lane opens.
@@ -35,6 +36,7 @@
 //! src/testing/ruleCases.json: after a change to one of those, write the cases again first
 //! (`CODEALONG_WRITE_FIXTURES=1 cargo test rule_cases`, from src-tauri/), then `npm test rules`.
 
+mod asked;
 mod done;
 mod headlines;
 mod overlays;
@@ -55,6 +57,7 @@ use crate::model::*;
 use crate::state::{Raise, Snooze, UnreadMark};
 use crate::util::{code, one_line, tilde, truncate, DAY_MS};
 
+pub use asked::who_asks;
 pub use done::*;
 pub use headlines::*;
 pub use overlays::*;
@@ -215,6 +218,9 @@ pub struct PrLinks {
     /// The comments you posted as your reply to one of them, by link (sharing/network/drafts.rs):
     /// that one is put away as you do, and they answer no other.
     pub replies: HashSet<String>,
+    /// What each PR asks you, by the latest review of it for you on any of your machines, with the
+    /// session here that wrote that (autoreview/questions.rs `asks`).
+    pub asks: HashMap<String, (codealong_peer::pr::PrQuestions, Option<String>)>,
 }
 
 fn plain(s: &str) -> String {

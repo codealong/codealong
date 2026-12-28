@@ -38,7 +38,7 @@ import { useYourReview } from '../prDraft';
 import { sinceNote } from '../review';
 import { readSinceAgain, showSince, useSince, useSinceShown } from '../since';
 import type { Report } from '../report';
-import type { Board, Lane, PrDetail, PrFile, PrItem, ReviewsCfg, Session, TeamFile, Usage } from '../types';
+import type { Board, BotItem, Lane, PrDetail, PrFile, PrItem, ReviewsCfg, Session, TeamFile, Usage } from '../types';
 import { PrReview } from './AgentReview';
 import { PrBoxView, usePrBox } from './PrBox';
 import { MergeBox, type MergeGoesOn } from './MergeBox';
@@ -212,13 +212,15 @@ interface PrInspectorProps extends Omit<PrDetailsProps, 'tabs'> {
   usage: Usage[];
   /** The board's `[reviews]` for the PR's repo, for whom Review with… starts on by default. */
   reviews?: ReviewsCfg | null;
+  /** The board's bots, for the one that asks you about the PR. */
+  bots?: BotItem[];
 }
 
-export function PrInspector({ report, lanes, usage, reviews, back, queue, nowhere, ...details }: PrInspectorProps) {
+export function PrInspector({ report, lanes, usage, reviews, bots, back, queue, nowhere, ...details }: PrInspectorProps) {
   const { pr } = details.item;
   const tabs = usePrTab(pr);
   const [unanswered, setUnanswered] = useState(false);
-  const box = usePrBox(pr, { report, usage, now: details.now, unlisted: details.unlisted });
+  const box = usePrBox(pr, { report, usage, now: details.now, bots, unlisted: details.unlisted });
   const actions = prActions(pr, box, { report, lanes, usage, reviews, now: details.now });
   return (
     <aside className="ca-insp ca-prpanel" aria-label={`#${pr.number} details`} data-find="files">

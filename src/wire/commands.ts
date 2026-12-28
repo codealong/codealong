@@ -7,6 +7,7 @@ export interface ServerCommands {
   agents_status: { args: Record<string, never>; result: AgentsStatus };
   analytics_report: { args: { days: number; account?: string | null }; result: Analytics };
   answer_link: { args: { key: string; accept: boolean }; result: void };
+  answer_pr: { args: { pr: string; questions: Array<string>; text: string }; result: void };
   archive_delete_s3_credentials: { args: { target: string }; result: void };
   archive_inspect: { args: { session: string }; result: InspectReport };
   archive_run: { args: { project?: string | null; session?: string | null; dryRun?: boolean | null; backfill?: boolean | null; force?: boolean | null }; result: ArchiveRunSummary };
@@ -61,6 +62,7 @@ export interface ServerCommands {
   device_sign_in_state: { args: { device: string; id: string }; result: SignInRun };
   device_start_options: { args: { device: string }; result: StartOptions };
   devices: { args: Record<string, never>; result: DevicesView };
+  dismiss_pr_questions: { args: { pr: string; questions: Array<string> }; result: void };
   dismiss_suggestions: { args: { key: string }; result: number | null };
   dismiss_todo_hint: { args: { id: string }; result: void };
   draw_bot_face: { args: { bot: Bot; ask?: string | null }; result: DrawnFace };

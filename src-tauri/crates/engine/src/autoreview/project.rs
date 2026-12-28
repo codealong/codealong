@@ -213,7 +213,7 @@ pub fn done_elsewhere(machines: &Machines) -> HashMap<String, i64> {
 }
 
 /// What each of your other machines says of its reviews of a PR, by `pr_key`.
-fn shared_reviews(machines: &Machines) -> impl Iterator<Item = (String, &codealong_peer::pr::SharedReview)> {
+pub(super) fn shared_reviews(machines: &Machines) -> impl Iterator<Item = (String, &codealong_peer::pr::SharedReview)> {
     machines.others.iter().flat_map(|m| &m.prs).filter_map(|c| Some((pr_key(&c.key), c.shared_review.as_ref()?)))
 }
 

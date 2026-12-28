@@ -910,7 +910,7 @@ impl GhPoll {
     pub fn on_approved(&mut self, slug: String, number: u64, verdict: Verdict, commit: Option<String>, seeds: &[LaneSeed], now: Now) -> bool {
         let mut dirty = false;
         let mut shown = None;
-        let review_of = |pr: &PrRaw| LastReview { state: verdict.into(), commit: commit.clone().or_else(|| pr.head_oid.clone()), at: Some(now.ms) };
+        let review_of = |pr: &PrRaw| LastReview { state: verdict.into(), commit: commit.clone().or_else(|| pr.head_oid.clone()), at: Some(now.ms), words: false };
         let made = self.made.iter_mut().filter(|(s, _)| s.eq_ignore_ascii_case(&slug)).flat_map(|(_, prs)| prs.iter_mut());
         if let Some(pr) = self.prs.get_mut(&slug).into_iter().flatten().chain(made).find(|p| p.number == number) {
             pr.review_requested = false;
@@ -1611,7 +1611,7 @@ mod tests {
         gh.schedule.last = Some(sent.at);
         assert!(gh.on_approved(slug.clone(), 1089, Verdict::Approve, None, &[], after(sent, 1)));
         assert!(!asked(&gh), "the board stops asking at once");
-        let approved = LastReview { state: LastReviewState::Approved, commit: Some("c0ffee1".into()), at: Some(after(sent, 1).ms) };
+        let approved = LastReview { state: LastReviewState::Approved, commit: Some("c0ffee1".into()), at: Some(after(sent, 1).ms), words: false };
         assert_eq!(yours(&gh), Some(approved.clone()), "and shows your approval, of the commit it's at");
         assert!(gh.schedule.again, "GitHub is asked again once the poll returns");
         // That poll was answered before GitHub had your review.

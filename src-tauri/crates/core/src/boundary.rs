@@ -473,16 +473,23 @@ pub fn veil_sessions<'a>(cfg: &Config, reader: Option<&Reader>, sessions: impl I
 }
 
 /// Cuts, from the PRs on a board a reader reads, the replies a bot drafted for you and its notes to
-/// you (`TeamAsk::draft`) where it may not read the session that wrote them: they're that session's
-/// words until you post one. It goes by the account the session's key names, as a draft outlasts
-/// its session, and what nothing says the writer of is cut.
+/// you (`TeamAsk::draft`), and the answers a PR's reviewer suggests to you (`PrAsked::questions`),
+/// where it may not read the session that wrote them: they're that session's words until you post
+/// one. It goes by the account the session's key names, as they outlast their session, and what
+/// nothing says the writer of is cut.
 pub fn veil_drafts(cfg: &Config, reader: Option<&Reader>, prs: &mut [PrItem]) {
     if reader.is_none() || !any(cfg) {
         return;
     }
-    for d in prs.iter_mut().flat_map(|p| p.team_asks.iter_mut()).filter_map(|a| a.draft.as_mut()) {
-        if !d.session.as_deref().and_then(account_of_key).is_some_and(|a| may_read(cfg, reader, a)) {
-            (d.text, d.note) = (None, None);
+    let reads = |session: Option<&str>| session.and_then(account_of_key).is_some_and(|a| may_read(cfg, reader, a));
+    for p in prs.iter_mut() {
+        for d in p.team_asks.iter_mut().filter_map(|a| a.draft.as_mut()) {
+            if !reads(d.session.as_deref()) {
+                (d.text, d.note) = (None, None);
+            }
+        }
+        if let Some(a) = p.asked.as_mut().filter(|a| !reads(a.session.as_deref())) {
+            a.questions.clear();
         }
     }
 }
