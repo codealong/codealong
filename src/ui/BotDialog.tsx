@@ -298,7 +298,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
               accounts={choices.accounts}
               draft={draft}
               ofSession={!!from}
-              box={<BotPrompt box={made.box} label="What it should take care of" hint={NEW_HINT} text={draft.prompt} onText={(prompt) => setDraft((d) => ({ ...d, prompt }))} draft={draft} setDraft={setDraft} choices={choices} now={now} />}
+              box={<BotPrompt box={made.box} label="What it should take care of" hint={NEW_HINT} text={draft.prompt} onText={made.write} draft={draft} setDraft={setDraft} choices={choices} now={now} />}
               who={<div className="ca-botdlg-who">{faceButton}{nameField}</div>}
               where={<BotFolder draft={draft} setDraft={setDraft} choices={choices} />}
               settings={

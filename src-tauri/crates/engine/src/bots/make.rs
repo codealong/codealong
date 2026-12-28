@@ -43,17 +43,30 @@ pub(super) fn make_in(support: &Path, bot: Bot, wakes: Vec<Wake>, first: &str, b
         first => super::send_locked(support, &bot, first, by, board, now).map(|_| ()),
     });
     if let Err(e) = went {
-        schedules::change_in(support, |file| {
-            file.schedules.retain(|s| !made.contains(&s.id));
-            Ok(())
-        })?;
-        super::change_in(support, |file| {
-            file.bots.retain(|b| b.id != bot.id);
-            Ok(())
-        })?;
+        unmake_in(support, &bot, &made);
         return Err(e);
     }
     Ok(bot)
+}
+
+/// Takes back a bot that couldn't be made whole. Each file by itself, and no reason given but for
+/// the log: the one that failed the making may be the one that can't be read, and it's why the
+/// making failed that you're told.
+fn unmake_in(support: &Path, bot: &Bot, made: &[String]) {
+    let schedules = if made.is_empty() { Ok(()) } else {
+        schedules::change_in(support, |file| {
+            file.schedules.retain(|s| !made.contains(&s.id));
+            Ok(())
+        })
+    };
+    let sent = schedules::change_runs_in(support, |r| r.fired.retain(|f| f.schedule != bot.id));
+    let gone = super::change_in(support, |file| {
+        file.bots.retain(|b| b.id != bot.id);
+        Ok(())
+    });
+    for e in [schedules.err(), sent.err(), gone.err()].into_iter().flatten() {
+        eprintln!("codealong: couldn't take back all of a bot that couldn't be made ({}): {e:#}", bot.name);
+    }
 }
 
 /// Saves the schedules that wake `bot`, noting each in `made` as it's there.
@@ -129,6 +142,16 @@ mod tests {
         assert!(load_in(&dir).unwrap().bots.is_empty(), "no bot is left");
         assert!(schedules::load_in(&dir).unwrap().schedules.is_empty(), "nor what would have woken it");
         assert!(schedules::load_runs_in(&dir).unwrap().fired.is_empty());
+    }
+
+    #[test]
+    fn schedules_that_cant_be_read_make_no_bot_either() {
+        let dir = crate::fixtures::scratch("bots-make-unread");
+        std::fs::write(dir.join("schedules.json"), "{ not json").unwrap();
+        assert!(make(&dir, brief(), vec![wake("weekdays 9:00")], "Go.").is_err());
+        assert!(load_in(&dir).unwrap().bots.is_empty(), "so Make bot can be pressed again once they can");
+        assert!(schedules::load_runs_in(&dir).unwrap().fired.is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("schedules.json")).unwrap(), "{ not json", "and what's there is left for you to mend");
     }
 
     #[test]

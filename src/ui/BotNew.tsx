@@ -60,11 +60,28 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, chooseFace,
       el?.setSelectionRange(el.value.length, el.value.length);
     });
   };
+  // Clearing the box ends the job it was started from, and what came with it but the name: what's
+  // written next is a job of its own.
+  const write = (prompt: string) => {
+    const over = !prompt.trim() && !!job;
+    const watched = over && !!job?.watches;
+    setDraft((d) => {
+      const account = over && lent && d.account === lent ? '' : d.account;
+      return watched ? { ...blank(d.folder), name: d.name, account, model: d.model, effort: d.effort } : { ...d, account, prompt };
+    });
+    if (!over) return;
+    setJob(null);
+    setLent('');
+    if (watched) watch.pick('');
+  };
   return {
     box,
-    /** The job it was started from, while anything is asked of it. */
-    job: draft.prompt.trim() ? job : null,
+    /** The job it was started from, till the box is cleared. */
+    job,
     start,
+    write,
+    /** The box has words of your own in it, which a press on a job would lose. */
+    written: !!draft.prompt.trim() && !jobOf(draft.prompt) && !watch.wrote(draft.prompt),
     when,
     setWhen,
     watching,
@@ -99,7 +116,7 @@ export function BotNew({ made, board, accounts, draft, ofSession, box, who, wher
       <section className="ca-botnew-ask">
         <h3 id="ca-botnew-ask">What should it take care of?</h3>
         {box}
-        {!ofSession && <Starters made={made} board={board} draft={draft} />}
+        {!ofSession && <Starters made={made} board={board} />}
       </section>
       <section className="ca-botnew-card" aria-label="The bot">
         <div className="ca-botnew-row">
@@ -131,8 +148,8 @@ export function BotNew({ made, board, accounts, draft, ofSession, box, who, wher
 
 /** The jobs to start from, each a press that fills the page in. With words of your own in the box
  *  they wait, so none is lost to a press. */
-function Starters({ made, board, draft }: Pick<BotNewProps, 'made' | 'board' | 'draft'>) {
-  const written = !!draft.prompt.trim() && !jobOf(draft.prompt) && !made.watching;
+function Starters({ made, board }: Pick<BotNewProps, 'made' | 'board'>) {
+  const { written } = made;
   // Kept by another bot already, a watch over everything would be taken from it.
   const jobs = JOBS.filter((j) => !j.watches || !orchestratorFor(board.schedules, null));
   return (
@@ -140,7 +157,7 @@ function Starters({ made, board, draft }: Pick<BotNewProps, 'made' | 'board' | '
       <p className="ca-botnew-or">{written ? 'Clear the box to start from one of these instead.' : 'Say it in your own words, or start from one of these.'}</p>
       <div className="ca-botnew-jobs" role="group" aria-label="Start from">
         {jobs.map((j) => (
-          <button key={j.id} type="button" className={cx('ca-botnew-job', made.job === j && 'is-on')} aria-pressed={made.job === j} disabled={written && made.job !== j} onClick={() => made.start(j)}>
+          <button key={j.id} type="button" className={cx('ca-botnew-job', made.job === j && 'is-on')} aria-pressed={made.job === j} disabled={written} onClick={() => made.start(j)}>
             <span aria-hidden="true">{j.emoji}</span>
             <strong>{j.name}</strong>
             <small>{j.says}</small>
