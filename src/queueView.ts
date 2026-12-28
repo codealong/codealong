@@ -1,13 +1,13 @@
 // The main window's Queue page (ui/QueuePage.tsx): everything that waits on you as one list, in the
 // order every window works through it (quick.ts `windowRows`, queue.ts `byPlace`), with what each
-// wants of you. What it lists, under which headings, what a row can answer at once and what its foot
+// wants of you. Under which headings it lists them, what a row can answer at once and what its foot
 // counts are here, as pure functions with tests; working through it is WaitingWork.tsx's.
 
 import { askHeadlineOf } from './botConversation';
 import { botOf } from './bots';
 import { dueWords } from './due';
 import { midturnWait, sessionWhy, waitsOnYou } from './lanes';
-import { ALL_PROJECTS, attentionRows, GROUP_WORD, windowRows, type WindowRow } from './quick';
+import { ALL_PROJECTS, attentionRows, GROUP_WORD, type WindowRow } from './quick';
 import type { Board, Session } from './types';
 
 /** Rows under one heading. */
@@ -30,12 +30,6 @@ export function queueSections(rows: readonly WindowRow[]): QueueSection[] {
     else out.push({ id, label, rows: [row] });
   }
   return out;
-}
-
-/** What the page lists: what waits on you, or with nothing waiting, the sessions at work. */
-export function queueListed(board: Board, project: string): { waiting: number; rows: WindowRow[] } {
-  const waiting = windowRows(board, project);
-  return { waiting: waiting.length, rows: waiting.length > 0 ? waiting : attentionRows(board, project, Infinity).rows };
 }
 
 /** The tray opens on the oldest ask. Name it and count all its questions, even when

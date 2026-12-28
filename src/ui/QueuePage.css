@@ -74,6 +74,16 @@
     max-width: 104px;
   }
 }
+/* With nothing in it, the end of what waits is in the middle of the page (QueueEnd.tsx); with no card
+   beside it either, of the card's room as well. */
+.ca-queue.is-alone {
+  grid-column: 3 / -1;
+}
+.ca-queue.is-empty > .ca-board-body {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
 .ca-queue-foot {
   display: flex;
   flex: none;

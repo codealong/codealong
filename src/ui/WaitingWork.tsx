@@ -179,6 +179,10 @@ export interface WaitingWorkProps {
 
 /** What a list of what waits goes by, and does. */
 export interface WaitingList {
+  /** Nothing waits and nothing is shown: there's no card, and the list has its room too. */
+  alone: boolean;
+  /** The end of what waits, for the list to say in place of its rows once it has none. */
+  end: ReactNode;
   /** This Mac's board with your other devices' sessions, as what waits is worked out from it. */
   board: Board | null;
   /** The one shown, by its row's key. */
@@ -452,8 +456,13 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     return () => window.removeEventListener('keydown', onKey);
   }, [onQueueKey, ownWindow]);
 
+  const end = <QueueEnd said={way.ended} sessions={{ working, onShow: () => showMain({ kind: 'view', view: 'sessions' }) }} className="ca-waiting-empty" />;
+
   /** What a list beside the card is told, and does. */
   const listed: WaitingList = {
+    // Not while the card asks something (`askingHelpers`), which goes with it.
+    alone: read && queue.length === 0 && shownKey === null && !askingHelpers.dialog,
+    end,
     board: everywhere,
     shown: shownKey,
     now,
@@ -579,7 +588,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
       ) : !board || board.loading ? (
         <Reading what="Reading sessions…" place="waiting" server />
       ) : (
-        <QueueEnd said={way.ended} working={working} className="ca-waiting-empty" />
+        end
       )}
       {askingHelpers.dialog}
     </div>
@@ -587,7 +596,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   return list ? (
     <>
       {list(listed)}
-      {read && card}
+      {read && !listed.alone && card}
     </>
   ) : (
     card
