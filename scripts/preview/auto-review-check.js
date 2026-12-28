@@ -345,7 +345,7 @@
         check('with no Comment or Session to go to, only Try again', links.join(', ') === 'Try again', links.join(', '));
         var standing = q('.ca-prpanel > .ca-prreview-box .ca-prbox-standing');
         var says = standing ? q('.ca-prbox-line', standing) : null;
-        check('the line over its box says so, why on hover, with Try again beside it', !!says && /didn’t start/.test(says.textContent) && /^claude can’t start a session in the background\./.test(says.title) && !!q('.ca-prbox-again', standing), standing ? standing.textContent + ' | ' + (says && says.title) : 'no line');
+        check('the line over its box says so, why on hover, with Try again beside it', !!says && /didn’t start/.test(says.textContent) && /^Agent’s review of \w+ didn’t start\n\nclaude can’t start a session in the background\./.test(says.title) && !!q('.ca-prbox-again', standing), standing ? standing.textContent + ' | ' + (says && says.title) : 'no line');
         if (standing && q('.ca-prbox-again', standing)) {
           press(q('.ca-prbox-again', standing));
           await until(function () { return calls('review_pr_again').length === 1; }, 3000, 'the line’s Try again tried nothing');

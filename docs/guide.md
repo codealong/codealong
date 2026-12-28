@@ -2548,8 +2548,9 @@ than leave it behind a review of its own. The button's tooltip, the line under a
 toast after say when a draft goes with it. Without a draft, the box gives a review of its own. The
 box stays at the foot of the panel and the card while the details scroll over it, with Review and
 Ask (see *Waiting on you*) at its foot, and over it, when there is a review or draft to report, a
-line saying where the PR's review stands (the agent's round, your draft and its comments; a PR with
-no review yet shows no line, and when GitHub can't be reached it says so once over the box with Try
+capsule of one line, as wide as the box, saying where the PR's review stands (the agent's round,
+your draft and its comments, cut short where the box is narrow, with all of it in its tooltip; a PR with
+no review yet shows none, and when GitHub can't be reached it says so once over the box with Try
 again, cleared on reload); a click on it shows the Reviews tab. Every agent review ends on what the agent would do with the PR, a `Verdict:`
 line (approve, request changes or comment) that isn't posted: the line says what it suggests, and
 its button in the box is marked with sparkles. When it suggests requesting changes or commenting,

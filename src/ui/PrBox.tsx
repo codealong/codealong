@@ -328,11 +328,11 @@ function conversationOn(c: Side, accounts: StartAccount[]): string | null {
   return [model, c.effort ? effortPhrase(c.effort) : null].filter(Boolean).join(' · ') || null;
 }
 
-/** Where the PR's review stands, over its box: a click shows its Reviews tab. Your own last
- *  review leads once you've given one, and where commits came after it, a pill says how many and
- *  shows what they changed under Changes (since.ts). An agent review that didn't get done says why
- *  on hover, and has Try again beside it (`againFor`). With no review to speak of, there's no
- *  line (`reviewLineWords`). */
+/** Where the PR's review stands, in a capsule of one line over its box: a click shows its Reviews
+ *  tab. Your own last review leads once you've given one, and where commits came after it, a pill
+ *  says how many and shows what they changed under Changes (since.ts). An agent review that didn't
+ *  get done says why on hover, and has Try again beside it (`againFor`). With no review to speak
+ *  of, there's no line (`reviewLineWords`). */
 function ReviewLine({ pr, words, now, onShow, onTryAgain, reviewsShown }: { pr: PrItem; words: ReviewLineWords; now: number; onShow: (tab: PrTab) => void; onTryAgain: () => void; reviewsShown: boolean }) {
   const { icon, says, busy, approved, agent, since } = words;
   const changed = useSince(pr.repoSlug, since, since ? (pr.headOid ?? null) : null);
@@ -350,7 +350,7 @@ function ReviewLine({ pr, words, now, onShow, onTryAgain, reviewsShown }: { pr: 
   const reAsked = reAskedWords(pr, now);
   return (
     <div className="ca-prbox-standing">
-      <button type="button" className={cx('ca-prbox-line', busy && 'is-busy', yours?.current && `is-${yours.review.state}`)} title={[when && `${says}, ${when}`, reAsked?.text, agent, why, 'Show its Reviews tab'].filter(Boolean).join('\n\n')} onClick={() => onShow('review')}>
+      <button type="button" className={cx('ca-prbox-line', busy && 'is-busy', yours?.current && `is-${yours.review.state}`)} title={[when ? `${says}, ${when}` : says, reAsked?.text, agent, suggests && `The agent ${suggestWords(suggests).toLowerCase()}`, why, 'Show its Reviews tab'].filter(Boolean).join('\n\n')} onClick={() => onShow('review')}>
         <Icon name={icon} size={12} />
         <span className="ca-prbox-line-says">{says}</span>
         {when && yours?.current && <span className="ca-prbox-line-when">{when}</span>}
@@ -382,16 +382,16 @@ function ReviewLine({ pr, words, now, onShow, onTryAgain, reviewsShown }: { pr: 
           {pill.text}
         </button>
       )}
-      {/* Not while the Reviews tab is what shows: it would show what's there. */}
-      {!reviewsShown && (
-        <button type="button" className="ca-prbox-line-go" title="Show its Reviews tab" tabIndex={-1} onClick={() => onShow('review')}>
-          Review
-          <Icon name="chevron-right" size={11} />
-        </button>
-      )}
       {again && (
         <button type="button" className="ca-linkbtn ca-prbox-again" title={againTitle(again)} onClick={onTryAgain}>
           Try again
+        </button>
+      )}
+      {/* Not while the Reviews tab is what shows: it would show what's there. */}
+      {!reviewsShown && (
+        <button type="button" className="ca-prbox-line-go" title="Show its Reviews tab" tabIndex={-1} onClick={() => onShow('review')}>
+          <span>Review</span>
+          <Icon name="chevron-right" size={11} />
         </button>
       )}
     </div>

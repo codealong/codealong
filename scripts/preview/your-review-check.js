@@ -63,6 +63,31 @@
   var line = function () { return text('.ca-prbox-line-says'); };
   var shownFiles = function () { return all('.ca-prfiles-sec .ca-prfile').length; };
   var segOn = function () { return text('.ca-prfiles-top .ca-segctl .is-on'); };
+  // The line is a capsule over the box, as wide as it, that stays one line however narrow the box,
+  // with nothing in it cut off by its edge or over what's beside it.
+  var capsule = function (what) {
+    var box = q('.ca-prreview-box');
+    var wrong = [];
+    [268, 340, 440, 620].forEach(function (width) {
+      box.style.width = width + 'px';
+      box.style.boxSizing = 'border-box';
+      box.style.paddingInline = '0';
+      var cap = q('.ca-prbox-standing', box).getBoundingClientRect();
+      var field = q('.ca-composer-field', box).getBoundingClientRect();
+      if (Math.round(cap.height) !== 28) wrong.push(width + ': ' + cap.height + ' tall');
+      if (cap.bottom > field.top || Math.abs(cap.left - field.left) > 1 || Math.abs(cap.right - field.right) > 1) wrong.push(width + ': not over the box');
+      var at = cap.left;
+      all('.ca-prbox-line > *, .ca-prbox-standing > :not(.ca-prbox-line)', box).forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (!r.width) return;
+        if (r.left < at - 0.5 || r.right > cap.right + 0.5) wrong.push(width + ': ' + (el.textContent || el.getAttribute('class')) + ' at ' + Math.round(r.left - cap.left) + '–' + Math.round(r.right - cap.left));
+        at = r.right;
+      });
+      if (q('.ca-prbox-line-says', box).getBoundingClientRect().width < 70) wrong.push(width + ': its words squeezed away');
+    });
+    box.removeAttribute('style');
+    check('the line is one capsule over the box at any width: ' + what, !wrong.length, wrong.join('; '));
+  };
   var show = function (pr, says) {
     press(rowOf(pr));
     return until(function () { return text('.ca-insp-call') === '#' + pr.number && says.test(line()); }, 5000, '#' + pr.number + '’s line saying ' + says);
@@ -83,6 +108,8 @@
     })
     .then(function () {
       check('the agent’s suggestion is still there, for the new commits', /Agent suggests approving/.test(text('.ca-prbox-standing')), text('.ca-prbox-standing'));
+      capsule('your earlier approval, the agent’s suggestion and new commits');
+      check('and its tooltip has what a narrow one leaves out', /The agent suggests approving/.test(q('.ca-prbox-line').title), q('.ca-prbox-line').title);
       check('Approve is the filled one', button('Approve') && button('Approve').classList.contains('ca-btn--primary'));
       check('the comparison asked for is your commit against the one it’s at', JSON.stringify(last('pr_since')) === JSON.stringify({ repo: picked[0].repoSlug, from: OLD, to: HEAD }), JSON.stringify(last('pr_since')));
       press(q('.ca-prbox-since'));
@@ -103,6 +130,7 @@
       check('a PR whose commit you approved says so', line() === 'You approved c0ffee1, its latest commit', line());
       check('without the agent’s suggestion', !/suggests/i.test(text('.ca-prbox-standing')), text('.ca-prbox-standing'));
       check('nor a pill', !q('.ca-prbox-since'));
+      capsule('your approval of its latest commit');
       var approved = button('Approved');
       check('Approve reads Approved, stepped back', approved && !approved.classList.contains('ca-btn--primary'), approved && approved.className);
       check('its tooltip says another press is another approval', approved && /^You approved c0ffee1, the commit it’s at, 5m ago\. Approving again adds another approval/.test(approved.getAttribute('title')), approved && approved.getAttribute('title'));
@@ -133,6 +161,7 @@
     })
     .then(function () {
       check('a re-request on a commit you already approved says who asked on the line', text('.ca-prbox-reasked') === 'whather asked again 44m ago', text('.ca-prbox-reasked'));
+      capsule('your approval, asked for again');
       var again = button('Approve again');
       check('and keeps Approve filled as Approve again', again && again.classList.contains('ca-btn--primary'), again && again.className);
       check('with a tooltip explaining that approving again clears the request', again && /^You approved c0ffee1, the commit it’s at, 22h ago\. whather asked again 44m ago\. Approving again clears the review request/.test(again.getAttribute('title')), again && again.getAttribute('title'));

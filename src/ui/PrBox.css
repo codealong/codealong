@@ -1,21 +1,28 @@
 /* A PR's box (PrBox.tsx), at the foot of its panel and its cards: the line over it saying where
-   the PR's review stands, which shows its Reviews tab, with the pill counting the commits since
-   your review and Try again for an agent review that didn't get done beside it, and the agent's
-   suggestion there and in the Reviews tab. The box
-   itself is a reply box (SessionReply.css), its buttons PrCard.css's. */
+   the PR's review stands, in a capsule, which shows its Reviews tab, with the pill counting the
+   commits since your review and Try again for an agent review that didn't get done beside it, and
+   the agent's suggestion there and in the Reviews tab. The box itself is a reply box
+   (SessionReply.css), its buttons PrCard.css's. */
 
-/* Where it's too narrow for all of it on one line, what follows the words goes onto the next,
-   rather than squeezing them away: in the line, the agent's tag; beside it, the pill, Reviews and
-   Try again. */
+/* A capsule as wide as the box and just over it, raised off the page as the box is, so it reads as
+   the box's own and not as the last line of what scrolls behind (asked 2026-12-28). It's one line
+   however narrow the box: the words give way first, down to what fits a verdict and its commit,
+   then a tag's own, each with an ellipsis. All of it is on hover. */
 .ca-prbox-standing {
+  container: prstanding / inline-size;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--space-2);
+  gap: var(--space-2);
   min-width: 0;
+  height: 28px;
+  margin-bottom: 2px;
+  padding-right: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
 }
-.ca-prbox-standing > .ca-prbox-line {
-  flex: 1 1 auto;
+.ca-prbox-standing:has(> :is(.ca-prbox-line, .ca-prbox-line-go):hover) {
+  background: var(--surface-hover);
 }
 .ca-prbox-again {
   flex: none;
@@ -23,15 +30,17 @@
   color: var(--ink-2);
 }
 
+/* The capsule's own click, from its start to what's at its end, and as tall as it is. */
 .ca-prbox-line {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
   align-items: center;
-  gap: 2px var(--space-2);
+  align-self: stretch;
+  gap: var(--space-2);
   min-width: 0;
-  padding: 2px 4px;
+  padding: 0 0 0 var(--space-3);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-2);
   font: var(--type-meta);
@@ -39,7 +48,6 @@
   cursor: pointer;
 }
 .ca-prbox-line:hover {
-  background: var(--surface-hover);
   color: var(--ink);
 }
 .ca-prbox-line > .ca-icon {
@@ -57,8 +65,8 @@
   color: var(--attn);
 }
 .ca-prbox-line-says {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 1000 auto;
+  min-width: 9em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -68,7 +76,7 @@
   flex: none;
   color: var(--ink-3);
 }
-/* Reviews, at the line's end: the line's own way there, which lights with it. */
+/* Reviews, at the capsule's end: the line's own way there, which lights with it. */
 .ca-prbox-line-go {
   display: inline-flex;
   flex: none;
@@ -145,4 +153,23 @@
 .ca-prbox-suggests.is-request-changes {
   background: var(--attn-tint);
   color: var(--attn);
+}
+.ca-prbox-line > :is(.ca-prbox-suggests, .ca-prbox-reasked) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Narrow, what's said elsewhere goes: when your review was given, the word before the chevron, and
+   beside the commits since your review, the agent's suggestion, whose button has its sparkle. */
+@container prstanding (max-width: 460px) {
+  .ca-prbox-line-when,
+  .ca-prbox-line-go > span,
+  .ca-prbox-line:has(~ .ca-prbox-since) > .ca-prbox-suggests {
+    display: none;
+  }
+  /* With no tag of its own to hold its room against, only the pill beside it. */
+  .ca-prbox-line:has(~ .ca-prbox-since) > .ca-prbox-line-says {
+    min-width: 0;
+  }
 }
