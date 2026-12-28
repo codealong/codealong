@@ -79,7 +79,7 @@ describe('a bot’s ask that archives idle sessions', () => {
     const host = show(
       asking([
         { key: s1.key, title: s1.title, reason: 'Build folder moved to T7', at: AT },
-        { key: s2.key, title: s2.title, reason: 'Report sent, nothing left', at: AT },
+        { key: s2.key, title: s2.title, reason: 'Report sent, nothing left', at: AT, worktree: true },
       ]),
       [s1, s2],
     );
@@ -90,6 +90,8 @@ describe('a bot’s ask that archives idle sessions', () => {
     expect(host.querySelectorAll('.ca-askarchive-row')).toHaveLength(2);
     expect(host.querySelectorAll('.ca-askarchive-row a.ca-sesslink')).toHaveLength(2);
     expect(button(host)?.textContent).toBe('Archive 2 sessions');
+    const terms = () => host.querySelector('.ca-askarchive-terms')?.textContent;
+    expect(terms()).toContain('The worktree of “Smoke test” is removed only if nothing in it would be lost.');
 
     // Uncheck the second session by clicking its visible checkbox face (label forwarding) and
     // verify the exclusion survives folding/reopening and switching to another queued ask.
@@ -100,6 +102,8 @@ describe('a bot’s ask that archives idle sessions', () => {
     await settle();
     expect(checks().map((c) => c.checked)).toEqual([true, false]);
     expect(button(host)?.textContent).toBe('Archive 1 of 2 sessions');
+    // Its worktree stays with it, so nothing is said of one.
+    expect(terms()).toBe('At your click, Codealong archives checked sessions if still idle and unchanged. Conversations stay on disk to unarchive.');
 
     act(() => button(host)!.click());
     await settle();

@@ -82,9 +82,15 @@ fn resolve_populates_titles_and_rejects_active_bot_remote_or_boundary_veiled_ses
 }
 
 /// What the choice says of a worktree, asked of a board with each kind of folder a session can be
-/// in: only one made for the session, and not reused, may go with it.
+/// in: only one made for the session, still there and not reused, may go with it.
 #[test]
 fn says_a_worktree_may_go_only_of_the_sessions_it_is_true_of() {
+    let dir = scratch("bot-archive-worktrees");
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let (otter, kestrel, reused, gone) = (at(".codealong/worktrees/calm-otter"), at(".claude/worktrees/kestrel"), at(".claude/worktrees/reused"), at(".codealong/worktrees/gone"));
+    for worktree in [&otter, &kestrel, &reused] {
+        std::fs::create_dir_all(worktree).unwrap();
+    }
     let made = |key: &str, title: &str, path: &str| Session { own_worktree: Some(path.into()), cwd: path.into(), ..idle_session(key, title, NOW - 60_000) };
     let linked = |path: &str, sessions: Vec<Session>| Lane { origin: Origin::Script, ..lane(path, sessions) };
     let board = Board {
@@ -92,9 +98,12 @@ fn says_a_worktree_may_go_only_of_the_sessions_it_is_true_of() {
             Lane { reuse: Some(Reuse::Free), ..lane("/r/app", vec![session("claude:claude:bot"), idle_session("claude:claude:main", "In the main checkout", NOW - 60_000)]) },
             Lane { origin: Origin::Folder, ..lane("/notes", vec![idle_session("claude:claude:notes", "In no repo", NOW - 60_000)]) },
             linked("/r/app-by-hand", vec![idle_session("claude:claude:hand", "Made by hand", NOW - 60_000)]),
-            linked("/r/app/.codealong/worktrees/calm-otter", vec![made("claude:claude:otter", "Calm otter", "/r/app/.codealong/worktrees/calm-otter")]),
-            linked("/r/app/.claude/worktrees/kestrel", vec![made("claude:claude:kestrel", "Kestrel", "/r/app/.claude/worktrees/kestrel")]),
-            Lane { reuse: Some(Reuse::Free), ..linked("/r/app/.claude/worktrees/reused", vec![made("claude:claude:reused", "Reused", "/r/app/.claude/worktrees/reused")]) },
+            linked(&otter, vec![made("claude:claude:otter", "Calm otter", &otter)]),
+            // Its worktree isn't on the board, where its harness's exit could still take it.
+            linked("/r/elsewhere", vec![made("claude:claude:kestrel", "Kestrel", &kestrel)]),
+            Lane { reuse: Some(Reuse::Free), ..linked(&reused, vec![made("claude:claude:reused", "Reused", &reused)]) },
+            // Cleaned up already, though its session's folder still names it (`worktree::attach_own`).
+            linked("/r/app-elsewhere", vec![made("claude:claude:gone", "Cleaned up", &gone)]),
         ],
         ..Board::default()
     };
@@ -102,7 +111,7 @@ fn says_a_worktree_may_go_only_of_the_sessions_it_is_true_of() {
         let a = AskArchive { option: "Archive".into(), sessions: keys.iter().map(|k| AskArchiveSession { key: format!("claude:claude:{k}"), ..Default::default() }).collect() };
         described(&resolve(&a, &board, &Config::default(), None, NOW).unwrap())
     };
-    for (key, title) in [("main", "In the main checkout"), ("notes", "In no repo"), ("hand", "Made by hand"), ("reused", "Reused")] {
+    for (key, title) in [("main", "In the main checkout"), ("notes", "In no repo"), ("hand", "Made by hand"), ("reused", "Reused"), ("gone", "Cleaned up")] {
         assert_eq!(said(&[key]), format!("Codealong archives “{title}”, picked in Codealong on the bot's machine."));
     }
     assert_eq!(said(&["otter"]), "Codealong archives “Calm otter”, picked in Codealong on the bot's machine. Its worktree is removed only if nothing in it would be lost.");
