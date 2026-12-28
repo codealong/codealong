@@ -782,7 +782,13 @@ fn propose_limit_moves(q: &mut Queue, board: &Board, now: i64) -> bool {
         return false;
     }
     let Ok(cfg) = crate::config::current() else { return false };
-    let proposed = crate::bots::switch::proposals(board, &cfg, now, |k| q.has(k), |k| q.declined_at(k), qualifies_on(board, now));
+    propose_limit_moves_with(q, board, &cfg, now)
+}
+
+/// `propose_limit_moves`, with the settings. Not one being moved now: Move took its question out
+/// of `q`, and its card would come back to be clicked again while the move goes.
+fn propose_limit_moves_with(q: &mut Queue, board: &Board, cfg: &Config, now: i64) -> bool {
+    let proposed = crate::bots::switch::proposals(board, cfg, now, |k| q.has(k) || crate::placemove::moving(k), |k| q.declined_at(k), qualifies_on(board, now));
     let any = !proposed.is_empty();
     for req in proposed {
         q.hold_for_confirm(req, now);
@@ -1189,6 +1195,29 @@ mod tests {
         q.put_back("me", &asked.id);
         assert_eq!(q.confirming_for("me"), Some((asked.clone(), NOW)));
         assert!(night(&mut q, late + 3_600_000).is_empty());
+    }
+
+    /// Move takes its question away as the move starts, which takes a few seconds: it isn't asked
+    /// again meanwhile, or its card is back to be clicked a second time.
+    #[test]
+    fn a_bots_move_isnt_asked_again_while_it_is_being_made() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), ..Default::default() };
+        let mut cfg = Config { accounts: vec![acct("claude", "claude"), acct("work", "claude")], ..Config::default() };
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "ops".into(), members: vec![member("claude"), member("work")], ..Default::default() }];
+        let key = "claude:claude:asked-once";
+        let mut s = session(key, Status::Error);
+        s.limit = Some(SessionLimit { resets_at: Some(NOW + 5 * 3_600_000), at: NOW - 60_000, ..Default::default() });
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), account: "ops".into(), ..Default::default() };
+        let board = Board { bots: vec![crate::bots::Item { bot, session: Some(key.into()), ..Default::default() }], ..board_with(vec![s]) };
+        let mut q = Queue::default();
+        assert!(propose_limit_moves_with(&mut q, &board, &cfg, NOW));
+        let id = q.confirming_for(key).unwrap().0.id;
+        q.take(key, &id).unwrap();
+        let moving = crate::placemove::claim(key).unwrap();
+        assert!(!propose_limit_moves_with(&mut q, &board, &cfg, NOW) && !q.has(key));
+        // It didn't go: it's asked again.
+        drop(moving);
+        assert!(propose_limit_moves_with(&mut q, &board, &cfg, NOW) && q.has(key));
     }
 
     #[test]
