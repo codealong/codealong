@@ -15,21 +15,28 @@ export const CALMER_CHORD = 'Shift+Cmd+D';
 
 export const LOAD_WORDS: Record<LoadLevel, string> = { calm: 'Calm', busy: 'Busy', strained: 'Strained' };
 
+/** How much of their time a load's CPUs were in use over the last five minutes, in percent: what
+ *  its level goes by. Null where the machine doesn't say (an older build, or its server just
+ *  started), which goes by its load average. */
+function cpuUsed(l: Load): number | null {
+  return l.cpuIdle == null ? null : 100 - l.cpuIdle;
+}
+
 /** What a load's level means, for the card on its tag (LoadTag.tsx), as far as it was measured:
- *  a machine whose OS keeps no load average (Windows) goes by its memory alone. Then its disk,
- *  once it's getting full. */
+ *  a machine that says nothing of its CPUs (an older build on Windows) goes by its memory alone.
+ *  Then its disk, once it's getting full. */
 export function loadSays(l: Load): string {
   const disk = l.disk?.level === 'strained' ? ' Its disk is almost full: a build or a session writing there may fail.' : l.disk?.level === 'busy' ? ' Its disk is getting full.' : '';
   return levelSays(l) + disk;
 }
 
 function levelSays(l: Load): string {
-  if (l.perCpu === null) {
+  if (l.perCpu === null && cpuUsed(l) === null) {
     if (l.level === 'calm') return 'Memory enough. Windows keeps no load average, so how busy its CPUs are isn’t known.';
     return l.level === 'busy' ? 'Memory is getting short. Windows keeps no load average, so its CPUs aren’t counted.' : 'Memory is critical: everything on it waits, a new session too.';
   }
   if (l.level === 'calm') return 'CPUs to spare and memory enough: a session started on it gets going at once.';
-  return l.level === 'busy' ? 'Every CPU has work, or memory is getting short, but it keeps up.' : 'Far more work than its CPUs can do, or memory critical: everything on it waits, a new session too.';
+  return l.level === 'busy' ? 'Its CPUs are mostly in use, or memory is getting short, but it keeps up.' : 'Its CPUs have next to nothing to spare, or memory is critical: everything on it waits, a new session too.';
 }
 
 /** What the card on a load's tag is headed with: its level, or its disk when that's almost full
@@ -61,15 +68,15 @@ export interface LoadMeter {
   /** How much of the bar is filled, 0 to 100; null for one that wasn't measured, which has
    *  words alone. */
   fill: number | null;
-  /** Beside the bar: "40%", or "42×" for CPUs asked for more than they can do. */
+  /** Beside the bar: "40%", or "42×" for CPUs asked for more than they can do, by a load average. */
   value: string;
   /** Under it, in plain words: "All 10 busy, 41 more tasks waiting for each". */
   detail: string;
   level: LoadLevel;
 }
 
-/** A load's CPUs, memory and disk as bars, each full as far as that one is: what a load average
- *  per CPU says is put as how many CPUs are busy and how many tasks wait for each. */
+/** A load's CPUs, memory and disk as bars, each full as far as that one is: the CPUs as how many of
+ *  them are busy, and how many tasks wait for each once all of them are. */
 export function loadMeters(l: Load): LoadMeter[] {
   const meters = [cpuMeter(l), memoryMeter(l)];
   if (l.disk) meters.push(diskMeter(l.disk));
@@ -79,6 +86,14 @@ export function loadMeters(l: Load): LoadMeter[] {
 function cpuMeter(l: Load): LoadMeter {
   const level = l.cpuLevel ?? l.level;
   const p = l.perCpu;
+  const used = cpuUsed(l);
+  if (used !== null) {
+    const busy = Math.round((used * l.cpus) / 100);
+    const tasks = p === null ? 0 : Math.round(p - 1);
+    const all = tasks < 1 ? `All ${l.cpus} busy` : `All ${l.cpus} busy, ${tasks} more ${tasks === 1 ? 'task' : 'tasks'} waiting for each`;
+    const detail = busy === 0 ? `Next to nothing on its ${l.cpus} CPUs` : busy >= l.cpus ? all : `About ${busy} of its ${l.cpus} CPUs busy`;
+    return { key: 'cpu', label: 'CPUs', fill: used, value: `${used}%`, detail, level };
+  }
   if (p === null) return { key: 'cpu', label: 'CPUs', fill: null, value: '', detail: `${l.cpus} CPUs; Windows keeps no load average`, level: 'calm' };
   if (p < 1) {
     const busy = Math.round(p * l.cpus);
@@ -125,18 +140,20 @@ export function byteRate(perSecond: number): string {
   return mb < 999.5 ? `${Math.round(mb)} MB/s` : `${(mb / 1e3).toFixed(1)} GB/s`;
 }
 
-/** A load's numbers, for a tooltip: "load 27 per CPU of 10, 40% of memory free, 120 GB of disk
+/** A load's numbers, for a tooltip: "45% of its 10 CPUs busy, 40% of memory free, 120 GB of disk
  *  free". */
 export function loadNumbers(l: Load): string {
   const parts: string[] = [];
-  if (l.perCpu !== null) parts.push(`load ${l.perCpu} per CPU of ${l.cpus}`);
+  const used = cpuUsed(l);
+  if (used !== null) parts.push(`${used}% of its ${l.cpus} CPUs busy`);
+  else if (l.perCpu !== null) parts.push(`load ${l.perCpu} per CPU of ${l.cpus}`);
   if (l.memoryFree !== null) parts.push(`${l.memoryFree}% of memory free`);
   if (l.memoryShort) parts.push('memory getting short');
   if (l.disk) parts.push(`${diskBytes(l.disk.free)} of disk free${diskWarning(l.disk)}`);
   return parts.join(', ');
 }
 
-/** A machine's load in a sentence: "Mac mini is strained: load 27 per CPU of 10, 40% of memory
+/** A machine's load in a sentence: "Mac mini is strained: 95% of its 10 CPUs busy, 40% of memory
  *  free." */
 export function loadSentence(l: Load, name: string): string {
   const numbers = loadNumbers(l);
@@ -146,10 +163,11 @@ export function loadSentence(l: Load, name: string): string {
 /** What most needs attention in the heartbeat's compact load section. */
 export function loadSummary(l: Load): string {
   const level = loadWorst(l);
-  if (level === 'calm') return l.perCpu === null ? 'Memory pressure is low. CPU load is unavailable.' : 'The machine has room for more work.';
+  const used = cpuUsed(l);
+  if (level === 'calm') return l.perCpu === null && used === null ? 'Memory pressure is low. CPU load is unavailable.' : 'The machine has room for more work.';
   const strained = level === 'strained';
   const reasons: string[] = [];
-  if ((l.cpuLevel ?? l.level) === level && l.perCpu !== null && l.perCpu >= 1) reasons.push(strained ? 'Tasks are waiting for CPUs.' : 'All CPUs are busy.');
+  if ((l.cpuLevel ?? l.level) === level && (used !== null || (l.perCpu ?? 0) >= 1)) reasons.push(strained ? 'The CPUs have next to nothing to spare.' : 'The CPUs are mostly in use.');
   if ((l.memoryLevel ?? (l.memoryShort ? 'busy' : 'calm')) === level) reasons.push(strained ? 'Memory pressure is critical.' : 'Memory is getting short.');
   if (l.disk?.level === level) reasons.push(strained ? 'The disk is almost full.' : 'The disk is getting full.');
   return reasons.join(' ') || loadSays(l);
@@ -157,7 +175,8 @@ export function loadSummary(l: Load): string {
 
 /** Short enough to sit beside the number in a single row. */
 export function meterNote(m: LoadMeter, l: Load): string {
-  if (m.key === 'cpu' && l.perCpu !== null) return `${Math.round(Math.min(l.perCpu, 1) * l.cpus)} of ${l.cpus} busy`;
+  const used = cpuUsed(l) ?? (l.perCpu === null ? null : Math.min(l.perCpu, 1) * 100);
+  if (m.key === 'cpu' && used !== null) return `${Math.round((used * l.cpus) / 100)} of ${l.cpus} busy`;
   if (m.key === 'memory' && l.memoryFree !== null) return `${l.memoryFree}% free`;
   if (m.key === 'disk' && l.disk) return `${diskBytes(l.disk.free)} free`;
   return m.fill === null ? 'Unavailable' : m.detail;
@@ -198,8 +217,8 @@ function sameRepo(l: Lane, of: Pick<Lane, 'project' | 'repo' | 'repoSlug' | 'rep
 /**
  * Another machine to start on while the one a start goes to (`to.on`, null for this one) is
  * strained: one that's calm, has the start's repo (its main checkout there when it has one) or
- * chats for a chat, and can be started on from here (connected, taking remote control). The least
- * loaded first. None while the start's machine isn't strained, or has no repo picked, or no other
+ * chats for a chat, and can be started on from here (connected, taking remote control). The one
+ * whose CPUs are least in use first. None while the start's machine isn't strained, or has no repo picked, or no other
  * machine is calm: a busy one would only trade one wait for another.
  */
 export function calmerMachine(
@@ -223,9 +242,9 @@ export function calmerMachine(
     const there = lane.startsChats ? c.lanes.find((l) => l.startsChats) : (repo.find((l) => l.origin === 'main') ?? repo[0]);
     if (there) found.push({ on: c.on, name: c.name, load: c.load, lane: there });
   }
-  // Windows says nothing of its CPUs: taken as neither the calmest nor the busiest of the calm.
-  const perCpu = (c: Calmer) => c.load.perCpu ?? 0.5;
-  found.sort((a, b) => perCpu(a) - perCpu(b));
+  // One that says nothing of its CPUs is taken as neither the calmest nor the busiest of the calm.
+  const used = (c: Calmer) => cpuUsed(c.load) ?? (c.load.perCpu ?? 0.5) * 100;
+  found.sort((a, b) => used(a) - used(b));
   return found[0] ?? null;
 }
 

@@ -742,8 +742,7 @@ impl By {
     /// stops them and everything else writing there, where a machine short of CPUs only takes
     /// longer. So one that's almost full comes last, however idle. A chat writes next to nothing
     /// and goes by load first; its disk counts before the numbers only when it's almost full.
-    /// Levels come before numbers, since they're where a difference starts to be felt. How busy the
-    /// CPUs are is their idle time, not the load average the windows say (load.rs `spare_level`).
+    /// Levels come before numbers, since they're where a difference starts to be felt.
     fn order(worktree: bool) -> [By; 4] {
         match worktree {
             true => [By::Room, By::Level, By::Free, By::Idle],
@@ -926,7 +925,7 @@ mod tests {
     /// A disk of `size` GB with `free` of them free, at the level load.rs puts it at.
     fn disk(free: u64, size: u64) -> Option<Disk> {
         let s = crate::os::system::System { cpus: 10, free_percent: Some(60), disk_free: Some(free * GB), disk_size: Some(size * GB), ..Default::default() };
-        crate::load::load_of(&s, Default::default()).unwrap().0.disk
+        crate::load::load_of(&s, None, Default::default()).unwrap().0.disk
     }
 
     fn worker(name: &str, load: Option<Load>) -> server::DeviceSummary {

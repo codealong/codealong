@@ -4370,6 +4370,7 @@ export type Load = { level: LoadLevel,
 /**
  * Its load average over the last five minutes for each of its CPUs: at 1 every CPU is busy,
  * at 3 two more threads wait for each. None where the OS keeps no load average (Windows).
+ * It can be high with CPUs to spare, so `cpu_level` goes by it only where `cpu_idle` is None.
  */
 perCpu: number | null, cpus: number, 
 /**
@@ -4387,8 +4388,7 @@ memoryShort: boolean,
 cpuLevel?: LoadLevel | null, memoryLevel?: LoadLevel | null, 
 /**
  * How much of their time its CPUs sat idle over the last five minutes, in percent, in steps
- * of 5: what automatic placement goes by, since a load average can say far more is waiting
- * than the CPUs have trouble with. None in a server's first half a minute, where it couldn't
+ * of 5: what `cpu_level` goes by. None in a server's first half a minute, where it couldn't
  * be read, or from an older build.
  */
 cpuIdle?: number | null, 

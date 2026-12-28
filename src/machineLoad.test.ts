@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byteRate, calmerMachine, diskBytes, repoOnMachine, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadSummary, loadWorst } from './machineLoad';
+import { byteRate, calmerMachine, diskBytes, repoOnMachine, loadAlert, loadHead, loadMeters, loadNumbers, loadSays, loadSentence, loadSummary, loadWorst, meterNote } from './machineLoad';
 import { repoKey } from './quick';
 import * as fx from './testing/fixtures';
 import type { DeviceView, Lane, Load, LoadLevel } from './types';
@@ -76,6 +76,11 @@ describe('the machine the quick panel offers', () => {
 
   it('is the least loaded of the calm ones', () => {
     const macs = [mac('aa', 'Mac mini', load('calm', 0.7)), mac('bb', 'Studio', load('calm', 0.1))];
+    expect(calmerMachine({ on: null, lane: here[0] }, { name: 'MacBook', load: load('strained'), lanes: here }, macs, [...there('aa'), ...there('bb')])?.on).toBe('bb');
+  });
+
+  it('is the one whose CPUs are most idle, whatever their load averages', () => {
+    const macs = [mac('aa', 'Mac mini', { ...load('calm', 0.4), cpuIdle: 30 }), mac('bb', 'Studio', { ...load('calm', 6), cpuIdle: 70 })];
     expect(calmerMachine({ on: null, lane: here[0] }, { name: 'MacBook', load: load('strained'), lanes: here }, macs, [...there('aa'), ...there('bb')])?.on).toBe('bb');
   });
 
@@ -169,6 +174,24 @@ describe('a load in words', () => {
     expect(bars({ ...calm, perCpu: 0 })[0][3]).toBe('Next to nothing on its 10 CPUs');
   });
 
+  it('goes by how much of their time its CPUs are in use, not the load average, where it knows', () => {
+    const cpus = (cpuIdle: number, perCpu: number | null, over = {}) => bars({ level: 'calm', perCpu, cpus: 10, memoryFree: 60, memoryShort: false, cpuIdle, ...over })[0].slice(1, 4);
+    // 32 for each CPU, with six of the ten idle.
+    expect(cpus(60, 32)).toEqual([40, '40%', 'About 4 of its 10 CPUs busy']);
+    expect(cpus(10, 32)).toEqual([90, '90%', 'About 9 of its 10 CPUs busy']);
+    // How many wait counts once there's no CPU left for them.
+    expect(cpus(5, 32)).toEqual([95, '95%', 'All 10 busy, 31 more tasks waiting for each']);
+    expect(cpus(0, 1.2)).toEqual([100, '100%', 'All 10 busy']);
+    expect(cpus(0, 2)[2]).toBe('All 10 busy, 1 more task waiting for each');
+    expect(cpus(100, 0)[2]).toBe('Next to nothing on its 10 CPUs');
+    // Windows keeps no load average, and says how idle they are.
+    expect(cpus(5, null)).toEqual([95, '95%', 'All 10 busy']);
+    const l = { level: 'calm', perCpu: null, cpus: 8, memoryFree: 60, memoryShort: false, cpuIdle: 75 } as const;
+    expect(loadSays(l)).toMatch(/^CPUs to spare/);
+    expect(meterNote(loadMeters(l)[0], l)).toBe('2 of 8 busy');
+    expect(loadSentence(l, 'Mac mini')).toBe('Mac mini is calm: 25% of its 8 CPUs busy, 60% of memory free.');
+  });
+
   it('says what it can of a machine that measured less, or sent less', () => {
     // Windows keeps no load average; memory not read; no disk.
     expect(bars({ level: 'calm', perCpu: null, cpus: 8, memoryFree: null, memoryShort: false })).toEqual([
@@ -205,7 +228,10 @@ describe('a load in words', () => {
     const busy = { ...load('busy', 0.4), memoryShort: true };
     expect(loadSummary(busy)).toBe('Memory is getting short.');
     expect(loadSummary({ ...busy, disk: { free: 5e9, size: 1e12, level: 'strained' } })).toBe('The disk is almost full.');
-    expect(loadSummary(load('strained'))).toBe('Tasks are waiting for CPUs.');
+    expect(loadSummary(load('strained'))).toBe('The CPUs have next to nothing to spare.');
+    expect(loadSummary({ ...load('busy'), cpuIdle: 20 })).toBe('The CPUs are mostly in use.');
+    // Strained for its memory alone, with CPUs to spare.
+    expect(loadSummary({ ...load('strained'), cpuIdle: 60, cpuLevel: 'calm', memoryLevel: 'strained' })).toBe('Memory pressure is critical.');
   });
 
   it('says what its level means only as far as it was measured', () => {

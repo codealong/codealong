@@ -8349,10 +8349,7 @@ and tries the best placed first, by how much room its disk has and how busy it i
 - **A chat** goes by how busy they are first: the calmer machine, then one whose disk isn't almost
   full, then more idle CPU time, then more free disk.
 
-Calm, busy and strained go by what's left here: the share of their time a machine's CPUs sat idle
-over the last five minutes (busy at 25% or less, strained at 10% or less), or its memory getting
-short or critical. That isn't the word the app says for a machine, which goes by its load average:
-that can be high on a machine with CPUs to spare.
+Calm, busy and strained are the word the app says for each machine, below.
 
 The numbers only count when they differ enough to matter: by a quarter, and for idle time by ten
 points too. When nothing sets them apart, it's this machine. A machine on an older Codealong may
@@ -8481,12 +8478,16 @@ letting your other machines review the pull requests its sessions open. Machines
 strained come before ones that are, and machines with the same setting prefer a calmer one before
 falling back to their agreed order. Each linked machine's card says where it stands.
 
-Each machine reads how busy it is every half a minute, from its load average over five minutes for
-each CPU and from how short of memory it is (macOS's memory pressure; on Linux and Windows, how
-much is free), and tells your other machines in a word: calm (CPUs to spare), busy (every CPU has
-work, or memory is getting short) or strained (four threads or more for each CPU, three of
-them waiting, or memory critical), with a little slack between the levels so a machine near a line doesn't change
-at each reading. Windows keeps no load average, so a Windows machine goes by its memory alone. The
+Each machine reads how busy it is every half a minute, from the share of their time its CPUs sat
+idle over the last five minutes and from how short of memory it is (macOS's memory pressure; on
+Linux and Windows, how much is free), and tells your other machines in a word: calm (CPUs to
+spare), busy (its CPUs idle 25% of the time or less, or memory getting short) or strained (idle 10%
+or less, or memory critical), with a little slack between the levels so a machine near a line doesn't
+change at each reading. It doesn't go by the load average, which can be high on a machine with CPUs
+to spare: threads that wait on the disk or run only in the background count in it. For the first
+half a minute after its server starts, with no idle time to go by yet, it does (busy from one thread
+for each CPU, strained from four), and a Windows machine, which keeps no load average, goes by its
+memory alone. The
 quick panel's machine menu (⌘D) says each machine's word, this one's too, with its numbers on
 hover, and so does each linked machine's card in Settings › Devices while it's connected. With it
 goes how much room the disk your home is on has: getting full once what's free is under 10% of it

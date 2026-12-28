@@ -8,9 +8,9 @@
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-calmer-check.js
 (function () {
   var MINI = '9f8e7d6c5b';
-  var strained = { level: 'strained', perCpu: 27, cpus: 10, memoryFree: 40, memoryShort: false };
-  var calm = { level: 'calm', perCpu: 0.3, cpus: 8, memoryFree: 60, memoryShort: false };
-  var busy = { level: 'busy', perCpu: 2.1, cpus: 8, memoryFree: 60, memoryShort: false };
+  var strained = { level: 'strained', perCpu: 27, cpus: 10, cpuIdle: 5, memoryFree: 40, memoryShort: false };
+  var calm = { level: 'calm', perCpu: 0.3, cpus: 8, cpuIdle: 70, memoryFree: 60, memoryShort: false };
+  var busy = { level: 'busy', perCpu: 2.1, cpus: 8, cpuIdle: 20, memoryFree: 60, memoryShort: false };
   var miniLoad = calm;
   // This runs before the app's script: the board says this machine is strained, and the mini has
   // a copy of every worktree here, so whatever repo the panel starts in, the mini has it too.
@@ -60,7 +60,7 @@
       check('a strained start offers the calm machine', !!n, 'no note; machine chip: ' + machine() + ', repo chip: ' + repo());
       if (!n) return;
       var repoNow = repo();
-      check('it says this machine is strained, with its numbers', /is strained: load 27 per CPU of 10, 40% of memory free\./.test(n.textContent), n.textContent);
+      check('it says this machine is strained, with its numbers', /is strained: 95% of its 10 CPUs busy, 40% of memory free\./.test(n.textContent), n.textContent);
       check('it names the calm machine and the repo it has', n.textContent.indexOf('Mac mini is calm and has ' + repoNow + '.') >= 0, n.textContent + ' | repo chip: ' + repoNow);
       var button = n.querySelector('.ca-btn');
       var keycaps = button ? all('kbd', button).map(function (k) { return k.textContent; }).join(' ') : '';
