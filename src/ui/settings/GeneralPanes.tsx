@@ -6,7 +6,7 @@ import { decisionsOf, JEV, modelsOf, provider, PROVIDERS } from '../../decisions
 import { draws, drawersSaid } from '../../harness';
 import { reorderKey } from '../../mainKeys';
 import { keysIn, keysSaid, platform } from '../../platform';
-import { ALWAYS_WAITS, queueKinds, WAITS, withKind, type Waits } from '../../queue';
+import { ALWAYS_WAITS, queueKinds, WAIT_ORDER, waitOrder, WAITS, withKind, type Waits } from '../../queue';
 import { errorText } from '../../report';
 import type { Config, ConfigView, EmblemKind, EmblemsCfg, Profile, QueueCfg, SoundsCfg, Theme, ToolDisplay } from '../../types';
 import { KeyField, useDecisionKeys } from '../DecisionsPane';
@@ -366,12 +366,6 @@ const DUE_WITHIN: Profile[] = [
   { id: '7', name: 'A week before' },
 ];
 
-/** Which end of each kind goes first (`[queue] newest_first`). */
-const WAIT_ORDER = [
-  { id: 'longest', label: 'Longest wait first' },
-  { id: 'newest', label: 'Most recent first' },
-] as const;
-
 /**
  * Settings › Queue (`[queue]`, config.rs `QueueCfg`): what waits on you, in the order the notch,
  * the waiting window and the main window's panels go through it. The kinds in it are dragged
@@ -451,7 +445,7 @@ export function QueuePane({ cfg, disabled, onSave, moves }: PaneProps & { moves:
             className="ca-settings-theme"
             label="Order"
             options={WAIT_ORDER}
-            value={newest ? 'newest' : 'longest'}
+            value={waitOrder(newest).id}
             onPick={(id) => (id === 'newest') !== newest && save(kinds, { newest_first: id === 'newest' })}
           />
           <small>

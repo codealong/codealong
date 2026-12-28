@@ -7,7 +7,9 @@
 // a row is sent at a click, without showing the row, and one the engine turns down says so. ⇧⌘E
 // marks the one shown done once, though the window has keys of its own. A PR and a todo show as their
 // cards, the foot's counts lead to their views, ⇧⌘I comes back, ⌘= is
-// the window's, not the card's as well, and another project is gone through from its own first.
+// the window's, not the card's as well, and another project is gone through from its own first. The
+// head says which end of the queue goes first and opens Settings at Queue, ⏎ on it left to it, and
+// the keyboard comes back to it.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 // @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 (function () {
@@ -62,6 +64,7 @@
       return until(function () { return !q('.ca-queue .ca-viewmenu-pop'); }, 3000, 'it to be put away');
     });
   };
+  var settings = function () { return q('.ca-queue .ca-queue-settings'); };
   var sends = function () { return calls('send_to_session').length; };
   var before;
 
@@ -89,6 +92,21 @@
     .then(function () { return until(function () { return slim(true); }, 3000, 'one line again'); })
     .then(function () {
       check('and back on one', at() === 0 && view().textContent === '', at() + ' ' + view().textContent);
+      check('the head says which end goes first', settings().textContent === 'Longest wait first' && settings().getAttribute('aria-label') === 'Queue settings: Longest wait first', settings().outerHTML);
+      settings().focus();
+      var enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
+      settings().dispatchEvent(enter);
+      check('⏎ on it is its own', !enter.defaultPrevented && document.activeElement === settings(), document.activeElement && document.activeElement.className);
+      settings().click();
+      return until(function () { return q('.ca-settings-pane h3'); }, 5000, 'Settings');
+    })
+    .then(function () {
+      check('and opens Settings at Queue', q('.ca-settings-pane h3').textContent === 'Queue', q('.ca-settings-pane h3').textContent);
+      key(document.activeElement, { key: 'Escape', code: 'Escape' });
+      return until(function () { return !q('.ca-settings-pane'); }, 3000, 'Settings to close');
+    })
+    .then(function () {
+      check('which gives the keyboard back to it', document.activeElement === settings(), document.activeElement && document.activeElement.className);
       step();
       return on(1);
     })

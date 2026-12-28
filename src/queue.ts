@@ -72,6 +72,16 @@ export function queueKinds(order?: readonly string[] | null): readonly Waits[] {
   return kinds;
 }
 
+/** Which end of each kind goes first (`[queue] newest_first`), as Settings › Queue and the Queue
+ *  page's head say it. */
+export const WAIT_ORDER = [
+  { id: 'longest', label: 'Longest wait first' },
+  { id: 'newest', label: 'Most recent first' },
+] as const;
+
+/** The one `[queue] newest_first` picks: the longest wait first without it. */
+export const waitOrder = (newestFirst: boolean | undefined) => WAIT_ORDER[newestFirst ? 1 : 0];
+
 /** The kinds that say something waits on you, which the closed notch counts, in your order: all
  *  but the todos ready to start, of which there are nearly always some, so the count would never
  *  clear. */

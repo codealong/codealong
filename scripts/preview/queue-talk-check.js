@@ -1,9 +1,10 @@
 // Checks a talk with your queue as the Queue page follows it (QueuePage.tsx, queueTalk.ts,
-// CallActs.tsx): Talk at the list's head opens the call window on all of the queue, or the project's
-// that's shown; while it's on, the page shows the row the talk comes to, marked, and one you pick
-// yourself takes the talk there, once; what it's about to do stands over the list's foot, its Cancel
-// filling as its time goes and still while you speak, and Cancel and Now each go to the engine; and
-// once it's over the page is as it was. PREVIEW_VOICE has voice on, without which there's no Talk.
+// CallActs.tsx): Talk, last in the list's head with View and the queue's settings beside it, opens the
+// call window on all of the queue, or the project's that's shown; while it's on, the page shows the row
+// the talk comes to, marked, and one you pick yourself takes the talk there, once; what it's about to
+// do stands over the list's foot, its Cancel filling as its time goes and still while you speak, and
+// Cancel and Now each go to the engine; and once it's over the page is as it was. PREVIEW_VOICE has
+// voice on, without which there's no Talk.
 // @fixture-run: PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-talk-check.js
 // @fixture-run: PREVIEW_VOICE=1 PREVIEW_SCHEME=dark PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-talk-check.js
 (function () {
@@ -24,6 +25,8 @@
   until(function () { return rows().length > 5 && at() === 0 && !!talk(); }, 20000, 'the list, and Talk')
     .then(function () {
       check('Talk is at the list’s head, whole', talk().textContent.trim() === 'Talk' && talk().getBoundingClientRect().right <= q('.ca-queue').getBoundingClientRect().right, talk().textContent);
+      var tools = all('.ca-queue .ca-listbar > :not(.ca-listtitle)').map(function (e) { return e.getBoundingClientRect(); });
+      check('what’s before it is beside it, on its line, not in the middle', tools.length === 3 && tools.slice(1).every(function (r, i) { var gap = r.left - tools[i].right; return gap >= 0 && gap <= 12 && Math.abs((r.top + r.bottom) / 2 - (tools[i].top + tools[i].bottom) / 2) <= 1; }), tools.map(function (r) { return Math.round(r.left) + '–' + Math.round(r.right); }).join(' '));
       talk().click();
       return until(function () { return calls('open_call').length === 1; }, 3000, 'the call window');
     })
