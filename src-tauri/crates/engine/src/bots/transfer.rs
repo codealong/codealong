@@ -441,6 +441,11 @@ impl Bundle {
                 let k = about.strip_prefix("codealong://session/").unwrap_or(about);
                 if boundary::account_of_key(k).is_some() || split_remote(k).is_some() { *about = relative(k, from, to); }
             }
+            if let Some(archive) = entry.archive.as_mut() {
+                for s in &mut archive.sessions {
+                    s.key = relative(&s.key, from, to);
+                }
+            }
         }
         ensure!(!super::folder_in(dir, id).join("status.json").is_symlink(), "Cannot transfer a linked status file.");
         let mut status: Option<voice::StatusLine> = store::read(&super::folder_in(dir, id).join("status.json"), "a bot’s status")?;

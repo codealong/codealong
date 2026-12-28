@@ -555,6 +555,11 @@ If you can't verify both, stop and say why.
   tool, as in `{"label": "Queue it", "merge": {"pr": "northwind/web#12", "head": "<sha>"}}`.
   Your user's click on the bot's machine queues just that commit through Codealong. The queue
   picks the method. Never run `gh pr merge` there as it can enable auto-merge for later pushes.
+- To offer one-click archiving of finished idle sessions (a bot never archives sessions directly),
+  put `archive` on one option of a single question in `--file` or the MCP `ask` tool, as in
+  `{"label": "Archive ready sessions", "archive": {"sessions": [{"key": "<key>", "reason": "<why>"}]}}`,
+  alongside a non-archiving option like `"Keep open"`. Codealong verifies every session is still
+  idle and unchanged at your user's click and archives only the ones they keep checked.
 
 Codealong has no merge command for agents and can't see an agent's `gh`. Never pass on a helper's
 question, which they see on the helper, nor say you're still at work; keep `codealong bot status

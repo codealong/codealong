@@ -631,6 +631,35 @@ command?: string | null, };
 
 export type AsideProfile = { id: number, name: string, email: string | null, };
 
+export type AskArchive = { 
+/**
+ * The choice it rides on, by its label: the bot's words.
+ */
+option: string, 
+/**
+ * The sessions offered to archive, as the board had them when the bot asked.
+ */
+sessions: Array<AskArchiveSession>, };
+
+export type AskArchiveSession = { 
+/**
+ * Full session key on the bot's Mac.
+ */
+key: string, 
+/**
+ * The session's title, as the board had it when the bot asked.
+ */
+title?: string, 
+/**
+ * Brief note on why the bot thinks it is ready to archive.
+ */
+reason?: string, 
+/**
+ * The session's `last_activity` when the bot asked: if it has had new activity since,
+ * Codealong leaves it open at your click.
+ */
+at: number, };
+
 export type AskDraft = { 
 /**
  * The bot, by its id, and its name.
@@ -1625,6 +1654,24 @@ createdBy?: string | null, };
 
 export type BotAlong = "answer" | "update";
 
+export type BotArchived = { 
+/**
+ * One sentence to show on the card.
+ */
+message: string, 
+/**
+ * Keys archived by this click.
+ */
+archived: Array<string>, 
+/**
+ * Keys that were already archived before this click.
+ */
+already: Array<string>, 
+/**
+ * Keys that were left open (active, moved on, or failed to archive).
+ */
+kept: Array<string>, };
+
 export type BotAsk = { 
 /**
  * Stable ID (`ask-<hex>`) for new asks; empty for legacy asks addressed by `at`.
@@ -1661,6 +1708,10 @@ session?: string,
  * The PR one of its choices merges when you pick it.
  */
 merge?: AskMerge | null, 
+/**
+ * The idle sessions one of its choices archives when you pick it.
+ */
+archive?: AskArchive | null, 
 /**
  * The bot's helpers it asks for (`BotEntry::helpers`), by key: your answer goes to each as
  * yours.
@@ -1764,6 +1815,10 @@ answers?: { [key in string]: Array<string> },
  * The PR one choice of an `Ask` entry merges when you pick it (`AskMerge`).
  */
 merge?: AskMerge | null, 
+/**
+ * The idle sessions one choice of an `Ask` entry archives when you pick it (`AskArchive`).
+ */
+archive?: AskArchive | null, 
 /**
  * The bot's helpers an `Ask` entry asks for (`bot ask --for`), by key: a question a helper's
  * turn ended on, which nothing else shows you. Your answer goes to each as your own words
@@ -2056,6 +2111,10 @@ shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, 
  * once GitHub has been asked (`merge::resolved`), as GitHub has it.
  */
 merge?: AskMerge | null, 
+/**
+ * The idle sessions one of its choices archives when you pick it (archive.rs).
+ */
+archive?: AskArchive | null, 
 /**
  * Its helpers it asks for (`bot ask --for`), by key: a question a helper's turn ended on.
  * Your answer goes to each as yours (actions/bots.rs `pass_on_answer`).

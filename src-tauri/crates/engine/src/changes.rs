@@ -321,6 +321,42 @@ pub struct WaitingRow {
     pub finished: Option<crate::model::Finished>,
 }
 
+/// A non-bot, non-helper session that has sat idle (or stopped) past the watching bot's threshold
+/// (`orchestrate::IDLE_AFTER_MS`), for the bot to review: suggest archiving if its work is done,
+/// or suggest revisiting if it is waiting on unfinished work.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct IdleRow {
+    pub key: String,
+    pub title: String,
+    pub account: String,
+    pub status: Status,
+    pub live: bool,
+    pub worktree: String,
+    pub callsign: String,
+    pub project: String,
+    pub branch: Option<String>,
+    /// When it last moved (max of `last_activity` and `status_since`): how long it has sat idle.
+    pub since: i64,
+    pub last_prompt_at: i64,
+    pub prs: Vec<String>,
+    pub todos: Vec<String>,
+    pub excerpt: Option<String>,
+    pub suggested: bool,
+    pub tagged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished: Option<crate::model::Finished>,
+    /// Its own dedicated worktree holds uncommitted files or unpushed commits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_from: Option<PromptFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrRow {
@@ -440,6 +476,10 @@ pub struct Changes {
     #[serde(default)]
     pub headless: Vec<HeadlessRow>,
     pub waiting: Vec<WaitingRow>,
+    /// Non-bot, non-helper sessions that have sat idle (or stopped) past the watching bot's idle
+    /// threshold (`orchestrate::IDLE_AFTER_MS`), oldest first, for archiving or revisiting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub idle: Vec<IdleRow>,
     /// None when PRs couldn't be read.
     pub prs: Option<Vec<PrRow>>,
     pub todos: Vec<TodoRow>,
@@ -547,6 +587,45 @@ pub fn compare(sight: &Sight, earlier: Option<&Look>, since: i64, now: i64) -> (
         })
         .collect();
     out.waiting.sort_by_key(|w| w.since);
+
+    // Non-bot, non-helper sessions that have sat idle past the watching bot's threshold.
+    if sight.sessions {
+        let stale: Vec<(&Session, &Lane)> = sessions
+            .iter()
+            .copied()
+            .filter(|(s, lane)| crate::schedules::orchestrate::stale_idle(s, now) && sight.me != Some(s.key.as_str()) && in_project(&lane.project))
+            .collect();
+        if !stale.is_empty() {
+            let works = crate::board::works(&board.lanes, &board.prs, &board.todos);
+            out.idle = stale
+                .into_iter()
+                .map(|(s, lane)| IdleRow {
+                    key: s.key.clone(),
+                    title: s.title.clone(),
+                    account: s.account.clone(),
+                    status: s.status,
+                    live: s.live,
+                    worktree: lane.id.clone(),
+                    callsign: lane.callsign.clone(),
+                    project: lane.project.clone(),
+                    branch: s.branch.clone().or_else(|| lane.branch.clone()),
+                    since: crate::schedules::orchestrate::idle_since(s),
+                    last_prompt_at: s.last_prompt_at,
+                    prs: board.prs.iter().filter(|p| p.sessions.iter().any(|x| x.key == s.key)).map(|p| p.key.clone()).collect(),
+                    todos: board.todos.iter().filter(|t| t.sessions.contains(&s.key)).map(|t| t.id.clone()).collect(),
+                    excerpt: s.excerpt.clone(),
+                    suggested: s.suggestions.is_some(),
+                    tagged: s.insight.as_ref().is_some_and(|i| i.by.is_some()),
+                    finished: s.finished.clone(),
+                    unsaved: works.get(&s.key).is_some_and(|w| w.unsaved),
+                    prompt: None,
+                    prompt_from: None,
+                    reply: None,
+                })
+                .collect();
+            out.idle.sort_by_key(|r| r.since);
+        }
+    }
 
     // PRs, each repo's as of when it was last as GitHub had it (`github_current`), which holds
     // still while its read fails or is on its way: a PR the earlier look had no mark for is told
@@ -1620,5 +1699,43 @@ mod tests {
         let (third, _) = compare(&sight2, Some(&look1), NOW, NOW + 20_000);
         assert_eq!(third.chatter.len(), 1);
         assert_eq!(third.chatter[0].count, 6);
+    }
+
+    #[test]
+    fn stale_idle_sessions_are_listed_oldest_first_with_work_context() {
+        let idle_ms = crate::schedules::orchestrate::IDLE_AFTER_MS;
+        let older = Session {
+            status: Status::Idle,
+            last_activity: NOW - 2 * idle_ms,
+            last_prompt_at: NOW - 2 * idle_ms,
+            finished: Some(crate::model::Finished { sure: true, why: vec!["#9 merged".into()] }),
+            title: "Old finished".into(),
+            ..session("claude:claude:old")
+        };
+        let newer = Session {
+            status: Status::Stopped,
+            live: false,
+            last_activity: NOW - idle_ms - MIN,
+            last_prompt_at: NOW - idle_ms - MIN,
+            title: "Waiting on draft".into(),
+            ..session("claude:claude:new")
+        };
+        let fresh = Session { status: Status::Idle, last_activity: NOW - MIN, last_prompt_at: NOW - MIN, title: "Fresh".into(), ..session("claude:claude:fresh") };
+        let bot = Session {
+            status: Status::Idle,
+            last_activity: NOW - 2 * idle_ms,
+            bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), current: true, ..Default::default() }),
+            ..session("claude:claude:bot")
+        };
+        let dirty_lane = Lane { origin: Origin::Script, git: Some(crate::model::GitInfo { dirty: 2, ..Default::default() }), ..lane("/r/new", vec![newer.clone()]) };
+        let board = Board {
+            lanes: vec![lane("/r/old", vec![older.clone(), fresh, bot]), dirty_lane],
+            ..Board::default()
+        };
+        let sight = Sight { board: &board, sessions: true, prs: false, todos: false, team: None, me: None, project: None, skip: &[] };
+        let (out, _) = compare(&sight, None, NOW - 60_000, NOW);
+        assert_eq!(out.idle.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), vec!["claude:claude:old", "claude:claude:new"]);
+        assert!(out.idle[0].finished.as_ref().is_some_and(|f| f.sure));
+        assert!(!out.idle[0].unsaved && out.idle[1].unsaved);
     }
 }

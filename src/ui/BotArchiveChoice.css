@@ -1,0 +1,129 @@
+/* The choice of a bot's ask that archives idle sessions (BotArchiveChoice.tsx): among the ask's
+   choices, set apart by the archive mark and a suggestion-teal rule, with clickable session links,
+   per-session checkboxes when several are offered, and its own button. */
+
+.ca-askarchive {
+  display: grid;
+  gap: 5px;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--suggest);
+  border-radius: var(--radius-sm);
+  background: var(--suggest-tint);
+  color: var(--ink);
+  font: var(--type-meta);
+}
+.ca-askarchive.is-stale {
+  border-left-color: var(--line-strong);
+  background: var(--surface);
+}
+.ca-askarchive-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ca-askarchive-mark {
+  flex: none;
+  color: var(--suggest);
+}
+.ca-askarchive.is-stale .ca-askarchive-mark {
+  color: var(--ink-3);
+}
+.ca-askarchive-option {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--type-meta-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-askarchive-tag {
+  flex: none;
+  margin-left: auto;
+  color: var(--suggest);
+  font: var(--type-caption-strong);
+}
+.ca-askarchive.is-stale .ca-askarchive-tag {
+  color: var(--ink-3);
+}
+.ca-askarchive-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ca-askarchive-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-askarchive-row .ca-checkbox {
+  margin-top: 2px;
+}
+.ca-askarchive-row.is-stale {
+  color: var(--ink-3);
+}
+.ca-askarchive-item {
+  display: grid;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ca-askarchive-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px var(--space-2);
+  min-width: 0;
+  color: var(--ink);
+  font: var(--type-meta);
+}
+.ca-askarchive-row.is-stale .ca-askarchive-title {
+  color: var(--ink-3);
+}
+.ca-askarchive-state {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-askarchive-reason {
+  color: var(--ink-2);
+  font: var(--type-caption);
+  overflow-wrap: anywhere;
+}
+.ca-askarchive-terms {
+  margin: 0;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-askarchive-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin-top: 2px;
+}
+.ca-askarchive-note {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-caption);
+}
+.ca-askarchive-note .ca-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--suggest);
+}
+.ca-askarchive-note.is-error {
+  color: var(--alert);
+}
+.ca-askarchive-go {
+  flex: none;
+}

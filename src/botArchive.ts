@@ -1,0 +1,50 @@
+// The choice of a bot's ask that archives idle sessions (bots/archive.rs, `AskArchive`), in
+// Codealong's own words: the bot's label says what it calls the choice, and these check each
+// offered session against the live board (archived already, moved on since it asked, active now)
+// and word the card's button and terms. Archiving itself runs only at your click in the engine
+// (`calls.rs` `bot_archive`).
+
+import type { AskArchive, AskArchiveSession, Session } from './types';
+
+/** Why a session offered to archive can no longer be archived as asked, or null while eligible. */
+export function archiveSessionState(item: Pick<AskArchiveSession, 'at'>, live: Pick<Session, 'archived' | 'status' | 'lastActivity' | 'background' | 'running' | 'stalledSince' | 'listening' | 'bot' | 'orchestrator'> | null | undefined): string | null {
+  if (!live) return null;
+  if (live.archived) return 'Archived already';
+  if (live.bot || live.orchestrator) return 'Bot session';
+  if (live.status === 'working') return 'Working now';
+  if (live.status === 'needs' || live.status === 'error') return 'Waiting on you';
+  if (live.status === 'unread') return 'Has an unread reply';
+  if (live.background || live.running) return 'Running a command';
+  if (live.stalledSince != null) return 'Stuck mid-turn';
+  if (live.listening) return 'Listening to a meeting';
+  if (item.at > 0 && live.lastActivity > item.at) return 'Active since it asked';
+  return null;
+}
+
+/** The archive card's button label for `selected` checked sessions out of `eligible` total. */
+export function archiveButton(selected: number, eligible: number): string {
+  if (eligible <= 1) return 'Archive session';
+  if (selected === 0) return 'Select sessions to archive';
+  if (selected === eligible) return `Archive ${selected} sessions`;
+  return `Archive ${selected} of ${eligible} sessions`;
+}
+
+/** What the card says in place of its button when none of the offered sessions remain archivable. */
+export function allStaleNote(states: readonly (string | null)[]): string | null {
+  if (states.length === 0 || states.some((s) => s === null)) return null;
+  if (states.every((s) => s === 'Archived already')) {
+    return states.length === 1 ? 'This session has been archived already.' : 'All of these sessions have been archived already.';
+  }
+  return states.length === 1 ? `${states[0]}: nothing left to archive.` : 'None of these sessions are still idle and unchanged.';
+}
+
+/** The terms under the list: Codealong checks each again on click and cleans up clean worktrees. */
+export function archiveTerms(count: number): string {
+  const what = count === 1 ? 'this session' : 'checked sessions';
+  return `At your click, Codealong archives ${what} if still idle and unchanged, removing any clean worktree made for it. Conversations stay on disk to unarchive.`;
+}
+
+/** Whether `picked` (an answer's picks) picked the ask's archive choice. */
+export function pickedArchive(a: Pick<AskArchive, 'option'> | null | undefined, picked: readonly string[] | undefined): boolean {
+  return !!a && !!picked?.includes(a.option);
+}

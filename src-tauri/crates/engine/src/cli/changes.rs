@@ -97,6 +97,7 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
     let (mut out, look) = ch::compare(&sight, earlier.as_ref(), since_ms, now);
     ch::untagged_and_unsuggested(&mut out, &crate::tags::current().gone, &crate::suggestions::current().gone);
     out.sessions.iter_mut().for_each(|r| r.excerpt = r.excerpt.take().map(|e| crate::board::excerpt_at(&e, now)));
+    out.idle.iter_mut().for_each(|r| r.excerpt = r.excerpt.take().map(|e| crate::board::excerpt_at(&e, now)));
     out.cursor = ch::keep(look)?;
     notes.append(&mut out.notes);
     out.notes = notes;
@@ -104,11 +105,40 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
     // The conversations, while there's time: the board's excerpt stands for one that doesn't read.
     let started = std::time::Instant::now();
     let mut slow = 0;
+    let mut read_texts = 0usize;
     for row in out.sessions.iter_mut().take(a.texts) {
         // What a boundary group's session said isn't for a session outside it (boundary.rs).
         if c.veils(&row.key)? {
             continue;
         }
+        read_texts += 1;
+        let left = TEXTS_BUDGET.saturating_sub(started.elapsed());
+        let page = match left.is_zero() {
+            true => None,
+            false => c.act_within(api::SESSION_PAGE, &row.key, params::Page { before: None, ..Default::default() }, None, left.min(TEXT_WAIT)).ok().and_then(|v| serde_json::from_value::<api::Page>(v).ok()),
+        };
+        match page {
+            Some(page) => (row.prompt, row.prompt_from, row.reply) = ch::texts(&page.items),
+            None => slow += 1,
+        }
+    }
+    // Reuse texts already fetched for changed sessions, and spend any remaining `--texts` budget
+    // on stale idle sessions so a watching bot can judge them in one command.
+    let from_sessions: std::collections::HashMap<String, (Option<String>, Option<ch::PromptFrom>, Option<String>)> = out
+        .sessions
+        .iter()
+        .filter(|r| r.prompt.is_some() || r.reply.is_some())
+        .map(|r| (r.key.clone(), (r.prompt.clone(), r.prompt_from, r.reply.clone())))
+        .collect();
+    for row in &mut out.idle {
+        if let Some((p, pf, r)) = from_sessions.get(&row.key) {
+            (row.prompt, row.prompt_from, row.reply) = (p.clone(), *pf, r.clone());
+            continue;
+        }
+        if read_texts >= a.texts || c.veils(&row.key)? {
+            continue;
+        }
+        read_texts += 1;
         let left = TEXTS_BUDGET.saturating_sub(started.elapsed());
         let page = match left.is_zero() {
             true => None,
@@ -120,7 +150,7 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
         }
     }
     if slow > 0 {
-        out.notes.push(format!("{slow} of the changed sessions' conversations didn't read in time; their excerpt says where they stand."));
+        out.notes.push(format!("{slow} of the sessions' conversations didn't read in time; their excerpt says where they stand."));
     }
     // Saved last, so a run cut short is told again from the same look.
     if let Some(path) = &cursor_file {
@@ -164,6 +194,23 @@ fn print_changes(out: &crate::changes::Changes, now: i64) {
         println!("\nWaiting on you: {}, {} with no suggested replies or tag", out.waiting.len(), bare.len());
         let rows = bare.iter().map(|w| vec![word(&w.status), ago(now - w.since), w.callsign.clone(), truncate(&w.title, 50), w.key.clone()]).collect();
         print!("{}", table_text(&["STATUS", "FOR", "WORKTREE", "TITLE", "KEY"], rows));
+    }
+    if !out.idle.is_empty() {
+        println!("\nIdle (12h+): {}", out.idle.len());
+        let rows = out
+            .idle
+            .iter()
+            .map(|r| {
+                let state = match (&r.finished, r.unsaved) {
+                    (Some(f), _) if f.sure => "finished",
+                    (Some(_), _) => "looks finished",
+                    (None, true) => "unsaved",
+                    (None, false) => "idle",
+                };
+                vec![state.to_string(), ago(now - r.since), r.callsign.clone(), truncate(&r.title, 45), r.key.clone()]
+            })
+            .collect();
+        print!("{}", table_text(&["STATE", "IDLE", "WORKTREE", "TITLE", "KEY"], rows));
     }
     if let Some(prs) = out.prs.as_ref().filter(|p| !p.is_empty()) {
         println!("\nPRs");

@@ -64,6 +64,7 @@ export function askFromEntry(entry: BotEntry): BotAsk {
       questions: entry.questions,
       ...(entry.about?.length ? { about: entry.about } : {}),
       ...(entry.merge ? { merge: entry.merge } : {}),
+      ...(entry.archive ? { archive: entry.archive } : {}),
     };
   }
   const options = (entry.choices ?? []).map((label) => ({ label, description: null }));

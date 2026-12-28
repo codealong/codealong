@@ -11,7 +11,8 @@
 //   agent sessions).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botMerge, botOp } from '../api';
+import { botArchive, botMerge, botOp } from '../api';
+import { pickedArchive } from '../botArchive';
 import { pickedMerge } from '../botMerge';
 import { shortOf } from '../devices';
 import { aboutLinks, askHeadlineOf, askKeyOf, botAskDraftKey, draftedQuestions, foldBotAsk, selectBotAsk, useBotAskDrafts, useBotAskUi, type BotRow } from '../botConversation';
@@ -30,6 +31,7 @@ import { Markdown, MarkdownLine } from './Markdown';
 import { BotTeammates } from './BotTeammates';
 import { BotWords } from './BotWords';
 import { Button, Chip, cx, Icon } from './primitives';
+import { BotArchiveChoice, type ArchiveNote } from './BotArchiveChoice';
 import { BotMergeChoice, type MergeNote } from './BotMergeChoice';
 import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
 import { QuestionsCard } from './QuestionsCard';
@@ -124,12 +126,13 @@ function FoldedBotAsk({ ask, at, moreCount, onOpen }: { ask: Asked; at: number; 
   );
 }
 
-type Busy = 'answer' | 'dismiss' | 'merge' | null;
+type Busy = 'answer' | 'dismiss' | 'merge' | 'archive' | null;
 
 function trayNoteText(botName: string, compact: boolean, busy: Busy, failed: string | null, unseen: boolean): string {
   if (busy === 'answer') return 'Answering…';
   if (busy === 'dismiss') return 'Dismissing…';
   if (busy === 'merge') return 'Asking GitHub…';
+  if (busy === 'archive') return 'Archiving sessions…';
   if (failed) return failed;
   if (unseen) return 'Your own words are in its conversation: answer there';
   return compact ? 'Keeps working until you answer' : `${botName} keeps working until you answer`;
@@ -143,7 +146,7 @@ interface AskFootProps {
   unseen: boolean;
   settled: boolean;
   keys: boolean;
-  hasMerge: boolean;
+  hasCard: boolean;
   next: number | null;
   allAnswered: boolean;
   advance?: QueueAdvance;
@@ -155,7 +158,7 @@ interface AskFootProps {
 }
 
 /** Action bar under an open bot ask: status note, Dismiss, optional Write…, and Next / Answer. */
-function AskFoot({ botName, compact, busy, failed, unseen, settled, keys, hasMerge, next, allAnswered, advance, leafAdvance, onDismiss, onWrite, onNextStep, onSubmit }: AskFootProps) {
+function AskFoot({ botName, compact, busy, failed, unseen, settled, keys, hasCard, next, allAnswered, advance, leafAdvance, onDismiss, onWrite, onNextStep, onSubmit }: AskFootProps) {
   const answerTitle = unseen
     ? 'You wrote words of your own in its conversation: answer there, where they show (Write…)'
     : !allAnswered
@@ -178,7 +181,7 @@ function AskFoot({ botName, compact, busy, failed, unseen, settled, keys, hasMer
         </Button>
       ) : (
         <Button
-          variant={hasMerge ? 'secondary' : 'primary'}
+          variant={hasCard ? 'secondary' : 'primary'}
           size="sm"
           icon="check"
           kbd={keys ? ['⌘', '⏎'] : undefined}
@@ -193,45 +196,37 @@ function AskFoot({ botName, compact, busy, failed, unseen, settled, keys, hasMer
   );
 }
 
-/** The active expanded ask (or its single-line folded bar), with per-ask draft sync and `⌘⏎`. */
-function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
-  const draft = botAskDraftKey(bot.id, askKey);
-  const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
-  // The choice that merges a PR is its own card with its own button (BotMergeChoice.tsx), never a
-  // pick that Answer sends: the engine refuses that.
+/** Manages the optional one-click card choice (`merge` or `archive`) on a single-question ask:
+ *  invokes its dedicated server command, surfaces its result or refusal on the card, and on the
+ *  bot's final open ask in a queue settles and advances when clicked to advance. */
+function useAskLead(
+  botId: string,
+  ask: Asked,
+  askKey: string,
+  draft: string,
+  busy: Busy,
+  setBusy: (b: Busy) => void,
+  setFailed: (f: string | null) => void,
+  compact: boolean,
+  leafAdvance: QueueAdvance | undefined,
+  onClosed: (key: string, done: string, onDone?: (done: string) => void) => void,
+) {
   const merge = ask.merge && ask.questions.length === 1 ? ask.merge : null;
-  const questions = useMemo(() => (merge ? ask.questions.map((q) => ({ ...q, options: q.options.filter((o) => o.label !== merge.option) })) : ask.questions), [ask.questions, merge]);
-  const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }));
-  useQuestionDraftSync(draft, askKey, questions, p);
-  const { at, answers, answered, next, go } = p;
-  const allAnswered = answered.every(Boolean);
-  // Words of your own typed where the keyboard goes (the peek, Write…) are in the draft every
-  // window shares, and a tray that takes only clicks doesn't show them: it neither sends them nor
-  // answers around them, and leaves them there.
-  const unseen = choicesOnly && questions.some((q) => !!p.own[q.question]?.trim());
-  const [busy, setBusy] = useState<Busy>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const archive = !merge && ask.archive && ask.questions.length === 1 ? ask.archive : null;
   const [merged, setMerged] = useState<{ note: MergeNote; done: boolean } | null>(null);
-  const advanceRef = useRef(advance);
-  advanceRef.current = advance;
-  const nextStep = (goNext: boolean) => (goNext ? advanceRef.current?.onDone : undefined);
-  // Only the bot's final open ask moves the outer queue on; earlier ones surface the next ask.
-  const leafAdvance = moreCount === 0 ? advance : undefined;
+  const [archived, setArchived] = useState<{ note: ArchiveNote; done: boolean } | null>(null);
+  const settled = !!merged?.done || !!archived?.done;
+  const elsewhere = shortOf(botId) !== null;
   const leafAdvanceRef = useRef(leafAdvance);
   leafAdvanceRef.current = leafAdvance;
 
-  // Your click on the merge's own button: the engine asks GitHub, merges when it may, and keeps
-  // your answer; on the bot's final open ask in a queue (plain click in triage surfaces, ⌘-click
-  // in Sessions) it settles and advances, otherwise the ask stays shown, saying what came of it,
-  // until the board drops it. A refusal says why on the card, the ask open to try again or answer
-  // otherwise.
   const runMerge = (e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => {
     if (!merge || busy || merged?.done) return;
     const onDone = clickAdvances(leafAdvanceRef.current, e, true) ? leafAdvanceRef.current?.onDone : undefined;
     setBusy('merge');
     setFailed(null);
     setMerged(null);
-    botMerge(bot.id, ask.id || askKey, merge.head).then(
+    botMerge(botId, ask.id || askKey, merge.head).then(
       (r) => {
         writeDraft(draft, '');
         setBusy(null);
@@ -244,6 +239,59 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
       },
     );
   };
+
+  const runArchive = (selectedKeys: string[], e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => {
+    if (!archive || busy || archived?.done || selectedKeys.length === 0) return;
+    const onDone = clickAdvances(leafAdvanceRef.current, e, true) ? leafAdvanceRef.current?.onDone : undefined;
+    setBusy('archive');
+    setFailed(null);
+    setArchived(null);
+    botArchive(botId, ask.id || askKey, selectedKeys).then(
+      (r) => {
+        writeDraft(draft, '');
+        setBusy(null);
+        if (onDone) onClosed(askKey, r.message, onDone);
+        else setArchived({ note: { text: r.message, error: false }, done: true });
+      },
+      (e: unknown) => {
+        setBusy(null);
+        setArchived({ note: { text: errorText(e), error: true }, done: false });
+      },
+    );
+  };
+
+  const lead = merge ? (
+    <BotMergeChoice merge={merge} busy={busy !== null} merging={busy === 'merge'} note={merged?.note ?? null} done={settled} compact={compact} elsewhere={elsewhere} advance={leafAdvance} onMerge={runMerge} />
+  ) : archive ? (
+    <BotArchiveChoice archive={archive} busy={busy !== null} archiving={busy === 'archive'} note={archived?.note ?? null} done={settled} compact={compact} elsewhere={elsewhere} onArchive={runArchive} />
+  ) : null;
+
+  return { cardOption: merge?.option ?? archive?.option ?? null, hasCard: !!(merge || archive), settled, lead };
+}
+
+/** The active expanded ask (or its single-line folded bar), with per-ask draft sync and `⌘⏎`. */
+function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
+  const draft = botAskDraftKey(bot.id, askKey);
+  const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
+  const [busy, setBusy] = useState<Busy>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+  const nextStep = (goNext: boolean) => (goNext ? advanceRef.current?.onDone : undefined);
+  // Only the bot's final open ask moves the outer queue on; earlier ones surface the next ask.
+  const leafAdvance = moreCount === 0 ? advance : undefined;
+  // The choice that merges a PR or archives sessions is its own card with its own button, never a
+  // pick that Answer sends: the engine refuses that.
+  const { cardOption, hasCard, settled, lead } = useAskLead(bot.id, ask, askKey, draft, busy, setBusy, setFailed, compact, leafAdvance, onClosed);
+  const questions = useMemo(() => (cardOption ? ask.questions.map((q) => ({ ...q, options: q.options.filter((o) => o.label !== cardOption) })) : ask.questions), [ask.questions, cardOption]);
+  const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }));
+  useQuestionDraftSync(draft, askKey, questions, p);
+  const { at, answers, answered, next, go } = p;
+  const allAnswered = answered.every(Boolean);
+  // Words of your own typed where the keyboard goes (the peek, Write…) are in the draft every
+  // window shares, and a tray that takes only clicks doesn't show them: it neither sends them nor
+  // answers around them, and leaves them there.
+  const unseen = choicesOnly && questions.some((q) => !!p.own[q.question]?.trim());
 
   const runOp = (kind: 'answer' | 'dismiss', op: Parameters<typeof botOp>[0], onDone?: (done: string) => void) => {
     setBusy(kind);
@@ -261,7 +309,6 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
     );
   };
 
-  const settled = !!merged?.done;
   const submit = (goNext: boolean) => {
     if (!allAnswered || busy || unseen || settled) return;
     const payload = wireAnswers(answers);
@@ -314,7 +361,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
         busy={busy !== null || settled}
         choicesOnly={choicesOnly}
         hideSingleHeader={questions.length === 1 && !!ask.title?.trim()}
-        lead={merge && <BotMergeChoice merge={merge} busy={busy !== null} merging={busy === 'merge'} note={merged?.note ?? null} done={settled} compact={compact} elsewhere={shortOf(bot.id) !== null} advance={leafAdvance} onMerge={runMerge} />}
+        lead={lead}
         onAnswer={() => actRef.current(true)}
       />
       <AskFoot
@@ -325,7 +372,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
         unseen={unseen}
         settled={settled}
         keys={keys}
-        hasMerge={!!merge}
+        hasCard={hasCard}
         next={next}
         allAnswered={allAnswered}
         advance={advance}
@@ -480,7 +527,9 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
   const superseded = status === 'superseded';
   // Answered by its merge's own click: what came of it is the engine's line kept as your answer
   // (bots/merge.rs `kept`), shown opened.
-  const merged = status === 'answered' && pickedMerge(ask.merge, Object.values(answers ?? {}).flat());
+  const flatAnswers = Object.values(answers ?? {}).flat();
+  const merged = status === 'answered' && pickedMerge(ask.merge, flatAnswers);
+  const archived = status === 'answered' && pickedArchive(ask.archive, flatAnswers);
   const said = dismissed ? 'Dismissed' : 'Asked you';
   return (
     <div className={cx('ca-thread-tool ca-botask-past', dismissed && 'is-dismissed')}>
@@ -496,6 +545,12 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
             {ask.merge?.queue ? 'Queued' : 'Merged'}
           </span>
         )}
+        {archived && (
+          <span className="ca-botask-past-status is-archived">
+            <Icon name="archive" size={12} />
+            Archived
+          </span>
+        )}
         {age && (
           <span className="ca-meta" title={absolute(ask.at)}>
             {age}
@@ -509,7 +564,7 @@ function PastBotAsk({ row, now }: { row: Extract<BotRow, { kind: 'ask' }>; now: 
           <AskAbout about={ask.about} compact={false} />
           <QuestionList questions={qs} answers={answers} />
           {dismissed && dismissReason?.trim() && <p className="ca-botask-done">{dismissReason.trim()}</p>}
-          {merged && row.answered?.trim() && <p className="ca-botask-done">{row.answered.trim()}</p>}
+          {(merged || archived) && row.answered?.trim() && <p className="ca-botask-done">{row.answered.trim()}</p>}
           {superseded && <p className="ca-botask-done">It asked again since: the newer question takes your answer.</p>}
         </div>
       )}

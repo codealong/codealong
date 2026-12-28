@@ -126,6 +126,9 @@ pub struct BotEntry {
     /// The PR one choice of an `Ask` entry merges when you pick it (`AskMerge`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<AskMerge>,
+    /// The idle sessions one choice of an `Ask` entry archives when you pick it (`AskArchive`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<AskArchive>,
     /// The bot's helpers an `Ask` entry asks for (`bot ask --for`), by key: a question a helper's
     /// turn ended on, which nothing else shows you. Your answer goes to each as your own words
     /// (the engine's actions/bots.rs `pass_on_answer`), as well as to the bot.
@@ -218,6 +221,45 @@ impl AskMerge {
     }
 }
 
+/// One idle session offered to archive inside an `AskArchive`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskArchiveSession {
+    /// Full session key on the bot's Mac.
+    pub key: String,
+    /// The session's title, as the board had it when the bot asked.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub title: String,
+    /// Brief note on why the bot thinks it is ready to archive.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub reason: String,
+    /// The session's `last_activity` when the bot asked: if it has had new activity since,
+    /// Codealong leaves it open at your click.
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// One or more idle sessions that one choice of a bot's ask archives when you pick it
+/// (`codealong bot ask`, a choice's `archive`): Codealong archives them at your click, never the
+/// bot. What it says of each session is the board's, read as the bot asked, and checked again at
+/// your click (the engine's bots/archive.rs). Only its own click archives: picking its label as a
+/// plain answer (`BotAnswer`, an older device) is refused, so a device that doesn't know it shows
+/// the choice with what it does in Codealong's words (its `description`) and can't archive from
+/// there.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskArchive {
+    /// The choice it rides on, by its label: the bot's words.
+    pub option: String,
+    /// The sessions offered to archive, as the board had them when the bot asked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<AskArchiveSession>,
+}
+
 impl BotEntry {
     /// Whether it's news to you: a reply with something in it, words or files, a turn that posted
     /// or failed, or a post.
@@ -286,6 +328,10 @@ pub struct BotAsk {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub merge: Option<AskMerge>,
+    /// The idle sessions one of its choices archives when you pick it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub archive: Option<AskArchive>,
     /// The bot's helpers it asks for (`BotEntry::helpers`), by key: your answer goes to each as
     /// yours.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -330,6 +376,7 @@ impl BotAsk {
             choices,
             session: e.session.clone(),
             merge: e.merge.clone(),
+            archive: e.archive.clone(),
             helpers: e.helpers.clone(),
         })
     }
@@ -752,6 +799,44 @@ mod tests {
         let v = serde_json::to_value(&queued).unwrap();
         assert_eq!((v.get("method"), &v["queue"], &v["noReview"]), (None, &json!(true), &json!(true)));
         assert_eq!(serde_json::from_value::<AskMerge>(v).unwrap(), queued);
+    }
+
+    #[test]
+    fn an_ask_that_archives_says_which_sessions_and_reads_as_a_plain_choice_to_an_older_build() {
+        let archive = AskArchive {
+            option: "Archive ready sessions".into(),
+            sessions: vec![
+                AskArchiveSession { key: "claude:claude:s1".into(), title: "Disk cleanup".into(), reason: "Build folder moved".into(), at: 100 },
+                AskArchiveSession { key: "codex:codex:s2".into(), title: "Smoke test".into(), reason: String::new(), at: 200 },
+            ],
+        };
+        let options = ["Archive ready sessions", "Keep open"].map(|l| api::Choice { label: l.into(), description: None, recommended: false, preview: None }).to_vec();
+        let entry = BotEntry {
+            kind: BotEntryKind::Ask,
+            at: 9,
+            id: "ask-a".into(),
+            questions: vec![api::Question { question: "Archive these idle sessions?".into(), header: None, options, multi_select: false, form: None }],
+            archive: Some(archive.clone()),
+            ..BotEntry::default()
+        };
+        let v = serde_json::to_value(&entry).unwrap();
+        assert_eq!(
+            v["archive"],
+            json!({
+                "option": "Archive ready sessions",
+                "sessions": [
+                    { "key": "claude:claude:s1", "title": "Disk cleanup", "reason": "Build folder moved", "at": 100 },
+                    { "key": "codex:codex:s2", "title": "Smoke test", "at": 200 },
+                ]
+            })
+        );
+        assert_eq!(serde_json::from_value::<BotEntry>(v.clone()).unwrap(), entry);
+        let ask = BotAsk::from_entry(&entry).unwrap();
+        assert_eq!(ask.archive.as_ref(), Some(&archive));
+        assert_eq!(ask.choices, ["Archive ready sessions", "Keep open"]);
+        let mut older = v;
+        older.as_object_mut().unwrap().remove("archive");
+        assert_eq!(serde_json::from_value::<BotEntry>(older).unwrap(), BotEntry { archive: None, ..entry });
     }
 
     #[test]
