@@ -161,27 +161,25 @@ impl Engine {
         sessions
     }
 
-    /// Each bot's sessions marked its own (bots.rs `sessions`): the one it keeps going and those it
-    /// had, followed to where they moved, each with the bot's face beside its title (its picture or
-    /// its emoji, emblems.rs `Store::of_bot`), as their helpers have, whatever their own emblem
-    /// would be.
-    /// Each bot's open question to you over its session now (`board::apply_bot_ask`), once it's out
-    /// of its turn (`automate::in_turn`): while it works on (including background work it left
-    /// running), or waits on you for what its harness holds it on (a call to allow), it stays that;
-    /// the question shows in its conversation and over its box meanwhile, and in Needs you once
-    /// that finishes.
+    /// Each bot's open questions wait on you on its current session, even during a turn.
+    /// An archived bot can still have a turn finishing in view (`with_bots`).
     fn with_bot_asks(&self, sessions: &mut [Session]) {
         if self.bot_asks.is_empty() {
             return;
         }
-        for s in sessions.iter_mut().filter(|s| !crate::automate::in_turn(s)) {
-            let asks = s.bot.as_ref().filter(|b| b.current).and_then(|b| self.bot_asks.get(&b.id));
-            if let Some(asks) = asks {
+        for s in sessions {
+            let Some(bot) = s.bot.as_ref().filter(|b| b.current) else { continue };
+            let Some(asks) = self.bot_asks.get(&bot.id) else { continue };
+            if self.bots.find(&bot.id).is_some_and(|b| b.archived_at.is_none()) {
                 board::apply_bot_asks(s, asks);
             }
         }
     }
 
+    /// Each bot's sessions marked its own (bots.rs `sessions`): the one it keeps going and those it
+    /// had, followed to where they moved, each with the bot's face beside its title (its picture or
+    /// its emoji, emblems.rs `Store::of_bot`), as their helpers have, whatever their own emblem
+    /// would be.
     fn with_bots(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let by = crate::bots::sessions(&self.bots, &self.schedule_runs);
         // What each kept watch over for a bot, its bot here or deleted (`Session::watched`).
@@ -1565,14 +1563,25 @@ mod tests {
         assert_eq!(by["claude:claude:else"].status, Status::Idle);
         // In its turn it's that: at work (its conversation reads the turn once it's over, its last
         // words then its reply), or waiting on you to allow a call, which stays one to allow.
-        let working = Session { status: Status::Working, ..idle("now") };
-        let allowing = Session { status: Status::Needs, asks: false, excerpt: Some("Wants to run · rm -rf build".into()), ..idle("now") };
+        let working = Session { status: Status::Working, status_since: Some(5), ..idle("now") };
+        let allowing = Session { status: Status::Needs, status_since: Some(7), asks: false, excerpt: Some("Wants to run · rm -rf build".into()), ..idle("now") };
         for s in [working, allowing] {
             let mut sessions = e.with_bots(vec![s.clone()]);
             e.with_bot_asks(&mut sessions);
             assert_eq!((sessions[0].status, sessions[0].asks, sessions[0].excerpt.clone()), (s.status, false, s.excerpt.clone()), "{:?}", s.status);
             assert!(crate::automate::in_turn(&sessions[0]), "still in its turn, for its conversation's reader");
+            assert_eq!(sessions[0].status_since, s.status_since);
+            assert_eq!(board::waiting_since(&sessions[0]), Some(if s.status == Status::Working { 10 } else { 7 }));
         }
+        e.bots.bots[0].archived_at = Some(15);
+        let mut archived = e.with_bots(vec![Session { status: Status::Working, ..idle("now") }]);
+        e.with_bot_asks(&mut archived);
+        assert!(!archived[0].archived && board::waiting_since(&archived[0]).is_none());
+        e.bots.bots[0].archived_at = None;
+        e.bot_asks.clear();
+        let mut answered = e.with_bots(vec![Session { status: Status::Working, ..idle("now") }]);
+        e.with_bot_asks(&mut answered);
+        assert_eq!(board::waiting_since(&answered[0]), None);
     }
 
     /// A read of a bot's last words as asking you doesn't make it Needs you when you didn't start

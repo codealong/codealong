@@ -479,9 +479,9 @@ fn repo_seed(seeds: &[LaneSeed], repo_names: &HashMap<String, String>, repo_slug
     seeds.iter().enumerate().filter(of_repo).find(|(_, s)| s.origin == Origin::Main).or_else(|| seeds.iter().enumerate().find(of_repo)).map(|(i, _)| i)
 }
 
-/// How soon a session wants you: by its status, one that paged you being with those that need you.
+/// How soon a session wants you, including one that asked for you while it works.
 fn session_urgency(s: &Session) -> u8 {
-    if s.paged_midturn() { urgency(Status::Needs) } else { urgency(s.status) }
+    if s.midturn_wait().is_some() { urgency(Status::Needs) } else { urgency(s.status) }
 }
 
 /// How urgent a status is. Idle and stopped rank the same: a Codex thread is never stopped, so
@@ -546,10 +546,7 @@ pub fn started_as_orchestrator(s: &Session) -> bool {
 /// When a session began waiting on you, for one that needs you: the list of those is a queue,
 /// the longest wait first, so a new one can't keep pushing an old one down.
 pub fn waiting_since(s: &Session) -> Option<i64> {
-    if s.paged_midturn() {
-        return s.paged.as_ref().map(|p| p.at);
-    }
-    matches!(s.status, Status::Needs | Status::Error).then(|| s.status_since.unwrap_or(s.last_activity))
+    s.midturn_wait().or_else(|| matches!(s.status, Status::Needs | Status::Error).then(|| s.status_since.unwrap_or(s.last_activity)))
 }
 
 /// Most urgent first, the ones moved to the top first among their kind (`raised_order`); those
@@ -1025,7 +1022,7 @@ pub fn logo_status_with<'a>(lanes: impl IntoIterator<Item = &'a Lane>, prs: &[Pr
     let sessions = lanes.into_iter().filter(|l| !l.hidden).flat_map(|l| &l.sessions)
         .filter(|s| !s.archived && s.visitor.is_none() && !s.unattended())
         .map(|s| match s.status {
-            Status::Working if s.paged_midturn() => LogoStatus::Needs,
+            Status::Working if s.midturn_wait().is_some() => LogoStatus::Needs,
             Status::Working => LogoStatus::Working,
             // Snoozed, it's off the bar's Needs you and Your turn, so off the mark too. Set aside,
             // its side conversation is at work for it, as the bar lists it, as is one waiting for

@@ -21,7 +21,7 @@ use super::*;
 /// it in In review, where the Inbox's PR needs work finds it.
 pub fn bay_of(sessions: &[Session], pr: Option<&Pr>) -> (Bay, Status) {
     let has = |st: Status| sessions.iter().any(|s| s.status == st);
-    if has(Status::Needs) || sessions.iter().any(Session::paged_midturn) {
+    if has(Status::Needs) || sessions.iter().any(|s| s.midturn_wait().is_some()) {
         return (Bay::Needs, Status::Needs);
     }
     if has(Status::Error) {
@@ -86,6 +86,9 @@ pub fn session_headline_with(s: &Session, hooks: &HarnessHooks) -> (String, Opti
     if let Some(paged) = s.paged.as_ref().filter(|_| s.paged_midturn()) {
         return (format!("{acct} paged you · {title}"), paged.note.clone().or_else(|| s.excerpt.clone()));
     }
+    if s.midturn_wait().is_some() {
+        return (format!("{acct} asks you · {title}"), None);
+    }
     match s.status {
         // Every headline names the session: its title after what it's doing. A question, whether
         // its reply ends in one or it's held through the plugin (`claude::asked_label`), says so
@@ -140,8 +143,8 @@ pub fn headline_with(bay: Bay, sessions: &[Session], pr: Option<&Pr>, git: Optio
     let first = |st: Status| sessions.iter().find(|s| s.status == st);
     match bay {
         Bay::Needs => {
-            let paged = sessions.iter().find(|s| s.paged_midturn());
-            session_headline_with(paged.or_else(|| first(Status::Needs)).or_else(|| first(Status::Error)).expect("needs bay has an agent that needs you"), hooks)
+            let asking = sessions.iter().find(|s| s.midturn_wait().is_some());
+            session_headline_with(asking.or_else(|| first(Status::Needs)).or_else(|| first(Status::Error)).expect("needs bay has an agent that needs you"), hooks)
         }
         Bay::Working => session_headline_with(first(Status::Working).expect("working bay has a working session"), hooks),
         Bay::Unread => session_headline_with(first(Status::Unread).expect("unread bay has an unread session"), hooks),

@@ -935,7 +935,8 @@ function withBots(out, opts) {
       { id: ask1.id, at: ask1.at, title: ask1.title, questions: ask1.questions },
       { id: ask2.id, at: ask2.at, title: ask2.title, questions: ask2.questions, about: ask2.about },
     ];
-    Object.assign(home.session, { status: 'needs', asks: true, statusSince: ask2.at, excerpt: 'Asks you (2 asks) · ' + ask1.title });
+    home.session.bot.askedAt = ask2.at;
+    if (!opts.atWork) Object.assign(home.session, { status: 'needs', asks: true, statusSince: ask2.at, excerpt: 'Asks you (2 asks) · ' + ask1.title });
   }
   // With `merging`, its one open ask is whether to merge northwind/api#61, its first choice
   // carrying the merge (bots/merge.rs `AskMerge`), squashed; `merging: 'queue'` has the repo's base

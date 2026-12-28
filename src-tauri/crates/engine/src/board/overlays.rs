@@ -231,13 +231,19 @@ pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
     s.asks = false;
 }
 
-/// Lays a bot's open asks to you (`codealong bot ask`, bots/voice.rs `OpenAsk`) over its session
-/// now, out of its turn (engine/sessions.rs `with_bot_asks`): Needs you with the oldest open ask's
-/// headline (and count when several asks or questions wait), using the latest ask's timestamp so a
-/// newly arriving ask wakes a snoozed session.
+/// A bot's current session waits in the queue from its latest open ask. During a turn
+/// (`Session::midturn_wait`), keep its work or the call its harness holds it on intact:
+/// the conversation reader needs to know the turn is still going. Between turns the oldest
+/// question supplies the headline, with a count when several wait.
 pub fn apply_bot_asks(s: &mut Session, asks: &[crate::bots::voice::OpenAsk]) {
     let Some(first) = asks.first() else { return };
     let latest_at = asks.iter().map(|a| a.at).max().unwrap_or(first.at);
+    if let Some(bot) = &mut s.bot {
+        bot.asked_at = Some(latest_at);
+    }
+    if crate::automate::in_turn(s) {
+        return;
+    }
     let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(latest_at) } else { latest_at };
     s.status = Status::Needs;
     s.status_since = Some(since);
@@ -1227,9 +1233,8 @@ mod tests {
     use crate::claude::session::{claude_session, Quiet};
     use crate::claude::{RegistryEntry, TranscriptInfo};
 
-    /// A bot's open question to you puts its session in Needs you with the question, as one whose
-    /// reply asks you something, so what you write goes to it; whatever it was at, it waits on you
-    /// from when it asked, or from when it began to wait already.
+    /// The queue can show a bot's open questions during a turn. Between turns the
+    /// questions also supply the session's status and excerpt.
     #[test]
     fn a_bots_question_to_you_puts_its_session_in_needs_you() {
         let one = |at: i64, title: &str, qs: &[&str]| crate::bots::voice::OpenAsk {
@@ -1239,7 +1244,11 @@ mod tests {
             questions: qs.iter().map(|q| codealong_peer::api::Question { question: (*q).into(), header: None, options: vec![], multi_select: false, form: None }).collect(),
             ..Default::default()
         };
-        let mut s = Session { status: Status::Working, status_since: Some(5), ..crate::fixtures::session("claude:claude:bot") };
+        let bot = crate::model::SessionBot { current: true, ..Default::default() };
+        let mut working = Session { bot: Some(bot), status: Status::Working, status_since: Some(5), ..crate::fixtures::session("claude:claude:bot") };
+        apply_bot_asks(&mut working, &[one(10, "Low disk", &["Clear?"]), one(25, "Log triage", &["Cap?"])]);
+        assert_eq!((working.status, working.status_since, working.asks, working.midturn_wait()), (Status::Working, Some(5), false, Some(25)));
+        let mut s = Session { status: Status::Unread, status_since: Some(5), ..crate::fixtures::session("claude:claude:bot") };
         apply_bot_asks(&mut s, &[one(10, "", &["Upgrade to v5 now,\n or pin v4?"])]);
         assert_eq!((s.status, s.status_since, s.asks, s.excerpt.as_deref()), (Status::Needs, Some(10), true, Some("Asks you · Upgrade to v5 now, or pin v4?")));
         let mut multi_q = Session { status: Status::Idle, ..crate::fixtures::session("claude:claude:bot") };
@@ -1248,7 +1257,7 @@ mod tests {
         let mut multi_a = Session { status: Status::Idle, ..crate::fixtures::session("claude:claude:bot") };
         apply_bot_asks(&mut multi_a, &[one(10, "Low disk", &["Clear?"]), one(25, "Log triage", &["Cap?", "Cache PR?"])]);
         assert_eq!((multi_a.status_since, multi_a.excerpt.as_deref()), (Some(25), Some("Asks you (2 asks) · Low disk")));
-        let mut waiting = Session { status: Status::Needs, status_since: Some(40), ..crate::fixtures::session("claude:claude:bot") };
+        let mut waiting = Session { status: Status::Needs, asks: true, status_since: Some(40), ..crate::fixtures::session("claude:claude:bot") };
         apply_bot_asks(&mut waiting, &[one(10, "", &["Upgrade?"])]);
         assert_eq!(waiting.status_since, Some(40));
     }

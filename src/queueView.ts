@@ -3,8 +3,10 @@
 // wants of you. What it lists, under which headings, what a row can answer at once and what its foot
 // counts are here, as pure functions with tests; working through it is WaitingWork.tsx's.
 
+import { askHeadlineOf } from './botConversation';
+import { botOf } from './bots';
 import { dueWords } from './due';
-import { waitsOnYou } from './lanes';
+import { midturnWait, sessionWhy, waitsOnYou } from './lanes';
 import { ALL_PROJECTS, attentionRows, GROUP_WORD, windowRows, type WindowRow } from './quick';
 import type { Board, Session } from './types';
 
@@ -34,6 +36,17 @@ export function queueSections(rows: readonly WindowRow[]): QueueSection[] {
 export function queueListed(board: Board, project: string): { waiting: number; rows: WindowRow[] } {
   const waiting = windowRows(board, project);
   return { waiting: waiting.length, rows: waiting.length > 0 ? waiting : attentionRows(board, project, Infinity).rows };
+}
+
+/** The tray opens on the oldest ask. Name it and count all its questions, even when
+ *  the bot's status line is about work it's doing in the meantime. A held call comes first. */
+export function queueWants(s: Session, bots: Board['bots'], now: number): string {
+  const showingAsk = s.status === 'needs' ? s.asks : midturnWait(s) != null && !s.paged;
+  const asks = showingAsk && s.bot?.current ? botOf(bots, s)?.asks : undefined;
+  if (!asks?.length) return sessionWhy(s.detail, s.headline, now);
+  const count = asks.reduce((n, a) => n + a.questions.length, 0);
+  const title = askHeadlineOf(asks[0]);
+  return count > 1 ? `${count} questions · ${title}` : title;
 }
 
 /** The reply a row sends at a click: the first suggested, for a session that takes one as it is.

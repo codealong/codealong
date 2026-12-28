@@ -8,7 +8,7 @@ import { sessionWhy } from '../lanes';
 import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
-import { GROUP_WORD, type TodoRow } from '../quick';
+import { GROUP_WORD, statusTime, type TodoRow } from '../quick';
 import { botRowWhy, type BotRow } from '../quickBots';
 import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
 import { sureness, toSessionSuggestion, type Suggestion, type suggestionWords } from '../route';
@@ -455,7 +455,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
       {/* Every orchestrator is called Orchestrator: what it keeps watch over tells them apart. */}
       {s2.orchestrator ? <RowPlace lead={s2.account} project="" place={scopeWords(s2.orchestrator.project)} /> : <RowPlace lead={s2.account} project={r.lane.project} place={r.lane.callsign} />}
       {sendLikely && sendsTo && <span className={cx('ca-quick-sure', r.p != null && `is-${sureness(r.p)}`)}>{r.p != null ? `${Math.round(r.p * 100)}%` : ''}</span>}
-      <span className="ca-quick-row-age">{ago(s2.statusSince ?? s2.lastActivity, now)}</span>
+      <span className="ca-quick-row-age">{ago(statusTime(s2), now)}</span>
       {active === r.key && tab && <span className="ca-quick-row-tab ca-keyhint">{keysIn(tab)}</span>}
       {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
     </div>

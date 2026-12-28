@@ -8937,8 +8937,10 @@ multi-select and `--about` links, or its MCP `ask` tool), for what none of its h
 asking. It goes on with its other work meanwhile, and several asks can stay open concurrently
 without replacing one another; `codealong bot asks` (MCP `asks`) lists open asks and
 `codealong bot ask --dismiss <id>` (MCP `dismiss_ask`) withdraws one. Its session is in Needs you
-until every open ask is answered or dismissed: open asks dock in a tray above the composer in the
-main window, the notch, the waiting window and the peek, and pop up over its face where it's pinned
+even while it works, until every open ask is answered or dismissed. Desktop Queue lists the
+bot once, with the oldest open ask and the total number of questions. Snoozing it puts the
+questions off. If its agent needs approval, that comes first. Open asks dock in a tray above
+the composer in the main window, the notch, the waiting window and the peek, and pop up over its face where it's pinned
 to the desktop (the oldest expanded with `QuestionSteps`, any others waiting as one-line rows
 underneath, keeping your draft picks as you switch or minimize; its top edge drags, as a session's
 own questions' does, and it stays as tall as you left it until none is open),
