@@ -13,6 +13,9 @@ describe('bot archive ask words and live status checks', () => {
     expect(archiveSessionState(item, { ...idle, status: 'needs' })).toBe('Waiting on you');
     expect(archiveSessionState(item, { ...idle, status: 'unread' })).toBe('Has an unread reply');
     expect(archiveSessionState(item, { ...idle, background: 'npm run dev' })).toBe('Running a command');
+    expect(archiveSessionState(item, { ...idle, snoozedUntil: 5000 })).toBe('Snoozed');
+    expect(archiveSessionState(item, { ...idle, aside: 5000 })).toBe('Held back');
+    expect(archiveSessionState(item, { ...idle, queuedAt: 1000 })).toBe('Has a queued message');
     expect(archiveSessionState(item, { ...idle, lastActivity: 2000 })).toBe('Active since it asked');
   });
 

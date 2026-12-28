@@ -107,6 +107,21 @@ pub fn fits(a: &AskArchive, questions: &[codealong_peer::api::Question], choices
     Ok(())
 }
 
+/// Why `s` is currently held back (snoozed, set aside, reading) or has queued messages and
+/// shouldn't be archived from an ask.
+fn held_reason(s: &crate::model::Session) -> Option<&'static str> {
+    if s.snoozed_until.is_some() {
+        return Some("is snoozed");
+    }
+    if s.held_back() {
+        return Some("is held back");
+    }
+    if s.queued_at.is_some() || !s.queued.is_empty() {
+        return Some("has a queued message");
+    }
+    None
+}
+
 /// Verifies every session in `a` against `board` as the bot asks, returning an `AskArchive` with
 /// authoritative titles and `last_activity` timestamps from the board.
 pub fn resolve(a: &AskArchive, board: &Board, cfg: &crate::config::Config, by: Option<&str>, now: i64) -> Result<AskArchive, String> {
@@ -136,6 +151,9 @@ pub fn resolve(a: &AskArchive, board: &Board, cfg: &crate::config::Config, by: O
         }
         if s.bot.is_some() || s.orchestrator.is_some() {
             return Err(format!("“{}” is a bot's or orchestrator's session and can't be archived from an ask.", s.title));
+        }
+        if let Some(why) = held_reason(s) {
+            return Err(format!("“{}” {why}: leave it out.", s.title));
         }
         crate::agentdone::may_archive_from_command(board, by, s)?;
         resolved.push(AskArchiveSession { key: s.key.clone(), title: s.title.clone(), reason: item.reason.clone(), at: s.last_activity });
@@ -276,6 +294,10 @@ pub fn pick_in(support: &Path, engine: &Handle, name: &str, ask: &str, keys: &[S
         }
         if s.last_activity > item.at {
             kept.push((s.key.clone(), s.title.clone(), "it had new activity since it was asked about".into()));
+            continue;
+        }
+        if let Some(why) = held_reason(&s) {
+            kept.push((s.key.clone(), s.title.clone(), format!("it {why}")));
             continue;
         }
         if let Err(why) = crate::agentdone::may_archive_from_command(&board, None, &s) {

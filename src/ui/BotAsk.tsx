@@ -210,6 +210,8 @@ function useAskLead(
   compact: boolean,
   leafAdvance: QueueAdvance | undefined,
   onClosed: (key: string, done: string, onDone?: (done: string) => void) => void,
+  unchecked: readonly string[],
+  onToggleUnchecked: (key: string, on: boolean) => void,
 ) {
   const merge = ask.merge && ask.questions.length === 1 ? ask.merge : null;
   const archive = !merge && ask.archive && ask.questions.length === 1 ? ask.archive : null;
@@ -263,7 +265,19 @@ function useAskLead(
   const lead = merge ? (
     <BotMergeChoice merge={merge} busy={busy !== null} merging={busy === 'merge'} note={merged?.note ?? null} done={settled} compact={compact} elsewhere={elsewhere} advance={leafAdvance} onMerge={runMerge} />
   ) : archive ? (
-    <BotArchiveChoice archive={archive} busy={busy !== null} archiving={busy === 'archive'} note={archived?.note ?? null} done={settled} compact={compact} elsewhere={elsewhere} onArchive={runArchive} />
+    <BotArchiveChoice
+      archive={archive}
+      busy={busy !== null}
+      archiving={busy === 'archive'}
+      note={archived?.note ?? null}
+      done={settled}
+      compact={compact}
+      elsewhere={elsewhere}
+      advance={leafAdvance}
+      unchecked={unchecked}
+      onToggle={onToggleUnchecked}
+      onArchive={runArchive}
+    />
   ) : null;
 
   return { cardOption: merge?.option ?? archive?.option ?? null, hasCard: !!(merge || archive), settled, lead };
@@ -273,6 +287,7 @@ function useAskLead(
 function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
   const draft = botAskDraftKey(bot.id, askKey);
   const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
+  const [unchecked, setUnchecked] = useState<string[]>(() => kept?.unchecked ?? []);
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const advanceRef = useRef(advance);
@@ -280,12 +295,13 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
   const nextStep = (goNext: boolean) => (goNext ? advanceRef.current?.onDone : undefined);
   // Only the bot's final open ask moves the outer queue on; earlier ones surface the next ask.
   const leafAdvance = moreCount === 0 ? advance : undefined;
+  const toggleUnchecked = (key: string, on: boolean) => setUnchecked((prev) => (on ? prev.filter((k) => k !== key) : prev.includes(key) ? prev : [...prev, key]));
   // The choice that merges a PR or archives sessions is its own card with its own button, never a
   // pick that Answer sends: the engine refuses that.
-  const { cardOption, hasCard, settled, lead } = useAskLead(bot.id, ask, askKey, draft, busy, setBusy, setFailed, compact, leafAdvance, onClosed);
+  const { cardOption, hasCard, settled, lead } = useAskLead(bot.id, ask, askKey, draft, busy, setBusy, setFailed, compact, leafAdvance, onClosed, unchecked, toggleUnchecked);
   const questions = useMemo(() => (cardOption ? ask.questions.map((q) => ({ ...q, options: q.options.filter((o) => o.label !== cardOption) })) : ask.questions), [ask.questions, cardOption]);
   const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }));
-  useQuestionDraftSync(draft, askKey, questions, p);
+  useQuestionDraftSync(draft, askKey, questions, p, { unchecked, setUnchecked });
   const { at, answers, answered, next, go } = p;
   const allAnswered = answered.every(Boolean);
   // Words of your own typed where the keyboard goes (the peek, Write…) are in the draft every

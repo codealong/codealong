@@ -32,13 +32,24 @@
       check('it looks apart from a plain choice: a 3px accent rule at its left', style.borderLeftWidth === '3px', style.borderLeftWidth);
       var answer = all('.ca-composer-foot button', q('.ca-botask-tray')).filter(function (b) { return /Answer/.test(b.textContent); })[0];
       check('Answer waits for a plain choice', answer && answer.disabled, answer ? String(answer.disabled) : 'missing');
-      // Uncheck the second session and verify the button updates.
-      var checks = all('.ca-askarchive-row input[type="checkbox"]', card);
-      checks[1].click();
-      return until(function () { return q('.ca-askarchive-go')?.textContent === 'Archive 1 of 2 sessions'; }, 3000, 'button updated after unchecking');
+      // Uncheck the second session by clicking its visible checkbox face (real mouse path) and
+      // verify the exclusion survives folding and reopening the tray.
+      var faces = all('.ca-askarchive-row .ca-checkbox-face', card);
+      faces[1].click();
+      return until(function () { return q('.ca-askarchive-go')?.textContent === 'Archive 1 of 2 sessions'; }, 3000, 'button updated after clicking checkbox face');
     })
     .then(function () {
-      q('.ca-askarchive-go').click();
+      q('.ca-botask-tray .ca-approval-fold').click();
+      return until(function () { return q('.ca-botask-tray .ca-approval-folded'); }, 3000, 'tray folded');
+    })
+    .then(function (folded) {
+      folded.click();
+      return until(function () { return q('.ca-askarchive-go'); }, 3000, 'tray reopened');
+    })
+    .then(function (go) {
+      var checks = all('.ca-askarchive-row input[type="checkbox"]', q('.ca-askarchive'));
+      check('unchecking survives folding and reopening', go.textContent === 'Archive 1 of 2 sessions' && checks[0].checked && !checks[1].checked, go.textContent + ' | ' + checks.map(function (c) { return c.checked; }).join(','));
+      go.click();
       return until(function () { return q('.ca-askarchive-note.is-error'); }, 3000, 'the refusal on the card');
     })
     .then(function (note) {

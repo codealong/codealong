@@ -7,7 +7,10 @@
 import type { AskArchive, AskArchiveSession, Session } from './types';
 
 /** Why a session offered to archive can no longer be archived as asked, or null while eligible. */
-export function archiveSessionState(item: Pick<AskArchiveSession, 'at'>, live: Pick<Session, 'archived' | 'status' | 'lastActivity' | 'background' | 'running' | 'stalledSince' | 'listening' | 'bot' | 'orchestrator'> | null | undefined): string | null {
+export function archiveSessionState(
+  item: Pick<AskArchiveSession, 'at'>,
+  live: Pick<Session, 'archived' | 'status' | 'lastActivity' | 'background' | 'running' | 'stalledSince' | 'listening' | 'bot' | 'orchestrator' | 'snoozedUntil' | 'aside' | 'reading' | 'queuedAt' | 'queued'> | null | undefined,
+): string | null {
   if (!live) return null;
   if (live.archived) return 'Archived already';
   if (live.bot || live.orchestrator) return 'Bot session';
@@ -17,6 +20,9 @@ export function archiveSessionState(item: Pick<AskArchiveSession, 'at'>, live: P
   if (live.background || live.running) return 'Running a command';
   if (live.stalledSince != null) return 'Stuck mid-turn';
   if (live.listening) return 'Listening to a meeting';
+  if (live.snoozedUntil != null) return 'Snoozed';
+  if (live.aside != null || live.reading != null) return 'Held back';
+  if (live.queuedAt != null || (live.queued?.length ?? 0) > 0) return 'Has a queued message';
   if (item.at > 0 && live.lastActivity > item.at) return 'Active since it asked';
   return null;
 }
