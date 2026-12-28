@@ -163,10 +163,11 @@ pub fn resolve(a: &AskArchive, board: &Board, cfg: &crate::config::Config, by: O
 }
 
 /// Whether archiving `s` may remove a worktree with it (`actions::clean_up_archived`): only the one
-/// made for it (`Session::own_worktree`), and not one you reuse for new work. A main checkout, a
-/// folder in no repo and a worktree made by hand are never a session's own.
+/// made for it (`Session::own_worktree`), where it's still there, and not one you reuse for new
+/// work. A main checkout, a folder in no repo and a worktree made by hand are never a session's
+/// own. One the board doesn't list counts: its harness's exit can still take it (`idle::Ending`).
 fn may_take_its_worktree(board: &Board, s: &crate::model::Session) -> bool {
-    s.own_worktree.is_some() && !crate::idle::holds_a_reusable(board, s)
+    s.own_worktree.as_deref().is_some_and(|w| Path::new(w).exists()) && !crate::idle::holds_a_reusable(board, s)
 }
 
 /// Codealong's own words for what picking the archive choice does, replacing the bot's description

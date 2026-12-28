@@ -10,12 +10,15 @@ describe('bot archive ask words and live status checks', () => {
     const stay = 'Conversations stay on disk to unarchive.';
     const one = 'At your click, Codealong archives this session if still idle and unchanged.';
     const several = 'At your click, Codealong archives checked sessions if still idle and unchanged.';
-    expect(archiveTerms([inMain])).toBe(`${one} ${stay}`);
-    expect(archiveTerms([otter])).toBe(`${one} Its worktree is removed only if nothing in it would be lost. ${stay}`);
-    expect(archiveTerms([inMain, inMain])).toBe(`${several} ${stay}`);
-    expect(archiveTerms([inMain, otter])).toBe(`${several} The worktree of “Otter” is removed only if nothing in it would be lost. ${stay}`);
-    expect(archiveTerms([inMain, otter, kestrel])).toBe(`${several} 2 of them have a worktree made for them, each removed only if nothing in it would be lost. ${stay}`);
-    expect(archiveTerms([otter, kestrel])).toBe(`${several} Each one’s worktree is removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([inMain], false)).toBe(`${one} ${stay}`);
+    expect(archiveTerms([otter], false)).toBe(`${one} Its worktree is removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([inMain, inMain], true)).toBe(`${several} ${stay}`);
+    expect(archiveTerms([inMain, otter], true)).toBe(`${several} The worktree of “Otter” is removed only if nothing in it would be lost. ${stay}`);
+    // One checked of several is named, and none checked says nothing of one.
+    expect(archiveTerms([otter], true)).toBe(`${several} The worktree of “Otter” is removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([], true)).toBe(`${several} ${stay}`);
+    expect(archiveTerms([inMain, otter, kestrel], true)).toBe(`${several} 2 of them have a worktree made for them, each removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([otter, kestrel], true)).toBe(`${several} Each one’s worktree is removed only if nothing in it would be lost. ${stay}`);
   });
 
   it('detects when an offered session is no longer idle and unchanged', () => {

@@ -46,24 +46,24 @@ export function allStaleNote(states: readonly (string | null)[]): string | null 
 
 type Offered = Pick<AskArchiveSession, 'key' | 'title' | 'worktree'>;
 
-/** What the terms say of the worktrees that may go with `sessions`, and of which sessions it's
- *  true, or nothing where none may: as the choice's own words say it (archive.rs
- *  `worktrees_said`). */
-function worktreesSaid(sessions: readonly Offered[]): string {
-  const theirs = sessions.filter((s) => s.worktree);
+/** What the terms say of the worktrees that may go with the sessions `checked`, and of which
+ *  it's true, or nothing where none may: as the choice's own words say it (archive.rs
+ *  `worktrees_said`). One checked of `several` is named. */
+function worktreesSaid(checked: readonly Offered[], several: boolean): string {
+  const theirs = checked.filter((s) => s.worktree);
   const [one] = theirs;
   if (!one) return '';
-  if (sessions.length === 1) return 'Its worktree is removed only if nothing in it would be lost. ';
+  if (!several) return 'Its worktree is removed only if nothing in it would be lost. ';
   if (theirs.length === 1) return `The worktree of “${one.title || one.key}” is removed only if nothing in it would be lost. `;
-  if (theirs.length === sessions.length) return 'Each one’s worktree is removed only if nothing in it would be lost. ';
+  if (theirs.length === checked.length) return 'Each one’s worktree is removed only if nothing in it would be lost. ';
   return `${theirs.length} of them have a worktree made for them, each removed only if nothing in it would be lost. `;
 }
 
-/** The terms under the list of `sessions`: Codealong checks each again on click, and what becomes
- *  of the worktrees made for them. */
-export function archiveTerms(sessions: readonly Offered[]): string {
-  const what = sessions.length === 1 ? 'this session' : 'checked sessions';
-  return `At your click, Codealong archives ${what} if still idle and unchanged. ${worktreesSaid(sessions)}Conversations stay on disk to unarchive.`;
+/** The terms under the list, for the sessions `checked` in it, of `several` you can check or not:
+ *  Codealong checks each again on click, and what becomes of the worktrees made for them. */
+export function archiveTerms(checked: readonly Offered[], several: boolean): string {
+  const what = several ? 'checked sessions' : 'this session';
+  return `At your click, Codealong archives ${what} if still idle and unchanged. ${worktreesSaid(checked, several)}Conversations stay on disk to unarchive.`;
 }
 
 /** Whether `picked` (an answer's picks) picked the ask's archive choice. */

@@ -57,13 +57,14 @@ export function BotArchiveChoice({ archive, busy, archiving, note, done, compact
   const excluded = useMemo(() => new Set(unchecked), [unchecked]);
 
   const eligible = useMemo(() => sessions.filter((_, i) => states[i] === null), [sessions, states]);
-  const selected = useMemo(() => eligible.filter((s) => !excluded.has(s.key)).map((s) => s.key), [eligible, excluded]);
+  const chosen = useMemo(() => eligible.filter((s) => !excluded.has(s.key)), [eligible, excluded]);
+  const selected = useMemo(() => chosen.map((s) => s.key), [chosen]);
 
   const stale = allStaleNote(states);
   const there = elsewhere && !stale ? 'Its machine archives them: pick it in Codealong there.' : null;
   const said = note?.text ?? stale ?? there;
   const multi = sessions.length > 1;
-  const terms = archiveTerms(eligible.length > 0 ? eligible : sessions);
+  const terms = archiveTerms(chosen, eligible.length > 1);
   const btnLabel = archiving ? 'Archiving…' : archiveButton(selected.length, eligible.length);
   const tag = sessions.length === 1 ? 'Archives a session' : `Archives ${sessions.length} sessions`;
 
