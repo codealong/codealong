@@ -169,6 +169,31 @@ describe('what a bot on another machine shows you', () => {
     expect(cards[1].closest('.ca-botconv-said')?.querySelector('.ca-botconv-foot')).toBeNull();
   });
 
+  it('goes through all of a card’s files where the list of its session now hasn’t got them', async () => {
+    const at = (name: string) => `/Users/me/projects/kestrel/${name}.png`;
+    const file = (path: string) => ({ path, shown: path, name: path.split('/').pop()!, kind: 'file' as const, size: 9, changed: 1 });
+    engine.answer('session_files', { bundles: [{ cursor: 40, n: 1, at: 8_000, caption: 'Today’s', files: [file(at('today'))] }] });
+    engine.answer('session_file_stat', (args: Record<string, unknown>) => (args.files as FileAt[]).map((f) => file(f.path)));
+    engine.answer('session_file_pull', { got: 9, size: 9, path: '/fetched/x.png' });
+    // Handed over in a session of its another has taken over from.
+    engine.answer('bot_conversation', { start: 0, entries: [{ kind: 'reply', at: 3_000, session: `${MINI}claude:claude:kestrel-5`, n: 5, text: 'Both looks.', handed: [{ at: 2_500, sent: { files: [at('light'), at('dark')], caption: 'Both looks, side by side' } }] }] });
+    const el = await show(
+      <SessionFilesHost sessionKey={KEY} device={{ name: 'Mini', short: '9f8e7d6c5b', color: 'blue', online: true, lastSeen: null }} folder="/Users/me/projects/kestrel" worktree="/Users/me/projects/kestrel" moved={1}>
+        <BotConversation bot={bot({ said: 9_000 })} session={s} now={9_500} onShowSession={() => {}} />
+      </SessionFilesHost>,
+    );
+    await settle();
+    act(() => [...el.querySelectorAll<HTMLButtonElement>('.ca-present button')].find((b) => b.textContent === 'Open all')!.click());
+    await settle();
+    const preview = () => document.body.querySelector('.ca-fileview')!;
+    const title = () => preview().querySelector('.ca-fileview-title')?.textContent;
+    expect([...preview().querySelectorAll('.ca-fileview-group > :first-child')].map((g) => g.textContent)).toEqual(['Both looks, side by side', 'Today’s']);
+    expect(title()).toBe('light.png');
+    act(() => void preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+    await settle();
+    expect(title()).toBe('dark.png');
+  });
+
   it('shows a file as its reply about it is written, from its session’s record', async () => {
     engine.answer('session_page', {
       items: [

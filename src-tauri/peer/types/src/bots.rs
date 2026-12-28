@@ -144,7 +144,8 @@ pub struct BotEntry {
     pub along: Option<BotAlong>,
     /// What it put in front of you before this entry that no entry before it has, oldest first (the
     /// engine's voice.rs `hand_over`): each shows where it was handed over, whatever this entry
-    /// folds into. A device without it shows none.
+    /// folds into. A device without it shows none, and a bot moved to one loses these cards, not
+    /// the files: it could only have named them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub handed: Vec<BotHanded>,

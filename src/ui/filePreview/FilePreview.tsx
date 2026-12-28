@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { copyImage, editFile, folderTree, listFolder, openFile, revealFile, saveCopies, yourEditor, type FilesFrom } from '../../api';
 import { bringFile, Stopped } from '../../fileLooks';
-import { crumbsOf, fileView, folderOf, inside, listedAt, listedRows, namedId, nextOf, parentOf, picturesFrom, spotId, type FileRow } from '../../filePreview';
+import { crumbsOf, fileView, folderOf, inside, listedAt, listedRows, listWith, namedId, nextOf, parentOf, picturesFrom, spotId, type FileRow } from '../../filePreview';
 import { middleTruncate } from '../../format';
 import { HISTORY_CHORDS, historyChord } from '../../history';
 import { chordSigns } from '../../platform';
@@ -66,9 +66,9 @@ function useFolderLists(from: FilesFrom, bundles: SessionFiles['bundles'], open:
 }
 
 export function FilePreview({ ask, from, device, presented, onClose }: FilePreviewProps) {
-  const way = useFileHistory(() => ({ ...ask, ...listedAt(presented?.bundles ?? NONE, ask.at, ask.entry) }));
+  const bundles = useMemo(() => listWith(presented?.bundles ?? NONE, ask.among), [presented, ask.among]);
+  const way = useFileHistory(() => ({ ...ask, ...listedAt(bundles, ask.at, ask.entry) }));
   const { shown } = way;
-  const bundles = presented?.bundles ?? NONE;
   const [side, setSide] = useState(!!ask.side);
   // The folders open in the list, and those macOS protects that you've said to show.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());

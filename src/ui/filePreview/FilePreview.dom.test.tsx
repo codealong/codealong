@@ -690,7 +690,7 @@ describe('a card of what a call presented', () => {
 
   it('is the same here and on another machine: pictures, folders to look in, and Open all', async () => {
     for (const device of [null, MINI]) {
-      await panel(device, <SentFiles sent={sent} cursor={40} n={1} />);
+      await panel(device, <SentFiles sent={sent} cursor={40} n={1} at={0} />);
       expect(el.querySelector('.ca-present-caption')?.textContent).toBe(BUNDLES[0].caption);
       expect([...el.querySelectorAll('.ca-present-shot .ca-midcut')].map((n) => n.textContent)).toEqual(['hero.png', 'studio.png']);
       const srcs = [...el.querySelectorAll('.ca-present-shot img')].map((i) => i.getAttribute('src'));
@@ -710,7 +710,7 @@ describe('a card of what a call presented', () => {
   });
 
   it('asks nothing of a protected picture, and names what’s gone', async () => {
-    await panel(MINI, <SentFiles sent={{ files: [LOBBY.path, '/tmp/gone.png'] }} cursor={90} n={0} />);
+    await panel(MINI, <SentFiles sent={{ files: [LOBBY.path, '/tmp/gone.png'] }} cursor={90} n={0} at={0} />);
     expect(engine.sent('session_file_pull').filter((a) => (a as { at: FileAt }).at.path === LOBBY.path)).toEqual([]);
     expect(el.querySelectorAll('.ca-present-shot img')).toHaveLength(0);
     expect([...el.querySelectorAll('.ca-midcut')].map((n) => n.textContent)).toEqual(['lobby.png', 'gone.png']);

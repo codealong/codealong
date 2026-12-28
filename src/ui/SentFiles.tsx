@@ -17,7 +17,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { sentFileUrl, type FilesFrom } from '../api';
-import { useLooked } from '../fileLooks';
+import { heardAt, useLooked } from '../fileLooks';
 import { cantShow, fileView, holdsWords } from '../filePreview';
 import { count } from '../format';
 import { useLatest } from '../latest';
@@ -66,8 +66,8 @@ const nameOf = (path: string) => {
 };
 
 /** `cursor` and `n` are the call's place, by which its session names each file, or for a bot's, that
- *  of the entry that has them (`BOT_SAID`). */
-export function SentFiles({ sent, cursor, n }: { sent: NonNullable<TranscriptItem['sent']>; cursor: number; n: number }) {
+ *  of the entry that has them (`BOT_SAID`); `at`, when it was made. */
+export function SentFiles({ sent, cursor, n, at }: { sent: NonNullable<TranscriptItem['sent']>; cursor: number; n: number; at: number }) {
   const files = useFilesFrom();
   const root = useGrowsThread();
   const preview = useOpenFile();
@@ -80,7 +80,9 @@ export function SentFiles({ sent, cursor, n }: { sent: NonNullable<TranscriptIte
   const players = views.filter((f) => f.view === 'video' || f.view === 'audio');
   const rest = views.filter((f) => !pictures.includes(f) && !players.includes(f));
   const from = files?.from ?? null;
-  const open = (f: Sent, entry?: FileEntry | null) => preview.open({ at: f.at, entry: entry ?? undefined, side: true });
+  // Each as it shows here, for the preview to go through where the session's list hasn't got them.
+  const among = () => ({ cursor, n, at, caption: sent.caption ?? undefined, files: from ? named.flatMap((f) => heardAt(from, f.at) ?? []) : [] });
+  const open = (f: Sent, entry?: FileEntry | null) => preview.open({ at: f.at, entry: entry ?? undefined, side: true, among: among() });
   return (
     // A click here is the file's, never the card's or the row's it's shown in.
     <section className="ca-present" ref={root} onClick={(e: MouseEvent) => e.stopPropagation()}>
