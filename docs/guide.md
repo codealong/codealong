@@ -64,7 +64,7 @@ does. Add project… at its foot opens Settings › Projects with a new project'
 projects… the list. ⇧⌘S,
 ⇧⌘P, ⇧⌘T, ⇧⌘L, ⇧⌘K and ⇧⌘B go straight to Sessions, PRs, Todo, Schedules (L for later), and the
 board as Kanban and as its Map or Canvas, whichever showed last (B for board: ⇧⌘C is often a
-clipboard manager's), and ⇧⌘I to Queue while it's on, from a text field too. Codealong opens again on the view you left and on
+clipboard manager's), and ⇧⌘I to Queue, from a text field too. Codealong opens again on the view you left and on
 what its panel showed: the row of Sessions, PRs, Todo or Kanban (each view keeps its own), or in
 Schedules the schedule and a session picked under it, each window its own. One that's gone by then
 gives way to the list's first. In the windows that float (the notch's session, the quick panel, the waiting window, the
@@ -78,15 +78,17 @@ what's pinned, a bot listed under Bots, and a worktree's heading in Sessions gro
 the view's list (*Find in the list*), which `/` opens too. ⌘K, or the box in the middle of the
 title bar, opens the quick panel, to find a session, a todo or a PR anywhere or to start one.
 The three icons at the title bar's right end are New session (+, ⌘N), General chat (the speech
-bubble, ⌥⌘' from any app: *Chats*) and Improve Codealong (the bulb). ⌃- goes back to the session you were looking at before and ⌃⇧- forward again, as in VS
-Code, from any view or text field, and through the boards you showed, each in the layout it had
-(Map, Kanban or Canvas) with the session selected on it; the two arrows beside the sidebar's
-toggle do the same and say where they go. ⌃` opens a new terminal in the folder of what's shown, as VS Code opens its terminal,
+bubble, ⌥⌘' from any app: *Chats*) and Improve Codealong (the bulb). ⌃- goes back to what you
+were looking at before and ⌃⇧- goes forward again, from any view or text field. The two arrows
+beside the sidebar toggle do the same and say where they go. They remember Queue cards, sessions,
+PRs, todos, schedules and the sessions you opened under them, dashboards and Team. A board comes
+back in its layout (Map, Kanban or Canvas) with its selected session.
+⌃` opens a new terminal in the folder of what's shown, as VS Code opens its terminal,
 from any view or text field and in every window that shows a session: the session's own folder, else
-the selected worktree's, or the worktree of the todo or PR selected. A session counts once its
-conversation has shown for a second (a board, a quarter of a second), so the ones passed over on the way down a list aren't stops,
+the selected worktree's, or the worktree of the todo or PR selected. An item counts after a second (a board, a quarter of a second),
+so rows passed over on the way down a list aren't stops,
 and each window keeps its own history across launches. One you mark done or archive is still a
-stop: ⌃- right after ⇧⌘E brings back the one you just finished (in the main window, in the
+stop: ⌃- right after ⇧⌘E brings back the one you just finished (in Queue, on its card, and in Sessions, in the
 Done & Archived fold). A session's or worktree's actions have letters (`p` pin, `a` archive, `r` rename,
 `e` mark seen) and chords that work in every view (⌃⌘P,
 ⌃⌘A, ⌃⌘R, ⌘E, and five with no letter of their own: ⌃⌘W closes a session's terminal, ⇧⌘E marks it
@@ -138,10 +140,7 @@ chips at the line's end, the last of them giving way first, then the title.
 
 ### Queue
 
-*Settings › Experimental, or `queue = true` under `[experimental]` in config.toml*
-
-Queue is an experiment, off until you turn it on. It's the first view in the sidebar (⇧⌘I), counted
-there, and lists everything that waits on you in the project shown, whichever kind it is and
+Queue (⇧⌘I) is the first view in the sidebar. It counts and lists everything that waits on you in the project shown, whichever kind it is and
 whichever of your machines it's on: the sessions that need you, the PRs waiting on your review, yours
 ready to merge, the todos due and the sessions whose turn ended, under a heading each, in the order
 Settings › Queue has them (*What waits on you, and in what order*), with what you moved to the top,
@@ -152,13 +151,16 @@ on its row: a click sends it, wherever you are in the list. A right-click has th
 
 Beside the list is the one you're on, as the card the waiting window shows it as, with the same keys
 (*Waiting on you*): ⌘⏎ answers and goes on, ⌘] goes on through every kind, and one that's dealt with
-gives its place to the next. ↑ ↓ on the list show the row before or after, and ⏎ goes to its box; a
+gives its place to the next. ⌃- brings back the previous card in Queue, even after a quick reply
+or Next. You can read a finished card again without putting it back on the list. ⌃⇧- goes forward
+again. ↑ ↓ on the list show the row before or after, and ⏎ goes to its box; a
 click does both. Show in Sessions, Show in PRs and Show in Todo, in a row's menu, go to it there. At
 the foot is what isn't waiting: how many sessions are at work, how many things come back from a snooze
 later today, and how many todos are ready to start. With nothing waiting, it lists the sessions at
-work. The gear at the head of the list says which end of the queue goes first (*Longest wait first*,
-say) and opens Settings › Queue, where that, the order of the kinds and which are in it are changed,
-for the notch and everywhere else the queue shows as well as here. With voice on too, *Talk* beside it
+work. Click the gear at the head of the list to open Settings › Queue. Under Order, choose
+*Longest wait first* or *Most recent first*. Point at the gear to see the current choice.
+You can also change which kinds of items appear and in what order. These settings apply
+everywhere the queue shows, including the notch. With voice on too, *Talk* beside it
 goes through the queue with you out loud (*Talking with your queue*, under [Voice](#voice)).
 
 ### Sessions
@@ -6087,7 +6089,7 @@ phone and the voice's provider, and the Mac the session is on does the rest, so 
 remote control on for the phone. It goes on with the phone locked, and as it changes networks; that
 Mac ends it once it hasn't heard from the phone for a minute.
 
-**Talking with your queue.** With both Queue and voice on in *Settings › Experimental*, *Talk* at the
+**Talking with your queue.** With voice on in *Settings › Experimental*, *Talk* at the
 head of the Queue view has you talk with everything that waits on you, in place of one session: all of
 it, or the project's you're showing. The voice says how much waits and what's first, then goes through it
 in the queue's order. It reads out what each one wants, the end of what a session said, or how a PR's

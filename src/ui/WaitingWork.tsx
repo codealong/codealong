@@ -7,7 +7,7 @@
 // window's Queue page (QueuePage.tsx) has a list of what waits beside the card, drawn by the host
 // and told what the card shows (`WaitingList`).
 
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { PrTab } from '../agentReview';
 import type { Reveal, WaitingOpen } from '../api';
 import { renameAhead, sendAhead, sentWorthSaying } from '../ahead';
@@ -134,11 +134,24 @@ export interface WaitingHandle {
   /** Brought up: on what was asked for, else on the one shown while it `wasUp`, else on the first
    *  that waits. */
   open: (asked: WaitingOpen | null, wasUp: boolean) => void;
+  /** Revisit a card without starting the queue over. */
+  revisit: (key: string) => void;
   /** Says how something went on the strip of the one shown. */
   report: Report;
 }
 
+/** Queue shares the main window's history. Returning starts on the visited card. While Queue
+ *  stays open, revisit through the handle so handled items stay handled. */
+export interface QueueNavigation {
+  handle: Ref<WaitingHandle>;
+  initialKey: string | null;
+  archived: Placed | undefined;
+  onShown: (key: string | null, session: boolean) => void;
+  remember: () => void;
+}
+
 export interface WaitingWorkProps {
+  navigation?: QueueNavigation;
   /** The board as the engine has it, and with the changes made here on top. */
   engineBoard: Board | null;
   board: Board | null;
@@ -179,9 +192,9 @@ export interface WaitingList {
   reply: (s: Session, text: string) => void;
 }
 
-export function WaitingWork({ engineBoard, board, devices, deviceLanes, project, up, read, lookedKey, ownWindow, showMain, handle, list }: WaitingWorkProps) {
+export function WaitingWork({ engineBoard, board, devices, deviceLanes, project, up, read, lookedKey, ownWindow, showMain, handle, list, navigation }: WaitingWorkProps) {
   // The session or PR shown, by its key; none shows the first that waits, or says nothing does.
-  const [key, setKey] = useState<string | null>(null);
+  const [key, setKey] = useState<string | null>(navigation?.initialKey ?? null);
   // The session the PR `pr` was shown in place of, from its chip or a link in its conversation.
   const [from, setFrom] = useState<(CameFrom & { pr: string }) | null>(null);
   // Each PR shown that way, with its session: gone back and forward to (⌃- ⌃⇧-), it leads back
@@ -197,7 +210,9 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   const onDesktop = menus.useDesktopPins();
   const { everywhere, there } = useWaitingBoard(engineBoard, board, devices, deviceLanes);
   // The session shown, while it's on the board or another device's.
-  const { replying, holding } = useWaitingSession(everywhere, key, setKey);
+  const { replying: live, holding } = useWaitingSession(everywhere, key, setKey);
+  // Read an archived session again without putting it back in the list.
+  const replying = live ?? (navigation?.archived?.session.key === key ? navigation.archived : null);
   // A PR waiting on your review, or one shown from a session's chip, while the board lists it.
   const reviewing = useMemo(() => (board && key && !replying ? (board.prs.find((p) => p.key === key) ?? null) : null), [board, key, replying]);
   // A todo due, by its row's key, while the board has it, with the changes made here shown at
@@ -213,6 +228,9 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   // as done archives the one it goes on from.
   const answerable = useMemo(() => new Set(everywhere ? [...everywhere.lanes.flatMap((l) => l.sessions.map((s) => s.key)), ...everywhere.prs.map((p) => p.key), ...everywhere.todos.map((t) => todoRowKey(t.id))] : []), [everywhere]);
   const shownKey = replying?.session.key ?? reviewing?.key ?? (todoing ? todoRowKey(todoing.id) : null);
+  const onShown = navigation?.onShown;
+  const isSession = !!replying;
+  useLayoutEffect(() => onShown?.(shownKey, isSession), [onShown, shownKey, isSession]);
   const looked = useSessionHistory(up && lookedKey ? shownKey : null, (k) => answerable.has(k), lookedKey ?? NOT_KEPT);
 
   /** Shows a session or a PR here, in place of the one shown: a PR in place of the session `at`,
@@ -226,7 +244,12 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     else fromChips.current.delete(k);
   };
 
+  const revisit = (to: string) => {
+    show(to, false, fromChips.current.get(to) ?? null);
+    way.say(null);
+  };
   const way = useWaitingQueue<WindowRow>({
+    onAdvance: navigation?.remember,
     waiting: queue,
     along: queue,
     reads: everywhere ? windowReads(everywhere) : WINDOW_READS,
@@ -235,7 +258,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     travel: lookedKey
       ? (dir) => {
           const to = dir === 'back' ? looked.goBack() : looked.goForward();
-          if (to) show(to, false, fromChips.current.get(to) ?? null);
+          if (to) revisit(to);
           return to !== null;
         }
       : undefined,
@@ -302,7 +325,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   const revealPr = (pr: PrItem, tab?: PrTab | null) => showMain({ kind: 'pr', key: pr.key, tab: tab ?? undefined });
   const revealLane = (lane: Lane) => showMain({ kind: 'worktree', laneId: lane.id });
   // What its host asks of it, read as it's asked.
-  useImperativeHandle(handle, () => ({ open, report }));
+  useImperativeHandle(navigation?.handle ?? handle, () => ({ open, report, revisit }));
 
   /** What was done with the row `key` didn't go (a message, a merge, a review, a start), after the
    *  window went on from it: it's back in what's left, and the strip says why. With nothing shown
@@ -435,6 +458,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     shown: shownKey,
     now,
     show: (k, keep = false) => {
+      if (!keep && k !== shownKey) navigation?.remember();
       show(k);
       setQuiet(keep ? k : null);
       // Once the click has given the list the keyboard, as a press does.

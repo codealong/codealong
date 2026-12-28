@@ -160,10 +160,11 @@ export function panelArchivedTargets(
   view: string,
   canvasSelection: SelectionBatch,
   displayedPrKey: string | null,
+  history: readonly string[] = [],
 ): Pick<NeededArchivedContext, 'prKeys' | 'scheduleIds' | 'sessionKeys'> {
   const prKeys: string[] = [];
   const scheduleIds: string[] = [];
-  const sessionKeys: string[] = [];
+  const sessionKeys = [...history];
   if (view === 'prs' && displayedPrKey) prKeys.push(displayedPrKey);
   if (view === 'canvas' && canvasSelection) {
     if (canvasSelection.kind === 'one') {

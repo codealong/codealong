@@ -72,8 +72,8 @@ export function queueKinds(order?: readonly string[] | null): readonly Waits[] {
   return kinds;
 }
 
-/** Which end of each kind goes first (`[queue] newest_first`), as Settings › Queue and the Queue
- *  page's head say it. */
+/** Which end of each kind goes first (`[queue] newest_first`), as Settings › Queue and the
+ *  gear's tooltip say it. */
 export const WAIT_ORDER = [
   { id: 'longest', label: 'Longest wait first' },
   { id: 'newest', label: 'Most recent first' },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { back, boardHistoryStop, forward, NO_HISTORY, parseHistory, parseHistoryStop, visit, type History } from './history';
+import { back, boardHistoryStop, forward, NO_HISTORY, pageHistoryStop, parseHistory, parseHistoryStop, visit, type History } from './history';
 
 const all = () => true;
 const seen = (...keys: string[]): History => keys.reduce(visit, NO_HISTORY);
@@ -95,6 +95,17 @@ describe('parseHistory', () => {
   it('puts a place that’s out of range back in it', () => {
     expect(parseHistory('{"keys":["a","b"],"at":7}')).toEqual({ keys: ['a', 'b'], at: 1 });
     expect(parseHistory('{"keys":["a","b"]}')).toEqual({ keys: ['a', 'b'], at: 1 });
+  });
+});
+
+describe('page history stops', () => {
+  it('keeps project names and row keys intact, including remote sessions and due todos', () => {
+    const project = 'Northwind | Atlas: apps';
+    const session = '@laptop:claude:northwind:s1';
+    for (const [key, sessionKey] of [[null, session], ['northwind/app#42', null], ['todo:t-1', null]]) {
+      expect(parseHistoryStop(pageHistoryStop('queue', project, key, sessionKey))).toEqual({ kind: 'page', view: 'queue', project, key, sessionKey });
+    }
+    expect(parseHistoryStop('page:broken').kind).toBe('session');
   });
 });
 

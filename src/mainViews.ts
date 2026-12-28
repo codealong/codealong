@@ -17,11 +17,9 @@ export const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: 'dashboards', label: 'Dashboards', icon: 'layout-dashboard' },
   { id: 'team', label: 'Team', icon: 'users' },
 ];
-/** The views the experiments turned on have: none of the Board view's while boards are off
- *  (`[experimental] boards`), and no Dashboards nor Queue while those are (`[experimental]
- *  dashboards`, `queue`). */
-export function viewsFor(on: { boards: boolean; dashboards: boolean; queue?: boolean; team?: boolean }): typeof VIEWS {
-  return VIEWS.filter((v) => (on.queue || v.id !== 'queue') && (on.team || v.id !== 'team') && (on.boards || (v.id !== 'kanban' && v.id !== 'canvas')) && (on.dashboards || v.id !== 'dashboards'));
+/** Boards and Dashboards need their experiments on. Team needs a project. */
+export function viewsFor(on: { boards: boolean; dashboards: boolean; team?: boolean }): typeof VIEWS {
+  return VIEWS.filter((v) => (on.team || v.id !== 'team') && (on.boards || (v.id !== 'kanban' && v.id !== 'canvas')) && (on.dashboards || v.id !== 'dashboards'));
 }
 /** What each view says until the engine has read this Mac's board once. */
 export const READING: Record<View, string> = {

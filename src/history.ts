@@ -1,13 +1,13 @@
-// The sessions you looked at in a window, in order, for going back to the one before and
+// The places you looked at in a window, in order, for going back to the one before and
 // forward again (⌃- and ⌃⇧-, as in VS Code). It works as a browser's history does: looking at a
 // session from somewhere back in the list drops what was ahead.
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { chordPressed } from './platform';
 import { useStored, type Codec } from './stored';
 
 export interface History {
-  /** Session keys, oldest first. */
+  /** Session keys and encoded stops, oldest first. */
   keys: string[];
   /** The one you're on, or were on last; -1 with none. */
   at: number;
@@ -24,7 +24,17 @@ export const BOARD_DWELL_MS = 250;
 
 export type HistoryBoardLayout = 'map' | 'kanban' | 'canvas';
 
+/** A card or list item in its original view and project. A schedule can show a session under it. */
+export interface PageStop {
+  kind: 'page';
+  view: 'queue' | 'prs' | 'todo' | 'schedules' | 'dashboards' | 'team';
+  project: string;
+  key: string | null;
+  sessionKey: string | null;
+}
+
 export type HistoryStop =
+  | PageStop
   | { kind: 'session'; key: string }
   | { kind: 'board'; boardId: string; layout: HistoryBoardLayout; sessionKey: string | null };
 
@@ -33,8 +43,27 @@ export function boardHistoryStop(boardId: string, layout: HistoryBoardLayout, se
   return sessionKey ? `board:${boardId}:${layout}|${sessionKey}` : `board:${boardId}:${layout}`;
 }
 
-/** Decodes a stored history entry into either a plain session key or a Board stop. */
+/** Keep the existing string stack. Names and keys can contain any of the separators in a board stop. */
+export function pageHistoryStop(view: PageStop['view'], project: string, key: string | null, sessionKey: string | null = null): string {
+  return `page:${JSON.stringify([view, project, key, sessionKey])}`;
+}
+
+function parsePage(raw: string): PageStop | null {
+  try {
+    const parts: unknown = JSON.parse(raw.slice('page:'.length));
+    if (!Array.isArray(parts) || parts.length !== 4) return null;
+    const [view, project, key, sessionKey] = parts;
+    if (view !== 'queue' && view !== 'prs' && view !== 'todo' && view !== 'schedules' && view !== 'dashboards' && view !== 'team') return null;
+    if (typeof project !== 'string' || (key !== null && typeof key !== 'string') || (sessionKey !== null && typeof sessionKey !== 'string')) return null;
+    return { kind: 'page', view, project, key, sessionKey };
+  } catch {
+    return null;
+  }
+}
+
+/** Plain keys and board stops from before page history still work. */
 export function parseHistoryStop(raw: string): HistoryStop {
+  if (raw.startsWith('page:')) return parsePage(raw) ?? { kind: 'session', key: raw };
   if (!raw.startsWith('board:')) return { kind: 'session', key: raw };
   const body = raw.slice('board:'.length);
   const pipe = body.indexOf('|');
@@ -115,6 +144,8 @@ export interface SessionHistory {
   /** Goes there, and answers the session to show (null with nowhere to go). */
   goBack: () => string | null;
   goForward: () => string | null;
+  /** An explicit action counts even if the card was up for less than a second. */
+  remember: () => void;
 }
 
 /**
@@ -123,20 +154,33 @@ export interface SessionHistory {
  * the way back.
  */
 export function useSessionHistory(shown: string | null, ok: (key: string) => boolean, storageKey: string): SessionHistory {
-  const [history, keep] = useStored<History>(storageKey, HISTORY_STORED, NO_HISTORY);
+  return useHistoryNavigation(shown, ok, useHistoryStore(storageKey));
+}
+
+export function useHistoryStore(storageKey: string) {
+  return useStored<History>(storageKey, HISTORY_STORED, NO_HISTORY);
+}
+
+/** The main window also needs the stored keys to look up archived sessions before checking stops. */
+export function useHistoryNavigation(shown: string | null, ok: (key: string) => boolean, [history, keep]: ReturnType<typeof useHistoryStore>): SessionHistory {
   // The latest, for the timer and for a key pressed before the next render.
   const now = useRef(history);
   now.current = history;
+  const remember = useCallback(() => {
+    if (shown === null) return;
+    const next = visit(now.current, shown);
+    if (next !== now.current) {
+      now.current = next;
+      keep(next);
+    }
+  }, [shown, keep]);
   useEffect(() => {
     if (shown === null) return;
     const parsed = parseHistoryStop(shown);
     const delay = parsed.kind === 'board' && !parsed.sessionKey ? BOARD_DWELL_MS : DWELL_MS;
-    const t = window.setTimeout(() => {
-      const next = visit(now.current, shown);
-      if (next !== now.current) keep(next);
-    }, delay);
+    const t = window.setTimeout(remember, delay);
     return () => window.clearTimeout(t);
-  }, [shown, keep]);
+  }, [shown, remember]);
   const go = (to: History | null) => {
     if (!to) return null;
     now.current = to;
@@ -146,6 +190,7 @@ export function useSessionHistory(shown: string | null, ok: (key: string) => boo
   const b = back(history, shown, ok);
   const f = forward(history, shown, ok);
   return {
+    remember,
     back: b ? b.keys[b.at] : null,
     forward: f ? f.keys[f.at] : null,
     goBack: () => go(back(now.current, shown, ok)),

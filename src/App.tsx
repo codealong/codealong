@@ -51,7 +51,7 @@ import { noticeId } from './notices';
 import { analyticsTitle, Sidebar } from './ui/Sidebar';
 import { useNow } from './ui/useNow';
 import { errorText, WindowReport } from './report';
-import { useBoardHistory } from './useBoardHistory';
+import { useBoardHistory, useMainHistory } from './useBoardHistory';
 import { asQueued } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
@@ -232,9 +232,10 @@ export function App() {
   const textSearch = useTextSearch(query, { ready: !!board, devices: deviceLanes.length > 0 });
   const [canvasSelection, setCanvasSelection] = useState<SelectionBatch>(null);
   const [displayedPrKey, setDisplayedPrKey] = useState<string | null>(null);
+  const history = useMainHistory(HISTORY_KEY);
   const neededArchived = useMemo(
-    () => neededArchivedKeysOf(board, shownBoard, selectedKey, { drill, devices, deviceFilter, view, ...panelArchivedTargets(view, canvasSelection, displayedPrKey) }),
-    [board, shownBoard, selectedKey, drill, devices, deviceFilter, view, canvasSelection, displayedPrKey],
+    () => neededArchivedKeysOf(board, shownBoard, selectedKey, { drill, devices, deviceFilter, view, ...panelArchivedTargets(view, canvasSelection, displayedPrKey, history.sessions) }),
+    [board, shownBoard, selectedKey, drill, devices, deviceFilter, view, canvasSelection, displayedPrKey, history.sessions],
   );
   const onArchivedError = useCallback((e: unknown) => setToast(errorText(e)), [setToast]);
   const archivedState = useArchivedSessions({
@@ -585,9 +586,7 @@ export function App() {
   const listRef = useRef<HTMLDivElement>(null);
   const focusBox = () => window.setTimeout(() => focusAtEnd('.ca-sessinsp .ca-composer textarea'));
 
-  // Back and forward through the sessions you looked at (history.ts): the one whose conversation
-  // the panel shows, in Sessions, from a schedule's, or as the canvas's selected card. One a PR's or
-  // todo's panel shows in the peek isn't among them: the panel stays on the PR or todo.
+  // The session whose conversation the panel shows. Queue tracks its own card in useBoardHistory.
   const shownSession = shownSessionOf(view, { scheduleSession: schedView.scheduleSessionShown?.session.key ?? null, drilled: !!drill, selected, canvasSel });
   // Where ⌃` opens a terminal (mainKeys.ts): in the folder of that session, or of the session whose
   // line is selected on the board, else of the worktree a new session would start in.
@@ -597,15 +596,16 @@ export function App() {
     const lane = startLaneId ? laneById.get(startLaneId) : undefined;
     return lane ? { lane, session: null } : null;
   }, [shownSession, homes, allHomes, selected, startLaneId, laneById]);
-  // Back/forward history across sessions and Boards (useBoardHistory.ts, boardHistory.ts, history.ts).
-  const { history: sessionHistory, travel, historyTitle } = useBoardHistory({
-    storageKey: HISTORY_KEY, view, shownBoard, boardBarLayout, shownSession, selected, selectedKey,
+  const waitingBoard = useWaitingBoard(engineBoard, localBoard, devices, deviceLanes).everywhere;
+  const { history: sessionHistory, travel, historyTitle, navigation } = useBoardHistory({
+    store: history.store, waitingBoard, projects, todos: todoStore.todos, schedules: schedView, dashboards: dashView.dash,
+    view, shownBoard, boardBarLayout, shownSession, selected, selectedKey, visible, setProject,
     pendingKanbanNonAgent, setPendingKanbanNonAgent, kanbanVisible: lists.kanbanVisible, boardsOn, allBoards: boards.all,
     current, cutoff, pinnedKeys: sessionPins.set, activeSessions, archivedListed: lists.sessionParts.archived,
     homeOf: (key) => homes.get(key) ?? allHomes.get(key), pickProject, pickBoard: boards.pick, setView, setCanvasMode, setSelectedKey,
     clearDrill: () => setDrill(null), setCanvasSelection, focusCanvas: (id) => focusCanvasIds([id]),
     clearCanvasSelection: () => { mainCanvas.setFocus(null); canvasSelCtrl.current?.clear(); },
-    unfoldSessionRow, revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue: queue.say, setBoxFocus,
+    unfoldSessionRow, reveal: (r) => reveal.current(r), sayQueue: queue.say, setBoxFocus,
   });
 
   // Rows picked together in Sessions (including worktree headings when grouped by worktree),
@@ -843,7 +843,7 @@ export function App() {
     boards,
     canvas,
     schedView,
-    waitingBoard: useWaitingBoard(engineBoard, localBoard, devices, deviceLanes).everywhere,
+    waitingBoard,
     todoStore,
     canvasFacetOptions,
     setCanvasFit,
@@ -908,7 +908,7 @@ export function App() {
   // The views that aren't a list with the window's panel beside it.
   const ownPages: Partial<Record<View, () => ReactNode>> = {
     team: () => <TeamPage />, dashboards: () => <DashboardsHost v={dashView} />,
-    queue: () => <QueuePage engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} lines={prefs.queueLines} onLines={prefs.setQueueLines} reveal={(r) => reveal.current(r)} setView={setView} onSettings={() => openSettings('queue')} onResize={setPanelWidth.session} />,
+    queue: () => <QueuePage navigation={navigation} engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} lines={prefs.queueLines} onLines={prefs.setQueueLines} reveal={(r) => reveal.current(r)} setView={setView} onSettings={() => openSettings('queue')} onResize={setPanelWidth.session} />,
   };
   // Everything in it says a worktree's or a PR's project where it isn't the one shown
   // (ProjectSaid.tsx): under All projects, everywhere.

@@ -669,12 +669,10 @@ function sampleAnalytics(board, days, account) {
 // ⌃ is held with PREVIEW_KEYS=held.
 function withExperiments(board) {
   var voice = !!window.__PREVIEW_VOICE__;
-  // The Queue view (`[experimental] queue`) is on for a page that opened on it.
-  if (window.__PREVIEW_QUEUE__ === undefined) window.__PREVIEW_QUEUE__ = localStorage.getItem('codealong.view') === 'queue';
   var out = Object.assign(board, {
     glass: !!window.__PREVIEW_GLASS__,
     showKeys: !window.__PREVIEW_KEYS_HELD__,
-    experimental: Object.assign({}, board.experimental, { boards: !window.__PREVIEW_BOARDS_OFF__, voice: voice, analytics: !!window.__PREVIEW_ANALYTICS__, experiments: !!window.__PREVIEW_EXPERIMENTS__, dashboards: !!window.__PREVIEW_DASHBOARDS__, queue: window.__PREVIEW_QUEUE__ }),
+    experimental: Object.assign({}, board.experimental, { boards: !window.__PREVIEW_BOARDS_OFF__, voice: voice, analytics: !!window.__PREVIEW_ANALYTICS__, experiments: !!window.__PREVIEW_EXPERIMENTS__, dashboards: !!window.__PREVIEW_DASHBOARDS__ }),
   });
   if (voice && window.__LISTENS__) {
     out.listenings = Object.assign({}, out.listenings, listeningSample(window.__LISTENS__));

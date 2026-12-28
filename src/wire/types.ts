@@ -3345,12 +3345,7 @@ experiments?: boolean,
  * Dashboards (dashboards/): named pages in a project that sessions, schedules and people write
  * to with `codealong dashboard`, shown in the main window's Dashboards view.
  */
-dashboards?: boolean, 
-/**
- * The Queue page: everything that waits on you as one list in the main window, beside the one
- * you're on (ui/QueuePage.tsx). `[queue]` has its order.
- */
-queue?: boolean, };
+dashboards?: boolean, };
 
 export type FileAt = { cursor: number, n: number, path: string, 
 /**

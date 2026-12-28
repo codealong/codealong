@@ -1493,7 +1493,7 @@ mod tests {
             repos: BTreeMap::from([("github.com/sprucehq/web".to_string(), RepoCfg { reviews: ReviewsPatch { auto: Some(true), account: Some("codex".into()), post: Some(ReviewPost::Draft), own: OwnReviewsPatch { send: Some(false), ..OwnReviewsPatch::default() }, ..ReviewsPatch::default() }, pull_requests: PullRequestsPatch { nudge_about: Some(NudgeAbout::Feedback), reviews_first: Some(false), ..PullRequestsPatch::default() } })]),
             queue: QueueCfg { order: vec!["reviews".into(), "needs".into(), "unread".into(), "due".into()], due_within: 2, newest_first: true },
             sounds: SoundsCfg { needs_you: "Tink".into(), your_turn: String::new(), review_requested: "Purr".into(), meeting: "Glass".into(), volume: 35 },
-            experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, dashboards: true, queue: true, glass: false },
+            experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, dashboards: true, glass: false },
             voice: VoiceCfg { locale: "en-GB".into(), send_on_release: true, tell_every: 45, meetings: true, meetings_folder: "~/Meetings".into(), meeting_account: String::new(), meeting_model: "haiku".into(), meeting_lead: 2, meeting_countdown: 10, meeting_calendars_off: vec!["C1".into(), "C2".into()] },
             aside: AsideCfg { enabled: true, exclude: vec![1], command: None },
             browser: BrowserCfg { devtools_mcp: true, allow_own_connections: true },
@@ -1891,6 +1891,18 @@ mod tests {
             let back = with_config(&out, &full()).unwrap();
             assert!(back.contains("tools = \"folded\"\n"), "{back}");
             assert_eq!(from_text(&back).unwrap(), full());
+        }
+    }
+
+    #[test]
+    fn the_old_queue_switch_is_ignored_and_drops_out_on_save() {
+        for was in [true, false] {
+            let old = format!("[experimental]\nqueue = {was}\nvoice = true\n\n[queue]\nnewest_first = true\n");
+            let cfg = from_text(&old).unwrap();
+            assert!(cfg.queue.newest_first && cfg.experimental.voice);
+            let out = with_config(&old, &cfg).unwrap();
+            assert!(!out.contains("queue = "), "{out}");
+            assert_eq!(from_text(&out).unwrap(), cfg);
         }
     }
 

@@ -441,6 +441,8 @@ You can answer from wherever suits you:
 - **The menu bar.** Or keep the bar as an icon in the menu bar, with the count of agents that need
   you beside it and a menu that lists them, says whether Codealong's server is running, restarts
   it, and quits the app with the server or without it.
+- **Queue** (⇧⌘I) shows everything waiting on you in the main window. Use ⌘] for the
+  next card, ⌃- to revisit one you just handled, and ⌃⇧- to go forward again.
 - **Waiting on you** (⌥⌘. from any app) lists every agent that needs you, the PRs waiting on your
   review and yours ready to merge, unassigned todos that are due, and finished turns, oldest first
   (or most recent first), in the order Settings › Queue sets. Answer one and the next slides in:
@@ -711,8 +713,8 @@ Voice is an experiment too (macOS 26, Settings › Experimental). Hold ⌥⌘[ a
 said is typed where your caret is in Codealong, or from another app into the quick panel, which
 opens to hear it; hold ⌥⌘] to talk to the bot that keeps watch from any app. Or talk with a session or
 a bot hands free (Talk in its menu): it does what you say and its replies are read out, by
-a voice on a ChatGPT plan of yours. With Queue on too, talk with everything that waits on you at once: it
-goes through it with you, and what can't be taken back shows on screen first, with time to cancel it.
+a voice on a ChatGPT plan of yours. Use Talk in Queue to go through everything waiting on you
+out loud, and what can't be taken back shows on screen first, with time to cancel it.
 And a session can listen to you (Talk, written replies) or to a
 meeting (Listen…), using this Mac, another linked Mac's ear or your iPhone's: it takes your spoken turns,
 keeps notes, coaches you a few words at a time beside your camera, or files a todo for each thing
@@ -781,7 +783,7 @@ From any app (change them in Settings › General):
 
 | Keys | What they do |
 | --- | --- |
-| ⇧⌘S · ⇧⌘P · ⇧⌘T · ⇧⌘L · ⇧⌘K · ⇧⌘B | Sessions, PRs, Todo, Schedules, the board as Kanban, as its Map or Canvas, whichever showed last (with boards turned on); from the notch, the quick panel or the waiting window, Codealong's window on that view |
+| ⇧⌘I · ⇧⌘S · ⇧⌘P · ⇧⌘T · ⇧⌘L · ⇧⌘K · ⇧⌘B | Queue, Sessions, PRs, Todo, Schedules, the board as Kanban, as its Map or Canvas, whichever showed last (with boards turned on); from the notch, the quick panel or the waiting window, Codealong's window on that view |
 | ⌘P | Switch project (⌥⌘1 – ⌥⌘9 jump to one, ⌥⌘0 shows them all) |
 | ⌘K | The quick panel, in this window's project |
 | ⌘N / ⇧⌘N | New session / new window |
@@ -806,7 +808,7 @@ From any app (change them in Settings › General):
 | ⌘F | Find in the window, as a browser does: the list, the panels, the whole conversation |
 | ⌘G / ⇧⌘G | Next / previous match (⏎ / ⇧⏎ in the find) |
 | ⌥⌘F | Filter where you are: a PR's files, else the view's list |
-| ⌃- / ⌃⇧- | Back / forward through the sessions you looked at, or the files in the file preview |
+| ⌃- / ⌃⇧- | Back / forward through the views and items you visited, or the files in the file preview |
 | ⌃` | A new terminal in the folder of what's shown |
 | ⌘C / ⌥⌘C | Copy the selected worktree's branch / path |
 | ⇧⌘F | Expand the session panel (in Sessions) or the PR panel (in PRs) to the whole window |
@@ -1053,7 +1055,6 @@ boards = false                 # the Board view, as Map, Kanban and Canvas, Add 
 voice = false                  # the keys held to dictate, Talk (in a session's or a bot's menu), sessions that listen to a meeting (Listen…), and `codealong listen`
 analytics = false              # who began each session and turn, what your prompts did, how the sessions you marked done stood (the Analytics window, `codealong analytics`)
 experiments = false            # `codealong exp`: one task run by different agents side by side from the same commit, judged, and compared in the Analytics window's Experiments tab
-queue = false                  # the Queue view (⇧⌘I): everything that waits on you as one list, beside the one you're on, in the order of [queue]; with voice, Talk goes through it with you
 dashboards = false             # the Dashboards view: pages in a project that agents, schedules and scripts write to with `codealong dashboard`
 
 [experiments."two-ways"]       # an experiment by name, once [experimental] experiments is on: `codealong exp run --preset two-ways`; `codealong exp presets` lists them
