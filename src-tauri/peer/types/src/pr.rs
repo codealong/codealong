@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bots::PrBot;
 use crate::model::{Checks, Merge, PrLabel, PrState, SnoozeWake};
 
 /// A PR on a device's board, for a linked device's PR list: open ones, and ones merged or closed in
@@ -125,6 +126,10 @@ pub struct PrCard {
     /// answered your review. Missing from Macs before 2026-10-23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<Turn>,
+    /// The bot it's with on the sending device, which alone asks you about it there. None for a PR
+    /// that's no bot's, and from machines before 0.66.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<PrBot>,
 }
 
 /// What a machine's automatic reviews of a PR come to, for your other machines: which of them

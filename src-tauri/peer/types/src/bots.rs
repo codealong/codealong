@@ -347,6 +347,27 @@ pub struct BotConversation {
     pub start: u32,
 }
 
+/// The bot a PR is with (the engine's bots/owner.rs), as the windows, `codealong pr show` and your
+/// other devices (`pr::PrCard::bot`) have it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[serde(default, rename_all = "camelCase")]
+pub struct PrBot {
+    pub id: String,
+    /// What a command names it by (`Bot::slug`).
+    pub slug: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face: Option<Emblem>,
+    /// The open hand-over it has it by; none where the PR is the bot's own work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hand_over: Option<String>,
+    /// The bot that handed it over, by name; none when you did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
 /// How much you hear of a bot's own turns, whichever of its sessions takes them (`SessionBot::heard`).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
