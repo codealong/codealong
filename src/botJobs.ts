@@ -1,11 +1,12 @@
-// What New bot's page (ui/BotNew.tsx) offers to start from, and what it makes of what's picked: the
-// starter jobs, each a name, a face, instructions in plain words, and when it's done; the times
-// offered for a bot's runs, written as a schedule's time is (the engine's schedules/rule.rs); which
-// accounts have the connector a job needs; and the operation that makes the bot with the schedule
-// that wakes it and its first run (bots/make.rs). What's asked of a bot is written as you'd ask it,
-// so it can be read and changed by someone who has never written one.
+// What New bot's page (ui/BotNew.tsx) offers to start from, and what it and Bot settings make of
+// what's picked (ui/BotCard.tsx): the starter jobs, each a name, a face, instructions in plain
+// words, and when it's done; the times offered for a bot's runs, written as a schedule's time is
+// (the engine's schedules/rule.rs) and read back from one; which accounts have the connector a job
+// needs; and the operation that makes the bot with the schedule that wakes it and its first run
+// (bots/make.rs). What's asked of a bot is written as you'd ask it, so it can be read and changed
+// by someone who has never written one.
 
-import type { Bot, BotItem, BotOp, Mcp } from './types';
+import type { Bot, BotOp, Mcp } from './types';
 
 /** How often it runs by itself. */
 export type Often = 'never' | 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'other';
@@ -66,6 +67,19 @@ export function ruleOf({ often, at, day, rule }: JobWhen): string | null {
     case 'other':
       return rule.trim();
   }
+}
+
+/** A schedule's time as the pages have it, so one made here reads back as it was picked. One they
+ *  have no words for is shown as it's written, under other times. */
+export function whenOf(rule: string): JobWhen {
+  const text = rule.trim().toLowerCase();
+  if (text === 'every 1h') return { ...BY_HAND, often: 'hourly' };
+  const read = /^(daily|weekdays|monthly 1|mon|tue|wed|thu|fri|sat|sun) (\d{1,2}):(\d{2})$/.exec(text);
+  if (!read) return { ...BY_HAND, often: 'other', rule };
+  const [, days, hour, minute] = read;
+  const at = `${hour.padStart(2, '0')}:${minute}`;
+  if (days === 'daily' || days === 'weekdays') return { ...BY_HAND, often: days, at };
+  return days === 'monthly 1' ? { ...BY_HAND, often: 'monthly', at } : { ...BY_HAND, often: 'weekly', day: days, at };
 }
 
 /** A service a job reads through an account's connector. */
@@ -167,9 +181,9 @@ export function jobOf(prompt: string): Job | undefined {
   return said ? JOBS.find((j) => j.prompt.trim() === said) : undefined;
 }
 
-/** `name`, or with the first number after it that no bot of yours has. */
-export function freeBotName(name: string, bots: readonly Pick<BotItem, 'name'>[] | undefined): string {
-  const taken = new Set((bots ?? []).map((b) => b.name.trim().toLowerCase()));
+/** `name`, or with the first number after it that none of `named` (your bots, your schedules) has. */
+export function freeName(name: string, named: readonly { name: string }[] | undefined): string {
+  const taken = new Set((named ?? []).map((b) => b.name.trim().toLowerCase()));
   let free = name;
   for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${name} ${i}`;
   return free;

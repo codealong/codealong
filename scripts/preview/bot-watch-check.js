@@ -28,8 +28,8 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
   };
   var shows = function () { var e = q('.ca-botdlg-face .ca-emblem', dialog()); return e ? e.textContent : ''; };
-  // A new bot's box asks what it should do; one there is has its standing prompt.
-  var prompt = function () { return q('textarea[aria-label="Its standing prompt"], textarea[aria-label="What it should take care of"]', dialog()); };
+  // A new bot's box asks what it should do; one there is says what it does.
+  var prompt = function () { return q('textarea[aria-label="What it takes care of"], textarea[aria-label="What it should take care of"]', dialog()); };
   var project;
   say('bot watch check: waiting for Sessions');
   until(function () { return q('.ca-orchestrators [id$="::bot:b-rel"]'); }, 20000, 'Release captain’s row')

@@ -1,18 +1,18 @@
 // New bot's page (BotDialog.tsx), for someone who has never made one: one box that asks what it
 // should take care of, starter jobs that fill it in (botJobs.ts), then what comes of it, a line
-// each to change: its face and name, when it runs, where it works and what it reads. The rest of a
-// bot's settings are under All settings, as they are in Bot settings. Made, it has the schedule
+// each to change, on the card Bot settings has too (BotCard.tsx), the rest of its settings under
+// All settings. Made, it has the schedule
 // that wakes it and does a first run while you're there. A session of yours made a bot
 // (botDialog.ts `openBotOf`) has the page too, filled in from it, with nothing to start from and no
 // first run: it goes on with what it was doing.
 
 import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { accountsWith, BY_HAND, DAYS, freeBotName, JOBS, jobOf, makeOp, needSays, OFTEN, ruleOf, takesTime, type Job, type JobWhen } from '../botJobs';
+import { accountsWith, BY_HAND, freeName, JOBS, jobOf, makeOp, type Job, type JobWhen } from '../botJobs';
 import { orchestratorFor } from '../orchestrators';
 import { ALL_PROJECTS } from '../quick';
 import type { Board, Bot, StartAccount } from '../types';
-import { nextTime, useRuleTimes } from '../useRuleTimes';
-import { CheckBox, cx, Icon, Select } from './primitives';
+import { AllSettings, BotAsks, BotCard, CardRow, ReadsRow, WhenFields } from './BotCard';
+import { CheckBox, cx } from './primitives';
 import type { useBotWatch } from './useBotWatch';
 
 interface NewBotFrom {
@@ -49,7 +49,7 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, chooseFace,
     const yours = draft.account === lent ? '' : draft.account;
     const reads = (from.needs && !yours && accountsWith(from.needs, board.mcp, accounts)[0]?.account) || '';
     setLent(reads);
-    setDraft((d) => ({ ...blank(d.folder), account: yours || reads, model: yours ? d.model : null, effort: yours ? d.effort : null, name: from.watches ? '' : freeBotName(from.name, board.bots), prompt: from.prompt }));
+    setDraft((d) => ({ ...blank(d.folder), account: yours || reads, model: yours ? d.model : null, effort: yours ? d.effort : null, name: from.watches ? '' : freeName(from.name, board.bots), prompt: from.prompt }));
     chooseFace(from.emoji);
     // Its instructions and the rest are the watch's own, filled in as they come (useBotWatch.ts).
     watch.pick(from.watches ? ALL_PROJECTS : '');
@@ -110,38 +110,30 @@ interface BotNewProps {
 }
 
 export function BotNew({ made, board, accounts, draft, ofSession, box, who, where, settings }: BotNewProps) {
-  const needs = made.job?.needs && needSays(made.job.needs, board.mcp, accounts, draft.account);
   return (
     <>
-      <section className="ca-botnew-ask">
-        <h3 id="ca-botnew-ask">What should it take care of?</h3>
+      <BotAsks title="What should it take care of?">
         {box}
         {!ofSession && <Starters made={made} board={board} />}
-      </section>
-      <section className="ca-botnew-card" aria-label="The bot">
-        <div className="ca-botnew-row">
-          <span>Name</span>
-          {who}
-        </div>
-        {!ofSession && <WhenRow made={made} />}
-        <div className="ca-botnew-row">
-          <span>Where</span>
-          {where}
-        </div>
-        {needs && (
-          <div className="ca-botnew-row">
-            <span>Reads</span>
-            <p className={cx('ca-botnew-needs', !needs.ok && 'is-missing')}>
-              <Icon name={needs.ok ? 'check' : 'alert'} size={13} />
-              {needs.text}
-            </p>
-          </div>
+      </BotAsks>
+      <BotCard>
+        <CardRow label="Name">{who}</CardRow>
+        {!ofSession && (
+          <CardRow label="Runs">
+            <WhenFields when={made.when} setWhen={made.setWhen} watching={made.watching} idle="It does nothing by itself. You can give it a schedule later.">
+              {!made.watching && (
+                <label className="ca-check" title="It starts on its job as soon as it's made, so you see how it goes and can answer what it asks">
+                  <CheckBox checked={made.first} onChange={made.setFirst} />
+                  <span>Do a first run now</span>
+                </label>
+              )}
+            </WhenFields>
+          </CardRow>
         )}
-      </section>
-      <details className="ca-botnew-all">
-        <summary>All settings</summary>
-        <div className="ca-botnew-settings">{settings}</div>
-      </details>
+        <CardRow label="Where">{where}</CardRow>
+        <ReadsRow need={made.job?.needs} board={board} accounts={accounts} account={draft.account} />
+      </BotCard>
+      <AllSettings>{settings}</AllSettings>
     </>
   );
 }
@@ -166,40 +158,4 @@ function Starters({ made, board }: Pick<BotNewProps, 'made' | 'board'>) {
       </div>
     </>
   );
-}
-
-/** When it runs, by the words people use for it, and what that comes to. */
-function WhenRow({ made }: { made: NewBot }) {
-  const { when, setWhen, watching, first, setFirst } = made;
-  const often = watching ? OFTEN.map((o) => (o.id === 'never' ? { ...o, label: 'When something needs a look' } : o)) : OFTEN;
-  return (
-    <div className="ca-botnew-row">
-      <span>Runs</span>
-      <div className="ca-botnew-when">
-        <div className="ca-botnew-times">
-          <Select label="When it runs" value={when.often} options={often} onPick={(o) => setWhen({ ...when, often: o })} />
-          {when.often === 'weekly' && <Select label="On which day" value={when.day} options={DAYS} onPick={(day) => setWhen({ ...when, day })} />}
-          {takesTime(when.often) && <input type="time" className="ca-botnew-field" aria-label="At what time" value={when.at} onChange={(e) => setWhen({ ...when, at: e.target.value })} />}
-          {when.often === 'other' && <input className="ca-botnew-field is-rule" aria-label="Times" value={when.rule} spellCheck={false} onChange={(e) => setWhen({ ...when, rule: e.target.value })} />}
-        </div>
-        <WhenSays when={when} watching={watching} />
-        {!watching && (
-          <label className="ca-check" title="It starts on its job as soon as it's made, so you see how it goes and can answer what it asks">
-            <CheckBox checked={first} onChange={setFirst} />
-            <span>Do a first run now</span>
-          </label>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** The line under a new bot's times: when it next runs, or what's wrong with them. */
-function WhenSays({ when, watching }: { when: JobWhen; watching: boolean }) {
-  const times = useRuleTimes(ruleOf(when));
-  if (when.often === 'never') return <small>{watching ? 'A session waiting on you, a pull request that’s stuck, two agents in one place.' : 'It does nothing by itself. You can give it a schedule later.'}</small>;
-  if (times?.problem) return <small className="ca-form-error">{times.problem}</small>;
-  const next = times?.next[0];
-  const how = when.often === 'other' ? 'Written like “mon,thu 10:30”, “every 2h” or “monthly last 17:00”.' : '';
-  return <small>{[next != null && `Next: ${nextTime(next)}.`, how].filter(Boolean).join(' ') || 'While this machine is on.'}</small>;
 }
