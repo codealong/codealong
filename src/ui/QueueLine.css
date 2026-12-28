@@ -197,19 +197,29 @@
 }
 .ca-line-named {
   position: absolute;
+  right: 0;
   bottom: 0;
+  left: 0;
   display: flex;
   gap: 6px;
-  max-width: 100%;
-  overflow: hidden;
   color: var(--ink-3);
   font: var(--type-meta);
   white-space: nowrap;
   pointer-events: none;
 }
+.ca-line-named.is-back {
+  justify-content: flex-end;
+}
+/* A long name is cut short for the room there is; where it is and since when keep theirs. */
 .ca-line-named > b {
+  min-width: 0;
+  overflow: hidden;
   color: var(--ink);
   font: var(--type-meta-strong);
+  text-overflow: ellipsis;
+}
+.ca-line-named > span {
+  flex: none;
 }
 .ca-line-none {
   align-self: flex-start;

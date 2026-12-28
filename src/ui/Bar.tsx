@@ -617,7 +617,7 @@ export function Bar() {
     },
     more: (kind: LineKind, folded, e) => {
       if (kind === 'due') todosMenu(folded.flatMap((r) => (r.kind === 'todo' ? [r.todo] : [])))(e);
-      else if (kind === 'reviews' || kind === 'merges') prsMenu(folded.flatMap((r) => (r.kind === 'review' ? [r.review] : [])))(e);
+      else if (kind === 'reviews' || kind === 'firstReviews' || kind === 'merges') prsMenu(folded.flatMap((r) => (r.kind === 'review' ? [r.review] : [])))(e);
       else sessionsMenu(kind, folded.flatMap((r) => (r.kind === 'session' ? [r.item] : [])), e);
     },
     works: (e) => {

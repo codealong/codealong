@@ -8,8 +8,10 @@ import { ROW_READS, waitingRows, type NotchRow } from './bar';
 import type { Waits } from './queue';
 
 /** What the line groups: what's been put ahead of the rest (moved to the top, paged you, urgent or
- *  Loud), whatever it waits as, then each kind. */
-export type LineKind = Exclude<Waits, 'ready'> | 'top';
+ *  Loud), whatever it waits as, then each kind. The reviews of a repo that puts them first are
+ *  `firstReviews` while another kind comes between them and the rest, as in the quick panel's list
+ *  (quick.ts `attentionRows`). */
+export type LineKind = Exclude<Waits, 'ready'> | 'top' | 'firstReviews';
 
 export interface LineGroup {
   kind: LineKind;
@@ -23,11 +25,15 @@ export function lineGroups(rows: NotchRow[]): LineGroup[] {
   for (const row of waitingRows(rows)) {
     const waits = ROW_READS.waitsOf(row);
     if (waits === 'ready') continue;
-    const kind = ROW_READS.raisedOf(row) ? 'top' : waits;
+    const kind = ROW_READS.raisedOf(row) ? 'top' : ROW_READS.firstOf?.(row) ? 'firstReviews' : waits;
     const group = groups.find((g) => g.kind === kind);
     if (group) group.rows.push(row);
     else groups.push({ kind, rows: [row] });
   }
+  // With nothing between the reviews that go first and the rest, they're all reviews.
+  const first = groups.findIndex((g) => g.kind === 'firstReviews');
+  const rest = groups.findIndex((g) => g.kind === 'reviews');
+  if (first >= 0 && (rest < 0 || rest === first + 1)) groups.splice(first, rest < 0 ? 1 : 2, { kind: 'reviews', rows: groups.slice(first, rest < 0 ? first + 1 : rest + 1).flatMap((g) => g.rows) });
   return groups;
 }
 
@@ -39,6 +45,7 @@ export function lineWords(kind: LineKind, n: number): string {
     case 'needs':
       return n === 1 ? 'needs you' : 'need you';
     case 'reviews':
+    case 'firstReviews':
       return n === 1 ? 'review' : 'reviews';
     case 'merges':
       return 'to merge';
@@ -71,7 +78,7 @@ export function lineCount(groups: readonly LineGroup[], works: number): { tone: 
 
 /** What a kind is colored as: itself, so ten that need you aren't said in red for the one of them
  *  that failed; and what's ahead of the rest, as the first of it is. */
-export const kindTone = (g: LineGroup): LineTone => (g.kind === 'top' ? lineTone(g.rows[0]) : g.kind);
+export const kindTone = (g: LineGroup): LineTone => (g.kind === 'top' ? lineTone(g.rows[0]) : g.kind === 'firstReviews' ? 'reviews' : g.kind);
 
 /** How big the line is drawn, in points: the first on it, what needs you, and the rest further
  *  back; the space between two, and between two kinds; and the most places a kind takes, what

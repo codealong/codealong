@@ -128,6 +128,23 @@
           check('and the line keeps what it had, however large that one is drawn', drawn() === was, was + ' then ' + drawn());
           beads[0].style.transform = '';
           return named(beads[beads.length - 1]);
+        })
+        .then(function () {
+          // Halfway along, on either side of the middle, there's least room for a name: a long one
+          // is cut short at its end, never run off the notch.
+          var long = 'A session with a name far longer than there is room for beside where it is on the line, in whichever direction it goes';
+          return fetch('./bar-feed.json').then(function (r) { return r.json(); }).then(function (feed) {
+            var items = feed.items.map(function (i) { return Object.assign({}, i, { title: long }); });
+            window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: items, reviews: feed.reviews.map(function (r) { return Object.assign({}, r, { title: long }); }) }));
+            return wait(300).then(function () {
+              var middle = line.getBoundingClientRect().left + line.getBoundingClientRect().width / 2;
+              var near = all('.ca-notch-body .ca-line [data-key]').sort(function (a, b) { return Math.abs(a.getBoundingClientRect().left - middle) - Math.abs(b.getBoundingClientRect().left - middle); });
+              return named(near[0]).then(function () { return named(near[1]); }).then(function () { return named(near[2]); });
+            }).then(function () {
+              window.__emit('bar-feed', Object.assign({}, feed, { loading: false }));
+              return wait(300);
+            });
+          });
         });
     })
     .then(function () {

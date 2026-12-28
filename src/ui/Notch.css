@@ -133,6 +133,16 @@ html.is-notch body {
 .ca-notch-side.is-left .ca-notch-shut {
   right: 0;
 }
+/* On the right both start after the countdown to a meeting, which stays beside the camera. */
+.ca-notch-turns {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: var(--notch-h);
+}
+.ca-notch-turns > .ca-notch-shut {
+  left: 0;
+}
 .ca-notch-side.is-left .ca-notch-tools {
   flex-direction: row-reverse;
 }

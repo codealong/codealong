@@ -36,6 +36,19 @@ describe('the line of what waits on you', () => {
     expect(kinds(rows)[1]).toEqual(['needs', 'n2', 'n1']);
   });
 
+  it('has the reviews a repo puts first apart from the rest only where something goes between them', () => {
+    const first = { ...review(9, 40), first: true } as BarReview;
+    // As the queue goes: the first review, then what needs you, then the other one.
+    const rows = notchRows(items, [first, ...prs]);
+    expect(kinds(rows).slice(0, 3)).toEqual([['firstReviews', 'o/r#9'], ['needs', 'n2', 'n1'], ['reviews', 'o/r#7']]);
+    expect(lineGroups(rows).flatMap((g) => g.rows.map((r) => r.key))).toEqual(rows.filter((r) => r.kind !== 'session' || r.item.group !== 'working').map((r) => r.key));
+    expect(kindTone(lineGroups(rows)[0])).toBe('reviews');
+    expect([1, 2].map((n) => lineWords('firstReviews', n))).toEqual(['review', 'reviews']);
+    // With nothing between them, or no others, they're one kind.
+    expect(kinds(notchRows([items[3]], [first, ...prs]))).toEqual([['reviews', 'o/r#9', 'o/r#7'], ['merges', 'o/r#8']]);
+    expect(kinds(notchRows(items, [first])).slice(0, 2)).toEqual([['reviews', 'o/r#9'], ['needs', 'n2', 'n1']]);
+  });
+
   it('colors each by what it waits as, one that failed red, and a kind as itself', () => {
     const failed = item('bad', 'needs', 1, { status: 'error' });
     const [needs, reviews, merges, due, unread] = lineGroups(notchRows([failed, ...items], prs, { due: [todo('d1', 3)], ready: [] }));

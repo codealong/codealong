@@ -48,6 +48,9 @@
     if (count) {
       var c = count.getBoundingClientRect();
       check('and the first count still shows inside it', c.right <= shape.x + shape.w + 1, JSON.stringify({ count: [Math.round(c.left), Math.round(c.right)], shape: shape }));
+      check('after the countdown, not over it', c.left >= r.right, JSON.stringify({ countdown: [Math.round(r.left), Math.round(r.right)], count: [Math.round(c.left), Math.round(c.right)] }));
+      var lights = all('.ca-notch-side.is-right .ca-line-dot').map(function (d) { return d.getBoundingClientRect().right; });
+      check('with the lights of what works inside it too', lights.length > 0 && Math.max.apply(null, lights) <= shape.x + shape.w, JSON.stringify({ lights: lights.map(Math.round), shape: shape }));
     }
     check('its tooltip says which meeting and when', (countdown().getAttribute('title') || '').indexOf('Design review, in 4 min, with Dana Kestrel') === 0, countdown().getAttribute('title'));
     // Closed, the notch keeps the pointer a press begins on it, to drag it to another screen,
