@@ -315,6 +315,8 @@ done"#,
         let other = key_of(Harness::Claude, account, "s2");
         state().sessions.insert(other.clone(), Hosted { account: account.into(), id: "s2".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, ..Default::default() });
         say(account, &other, "Take your time");
+        // Each turn is sent from a thread of its own, so the second could get there first.
+        wait_until("the other's prompt to arrive", 30, || asked(&dir).iter().any(|m| m == "prompt Take your time"));
         say(account, &key, "die");
         let h = ends(&key);
         let cut = h.cut_off.expect("cut off partway");
