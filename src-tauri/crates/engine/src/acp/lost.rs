@@ -16,6 +16,8 @@
 //!   up afresh, and the prompt, which may have got to the process, is yours to send again
 //!   (`give_up`).
 //!
+//! However it's picked up, it's put back in the mode it was in first (`Hosted::mode_back`).
+//!
 //! The adapter writes why a process ended only in its own log, among all else and with no time, so
 //! the server's log gets it too as Codealong finds the session gone (`forget`).
 
@@ -24,11 +26,10 @@ use std::path::Path;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use super::options::{merge_into_hosted, set_config_for, ConfigApply, OptionSlots, SwitchGate, SwitchSlotKind};
 use super::queue::{self, QueueAuthor, StartingPrompt};
 use super::remember::note_queue_and_turn_locked;
 use super::turn::{send_prompt, TurnStepOutcome};
-use super::{current, current_option, handover, load, lock_turn_sync, log_path, notify, offered_option, release, resume_cwd, slot, state, Agent, Change, Claim, TurnMark};
+use super::{current, current_option, handover, load, lock_turn_sync, log_path, notify, release, resume_cwd, slot, state, Agent, Change, Claim, TurnMark};
 use crate::config::AccountCfg;
 
 /// The protocol's error for a request about a session, or anything else, its agent doesn't have.
@@ -65,7 +66,7 @@ pub(super) fn not_held(e: &anyhow::Error) -> bool {
 }
 
 /// Marks session `id` as one `ag` doesn't hold, so its next use picks it up again, and says so in
-/// the server's log the first time, with why its process ended.
+/// the server's log the first time, with why its process ended. The mode it's in is kept for then.
 pub(super) fn forget(ag: &Agent, id: &str) {
     let mut lost = Vec::new();
     {
@@ -74,7 +75,10 @@ pub(super) fn forget(ag: &Agent, id: &str) {
             return;
         }
         for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == ag.account && h.id == id) {
-            if h.loaded { lost.push(key.clone()); }
+            if h.loaded {
+                lost.push(key.clone());
+                h.mode_back = current_option(&h.options, "mode");
+            }
             (h.loaded, h.held) = (false, false);
         }
     }
@@ -163,7 +167,7 @@ fn send_again(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, re
     };
     notify(Change::Board);
     let account = crate::config::current().ok().and_then(|c| c.accounts.iter().find(|a| a.name == ag.account).cloned());
-    if let Err(e) = pick_up(ag, key, &id, &cwd, &turn, account.as_ref()) {
+    if let Err(e) = pick_up(ag, key, &id, &cwd, account.as_ref()) {
         if handover::abort_pickup_for_handover(key, &ag.account, &turn) || !turn.try_send(false) {
             return None;
         }
@@ -181,29 +185,10 @@ fn send_again(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, re
     Some(sent)
 }
 
-/// Picks session `id` up again in `cwd` for `turn`'s prompt, unless its account is turned off
-/// meanwhile, and puts it back in the mode it was in. An agent picks one up in the mode of its last
-/// prompt, which a mode picked since isn't written to (`.claude/rules/claude-asks.md`): the prompt
-/// would run in Bypass though you'd switched to a mode that asks. One that can't be put back there
-/// is an error, and the prompt doesn't go.
-fn pick_up(ag: &Agent, key: &str, id: &str, cwd: &str, turn: &Claim, account: Option<&AccountCfg>) -> Result<()> {
-    if let Some(a) = account {
-        a.ensure_on()?;
-    }
-    let was = state().sessions.get(key).and_then(|h| current_option(&h.options, "mode"));
-    load(ag, key, id, &resume_cwd(cwd, None)?)?;
-    let Some((options, owner, mode_gen)) = state().sessions.get(key).map(|h| (h.options.clone(), std::sync::Arc::clone(&h.config_owner.0), h.config_owner.0.mode_gen())) else { return Ok(()) };
-    let Some(mode) = was.filter(|m| current_option(&options, "mode").is_some_and(|now| now != *m)) else { return Ok(()) };
-    let config = offered_option(&options, "mode", &mode).ok_or_else(|| anyhow!("Its agent picked it up in another mode than {mode}, and doesn't offer that one now."))?;
-    // A mode you pick meanwhile is the one it goes on in (`ConfigApply::ModeStale`).
-    if let ConfigApply::Applied(next, seq) = set_config_for(ag, key, id, options, &config, &mode, &SwitchGate::Turn(turn, &owner, mode_gen), SwitchSlotKind::ModeRefresh)? {
-        super::set(key, |h| {
-            if std::sync::Arc::ptr_eq(&h.config_owner.0, &owner) && owner.is_alive() {
-                merge_into_hosted(h, next, seq, OptionSlots::All);
-            }
-        });
-    }
-    Ok(())
+/// Picks session `id` up again in `cwd`, unless its account is turned off meanwhile.
+fn pick_up(ag: &Agent, key: &str, id: &str, cwd: &str, account: Option<&AccountCfg>) -> Result<()> {
+    account.map_or(Ok(()), AccountCfg::ensure_on)?;
+    load(ag, key, id, &resume_cwd(cwd, None)?).map(|_| ())
 }
 
 /// Makes the refused prompt the turn's unsent one again, as it was before it went, on disk too, and
@@ -268,7 +253,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"session/resume"'*) {resume} ;;
     *'"method":"session/close"'*) gone=1 over=0; ok '{{}}' ;;
-    *'"method":"session/set_config_option"'*'"value":"plan"'*) if [ $gone = 1 ]; then lost; else ok '{{"configOptions":{planning}}}'; fi ;;
+    *'"method":"session/set_config_option"'*'"value":"plan"'*) if [ $gone = 1 ]; then lost; elif [ "$refuse" = 1 ]; then refuse=0; ended; else ok '{{"configOptions":{planning}}}'; fi ;;
     *'"method":"session/set_config_option"'*) if [ $gone = 1 ]; then lost; else ok '{{"configOptions":{options}}}'; fi ;;
     *'"method":"session/prompt"'*'"sessionId":"s2"'*) ;;
     *'"method":"session/prompt"'*)
@@ -429,13 +414,33 @@ done"#,
         assert_eq!((h.error, current_option(&h.options, "mode").as_deref()), (None, Some("plan")));
         cleanup_session(account, &key, &dir);
 
-        // One it can't be put back in: the message waits for you to look.
+        // One it isn't put back in isn't loaded, and the message comes back: sent again, it's put
+        // back first again.
+        let (dir, key, _ag) = hosted(account, &adapter(true, &format!("refuse=${{refuse:-1}}; {}", picks_up())));
+        state().sessions.get_mut(&key).unwrap().options = options("plan");
+        say(account, &key, "continue");
+        let h = ends(&key);
+        assert_eq!(asked(&dir), ["prompt continue", "resume", "set_config_option"]);
+        assert_eq!((h.error.is_some(), h.returned.len(), h.loaded), (true, 1, false));
+        say(account, &key, "continue");
+        let h = ends(&key);
+        assert_eq!(asked(&dir)[3..], ["resume", "set_config_option", "prompt continue"]);
+        assert_eq!((h.error, h.mode_back, current_option(&h.options, "mode").as_deref()), (None, None, Some("plan")));
+        cleanup_session(account, &key, &dir);
+
+        // A mode its agent doesn't offer any more: nothing goes until you pick another.
         let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
         state().sessions.get_mut(&key).unwrap().options = options("gone");
         say(account, &key, "continue");
-        let h = ends(&key);
-        assert_eq!(asked(&dir), ["prompt continue", "resume"]);
-        assert!(h.error.is_some_and(|e| e.contains("gone")) && h.returned.len() == 1);
+        assert!(ends(&key).error.is_some_and(|e| e.contains("(gone). Pick one")));
+        // It isn't open now, so the next is turned down as it's sent, and stays in the reply box.
+        let e = send_as(&test_account(account, "claude"), &key, "continue", None, Some(QueueAuthor::User)).unwrap_err();
+        assert!(e.to_string().contains("(gone). Pick one"), "{e}");
+        assert_eq!(asked(&dir), ["prompt continue", "resume", "resume"]);
+        assert_eq!(switch_mode(&test_account(account, "claude"), &key, "plan", None).unwrap(), "plan");
+        say(account, &key, "continue");
+        assert_eq!(ends(&key).error, None);
+        assert_eq!(asked(&dir)[3..], ["resume", "set_config_option", "set_config_option", "prompt continue"]);
         cleanup_session(account, &key, &dir);
     }
 
@@ -446,7 +451,7 @@ done"#,
         let account = "test-lost-off";
         let (dir, key, ag) = hosted(account, &adapter(true, &picks_up()));
         let off = AccountCfg { disabled: true, ..test_account(account, "claude") };
-        let e = pick_up(&ag, &key, "s1", &dir.to_string_lossy(), &Claim::default(), Some(&off)).unwrap_err();
+        let e = pick_up(&ag, &key, "s1", &dir.to_string_lossy(), Some(&off)).unwrap_err();
         assert!(e.to_string().contains("turned off"), "{e}");
         assert!(asked(&dir).is_empty());
         cleanup_session(account, &key, &dir);
@@ -494,8 +499,9 @@ done"#,
         cleanup_session(account, &key, &dir);
 
         let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
-        switch_mode(&a, &key, "plan", None).unwrap();
-        assert_eq!(asked(&dir), ["set_config_option", "resume", "set_config_option"]);
+        assert_eq!(switch_mode(&a, &key, "plan", None).unwrap(), "plan");
+        // Put in it as it's picked up, then set as any other is.
+        assert_eq!(asked(&dir), ["set_config_option", "resume", "set_config_option", "set_config_option"]);
         cleanup_session(account, &key, &dir);
     }
 

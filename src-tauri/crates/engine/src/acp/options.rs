@@ -857,7 +857,15 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>, owner: Opti
 /// `ConfigOwner` write sequence so mode switches never race model/effort replies, and fails if
 /// release invalidates the hosted instance before the RPC is confirmed.
 fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<(Arc<ConfigOwner>, Value)> {
-    let owner = state().sessions.get(key).map(|h| Arc::clone(&h.config_owner.0)).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+    let owner = {
+        let mut st = state();
+        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        // One its agent lost goes in the mode you pick now, not back in the one it was in.
+        if category == "mode" && h.mode_back.is_some() && offered_option(&h.options, "mode", value).is_some() {
+            h.mode_back = Some(value.to_string());
+        }
+        Arc::clone(&h.config_owner.0)
+    };
     let (ag, id, options, _) = ready_options(a, key, fallback, Some(&owner))?;
     let Some(config_id) = offered_option(&options, category, value) else {
         drop(ag);
