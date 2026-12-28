@@ -86,10 +86,12 @@ fn clicking_archives_checked_sessions_rechecks_activity_and_refuses_plain_answer
     let dir = scratch("bot-archive-pick");
     let cfg = Config::default();
     let bot = crate::bots::save_in(&dir, Bot { name: "Watch".into(), prompt: "Keep watch.".into(), ..Default::default() }, None, &cfg, 1).unwrap();
-    let s1 = idle_session("claude:claude:one", "Disk cleanup", NOW - 100_000);
-    let s2 = idle_session("claude:claude:two", "Smoke test", NOW - 90_000);
-    let s3 = idle_session("claude:claude:three", "Moved on", NOW - 80_000);
-    let s4 = idle_session("claude:claude:four", "Snoozed later", NOW - 70_000);
+    // Use an accountless harness key ("test:a:...") so Handle::over doesn't look up
+    // config.toml accounts when archiving in tests (same pattern as agentdone.rs).
+    let s1 = idle_session("test:a:one", "Disk cleanup", NOW - 100_000);
+    let s2 = idle_session("test:a:two", "Smoke test", NOW - 90_000);
+    let s3 = idle_session("test:a:three", "Moved on", NOW - 80_000);
+    let s4 = idle_session("test:a:four", "Snoozed later", NOW - 70_000);
     let board = Board { lanes: vec![lane("/r/app", vec![bot_session(&bot), s1.clone(), s2.clone(), s3.clone(), s4.clone()])], ..Board::default() };
 
     let question = codealong_peer::api::Question {
