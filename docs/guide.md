@@ -4852,6 +4852,13 @@ Support/Codealong/chats` (trusted once for Claude Code, for all of them, and eac
 `agy`, which trust a folder only by itself), and no new worktree. The
 chats are listed together in one lane, Chats, in Elsewhere, and `codealong start --chat` starts one.
 
+A general chat is also the place to set up Codealong itself: ask for a bot (*Bots*), a schedule or a
+watch (*Schedules*), or a setting changed. The codealong skill says how to go about it
+(`references/setup.md`; in Claude Code, `/codealong:setup`). The agent looks at what you have first,
+so what a bot of yours already does goes to that bot, and asks only what it can't find out, such as
+whose mail to read. Then it makes what you asked for, runs it once (unless the run would reach other
+people), and tells you what you have now, when it runs next and what it chose for you.
+
 The quick panel's project picker (⌘P) has **General chat** too, after All projects. Picked there,
 the panel lists your chats (Codealong's, and the Claude app's and the Codex app's, which keep
 theirs in folders of their own too) where a project's sessions would be, with what they wait on

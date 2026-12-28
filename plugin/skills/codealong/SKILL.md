@@ -1,6 +1,6 @@
 ---
 name: codealong
-description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, checking teammates' shared sessions or sharing a session link, messaging or linking a session/todo, presenting files you made to your user, paging your user's phone, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
+description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, checking teammates' shared sessions or sharing a session link, messaging or linking a session/todo, presenting files you made to your user, paging your user's phone, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, setting up or changing bots, schedules or Codealong's settings, running as or writing to a bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
 ---
 
 # Codealong
@@ -510,6 +510,11 @@ waits on the user now, kept to what an orchestrator keeps watch over when one ru
 and swap (`--kill` ends them).
 
 ## Bots
+
+When your user asks for a bot, for something done regularly or whenever something happens, or for one
+of those or a Codealong setting changed (in Claude Code, `/codealong:setup`), read
+`references/setup.md` and follow it: what to make, how to write it, trying it once, and what to say
+of it. The rest of this section is for a bot's own sessions, and for writing to one.
 
 A bot and its wake schedules run on one home machine. Your user can move them together
 from Bot settings there, or preview the move in their own terminal with
@@ -1050,7 +1055,8 @@ draws emblems for a fresh image, uses an image turn and replaces the icon on thi
 Codealong's settings are one TOML file, `config.toml`, whose path `codealong status` prints.
 Change settings by editing it. The app watches the file and applies a change as soon as it's
 saved; while a save doesn't parse, the app keeps its last good settings. Keep the file's
-comments and order, and change only what you were asked to.
+comments and order, and change only what you were asked to. When your user asks for a setting
+changed, `references/setup.md` (*Settings*) has the steps, and where every setting is described.
 
 ```toml
 scan = ["~/projects"]              # folders searched for repos, three levels deep
@@ -1086,12 +1092,13 @@ such as `claude2`, or `CLAUDE_CONFIG_DIR=~/.claude2 claude`. Account names must 
 and no two accounts may share a `home`. Set `perf_log` back to `false` when done; the log
 grows.
 
-- **Before editing:** `codealong config show` prints the file. With `--json` it also gives
+- **Before editing:** `codealong config show --table` prints the file. As JSON it also gives
   the settings as the app reads them, the parse error if there is one, the valid terminal
   and editor profiles, and `discovered`: accounts found on this machine that aren't configured.
 - **After editing:** run `codealong config check`. It applies the app's own checks, which
   catch what TOML alone won't: duplicate names, a shared `home`, an unknown harness, empty
   entries, a shortcut that isn't one (it needs Control, Option or Command). `codealong config check <file>` checks a draft before you put it in place.
+  It passes a name it doesn't know, so see that `config show --json` has what you set.
 
 ## Don'ts
 
