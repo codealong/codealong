@@ -732,7 +732,8 @@ function withExperiments(board) {
   // (PREVIEW_EMBLEMS=drawn puts them with the kept images), `{ waiting: true }` has an alert
   // sent to it wait for its session's turn to end (runner.rs `Queued`), `{ started: true }` gives
   // it a session it started as one of yours, `{ asks: true }` a fourth helper that asks you, and
-  // `{ along: true }` its conversation what it said along a turn of yours (`botSaid`), and
+  // `{ along: true }` its conversation what it said along a turn of yours (`botSaid`),
+  // `{ files: true }` the files it put in front of you in two turns (`botHanded`), and
   // `{ shared: {…} }` makes it your copy of a bot the team shares (`Bot::shared`, `own`), as
   // scripts/preview/shared-bots-init.js has it.
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
@@ -839,6 +840,7 @@ function withBots(out, opts) {
   ]);
   if (opts.shared) Object.assign(out.bots[out.bots.length - 1], opts.shared);
   window.__BOT_SAID__ = opts.atWork ? botSaid(key, now, opts.along).slice(0, -1) : botSaid(key, now, opts.along);
+  if (opts.files) window.__BOT_SAID__ = window.__BOT_SAID__.concat(botHanded(key, now)).sort(function (a, b) { return a.at - b.at; });
   // With `asking`, two open asks (a single-question ask and a multi-question ask, bots/voice.rs
   // `open_asks`), which the engine lays over its session (board/overlays.rs `apply_bot_asks`).
   if (opts.asking) {
@@ -1028,6 +1030,19 @@ function botSaid(key, now, along) {
     entry('reply', 181.5, { along: 'answer', text: 'Will do: the infra repo has two due this month, so I’ll check both.' }),
     entry('reply', 181.3, { along: 'update', text: 'The infra repo’s two have a schedule on each.' }),
   ] : []).sort(function (a, b) { return a.at - b.at; });
+}
+
+// What Security obligations put in front of you (bots/voice.rs `hand_over`), of PREVIEW_FILES'
+// sample: a page, in its reply to you, and two pictures, in a turn its schedule started.
+function botHanded(key, now) {
+  var min = 60e3;
+  var site = '/Users/me/projects/kestrel-site/';
+  var handed = function (m, caption, files) { return [{ at: now - m * min, sent: { files: files, caption: caption } }]; };
+  return [
+    { kind: 'turn', at: now - 20 * min, from: now - 22 * min, to: now - 20 * min, session: key, n: 14, cause: 'Weekly views', text: 'Two views changed this week.', handed: handed(21, 'This week’s two views of the studio', [site + 'renders/06-living-room-and-kitchen.jpg', site + 'renders/07-drawing-studio.jpg']) },
+    { kind: 'you', at: now - 10 * min, text: 'Can you show me the page with the lobby’s repairs?' },
+    { kind: 'reply', at: now - 8 * min, from: now - 10 * min, to: now - 8 * min, heard: now - 10 * min, session: key, n: 14, text: 'The page is open above, with before and after pictures. It’s from yesterday, so one thing on it is out of date: the front desk is already back in its place.', handed: handed(9, 'The lobby’s repairs, before and after', ['/tmp/kestrel-preview/tour.html']) },
+  ];
 }
 
 // Session 14's record, as its panel shows it once Session is pressed: your question and its reply

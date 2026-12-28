@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { aboutLinks, answersYou, backToConversation, botRows, placeBotSends, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, saidOn, unanswered, withEarlier, withTail, yoursOf, type BotShown } from './botConversation';
+import { aboutLinks, answersYou, backToConversation, botRows, handedSince, placeBotSends, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, saidOn, unanswered, withEarlier, withTail, yoursOf, type BotShown } from './botConversation';
 import type { Ahead } from './aheadModel';
-import type { BotEntry, Session } from './types';
+import type { BotEntry, Session, TranscriptItem } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
 
@@ -39,6 +39,42 @@ describe('a bot’s conversation', () => {
     expect(shown).toEqual(['you:Ship it?', 'said:Shipped.', 'you:Thoughts?', 'said:Move after this task.', 'updates:Tests are running.|Migrations are done.', 'you:ETA?', 'said:Two minutes.', 'said:You can switch now.']);
     // What they answer is still to be answered till the turn's over: its reply heard it.
     expect(unanswered([entry('you', 300, { text: 'Thoughts?' }), entry('reply', 304, { text: 'Move after this task.', along: 'answer' })]).map((e) => e.at)).toEqual([300]);
+  });
+
+  it('shows the files it put in front of you where it did, out of any fold, and says when where its words are folded', () => {
+    const handed = (at: number, file: string) => ({ at, sent: { files: [`/w/${file}`], caption: null } });
+    const rows = botRows([
+      entry('you', 100, { text: 'Show me the plans.' }),
+      entry('reply', 120, { text: 'Looking.', along: 'update', handed: [handed(110, 'old.html')] }),
+      entry('reply', 140, { text: 'It’s open above.', heard: 100, handed: [handed(130, 'new.html')] }),
+      entry('turn', 200, { cause: 'Weekday sweep' }),
+      entry('ask', 310, { id: 'ask-1', text: 'Is it right?' }),
+      entry('turn', 320, { cause: 'Weekly report', handed: [handed(300, 'week.html'), handed(305, 'year.html')] }),
+      entry('you', 400, { text: 'Yes', replyTo: 'ask-1' }),
+      entry('turn', 500, { cause: 'Weekday sweep' }),
+    ]);
+    const shown = rows.map((r) => (r.kind === 'files' ? `${r.handed.sent.files[0]}${r.alone ? ' alone' : ''}` : r.kind === 'quiet' || r.kind === 'updates' ? `${r.kind}×${r.entries.length}` : r.kind === 'ask' ? `ask ${r.status}` : `${r.kind}@${r.entry.at}`));
+    expect(shown).toEqual(['you@100', '/w/old.html alone', 'updates×1', '/w/new.html', 'said@140', 'quiet×1', '/w/week.html alone', '/w/year.html alone', 'ask answered', 'quiet×1', 'you@400', 'quiet×1']);
+  });
+
+  it('knows what its session’s record has put in front of you that its conversation hasn’t got yet', () => {
+    const item = (at: number, kind: TranscriptItem['kind'], id: string, more: Partial<TranscriptItem> = {}): TranscriptItem => ({ at, kind, text: '', id, failed: false, cursor: at, n: 0, ...more });
+    const present = (at: number, id: string) => item(at, 'tool', id, { sent: { files: [`/w/${id}`], caption: null } });
+    const items = [
+      present(50, 'last-turn'),
+      item(55, 'result', 'last-turn'),
+      present(110, 'logged'),
+      item(115, 'result', 'logged'),
+      present(120, 'new'),
+      item(125, 'result', 'new'),
+      present(130, 'failed'),
+      item(135, 'result', 'failed', { failed: true }),
+      // A reply's links to files are its words.
+      item(140, 'agent', 'links', { sent: { files: ['/w/linked.md'], caption: null } }),
+      present(150, 'running'),
+    ];
+    const entries = [entry('reply', 60, { to: 60 }), entry('you', 100), entry('reply', 118, { along: 'update', handed: [{ at: 110, sent: { files: ['/w/logged'], caption: null } }] })];
+    expect(handedSince(items, entries).map((it) => it.id)).toEqual(['new']);
   });
 
   it('shows a command you ran for its session as the command and what it printed, and what you wrote as you wrote it', () => {

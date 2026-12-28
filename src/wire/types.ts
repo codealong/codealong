@@ -1781,9 +1781,21 @@ ran?: Ran | null,
  * those): what it answered a message you sent into the turn, or another update on the way.
  * It isn't a turn's close: it reads nothing on (`to`) and answers nothing (`heard`).
  */
-along?: BotAlong | null, };
+along?: BotAlong | null, 
+/**
+ * What it put in front of you before this entry that no entry before it has, oldest first (the
+ * engine's voice.rs `hand_over`): each shows where it was handed over, whatever this entry
+ * folds into. A device without it shows none.
+ */
+handed?: Array<BotHanded>, };
 
 export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask" | "dismiss";
+
+export type BotHanded = { 
+/**
+ * When the call was made (ms).
+ */
+at: number, sent: SentFiles, };
 
 export type BotHomeChoice = { bot: string, device: string, account: string | null, folder: string | null, commit: boolean, reviewed: string | null, };
 

@@ -291,7 +291,7 @@ fn note_near(notes: &[Note], at: i64) -> Option<Note> {
 /// How a call came out, as the result its record keeps apart from it says.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Outcome {
-    failed: bool,
+    pub failed: bool,
     at: i64,
 }
 

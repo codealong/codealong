@@ -136,6 +136,54 @@ describe('what a bot on another machine shows you', () => {
     expect(document.body.querySelector('.ca-fileview .ca-fileview-title')?.textContent).toBe('looks.png');
   });
 
+  it('shows the files it put in front of you above what it says of them, each opening from its machine', async () => {
+    const TOUR = '/Users/me/projects/kestrel/tour.html';
+    const PLAN = '/Users/me/projects/kestrel/plan.html';
+    engine.answer('session_files', { bundles: [] });
+    engine.answer('session_file_stat', (args: Record<string, unknown>) => (args.files as FileAt[]).map((at) => ({ path: at.path, shown: at.path, name: at.path.split('/').pop(), kind: 'file', size: 9, changed: 1 })));
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [
+        // On the machine it was on before: only named.
+        { kind: 'reply', at: 1_000, session: '@1a2b3c4d5e:claude:claude:kestrel-3', n: 3, text: 'The first plan.', handed: [{ at: 900, sent: { files: [PLAN], caption: 'The first plan' } }] },
+        { kind: 'you', at: 2_000, text: 'Show me the tour.' },
+        { kind: 'reply', at: 3_000, session: KEY, n: 7, text: 'It’s open above.', handed: [{ at: 2_500, sent: { files: [TOUR], caption: 'The tour, as a page' } }] },
+      ],
+    });
+    const el = await show(
+      <SessionFilesHost sessionKey={KEY} device={{ name: 'Mini', short: '9f8e7d6c5b', color: 'blue', online: true, lastSeen: null }} folder="/Users/me/projects/kestrel" worktree="/Users/me/projects/kestrel" moved={1}>
+        <BotConversation bot={bot({ said: 9_000 })} session={s} now={9_500} onShowSession={() => {}} />
+      </SessionFilesHost>,
+    );
+    await settle();
+    expect(engine.sent('session_file_stat')).toEqual([{ key: KEY, files: [{ cursor: 3_000, n: BOT_SAID, path: TOUR }] }]);
+    const cards = [...el.querySelectorAll('.ca-present')];
+    expect(cards.map((c) => c.querySelector('.ca-present-caption')?.textContent)).toEqual(['The first plan', 'The tour, as a page']);
+    act(() => cards[0].querySelector<HTMLButtonElement>('.ca-fileline')!.click());
+    expect(document.body.querySelector('.ca-fileview')).toBeNull();
+    act(() => cards[1].querySelector<HTMLButtonElement>('.ca-fileline')!.click());
+    expect(document.body.querySelector('.ca-fileview .ca-fileview-title')?.textContent).toBe('tour.html');
+    const reply = [...el.querySelectorAll('.ca-botconv-said')].find((x) => x.textContent?.includes('It’s open above.'))!;
+    expect(cards[1].compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Its reply says when, so the card doesn't.
+    expect(cards[1].closest('.ca-botconv-said')?.querySelector('.ca-botconv-foot')).toBeNull();
+  });
+
+  it('shows a file as its reply about it is written, from its session’s record', async () => {
+    engine.answer('session_page', {
+      items: [
+        { at: 7_000, kind: 'you', text: 'Show me', failed: false, cursor: 400, n: 0 },
+        { at: 8_000, kind: 'tool', id: 't1', text: 'Bash', sent: { files: [LOOKS], caption: 'Both looks' }, failed: false, cursor: 512, n: 1 },
+        { at: 8_100, kind: 'result', id: 't1', text: '', output: '', failed: false, cursor: 600, n: 0 },
+      ],
+      before: null,
+      after: 900,
+    });
+    engine.answer('session_stream', null);
+    const el = await said([{ kind: 'you', at: 7_000, session: KEY, n: 7, text: 'Show me' }], { ...s, status: 'working', lastPromptAt: 7_000 });
+    expect(el.querySelector('.is-writing .ca-present-caption')?.textContent).toBe('Both looks');
+  });
+
   it('makes a file it names open from its machine, found the same way', async () => {
     const PLAN = '/Users/me/projects/kestrel/plan.md';
     engine.answer('session_files', { bundles: [] });

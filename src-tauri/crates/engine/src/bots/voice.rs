@@ -12,6 +12,8 @@
 //!   you sent into the turn while it went on, and its other updates on the way, which a window
 //!   folds. These go in as it moves on from them, a look reading the turn every so often while it
 //!   goes on (`Job::Along`), so what a window showed as it was written is still there afterwards;
+//! - the files it put in front of you in any of its turns (`hand_over`), which show as the card its
+//!   session's record has, where it handed them over;
 //! - what it says by itself (`codealong bot say`), which is how a turn you didn't start speaks;
 //! - a note of each turn you didn't start, with what woke it and its last words in brief, which a
 //!   window folds away unless the turn failed;
@@ -51,7 +53,7 @@ const ALONG_EVERY: i64 = 10_000;
 // What a bot's conversation and status line are, as its windows and your other devices read them,
 // are codealong-peer's (peer/types/src/bots.rs): kept here in those shapes, under the names this
 // module has always given them.
-pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAlong as Along, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
+pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAlong as Along, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotHanded as Handed, BotStatusLine as StatusLine};
 
 /// A bot's conversation, where `support` is Codealong's data folder.
 /// A bot's conversation and its status line, in its folder.
@@ -1030,6 +1032,26 @@ fn unsaid(entries: &mut Vec<Entry>, log: &[Entry], key: &str, n: u32) {
     entries.retain(|e| e.along.is_none() || !said.contains(&(e.at, e.text.as_str())));
 }
 
+/// Gives `entries`, what a look at `items` adds to `log` (oldest first, and none of them yours),
+/// the files the bot put in front of you there (`Item::sent`), each call to the first entry written
+/// after it, unless the log has it already. A call in a turn going on that nothing's been written
+/// after waits for the look that writes something, which reads it again. One that failed or was
+/// refused put nothing in front of you, and a reply's links to files are its words, not handed over.
+fn hand_over(entries: &mut [Entry], items: &[Item], log: &[Entry], key: &str, n: u32) {
+    let came = crate::presented::outcomes(items);
+    let had: Vec<&Handed> = log.iter().filter(|e| same_session(e, key, n)).flat_map(|e| &e.handed).collect();
+    for it in items.iter().filter(|i| i.kind == "tool" && !i.failed) {
+        let Some(sent) = it.sent.clone().filter(|_| !it.id.as_ref().and_then(|id| came.get(id)).is_some_and(|o| o.failed)) else { continue };
+        let handed = Handed { at: it.at, sent };
+        if had.contains(&&handed) {
+            continue;
+        }
+        if let Some(e) = entries.iter_mut().find(|e| e.at >= it.at) {
+            e.handed.push(handed);
+        }
+    }
+}
+
 /// Reads what session `key` has said along the turn it's taking, of what it recorded since `from`,
 /// `read` reading its pages, into bot `bot`'s conversation, leaving the turn and any before it to
 /// be closed once it's over (`take_in_seen`, which reads from `from` again). Also reconciles
@@ -1063,6 +1085,7 @@ fn take_along(
     yours.sort_by_key(|(at, _)| *at);
     let mut along = read_turns(&items, &yours, &[], key, n, false, None, true);
     unsaid(&mut along, &log, key, n);
+    hand_over(&mut along, &items, &log, key, n);
     let mut entries = confirmed;
     entries.extend(along);
     entries.sort_by_key(|e| (e.at, e.kind != Kind::You));
@@ -1128,6 +1151,7 @@ fn take_in_seen(
     let prior = last_turn_kind(&log, key, n);
     let mut closed = read_turns(&items, &yours, &posts, key, n, failed, prior, false);
     unsaid(&mut closed, &log, key, n);
+    hand_over(&mut closed, &items, &log, key, n);
     // An earlier reply or post you haven't seen yet must survive a subsequent `Job::Hush` even if
     // the woken turn says nothing or records no new items. Writing to the bot or dismissing its
     // ask (empty `session`, unlike a bot's own withdrawal) means you've dealt with what came
