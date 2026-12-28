@@ -75,7 +75,9 @@
       await until(function () { return /Security obligations/.test(title()); }, 5000, 'the bot again');
       all('.ca-panelhead .ca-botmark').find(function (b) { return /bot:security/.test(b.title); }).click();
       await until(function () { return q('.ca-botdlg'); }, 5000, 'its settings again');
-      all('.ca-botdlg .ca-check input').find(function (i) { return /Quiet/.test(i.closest('label').textContent); }).click();
+      var loud = button(q('.ca-botdlg'), 'Loud');
+      loud.click();
+      await until(function () { return loud.getAttribute('aria-checked') === 'true'; }, 3000, 'Loud picked');
       side()[0].click();
       var ask = await until(function () { return q('.ca-scrim .ca-dialog'); }, 3000, 'asked about what changed');
       check('leaving with a change asks', /Save your changes\?/.test(ask.textContent), ask.textContent);
