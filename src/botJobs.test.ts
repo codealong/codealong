@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsWith, BY_HAND, FIRST_RUN, freeBotName, JOBS, jobOf, makeOp, needSays, ruleOf } from './botJobs';
+import { accountsWith, BY_HAND, FIRST_RUN, freeName, JOBS, jobOf, makeOp, needSays, ruleOf, whenOf } from './botJobs';
 import * as fx from './testing/fixtures';
 import type { Mcp } from './types';
 import { newBot } from './ui/BotDialog';
@@ -17,6 +17,16 @@ describe('a new bot’s times', () => {
     expect(at('monthly')).toBe('monthly 1 9:00');
     expect(at('hourly')).toBe('every 1h');
     expect(at('other', { rule: ' mon,thu 10:30 ' })).toBe('mon,thu 10:30');
+  });
+
+  it('read back as they were picked, and any other as it’s written', () => {
+    for (const rule of ['weekdays 9:00', 'daily 18:30', 'fri 16:00', 'monthly 1 9:00', 'every 1h']) {
+      const when = whenOf(rule);
+      expect(when.often, rule).not.toBe('other');
+      expect(ruleOf(when)).toBe(rule);
+    }
+    expect(whenOf('Weekdays 09:00')).toEqual(whenOf('weekdays 9:00'));
+    for (const rule of ['mon,thu 10:30', 'every 2h', 'cron 0 9 * * 1-5', 'daily 6pm', 'monthly last 17:00']) expect(whenOf(rule)).toMatchObject({ often: 'other', rule });
   });
 
   it('are none for a bot only you wake', () => {
@@ -57,8 +67,8 @@ describe('the jobs to start from', () => {
 
   it('are named so that a second one can be made', () => {
     const bots = [fx.bot({ name: 'Morning brief' }), fx.bot({ name: 'morning brief 2' })];
-    expect(freeBotName('Morning brief', bots)).toBe('Morning brief 3');
-    expect(freeBotName('Weekly report', bots)).toBe('Weekly report');
+    expect(freeName('Morning brief', bots)).toBe('Morning brief 3');
+    expect(freeName('Weekly report', bots)).toBe('Weekly report');
   });
 });
 

@@ -18,6 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { botHome, botMoveStatus, botOp, cancelBotMove, teamBotOp } from '../api';
+import { jobOf } from '../botJobs';
 import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem, botOfSession, botUnsaved } from '../bots';
 import { closeBotDialog, holdBotPage, leaveBotPage, openingTab, openTeamBot, stayOnBotPage, useLeavingBotPage, type BotOfSession, type BotTab } from '../botDialog';
 import { tildePath } from '../format';
@@ -33,7 +34,9 @@ import type { LinkedSettings } from './LinkedBot';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
 import { BotWork, type BotPause } from './BotFace';
+import { AllSettings, BotAsks, BotCard, CardRow, ReadsRow } from './BotCard';
 import { BotNew, useNewBot, type NewBot } from './BotNew';
+import { BotRuns, useBotRuns } from './BotRuns';
 import { FaceButton, useBotFace } from './BotFacePicker';
 import { BotMemory, BotTeam, Part, People, SharedInstructions, StopSharing } from './BotTeam';
 import { FieldPicker } from './FieldPicker';
@@ -63,8 +66,8 @@ const NEVER = 'Whatever it may do, a bot never reviews or approves a PR, removes
 /** What a new bot's box says while it's empty: a job, as you'd ask someone to do it. */
 const NEW_HINT = 'Every weekday, look through our support inbox, tell me which messages need an answer from me, and draft replies to the rest.';
 
-/** What its standing prompt is for, while it's empty. */
-const HINT = "Who it is, what it looks after and how: each of its sessions starts from this, before what's sent to it. What a schedule asks of it now goes in that schedule.";
+/** What an existing bot's box is for, while it's empty. */
+const HINT = 'What it looks after and how. Each of its sessions starts from this, before what’s sent to it.';
 
 /** What a bot is, over a new one's settings. */
 const NEW_BOT_LEDE = 'An agent with a name of its own that keeps at a job for you, on a schedule or when you write to it. Or start a session and ask it to make the bot you want.';
@@ -189,6 +192,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   const team = teamBotOf(useTeamBots(), bot) ?? adding;
   const face = useBotFace(draft, setDraft, bot, choices.accounts, !!linked || !!adding);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
+  const runs = useBotRuns(linked ? null : bot, board);
   const made = useNewBot({ board, accounts: choices.accounts, draft, setDraft, blank: newBot, chooseFace: face.choose, watch });
   // A new one is told its job first, or made of a session, named; one there is takes the keyboard as
   // a page does.
@@ -199,7 +203,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   const [moving, setMoving] = useState('');
   const pending = usePendingMove(bot?.id, setError);
 
-  const saver = saverOf({ bot, from, adding, linked, made, drawn: face.chosen, watch });
+  const saver = saverOf({ bot, from, adding, linked, made, runs, drawn: face.chosen, watch });
   const save = () => {
     setBusy(true);
     setError(null);
@@ -220,7 +224,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   };
   // A schedule that wakes it shows in Schedules, the page going, once nothing Save would change
   // waits here: closing would lose it.
-  const unsaved = (b: BotItem) => botUnsaved(b, draft, { autoEmoji: face.auto, watch: watch.changed, picture: face.chosen != null });
+  const unsaved = (b: BotItem) => botUnsaved(b, draft, { autoEmoji: face.auto, watch: watch.changed || runs.changed, picture: face.chosen != null });
   // A new one holds something once you name it or tell it anything.
   const holds = useLatest(() => busy || (bot ? unsaved(bot) : draft.name !== blank.name || draft.prompt !== blank.prompt || !!draft.own || !!draft.takes));
   useEffect(() => holdBotPage(() => holds.current()), [holds]);
@@ -256,7 +260,8 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
       }}
     />
   );
-  const settings = <BotSettings bot={bot} shared={!!adding || !!bot?.shared} other={other} draft={draft} setDraft={setDraft} choices={choices} watch={watch} linked={linked} devices={devices} onMove={setMoving} />;
+  const shared = !!adding || !!bot?.shared;
+  const settings = <BotSettings bot={bot} shared={shared} other={other} draft={draft} setDraft={setDraft} choices={choices} watch={watch} linked={linked} devices={devices} onMove={setMoving} />;
   return (
     <>
     <Dialog
@@ -318,7 +323,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
               {faceButton}
               <div className="ca-botdlg-names">
                 {nameField}
-                {adding ? <span className="ca-botdlg-by">{sharedWords(adding)}</span> : handle}
+                {adding && <span className="ca-botdlg-by">{sharedWords(adding)}</span>}
               </div>
             </div>
             <DialogTop bot={bot} team={team} tab={tab} onTab={setTab} />
@@ -336,16 +341,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
               setDraft={setDraft}
               onStop={() => setAsking('stop')}
               work={() => bot && (linked?.work(pause(bot)) ?? <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={pause(bot)} />)}
-              settings={
-                <>
-                  <div className="ca-scheddlg-row">
-                    <BotFolder draft={draft} setDraft={setDraft} choices={choices} />
-                    <BotPlace draft={draft} setDraft={setDraft} />
-                  </div>
-                  <StandingPrompt shared={!!adding || !!bot?.shared} draft={draft} setDraft={setDraft} choices={choices} now={now} />
-                  {settings}
-                </>
-              }
+              settings={<SettingsTab bot={bot} shared={shared} linked={linked} board={board} draft={draft} setDraft={setDraft} choices={choices} now={now} runs={runs} watching={!!watch.value} handle={!adding && handle} rest={settings} onItsWork={() => setTab('work')} onShowSchedule={onShowSchedule && showSchedule} />}
             />
           </>
         )}
@@ -356,13 +352,13 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   );
 }
 
-type Saver = Pick<BotDialogProps, 'bot' | 'from' | 'adding' | 'linked'> & { made: NewBot; drawn: DrawnFace | null; watch: ReturnType<typeof useBotWatch> };
+type Saver = Pick<BotDialogProps, 'bot' | 'from' | 'adding' | 'linked'> & { made: NewBot; runs: ReturnType<typeof useBotRuns>; drawn: DrawnFace | null; watch: ReturnType<typeof useBotWatch> };
 
 /** Saves what the page holds, and says the bot's id: on its own machine, as your copy of the team's,
  *  of a session of yours, or here. Saved here, a picture drawn here and picked is its face, while
  *  its face is a picture, and what it keeps watch over follows the bot as it's saved, a new one by
- *  the id it was given. */
-function saverOf({ bot, from, adding, linked, made, drawn, watch }: Saver): (b: Bot) => Promise<string> {
+ *  the id it was given; when one there is runs is saved after it. */
+function saverOf({ bot, from, adding, linked, made, runs, drawn, watch }: Saver): (b: Bot) => Promise<string> {
   if (linked) return (b) => linked.save(b).then(() => b.id);
   if (adding) return (b) => teamBotOp({ op: 'add', room: adding.room, id: adding.id, version: adding.version, bot: b }).then(() => refreshTeamBots()).then(() => b.id);
   const opOf = (b: Bot): BotOp => {
@@ -373,6 +369,8 @@ function saverOf({ bot, from, adding, linked, made, drawn, watch }: Saver): (b: 
     const done = await botOp(opOf(b), b.drawn != null ? drawn : null);
     const id = done && 'slug' in done ? done.id : b.id;
     await watch.apply(id);
+    // Last, so that one that can't be saved is all that's left to try again.
+    if (bot) await runs.apply(id, b.name);
     return id;
   };
 }
@@ -475,6 +473,66 @@ function BotPlace({ draft, setDraft }: Omit<SettingProps, 'choices'>) {
   return <Select label="Where its sessions run" value={(draft.place ?? '') as StartPlace | ''} options={PLACES} onPick={(p) => setDraft({ ...draft, place: p || null })} />;
 }
 
+interface SettingsTabProps extends SettingProps, Pick<BotDialogProps, 'bot' | 'linked' | 'board' | 'now' | 'onShowSchedule'> {
+  shared: boolean;
+  runs: ReturnType<typeof useBotRuns>;
+  /** It keeps watch over a project, or will once saved. */
+  watching: boolean;
+  handle: ReactNode;
+  /** What's under All settings besides its handle and where its sessions run. */
+  rest: ReactNode;
+  /** Shows Its work, which has the schedules of a bot on another machine. */
+  onItsWork: () => void;
+}
+
+/** The Settings tab of a bot there is, or of a copy being added: what it takes care of, the card New
+ *  bot has too (BotCard.tsx), and the rest under All settings. */
+function SettingsTab({ bot, shared, linked, board, now, runs, watching, handle, rest, onItsWork, onShowSchedule, ...p }: SettingsTabProps) {
+  const { draft, setDraft, choices } = p;
+  // A copy's instructions are the team's, and another machine's connectors aren't read here.
+  const need = shared || linked ? undefined : jobOf(draft.prompt)?.needs;
+  return (
+    <>
+      <StandingPrompt {...p} shared={shared} now={now} />
+      <BotCard>
+        {bot && (
+          <CardRow label="Runs">
+            {linked ? (
+              <button type="button" className="ca-linkbtn ca-botcard-more" onClick={onItsWork}>See its schedules on {linked.machine}</button>
+            ) : (
+              <BotRuns runs={runs} watching={watching} now={now} paused={draft.paused} onResume={() => setDraft({ ...draft, paused: false })} onShowSchedule={onShowSchedule} />
+            )}
+          </CardRow>
+        )}
+        <CardRow label="Where"><BotFolder {...p} /></CardRow>
+        <ReadsRow need={need} board={board} accounts={choices.accounts} account={draft.account} />
+        {/* A copy of the team's says it, as one that was told to ask does; its home's to change. */}
+        {(shared || draft.asksFirst) && !linked && <CardRow label="May"><BotAccess draft={draft} setDraft={setDraft} /></CardRow>}
+      </BotCard>
+      <AllSettings>
+        <div className="ca-scheddlg-row">
+          {handle}
+          <BotPlace draft={draft} setDraft={setDraft} />
+        </div>
+        {rest}
+      </AllSettings>
+    </>
+  );
+}
+
+/** Whether its sessions ask before they change anything. */
+function BotAccess({ draft, setDraft }: Omit<SettingProps, 'choices'>) {
+  return (
+    <Select
+      label="Permissions"
+      title="Ask before it changes anything has every session of it ask first, whatever its account's settings start one in"
+      value={draft.asksFirst ? 'ask' : ''}
+      options={ACCESS}
+      onPick={(access) => setDraft({ ...draft, asksFirst: access === 'ask' })}
+    />
+  );
+}
+
 interface BotPromptProps extends SettingProps {
   label: string;
   hint: string;
@@ -515,7 +573,11 @@ function BotPrompt({ draft, setDraft, choices, label, hint, text, onText, now, b
 function StandingPrompt({ shared, ...p }: SettingProps & { shared: boolean; now: number }) {
   const { draft, setDraft } = p;
   if (shared) return <BotPrompt {...p} label="What you add to its instructions" hint="Your own additions to its instructions (optional)" text={draft.own ?? ''} onText={(own) => setDraft({ ...draft, own })} />;
-  return <BotPrompt {...p} label="Its standing prompt" hint={HINT} text={draft.prompt} onText={(prompt) => setDraft({ ...draft, prompt })} />;
+  return (
+    <BotAsks title="What it takes care of">
+      <BotPrompt {...p} label="What it takes care of" hint={HINT} text={draft.prompt} onText={(prompt) => setDraft({ ...draft, prompt })} />
+    </BotAsks>
+  );
 }
 
 /** The rest of its Settings tab, which a new one has under All settings: what to send it from the
@@ -557,16 +619,6 @@ function BotSettings({ bot, shared, other, draft, setDraft, choices, watch, link
             value={draft.helperDevice ?? ''}
             options={choices.helpers}
             onPick={(helperDevice) => setDraft({ ...draft, helperDevice })}
-          />
-        )}
-        {/* A copy of the team's says it, as one that was told to ask does; its home's to change. */}
-        {(shared || draft.asksFirst) && !linked && (
-          <Select
-            label="Permissions"
-            title="Ask before it changes anything has every session of it ask first, whatever its account's settings start one in"
-            value={draft.asksFirst ? 'ask' : ''}
-            options={ACCESS}
-            onPick={(access) => setDraft({ ...draft, asksFirst: access === 'ask' })}
           />
         )}
         <Seg label="How much you hear from it" options={HEARD} value={draft.heard ?? 'normal'} onPick={(heard) => setDraft({ ...draft, heard: heard === 'normal' ? undefined : heard })} />

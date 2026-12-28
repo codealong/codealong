@@ -16,12 +16,12 @@ import { keysIn } from '../platform';
 import { useLatest } from '../latest';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import { enterEndsTalk } from '../talk';
-import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
+import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
 import { botAddress } from '../botConversation';
 import { replyUnavailable } from '../devices';
 import { scopeWords } from '../orchestrators';
-import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
+import { OUTCOME_ICON, OUTCOME_WORD } from '../schedules';
 import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import type { Attachment, Bot, BotItem, DeviceView, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
@@ -37,6 +37,7 @@ import { VoiceButtons } from './SessionReply';
 import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
 import { BotAskOver } from './BotAsk';
+import { WakeRow } from './BotRuns';
 import { ArchivedBotPanel } from './BotArchive';
 import { BotConversation, BotStatus } from './BotConversation';
 import { SessionFilesHost } from './filePreview/SessionFiles';
@@ -122,12 +123,7 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
         {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">Its schedules wake it again once you save.</p>}
         {triggers.length === 0 && <p className="ca-schedinsp-note">Nothing wakes it yet: a schedule can (Wakes a bot, in its dialog), and so does what you write to it.</p>}
         {triggers.map((s) => (
-          <button key={s.id} type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${s.name}: ${s.whenWords}${onShowSchedule ? '. Click to show it in Schedules.' : ''}`} disabled={!onShowSchedule} onClick={() => onShowSchedule?.(s.id)}>
-            <Icon name={s.finished != null ? 'check' : s.paused || pause?.paused ? 'player-pause' : whenIcon(s.when)} size={11} />
-            <span className="ca-sessinsp-kin-title">{s.name}</span>
-            <span className="ca-sessinsp-kin-age">{s.finished != null ? 'Finished' : s.whenWords}</span>
-            {s.nextAt != null && s.finished == null && !s.paused && !pause?.paused && <span className="ca-sessinsp-kin-age">{resetsPhrase(s.nextAt, now)}</span>}
-          </button>
+          <WakeRow key={s.id} schedule={s} paused={!!pause?.paused} now={now} onShow={onShowSchedule} />
         ))}
       </section>
       {kept.length > 0 && (

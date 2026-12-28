@@ -1,11 +1,11 @@
-/* New bot's page (BotNew.tsx): what it should take care of, the jobs to start from, and a card of
-   what comes of it, a line each. */
+/* What a bot takes care of, and a card of the rest a line each, as New bot's page and Bot settings
+   both have them (BotCard.tsx), with the jobs New bot starts from (BotNew.tsx). */
 
-.ca-botnew-ask {
+.ca-botcard-ask {
   display: grid;
   gap: var(--space-2);
 }
-.ca-botnew-ask h3 {
+.ca-botcard-ask h3 {
   margin: 0;
   font: var(--type-heading-lg);
   color: var(--ink);
@@ -60,43 +60,47 @@
   opacity: 0.5;
 }
 
-.ca-botnew-card {
+.ca-botcard {
   display: grid;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
 }
-.ca-botnew-row {
+.ca-botcard-row {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
 }
-.ca-botnew-row + .ca-botnew-row {
+.ca-botcard-row + .ca-botcard-row {
   border-top: 1px solid var(--line);
 }
-.ca-botnew-row > span {
+.ca-botcard-row > span {
   font: var(--type-meta-strong);
   color: var(--ink-3);
 }
-.ca-botnew-when {
+.ca-botcard-when {
   display: grid;
   gap: var(--space-2);
 }
-.ca-botnew-when small {
+.ca-botcard-when small {
   font: var(--type-meta);
   color: var(--ink-3);
 }
-.ca-botnew-times {
+/* A link under a line's own words. */
+.ca-botcard-more {
+  justify-self: start;
+}
+.ca-botcard-times {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-.ca-botnew-times > .ca-start-select {
+.ca-botcard-times > .ca-start-select {
   flex: none;
 }
-.ca-botnew-field {
+.ca-botcard-field {
   box-sizing: border-box;
   height: 30px;
   padding: 0 var(--space-2);
@@ -107,16 +111,16 @@
   font: var(--type-body);
   outline: none;
 }
-.ca-botnew-field.is-rule {
+.ca-botcard-field.is-rule {
   flex: 1 1 160px;
   min-width: 0;
   font: var(--type-code);
 }
-.ca-botnew-field:focus {
+.ca-botcard-field:focus {
   border-color: var(--focus);
   box-shadow: var(--shadow-focus);
 }
-.ca-botnew-needs {
+.ca-botcard-needs {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
@@ -124,21 +128,21 @@
   font: var(--type-body);
   color: var(--ink-2);
 }
-.ca-botnew-needs svg {
+.ca-botcard-needs svg {
   flex: none;
   margin-top: 2px;
 }
-.ca-botnew-needs.is-missing svg {
+.ca-botcard-needs.is-missing svg {
   color: var(--attn);
 }
 
-.ca-botnew-all > summary {
+.ca-botcard-all > summary {
   width: fit-content;
   font: var(--type-meta-strong);
   color: var(--ink-2);
   cursor: pointer;
 }
-.ca-botnew-settings {
+.ca-botcard-settings {
   display: grid;
   gap: var(--space-3);
   padding-top: var(--space-3);

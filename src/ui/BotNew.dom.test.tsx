@@ -126,7 +126,7 @@ describe('New bot', () => {
     const has = (account: string, ...names: string[]) => ({ account, servers: names.map((name) => ({ name, from: 'connector' })), asOf: fx.NOW });
     const p = await page({ mcp: [has('atlas', 'Figma'), has('kestrel', 'Gmail')] });
     click(byText(p.el, '.ca-botnew-job', 'Inbox triage'));
-    expect(p.el.querySelector('.ca-botnew-needs')?.textContent).toBe('Gmail, on kestrel');
+    expect(p.el.querySelector('.ca-botcard-needs')?.textContent).toBe('Gmail, on kestrel');
     act(() => p.el.querySelector('form')!.requestSubmit());
     await settle();
     expect(p.made()[0].bot.account).toBe('kestrel');
@@ -144,7 +144,7 @@ describe('New bot', () => {
     click(byText(p.el, '.ca-botnew-job', 'Inbox triage'));
     write(p.box(), '');
     write(p.box(), 'Tell me when the Kestrel build breaks.');
-    expect(p.el.querySelector('.ca-botnew-needs, .ca-botnew-job.is-on')).toBeNull();
+    expect(p.el.querySelector('.ca-botcard-needs, .ca-botnew-job.is-on')).toBeNull();
     act(() => p.el.querySelector('form')!.requestSubmit());
     await settle();
     expect(p.made()[2].bot.account).toBe('');
@@ -153,13 +153,13 @@ describe('New bot', () => {
     p.draw({ mcp: [has('atlas', 'Figma')] });
     await settle();
     click(byText(p.el, '.ca-botnew-job', 'Inbox triage'));
-    expect(p.el.querySelector('.ca-botnew-needs.is-missing')?.textContent).toContain('None of your accounts can read your mail yet');
+    expect(p.el.querySelector('.ca-botcard-needs.is-missing')?.textContent).toContain('None of your accounts can read your mail yet');
     expect(p.make().disabled).toBe(false);
   });
 
   it('has the rest of its settings put away under All settings', async () => {
     const p = await page();
-    const all = p.el.querySelector<HTMLDetailsElement>('details.ca-botnew-all')!;
+    const all = p.el.querySelector<HTMLDetailsElement>('details.ca-botcard-all')!;
     expect(all.open).toBe(false);
     expect(all.querySelector('.ca-botdlg-takes')).not.toBeNull();
     expect(all.querySelector('.ca-botdlg-handle')).not.toBeNull();

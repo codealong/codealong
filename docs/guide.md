@@ -8755,7 +8755,8 @@ you change what you like. With words of your own in the box the jobs wait until 
   you've let it do from then on (*don't ask again*) holds for its next session too.
 - **Reads** shows for a job that needs a connector (Inbox triage needs your mail). The bot goes on an
   account that has it, unless you picked one, and the page says so where none has.
-- **All settings** has everything else a bot's settings do.
+- **All settings** has everything else a bot's settings do. It stays open or put away as you left it,
+  for every bot.
 
 **Make bot** makes it with the schedule that wakes it, named after it, all at once, and shows its
 conversation. A time that can't be read makes nothing and says why. It may do what its account's
@@ -8902,8 +8903,13 @@ model picks for it, as the settings do. A bot's settings are a page in place of 
 panel or Edit bot… in its menu, with the way back at its top left (or Escape) and **Open
 conversation** at its right. Going anywhere else from the sidebar leaves them too; with something
 changed, they ask first whether to save it, discard it or keep editing. They
-label none of their fields: each says what it is in its tooltip. Only New bot's page says what a bot
-is, and labels what it asks. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
+have the box and the card New bot has, its name and face over them, and the rest under **All
+settings**, where each says what it is in its tooltip. **Runs** has the times of a bot woken by
+nothing, or by one schedule at set times, to change there: a first time makes that schedule once you
+save, another time changes it and keeps what it asks of the bot, and *Only when I write to it* pauses
+it rather than remove it. A bot with several schedules, or one that something else sets off, lists
+them there, each a click from Schedules. While all its schedules are paused it says so, with
+**Resume**. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
 ones last, each a click from its panel in Schedules (once what you changed in the settings is saved
 or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
