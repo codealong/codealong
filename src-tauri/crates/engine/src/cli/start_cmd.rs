@@ -688,6 +688,10 @@ impl Machine<'_> {
     fn disk(&self) -> Option<&Disk> {
         self.load.and_then(|l| l.disk.as_ref())
     }
+
+    fn idle(&self) -> Option<u32> {
+        self.load.and_then(|l| l.cpu_idle)
+    }
 }
 
 /// Free disk past which more is no better: a worktree and its builds have all the room they need.
@@ -700,9 +704,10 @@ enum By {
     Room,
     /// Whether its disk is almost full, when what any session writes may fail.
     Full,
-    /// Its level: calm, busy or strained.
+    /// How little its CPUs and memory have left (`load::spare_level`): calm, busy or strained.
     Level,
-    PerCpu,
+    /// The share of their time its CPUs sit idle.
+    Idle,
     Free,
 }
 
@@ -712,37 +717,42 @@ impl By {
     /// stops them and everything else writing there, where a machine short of CPUs only takes
     /// longer. So one that's almost full comes last, however idle. A chat writes next to nothing
     /// and goes by load first; its disk counts before the numbers only when it's almost full.
-    /// Levels come before numbers, since they're where a difference starts to be felt.
+    /// Levels come before numbers, since they're where a difference starts to be felt. How busy the
+    /// CPUs are is their idle time, not the load average the windows say (load.rs `spare_level`).
     fn order(worktree: bool) -> [By; 4] {
         match worktree {
-            true => [By::Room, By::Level, By::Free, By::PerCpu],
-            false => [By::Level, By::Full, By::PerCpu, By::Free],
+            true => [By::Room, By::Level, By::Free, By::Idle],
+            false => [By::Level, By::Full, By::Idle, By::Free],
         }
     }
 
     /// Whether `a` is clearly better than `b` by this. The numbers move all the time, so it takes a
-    /// quarter's difference, and for load half a task for each CPU too. What a machine doesn't say
-    /// (an older build its disk, Windows its load average) counts as the middle level, and as no
-    /// number, which sets nothing apart.
+    /// quarter's difference, and for idle time ten points of a percent too. What a machine doesn't
+    /// say (an older build its disk or its idle time, one just started its idle time) counts as the
+    /// middle level, and as no number, which sets nothing apart.
     fn ahead(self, a: &Machine, b: &Machine) -> bool {
         let room = |m: &Machine| m.disk().map_or(LoadLevel::Busy, crate::load::room_level);
         let full = |m: &Machine| m.disk().is_some_and(|d| d.level == LoadLevel::Strained);
-        let level = |m: &Machine| m.load.map_or(LoadLevel::Busy, |l| l.level);
-        // In tenths, as it's read (load.rs `rounded`): 0.7 less 0.2 is a little under a half.
-        let per_cpu = |m: &Machine| m.load.and_then(|l| l.per_cpu).map(|p| (p * 10.0).round() as i64);
+        let level = |m: &Machine| m.load.map_or(LoadLevel::Busy, crate::load::spare_level);
         let free = |m: &Machine| m.disk().map(|d| d.free.min(ROOM_ENOUGH));
         match self {
             By::Room => room(a) < room(b),
             By::Full => !full(a) && full(b),
             By::Level => level(a) < level(b),
-            By::PerCpu => per_cpu(a).zip(per_cpu(b)).is_some_and(|(a, b)| b - a >= 5 && b * 4 >= a * 5),
+            By::Idle => a.idle().zip(b.idle()).is_some_and(|(a, b)| a >= b + 10 && a * 4 >= b * 5),
             By::Free => free(a).zip(free(b)).is_some_and(|(a, b)| a > b && a >= b + b / 4),
         }
     }
 
     /// What sets `a` ahead of `b` by this, in a few words.
     fn words(self, a: &Machine, b: &Machine) -> String {
-        use crate::load::{gb_words, level_word};
+        use crate::load::{cpu_spare_level, gb_words, spare_level};
+        let idle = || match (a.idle(), b.idle()) {
+            (Some(x), Some(y)) => format!("CPUs {x}% idle, against {y}% {}", b.at()),
+            (Some(x), None) => format!("CPUs {x}% idle, and {} doesn’t say", b.name),
+            (None, Some(y)) => format!("{}’s CPUs are only {y}% idle", b.name),
+            (None, None) => "CPUs with more to spare".into(),
+        };
         match self {
             By::Room | By::Full | By::Free => match (a.disk(), b.disk()) {
                 (Some(x), Some(y)) if x.free > y.free => format!("{} of disk free, against {} {}", gb_words(x.free), gb_words(y.free), b.at()),
@@ -750,15 +760,13 @@ impl By {
                 (Some(x), None) => format!("{} of disk free, and {} doesn’t say", gb_words(x.free), b.name),
                 (None, None) => "more disk free".into(),
             },
-            By::Level => match (a.load, b.load) {
-                (Some(x), Some(y)) => format!("{}, and {} is {}", level_word(x.level), b.name, level_word(y.level)),
-                (Some(x), None) => format!("{}, and {} doesn’t say how busy it is", level_word(x.level), b.name),
-                (None, _) => format!("{} is {}", b.name, level_word(b.load.map_or(LoadLevel::Busy, |l| l.level))),
+            // Whichever puts the other at its level: its memory only where its CPUs alone don't.
+            By::Level => match b.load {
+                Some(y) if cpu_spare_level(y) < spare_level(y) && spare_level(y) == LoadLevel::Strained => format!("{}’s memory is critical", b.name),
+                Some(y) if cpu_spare_level(y) < spare_level(y) => format!("{}’s memory is getting short", b.name),
+                _ => idle(),
             },
-            By::PerCpu => {
-                let load = |m: &Machine| m.load.and_then(|l| l.per_cpu).unwrap_or_default();
-                format!("a load of {} per CPU, against {} {}", load(a), load(b), b.at())
-            }
+            By::Idle => idle(),
         }
     }
 }
@@ -851,8 +859,15 @@ mod tests {
 
     const GB: u64 = 1_000_000_000;
 
-    fn load(level: LoadLevel, per_cpu: Option<f64>, disk: Option<Disk>) -> Option<Load> {
-        Some(Load { level, cpus: 10, per_cpu, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, disk })
+    /// A machine whose CPUs are `cpu_idle` percent idle, with memory enough. Its load average says
+    /// it's strained, which placement doesn't go by.
+    fn load(cpu_idle: impl Into<Option<u32>>, disk: Option<Disk>) -> Option<Load> {
+        let strained = LoadLevel::Strained;
+        Some(Load { level: strained, cpus: 10, per_cpu: Some(32.0), memory_free: None, memory_short: false, cpu_level: Some(strained), memory_level: Some(LoadLevel::Calm), cpu_idle: cpu_idle.into(), disk })
+    }
+
+    fn short_of_memory(load: Option<Load>, level: LoadLevel) -> Option<Load> {
+        load.map(|l| Load { memory_level: Some(level), ..l })
     }
 
     /// A disk of `size` GB with `free` of them free, at the level load.rs puts it at.
@@ -882,9 +897,8 @@ mod tests {
 
     #[test]
     fn placement_prefers_here_on_a_tie_and_only_considers_connected_ready_workers() {
-        use LoadLevel::*;
-        let at = |level| load(level, None, None);
-        let mut view = machines(at(Busy), vec![worker("Busy", at(Busy)), worker("Free", at(Calm)), worker("Strained", at(Strained))]);
+        let at = |idle: u32| load(idle, None);
+        let mut view = machines(at(20), vec![worker("Busy", at(20)), worker("Free", at(60)), worker("Strained", at(5))]);
         for worktree in [false, true] {
             assert_eq!(order(&view, worktree), ["free", "", "busy", "strained"]);
         }
@@ -892,19 +906,18 @@ mod tests {
         view.devices[1].device.remote_control = false;
         view.devices[2].device.delegation = false;
         assert_eq!(order(&view, false), [""]);
-        view.devices = vec![worker("Ready", at(Calm))];
+        view.devices = vec![worker("Ready", at(60))];
         view.enabled = false;
         assert_eq!(order(&view, false), [""]);
         assert_eq!(why(&view, false), "Picked this machine: no other machine is ready to take it.");
     }
 
-    /// Two strained machines, one with a small disk that's filling up: the tie on load kept a
-    /// helper on it, whichever machine asked.
+    /// Two machines at work, one with a small disk that's filling up: the tie on load kept a helper
+    /// on it, whichever machine asked.
     #[test]
     fn placement_leaves_a_machine_short_of_disk_where_load_is_a_tie() {
-        use LoadLevel::Strained;
-        let small = load(Strained, Some(5.0), disk(22, 228));
-        let roomy = load(Strained, Some(5.0), disk(93, 995));
+        let small = load(5, disk(22, 228));
+        let roomy = load(5, disk(93, 995));
         let from_small = machines(small.clone(), vec![worker("Atlas", roomy.clone())]);
         let from_roomy = machines(roomy, vec![worker("Kestrel", small)]);
         for worktree in [false, true] {
@@ -917,62 +930,75 @@ mod tests {
 
     #[test]
     fn placement_goes_by_disk_first_for_a_worktree_and_load_first_for_a_chat() {
-        use LoadLevel::*;
-        // Idle and almost full, against strained with room.
-        let full = machines(load(Calm, Some(0.1), disk(8, 1000)), vec![worker("Atlas", load(Strained, Some(9.0), disk(400, 1000)))]);
+        // Idle and almost full, against no CPU to spare with room.
+        let full = machines(load(90, disk(8, 1000)), vec![worker("Atlas", load(5, disk(400, 1000)))]);
         assert_eq!(order(&full, true), ["atlas", ""]);
         assert_eq!(order(&full, false), ["", "atlas"]);
-        assert_eq!(why(&full, false), "Picked this machine: calm, and Atlas is strained.");
+        assert_eq!(why(&full, false), "Picked this machine: CPUs 90% idle, against 5% on Atlas.");
         // Almost full comes last for a worktree, after one getting full and one that doesn't say.
-        let view = machines(load(Calm, Some(0.1), disk(8, 1000)), vec![worker("Atlas", load(Strained, Some(9.0), disk(30, 1000))), worker("Kestrel", load(Strained, Some(9.0), None))]);
+        let view = machines(load(90, disk(8, 1000)), vec![worker("Atlas", load(5, disk(30, 1000))), worker("Kestrel", load(5, None))]);
         assert_eq!(order(&view, true), ["atlas", "kestrel", ""]);
         // Both calm: a chat passes over the one that's almost full, though it's the idler.
-        let calm = machines(load(Calm, Some(0.1), disk(8, 1000)), vec![worker("Atlas", load(Calm, Some(0.7), disk(400, 1000)))]);
+        let calm = machines(load(90, disk(8, 1000)), vec![worker("Atlas", load(40, disk(400, 1000)))]);
         assert_eq!(order(&calm, false), ["atlas", ""]);
         // 45 GB is more room than 30, though it's the bigger disk that's called getting full.
-        let sizes = machines(load(Calm, Some(0.1), disk(30, 250)), vec![worker("Atlas", load(Calm, Some(0.1), disk(45, 1000)))]);
+        let sizes = machines(load(90, disk(30, 250)), vec![worker("Atlas", load(90, disk(45, 1000)))]);
         assert_eq!(order(&sizes, true), ["atlas", ""]);
+    }
+
+    /// Seen between two machines: one with a load of 20 to 32 for each CPU and a third of their
+    /// time idle or more, the other with a load of 1.1 and half as much idle. Chats went to the
+    /// second.
+    #[test]
+    fn placement_goes_by_the_cpus_idle_time_and_memory_not_the_load_average() {
+        let quiet = |idle: u32| load(idle, None).map(|l| Load { level: LoadLevel::Busy, per_cpu: Some(1.1), cpu_level: Some(LoadLevel::Busy), ..l });
+        let view = machines(load(35, None), vec![worker("Atlas", quiet(15))]);
+        assert_eq!(order(&view, false), ["", "atlas"]);
+        assert_eq!(why(&view, false), "Picked this machine: CPUs 35% idle, against 15% on Atlas.");
+        // Short of memory it's no calmer than the other, and the idle time still settles it.
+        let short = machines(short_of_memory(load(35, None), LoadLevel::Busy), vec![worker("Atlas", quiet(15))]);
+        assert_eq!(why(&short, false), "Picked this machine: CPUs 35% idle, against 15% on Atlas.");
+        let shorter = machines(short_of_memory(load(80, None), LoadLevel::Busy), vec![worker("Atlas", quiet(35))]);
+        assert_eq!(why(&shorter, false), "Picked Atlas: this machine’s memory is getting short.");
+        let critical = machines(short_of_memory(load(80, None), LoadLevel::Strained), vec![worker("Atlas", quiet(15))]);
+        assert_eq!(why(&critical, false), "Picked Atlas: this machine’s memory is critical.");
     }
 
     #[test]
     fn placement_lets_the_numbers_settle_a_tie_only_by_a_difference_that_matters() {
-        use LoadLevel::*;
-        let pair = |here: (f64, u64), there: (f64, u64)| machines(load(Busy, Some(here.0), disk(here.1, 2000)), vec![worker("Atlas", load(Busy, Some(there.0), disk(there.1, 2000)))]);
-        // The load per CPU, and nothing in its last tenths.
-        assert_eq!(order(&pair((3.0, 300), (1.2, 300)), false), ["atlas", ""]);
-        assert_eq!(why(&pair((3.0, 300), (1.2, 300)), false), "Picked Atlas: a load of 1.2 per CPU, against 3 here.");
-        assert_eq!(order(&pair((1.4, 300), (1.2, 300)), false), ["", "atlas"]);
-        assert_eq!(why(&pair((1.4, 300), (1.2, 300)), false), "Picked this machine: little sets it apart from Atlas, so it stays here.");
-        // Half a task is half a task, whatever floats make of 0.7 less 0.2.
-        for (here, there) in [(0.7, 0.2), (0.8, 0.3), (1.5, 1.0)] {
-            assert_eq!(order(&pair((here, 300), (there, 300)), false), ["atlas", ""], "{here} against {there}");
+        let pair = |here: (u32, u64), there: (u32, u64)| machines(load(here.0, disk(here.1, 2000)), vec![worker("Atlas", load(there.0, disk(there.1, 2000)))]);
+        // The idle time, by ten points and a quarter more.
+        assert_eq!(order(&pair((40, 300), (70, 300)), false), ["atlas", ""]);
+        assert_eq!(why(&pair((40, 300), (70, 300)), false), "Picked Atlas: CPUs 70% idle, against 40% here.");
+        assert_eq!(order(&pair((40, 300), (50, 300)), false), ["atlas", ""]);
+        for (here, there) in [(15, 20), (40, 45), (60, 70), (80, 95)] {
+            assert_eq!(order(&pair((here, 300), (there, 300)), false), ["", "atlas"], "{here} against {there}");
         }
+        assert_eq!(why(&pair((40, 300), (45, 300)), false), "Picked this machine: little sets it apart from Atlas, so it stays here.");
         // Free disk, by a quarter more, and not past what a worktree needs.
         for worktree in [false, true] {
-            assert_eq!(order(&pair((1.2, 60), (1.2, 90)), worktree), ["atlas", ""]);
-            assert_eq!(order(&pair((1.2, 80), (1.2, 90)), worktree), ["", "atlas"]);
-            assert_eq!(order(&pair((1.2, 150), (1.2, 1500)), worktree), ["", "atlas"]);
+            assert_eq!(order(&pair((40, 60), (40, 90)), worktree), ["atlas", ""]);
+            assert_eq!(order(&pair((40, 80), (40, 90)), worktree), ["", "atlas"]);
+            assert_eq!(order(&pair((40, 150), (40, 1500)), worktree), ["", "atlas"]);
         }
         // Where they point apart: disk for a worktree while room is short, load for a chat.
-        assert_eq!(order(&pair((3.0, 90), (1.2, 60)), true), ["", "atlas"]);
-        assert_eq!(order(&pair((3.0, 90), (1.2, 60)), false), ["atlas", ""]);
-        assert_eq!(order(&pair((3.0, 150), (1.2, 110)), true), ["atlas", ""]);
+        assert_eq!(order(&pair((40, 90), (70, 60)), true), ["", "atlas"]);
+        assert_eq!(order(&pair((40, 90), (70, 60)), false), ["atlas", ""]);
+        assert_eq!(order(&pair((40, 150), (70, 110)), true), ["atlas", ""]);
         // Two others alike: why it's one of them and not this one.
-        let two = machines(load(Strained, None, None), vec![worker("Atlas", load(Calm, None, None)), worker("Kestrel", load(Calm, None, None))]);
-        assert_eq!(why(&two, false), "Picked Atlas: calm, and this machine is strained.");
+        let two = machines(load(5, None), vec![worker("Atlas", load(60, None)), worker("Kestrel", load(60, None))]);
+        assert_eq!(why(&two, false), "Picked Atlas: CPUs 60% idle, against 5% here.");
         // A little busier than Atlas and clearly busier than Kestrel: a tie with the middle one
         // doesn't keep it here.
-        let busy = |per_cpu| load(Busy, Some(per_cpu), None);
-        let steps = machines(busy(1.8), vec![worker("Atlas", busy(1.4)), worker("Kestrel", busy(1.0))]);
+        let steps = machines(load(60, None), vec![worker("Atlas", load(70, None)), worker("Kestrel", load(80, None))]);
         assert_eq!(order(&steps, false), ["atlas", "kestrel", ""]);
-        assert_eq!(why(&steps, false), "Picked Atlas: as good as Kestrel, which is ahead of this machine: a load of 1 per CPU, against 1.8 here.");
+        assert_eq!(why(&steps, false), "Picked Atlas: as good as Kestrel, which is ahead of this machine: CPUs 80% idle, against 60% here.");
     }
 
     /// A machine from before the disk was read, or one that says no load at all.
     #[test]
     fn placement_takes_a_disk_it_is_not_told_of_as_neither_full_nor_empty() {
-        use LoadLevel::Calm;
-        let with = |here: Option<Disk>, there: Option<Disk>| machines(load(Calm, Some(0.2), here), vec![worker("Atlas", load(Calm, Some(0.2), there))]);
+        let with = |here: Option<Disk>, there: Option<Disk>| machines(load(80, here), vec![worker("Atlas", load(80, there))]);
         assert_eq!(order(&with(None, disk(400, 1000)), true), ["atlas", ""]);
         assert_eq!(why(&with(None, disk(400, 1000)), true), "Picked Atlas: 400 GB of disk free, and this machine doesn’t say.");
         assert_eq!(order(&with(disk(8, 1000), None), true), ["atlas", ""]);
@@ -981,13 +1007,23 @@ mod tests {
         assert_eq!(order(&with(disk(40, 1000), None), true), ["", "atlas"]);
         assert_eq!(order(&with(None, disk(40, 1000)), true), ["", "atlas"]);
         assert_eq!(order(&with(None, None), true), ["", "atlas"]);
-        let silent = machines(None, vec![worker("Atlas", load(Calm, Some(0.2), None))]);
-        assert_eq!(why(&silent, false), "Picked Atlas: calm, and this machine doesn’t say how busy it is.");
+    }
+
+    /// A machine from before idle time was read, one whose server just started, or one that says no
+    /// load at all: neither calm nor strained, whatever its load average.
+    #[test]
+    fn placement_takes_idle_time_it_is_not_told_of_as_neither_calm_nor_strained() {
+        for unsaid in [None, load(None, None)] {
+            let with = |idle: u32| machines(unsaid.clone(), vec![worker("Atlas", load(idle, None))]);
+            assert_eq!(why(&with(60), false), "Picked Atlas: CPUs 60% idle, and this machine doesn’t say.");
+            assert_eq!(why(&with(20), false), "Picked this machine: little sets it apart from Atlas, so it stays here.");
+            assert_eq!(why(&with(5), false), "Picked this machine: Atlas’s CPUs are only 5% idle.");
+        }
     }
 
     #[test]
     fn a_machine_picked_after_others_refused_says_what_they_said() {
-        let view = machines(load(LoadLevel::Busy, None, None), vec![worker("Atlas", load(LoadLevel::Calm, None, None))]);
+        let view = machines(load(20, None), vec![worker("Atlas", load(60, None))]);
         let said = ["Atlas: There's no account named work.".to_string()];
         assert_eq!(why_picked(&candidates(&view, true), 1, true, &said), "Picked this machine: Atlas came first and couldn’t start it. Atlas: There's no account named work.");
     }

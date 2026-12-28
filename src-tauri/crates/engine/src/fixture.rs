@@ -739,6 +739,7 @@ pub fn board(now: i64) -> Board {
         memory_short: false,
         cpu_level: Some(LoadLevel::Calm),
         memory_level: Some(LoadLevel::Calm),
+        cpu_idle: Some(65),
         disk: Some(Disk { free: 310_000_000_000, size: 994_662_584_320, level: LoadLevel::Calm }),
     });
     board.when_limited = cfg.limits.when_hit;

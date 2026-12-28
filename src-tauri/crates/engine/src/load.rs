@@ -3,15 +3,17 @@
 //! start a session on, and the quick panel offers a calm machine when the one a start goes to is
 //! strained (src/machineLoad.ts). How much room its disk has goes with it, in a level of its own.
 //!
-//! A reading is a few system calls (os::system: the load average, a few sysctls and the disk's
-//! `statfs`), no process. It's put in a word, calm, busy or strained, with some slack between the
+//! A reading is a few system calls (os::system: the load average, the CPUs' time, a few sysctls and
+//! the disk's `statfs`), no process. It's put in a word, calm, busy or strained, with some slack between the
 //! levels so that a machine near a line doesn't flip at each reading, and its numbers are rounded,
 //! so the board, and the feeds that follow it, change only when they move: under a steady load,
 //! every few minutes.
 
+use std::collections::VecDeque;
+
 use codealong_peer::model::{Disk, Load, LoadLevel};
 
-use crate::os::system::{Pressure, System};
+use crate::os::system::{CpuTime, Pressure, System};
 
 /// How often the machine is read, in ms.
 const EVERY_MS: i64 = 30_000;
@@ -25,6 +27,18 @@ const CALM_BELOW: f64 = 0.8;
 /// below which it's only busy again.
 const STRAINED_AT: f64 = 4.0;
 const BUSY_BELOW: f64 = 3.0;
+
+/// How far back the share of their time the CPUs sat idle goes, in ms: as far as the load average
+/// that's read, so a build's burst doesn't stand for the machine.
+const IDLE_OVER_MS: i64 = 5 * 60_000;
+/// How far, in points of a percent, that share moves from the figure said before another is: more
+/// than the rounding (to 5) is off by, so one between two steps doesn't go back and forth.
+const IDLE_SLACK: f64 = 4.0;
+
+/// The share of their time idle, in percent, at or under which a machine's CPUs have little left
+/// for another session, and next to nothing (`spare_level`).
+const IDLE_LITTLE: u32 = 25;
+const IDLE_NONE: u32 = 10;
 
 /// Where the OS says nothing of memory pressure (Linux, Windows): the share of memory free, in
 /// percent, at or under which a machine is busy, and strained; and how much more must be free
@@ -55,7 +69,45 @@ pub struct Was {
 pub struct Reading {
     read_at: Option<i64>,
     was: Was,
+    idle: Idle,
     now: Option<Load>,
+}
+
+/// The share of their time the CPUs sat idle over the last `IDLE_OVER_MS`, from their counts at
+/// each reading.
+#[derive(Default)]
+struct Idle {
+    /// The counts since then, the last one before it first.
+    seen: VecDeque<(i64, CpuTime)>,
+    said: Option<u32>,
+}
+
+impl Idle {
+    /// What to say after a reading of `time` at `now`: None until there are two to go by. A Mac
+    /// that slept counted nothing meanwhile, so the stretch it was awake for is what's measured.
+    fn on_reading(&mut self, now: i64, time: Option<CpuTime>) -> Option<u32> {
+        let Some(time) = time else {
+            *self = Idle::default();
+            return None;
+        };
+        // Counts that started again, or the clock set back: from here on.
+        if self.seen.back().is_some_and(|&(at, last)| at >= now || time.idle < last.idle || time.total < last.total) {
+            *self = Idle::default();
+        }
+        self.seen.push_back((now, time));
+        while self.seen.get(1).is_some_and(|&(at, _)| now - at >= IDLE_OVER_MS) {
+            self.seen.pop_front();
+        }
+        let from = self.seen[0].1;
+        let spent = time.total - from.total;
+        if spent > 0 {
+            let idle = (time.idle - from.idle).min(spent) as f64 * 100.0 / spent as f64;
+            if !self.said.is_some_and(|s| (idle - s as f64).abs() < IDLE_SLACK) {
+                self.said = Some((idle / 5.0).round() as u32 * 5);
+            }
+        }
+        self.said
+    }
 }
 
 impl Reading {
@@ -66,7 +118,9 @@ impl Reading {
             return false;
         }
         self.read_at = Some(now);
-        let (next, was) = load_of(&read(), self.was).map_or((None, Was::default()), |(l, w)| (Some(l), w));
+        let s = read();
+        let cpu_idle = self.idle.on_reading(now, s.cpu_time);
+        let (next, was) = load_of(&s, self.was).map_or((None, Was::default()), |(l, w)| (Some(Load { cpu_idle, ..l }), w));
         self.was = was;
         let changed = next != self.now;
         self.now = next;
@@ -114,6 +168,8 @@ pub fn load_of(s: &System, was: Was) -> Option<(Load, Was)> {
         memory_short,
         cpu_level: cpu,
         memory_level: memory,
+        // Takes a reading before this one (`Idle`).
+        cpu_idle: None,
         disk: disk.clone(),
     };
     Some((load, Was { cpu, memory, disk: disk.map(|d| d.level) }))
@@ -178,6 +234,24 @@ pub fn room_level(d: &Disk) -> LoadLevel {
     d.level.max(by_gb)
 }
 
+/// How little a machine has left for another session, which is what automatic placement goes by
+/// (cli/start_cmd.rs): the higher of what its CPUs' idle time and its memory put it at. `level`,
+/// which the windows say, goes by the load average, and that isn't how much is left: it read 20 to
+/// 32 for each CPU on a machine whose CPUs were 41% idle over five minutes, and 1.1 on one whose
+/// were 18% (2026-12-27).
+pub fn spare_level(l: &Load) -> LoadLevel {
+    cpu_spare_level(l).max(l.memory_level.unwrap_or(if l.memory_short { LoadLevel::Busy } else { LoadLevel::Calm }))
+}
+
+/// The CPUs' part of `spare_level`: the middle one where the machine doesn't say how idle they are.
+pub fn cpu_spare_level(l: &Load) -> LoadLevel {
+    match l.cpu_idle {
+        Some(i) if i <= IDLE_NONE => LoadLevel::Strained,
+        Some(i) if i > IDLE_LITTLE => LoadLevel::Calm,
+        _ => LoadLevel::Busy,
+    }
+}
+
 /// A count to its first two figures (123 GB is 120 GB, 8.34 GB is 8.3 GB), so what's free on a disk
 /// that builds write to and clean changes only when it moves.
 fn two_figures(n: u64) -> u64 {
@@ -201,7 +275,7 @@ pub fn gb_words(bytes: u64) -> String {
 }
 
 /// A level in a word, as the windows say it.
-pub fn level_word(l: LoadLevel) -> &'static str {
+fn level_word(l: LoadLevel) -> &'static str {
     match l {
         LoadLevel::Calm => "calm",
         LoadLevel::Busy => "busy",
@@ -209,13 +283,16 @@ pub fn level_word(l: LoadLevel) -> &'static str {
     }
 }
 
-/// A load in words, for the command: `strained: 27 per CPU of 10, 40% of memory free, 120 GB of
-/// 995 GB disk free`.
+/// A load in words, for the command: `strained: 27 per CPU of 10, CPUs 35% idle, 40% of memory
+/// free, 120 GB of 995 GB disk free`.
 pub fn words(l: &Load) -> String {
     let level = level_word(l.level);
     let mut parts = Vec::new();
     if let Some(p) = l.per_cpu {
         parts.push(format!("{p} per CPU of {}", l.cpus));
+    }
+    if let Some(i) = l.cpu_idle {
+        parts.push(format!("CPUs {i}% idle"));
     }
     if let Some(f) = l.memory_free {
         parts.push(format!("{f}% of memory free"));
@@ -348,8 +425,9 @@ mod tests {
         let _on = AsIf::new(Os::MacOs);
         let l = read(&machine(270.0, 10, Some(38), Some(Pressure::Warn)), Was::default());
         assert_eq!(words(&l), "strained: 27 per CPU of 10, 40% of memory free, memory getting short");
-        let windows = Load { level: LoadLevel::Calm, per_cpu: None, cpus: 8, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, disk: None };
+        let windows = Load { level: LoadLevel::Calm, per_cpu: None, cpus: 8, memory_free: None, memory_short: false, cpu_level: None, memory_level: None, cpu_idle: None, disk: None };
         assert_eq!(words(&windows), "calm");
+        assert_eq!(words(&Load { cpu_idle: Some(35), ..l }), "strained: 27 per CPU of 10, CPUs 35% idle, 40% of memory free, memory getting short");
         let full = with_disk(machine(2.0, 10, Some(60), Some(Pressure::Normal)), 8_340_000_000, 994_660_000_000);
         assert_eq!(words(&read(&full, Was::default())), "calm: 0.2 per CPU of 10, 60% of memory free, 8.3 GB of 995 GB disk free, disk almost full");
         let roomy = with_disk(machine(2.0, 10, None, None), 1_234_000_000_000, 2_000_000_000_000);
@@ -426,6 +504,71 @@ mod tests {
         assert_eq!(l.disk, Some(Disk { free: 120_000_000_000, size: 994_662_584_320, level: LoadLevel::Calm }));
     }
 
+    /// The CPUs' counts after another half a minute of ten CPUs, `idle` percent of it idle.
+    fn later(t: CpuTime, idle: u64) -> CpuTime {
+        CpuTime { idle: t.idle + 30 * 10 * idle, total: t.total + 30 * 10 * 100 }
+    }
+
+    #[test]
+    fn the_cpus_idle_share_is_over_five_minutes_and_changes_only_when_it_moves() {
+        let mut idle = Idle::default();
+        let (mut now, mut t) = (0, CpuTime { idle: 5_000_000, total: 9_000_000 });
+        // One reading says nothing: the counts go back to when the machine started.
+        assert_eq!(idle.on_reading(now, Some(t)), None);
+        let mut next = |idle: &mut Idle, share: u64| {
+            (now, t) = (now + 30_000, later(t, share));
+            idle.on_reading(now, Some(t))
+        };
+        assert_eq!(next(&mut idle, 32), Some(30));
+        for _ in 0..12 {
+            next(&mut idle, 32);
+        }
+        // A burst of half a minute is a tenth of it, too little to say.
+        assert_eq!(next(&mut idle, 0), Some(30));
+        // Once it's gone on for the five minutes, it's all there is.
+        let said: Vec<_> = (0..9).map(|_| next(&mut idle, 0).unwrap()).collect();
+        assert!(said.is_sorted_by(|a, b| a >= b) && said.last() == Some(&0), "{said:?}");
+        assert_eq!(idle.seen.len(), 11);
+        // Between two steps, it stays at the one it was at.
+        let mut near = Idle { said: Some(30), ..Idle::default() };
+        near.on_reading(0, Some(t));
+        assert_eq!(near.on_reading(30_000, Some(later(t, 33))), Some(30));
+        assert_eq!(near.on_reading(60_000, Some(later(later(t, 33), 37))), Some(35));
+    }
+
+    #[test]
+    fn the_cpus_idle_share_starts_over_when_there_is_nothing_to_go_by() {
+        let t = CpuTime { idle: 5_000_000, total: 9_000_000 };
+        let read = || {
+            let mut idle = Idle::default();
+            idle.on_reading(0, Some(t));
+            assert_eq!(idle.on_reading(30_000, Some(later(t, 50))), Some(50));
+            idle
+        };
+        // Its counts started again from 0, the clock was set back, or it couldn't be read.
+        assert_eq!(read().on_reading(60_000, Some(CpuTime { idle: 10, total: 9_100_000 })), None);
+        assert_eq!(read().on_reading(10_000, Some(later(t, 60))), None);
+        let mut lost = read();
+        assert_eq!(lost.on_reading(60_000, None), None);
+        assert_eq!(lost.on_reading(90_000, Some(t)), None);
+        // Awake again after hours in which nothing was counted: the half minute it's been awake.
+        assert_eq!(read().on_reading(9_000_000, Some(later(later(t, 50), 90))), Some(90));
+    }
+
+    #[test]
+    fn what_a_machine_has_left_goes_by_idle_time_and_memory_not_its_load_average() {
+        let _on = AsIf::new(Os::MacOs);
+        let swamped = read(&machine(320.0, 10, Some(40), Some(Pressure::Normal)), Was::default());
+        let at = |cpu_idle| spare_level(&Load { cpu_idle, ..swamped.clone() });
+        assert_eq!(swamped.level, LoadLevel::Strained);
+        assert_eq!([at(Some(35)), at(Some(25)), at(Some(15)), at(Some(10)), at(None)], [LoadLevel::Calm, LoadLevel::Busy, LoadLevel::Busy, LoadLevel::Strained, LoadLevel::Busy]);
+        // Memory counts as it does for the level.
+        let short = |pressure| spare_level(&Load { cpu_idle: Some(80), ..read(&machine(1.0, 10, Some(30), Some(pressure)), Was::default()) });
+        assert_eq!([short(Pressure::Warn), short(Pressure::Critical)], [LoadLevel::Busy, LoadLevel::Strained]);
+        // From a build that sent no level for it, short is busy.
+        assert_eq!(spare_level(&Load { cpu_idle: Some(80), memory_short: true, memory_level: None, ..swamped }), LoadLevel::Busy);
+    }
+
     #[test]
     fn it_reads_the_machine_every_half_a_minute_and_says_when_the_board_changes() {
         let _on = AsIf::new(Os::MacOs);
@@ -452,5 +595,32 @@ mod tests {
         assert!(r.on_tick(90_000 - 3_600_000, || read(0.5)));
         assert_eq!(r.now().unwrap().level, LoadLevel::Calm);
         assert_eq!(reads.get(), 5);
+        // The CPUs' idle share goes with it once two readings say it, and is a change too.
+        let mut r = Reading::default();
+        let t = CpuTime { idle: 5_000_000, total: 9_000_000 };
+        let at = |time| move || System { cpu_time: Some(time), ..machine(5.0, 10, Some(60), Some(Pressure::Normal)) };
+        r.on_tick(0, at(t));
+        assert_eq!(r.now().unwrap().cpu_idle, None);
+        assert!(r.on_tick(30_000, at(later(t, 40))));
+        assert_eq!(r.now().unwrap().cpu_idle, Some(40));
+        assert!(!r.on_tick(60_000, at(later(later(t, 40), 41))));
+    }
+
+    /// What this machine's own CPUs say, read twice.
+    #[test]
+    fn this_machines_cpus_are_idle_for_some_share_of_their_time() {
+        let mut idle = Idle::default();
+        let first = crate::os::system::system().cpu_time.expect("read");
+        idle.on_reading(0, Some(first));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let second = loop {
+            let t = crate::os::system::system().cpu_time.expect("read");
+            if t.total > first.total || std::time::Instant::now() > until {
+                break t;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(second.total > first.total, "{first:?} {second:?}");
+        assert!(idle.on_reading(30_000, Some(second)).is_some_and(|i| i <= 100 && i % 5 == 0));
     }
 }

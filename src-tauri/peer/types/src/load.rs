@@ -27,6 +27,12 @@ pub struct Load {
     pub cpu_level: Option<LoadLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_level: Option<LoadLevel>,
+    /// How much of their time its CPUs sat idle over the last five minutes, in percent, in steps
+    /// of 5: what automatic placement goes by, since a load average can say far more is waiting
+    /// than the CPUs have trouble with. None in a server's first half a minute, where it couldn't
+    /// be read, or from an older build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_idle: Option<u32>,
     /// The disk its home is on. None where not read, or from an older build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<Disk>,

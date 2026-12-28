@@ -1,6 +1,6 @@
 //! The machine on Linux: `/proc`, and threads' niceness.
 
-use super::{System, Traffic};
+use super::{CpuTime, System, Traffic};
 
 /// Linux's load, memory and swap: `/proc/meminfo`, where what's free is what the kernel says it
 /// could give a new program without swapping (`MemAvailable`).
@@ -25,7 +25,18 @@ pub fn system() -> System {
         pressure: None,
         disk_free: disk.map(|d| d.0),
         disk_size: disk.map(|d| d.1),
+        cpu_time: std::fs::read_to_string("/proc/stat").ok().and_then(|s| cpu_time(&s)),
     }
+}
+
+/// The CPUs' time in `/proc/stat`'s first line, in ticks: user, nice, system, idle, iowait, irq,
+/// softirq and steal. One waiting for a disk (iowait) is free for other work, so it's idle too. The
+/// guests' time after those is in user's and nice's already.
+fn cpu_time(stat: &str) -> Option<CpuTime> {
+    let line = stat.lines().next()?.strip_prefix("cpu ")?;
+    let ticks: Vec<u64> = line.split_whitespace().take(8).map_while(|t| t.parse().ok()).collect();
+    let idle = *ticks.get(3)? + ticks.get(4).copied().unwrap_or(0);
+    Some(CpuTime { idle, total: ticks.iter().sum() })
 }
 
 /// The room on the disk `path` is on: what's free for you to write (`f_bavail`, without what's
@@ -104,6 +115,17 @@ pub fn screen_locked() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cpus_time_is_the_first_line_of_proc_stat() {
+        let stat = "cpu  100 5 45 800 40 3 7 0 60 0\ncpu0 50 2 20 400 20 1 3 0 30 0\nbtime 1798000000\n";
+        assert_eq!(cpu_time(stat), Some(CpuTime { idle: 840, total: 1000 }));
+        assert_eq!(cpu_time("cpu0 50 2 20 400\n"), None);
+        assert_eq!(cpu_time(""), None);
+        // This machine's own, which has been idle for some of the time it's been up.
+        let now = system().cpu_time.unwrap();
+        assert!(now.total > 0 && now.idle <= now.total, "{now:?}");
+    }
 
     /// A thread started from utility work runs as the app does, so one a person waits on isn't
     /// held back.
