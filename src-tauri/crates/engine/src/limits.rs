@@ -25,6 +25,13 @@ pub struct Mover {
     tried: HashSet<(String, i64)>,
 }
 
+/// Whether a move would end a command or agents the session's turn left running, its process going
+/// with it: a move nobody asked for waits until they're done, whatever its row says meanwhile (one
+/// Codealong runs can read as stopped at its limit while they go on).
+pub(crate) fn would_end_work(s: &crate::model::Session) -> bool {
+    s.background.is_some() || !s.agents.is_empty()
+}
+
 impl Mover {
     /// The sessions to move now, with the account each goes to: those running here that a limit
     /// stopped in the last few minutes, with a same-harness account to go to (automatic moves stay
@@ -48,9 +55,7 @@ impl Mover {
             // A bot's goes only once you say so (bots/switch.rs).
             if s.bot.is_some() { continue; }
             if crate::harness::adapter(s.harness).moves_accounts().is_none() { continue; }
-            // A move ends its process, and with it the command or agents its turn left running: it
-            // goes once they're done, whatever its row says meanwhile.
-            if s.background.is_some() || !s.agents.is_empty() { continue; }
+            if would_end_work(s) { continue; }
             let Some(limit) = &s.limit else { continue };
             let Some(to) = &limit.move_to else { continue };
             // Cross-provider suggestions stay manual so auto-move never switches providers unattended.

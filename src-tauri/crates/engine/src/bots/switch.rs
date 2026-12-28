@@ -93,7 +93,8 @@ pub const UNANSWERED_MS: i64 = 30 * 60_000;
 /// harness), that skips no permission prompt its session has, and on its own side of any boundary
 /// group, so what it says is kept where it was. None for a session kept out of automatic moves
 /// (`[sessions] block_flagged_sessions`), or with nowhere in its group like that: it's still put
-/// to you.
+/// to you. Nor for one with a command or agents its turn left running, until they're done
+/// (`limits::would_end_work`).
 pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[(MoveRequest, i64)], qualifies: impl Fn(&AccountCfg) -> bool) -> Vec<(String, MoveRequest)> {
     if !away {
         return Vec::new();
@@ -101,6 +102,7 @@ pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[
     asked
         .iter()
         .filter(|(req, ready_at)| req.why.is_some() && now - ready_at >= UNANSWERED_MS && !board.automation_blocked(&req.session))
+        .filter(|(req, _)| !board.session(&req.session).is_some_and(|(_, s)| crate::limits::would_end_work(s)))
         .filter_map(|(req, _)| {
             let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()))?;
             let fresh = propose(board, cfg, item, now, true, &qualifies)?;
@@ -475,6 +477,14 @@ mod tests {
         let mut flagged = board.clone();
         flagged.lanes[0].sessions[0].flagged = true;
         assert!(made(&cfg, &flagged, &asked, later, true).is_empty(), "kept out of automatic moves");
+        // Nor while a command or agents its stopped turn left go on, which the move would end.
+        let mut left = board.clone();
+        left.lanes[0].sessions[0].background = Some("npm run build".into());
+        assert!(made(&cfg, &left, &asked, later, true).is_empty(), "its command still runs");
+        (left.lanes[0].sessions[0].background, left.lanes[0].sessions[0].agents) = (None, vec!["Read the changelog".into()]);
+        assert!(made(&cfg, &left, &asked, later, true).is_empty(), "its agents do");
+        left.lanes[0].sessions[0].agents.clear();
+        assert_eq!(made(&cfg, &left, &asked, later, true), vec!["claude3"], "they're done");
     }
 
     /// By itself it goes only to an account of its group, of its own harness: with the group's
