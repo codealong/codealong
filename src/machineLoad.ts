@@ -91,7 +91,8 @@ function cpuMeter(l: Load): LoadMeter {
     const busy = Math.round((used * l.cpus) / 100);
     const tasks = p === null ? 0 : Math.round(p - 1);
     const all = tasks < 1 ? `All ${l.cpus} busy` : `All ${l.cpus} busy, ${tasks} more ${tasks === 1 ? 'task' : 'tasks'} waiting for each`;
-    const detail = busy === 0 ? `Next to nothing on its ${l.cpus} CPUs` : busy >= l.cpus ? all : `About ${busy} of its ${l.cpus} CPUs busy`;
+    // All of them by their time, not the count: 75% of two CPUs rounds to two.
+    const detail = busy === 0 ? `Next to nothing on its ${l.cpus} CPUs` : used >= 95 ? all : `About ${busy} of its ${l.cpus} CPUs busy`;
     return { key: 'cpu', label: 'CPUs', fill: used, value: `${used}%`, detail, level };
   }
   if (p === null) return { key: 'cpu', label: 'CPUs', fill: null, value: '', detail: `${l.cpus} CPUs; Windows keeps no load average`, level: 'calm' };

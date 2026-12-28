@@ -184,6 +184,8 @@ describe('a load in words', () => {
     expect(cpus(0, 1.2)).toEqual([100, '100%', 'All 10 busy']);
     expect(cpus(0, 2)[2]).toBe('All 10 busy, 1 more task waiting for each');
     expect(cpus(100, 0)[2]).toBe('Next to nothing on its 10 CPUs');
+    // On few CPUs the count rounds up to all of them before they are.
+    expect(cpus(25, 6, { cpus: 2 })[2]).toBe('About 2 of its 2 CPUs busy');
     // Windows keeps no load average, and says how idle they are.
     expect(cpus(5, null)).toEqual([95, '95%', 'All 10 busy']);
     const l = { level: 'calm', perCpu: null, cpus: 8, memoryFree: 60, memoryShort: false, cpuIdle: 75 } as const;
