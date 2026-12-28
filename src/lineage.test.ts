@@ -213,7 +213,7 @@ describe('cameLines', () => {
     const lane = fx.lane({ id: '/r/app' });
     const attached = { lane, session: fx.session({ key: 'claude:c:s', title: 'Fix CI', helper: { parent: 'bot:b-sec', report: true } }) };
     const homes = new Map([[attached.session.key, attached]]);
-    const botItem = { id: 'b-sec', slug: 'sec', name: 'Security', prompt: 'Watch.', folder: '/r/app', worktree: '/r/app', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
+    const botItem = { id: 'b-sec', slug: 'sec', name: 'Security', prompt: 'Watch.', folder: '/r/app', worktree: '/r/app', account: '', freshAfter: '', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
     const lin = lineageOf(attached.session, homes, { sides: {}, starting: {}, bots: [botItem], lanes: [lane] });
     expect(lin.from?.how).toBe('helper');
     expect(lin.from?.session.key).toBe('bot:b-sec');
@@ -258,7 +258,7 @@ describe('movedTargets', () => {
 
 describe('botStarters', () => {
   const sessionBot = { id: 'b1', slug: 'devops', name: 'DevOps', n: 2, current: true };
-  const item = (over: Partial<BotItem> = {}): BotItem => ({ id: 'b1', slug: 'devops', name: 'DevOps', prompt: 'Watch.', folder: '/r/app', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: 'claude:claude:bot', ...over });
+  const item = (over: Partial<BotItem> = {}): BotItem => ({ id: 'b1', slug: 'devops', name: 'DevOps', prompt: 'Watch.', folder: '/r/app', account: '', freshAfter: '', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: 'claude:claude:bot', ...over });
   const homesOf = (...ps: { lane: ReturnType<typeof fx.lane>; session: Session }[]) => new Map(ps.map((p) => [p.session.key, p]));
 
   it('maps a full session a bot started to the bot, not a helper, a run, or what a session started', () => {

@@ -7,7 +7,7 @@
 // wearing; a bot with an emoji
 // shows it on the tile, its picker shows the emoji picked for its name with its own first, and
 // Picture there has its face drawn instead; its schedules are paused under Woken by in Its work,
-// which a new bot hasn't; a new bot gets an emoji picked for its name as it's named, its picker
+// which a new bot hasn't; it's made Loud on the scale from Quiet; a new bot gets an emoji picked for its name as it's named, its picker
 // takes another of them without asking again, and one you type stays when the name changes or the
 // answer comes after it.
 // @fixture-run: PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/bot-face-check.js
@@ -80,11 +80,18 @@
       return until(function () { return /moon\.png/.test(shows()); }, 3000, 'the first picked again');
     })
     .then(function () {
+      var heard = function () { var on = q('[role="radiogroup"][aria-label="How much you hear from it"] [aria-checked="true"]', dialog()); return on ? on.textContent : ''; };
+      check('it’s neither Quiet nor Loud until you say', heard() === 'Normal', heard());
+      buttonOf(dialog(), 'Loud').click();
+      return until(function () { return heard() === 'Loud'; }, 3000, 'Loud on in its place');
+    })
+    .then(function () {
       buttonOf(dialog(), 'Save').click();
       return until(function () { return saves().length === 1 && !dialog(); }, 5000, 'the bot saved');
     })
     .then(function () {
       var bot = saves()[0];
+      check('Loud, as picked', bot.heard === 'loud', JSON.stringify(bot.heard));
       var face = sent('bot_op')[0].face;
       check('saved wearing the one picked', bot.id === 'b-sec' && bot.drawn != null && !!face && face.picture === 'moon.png', JSON.stringify({ id: bot.id, drawn: bot.drawn, face: face }));
       rightClick(rowOf('bot:b-rel'));

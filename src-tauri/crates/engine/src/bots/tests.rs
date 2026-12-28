@@ -66,12 +66,12 @@ fn a_bot_needs_a_name_a_slug_and_a_standing_prompt() {
 fn a_new_bot_keeps_one_quiet_session_and_may_start_and_send_but_not_wake() {
     let b = Bot::default();
     assert_eq!(b.fresh_after, "", "one session, compacted as it fills, unless it's set to start afresh");
-    assert!(b.quiet && b.may.send && b.may.start && !b.may.wake && !b.paused);
+    assert!(b.heard.is_normal() && b.may.send && b.may.start && !b.may.wake && !b.paused);
 }
 
 #[test]
 fn a_bot_runs_as_a_schedule_that_keeps_one_session_going_with_notes() {
-    let b = Bot { folder: "/r".into(), account: "atlas".into(), model: Some("opus".into()), fresh_after: "12h".into(), quiet: true, paused: true, ..bot("b-1", "security") };
+    let b = Bot { folder: "/r".into(), account: "atlas".into(), model: Some("opus".into()), fresh_after: "12h".into(), heard: Heard::Quiet, paused: true, ..bot("b-1", "security") };
     let s = schedule(&b);
     assert_eq!((s.id.as_str(), s.name.as_str(), s.bot.as_deref()), ("b-1", "Bot security", Some("security")));
     assert_eq!(s.run.to, To::Thread);

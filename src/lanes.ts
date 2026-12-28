@@ -331,6 +331,19 @@ export function sideTitle(g: Pick<SideGlance, 'question'>): string {
   return g.question || 'A side conversation';
 }
 
+/** Whether you've made it Quiet, or its bot, which is what you hear from: a bot's session is quiet
+ *  besides after any turn of its that said nothing to you (the engine's bots/voice.rs). */
+export function madeQuiet(s: Pick<Session, 'quiet' | 'bot'>): boolean {
+  return s.bot?.current ? s.bot.heard === 'quiet' : !!s.quiet;
+}
+
+/** Whether a session can be made Loud, or be so no longer: not a helper, which goes by the session it
+ *  works for, nor one a bot had before. Of a bot's session now, it's said of the bot (session.rs
+ *  `loud`). */
+export function canBeLoud(s: Session): boolean {
+  return !s.archived && !helpsAnAgent(s) && (s.bot ? !!s.bot.current : !s.orchestrator);
+}
+
 /** Where what a session is ahead for comes: moved by you, having paged you, urgent, Loud, moved by
  *  an agent. */
 const raiseRank = (r: Raised) => (r.kind && r.kind !== 'move' ? { paged: 1, urgent: 2, loud: 3 }[r.kind] : r.agent ? 4 : 0);

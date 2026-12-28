@@ -27,7 +27,7 @@ import { refreshTeamBots, sharedWords, teamBotOf, toAdd, useBotTeams, useTeamBot
 import { ALL_PROJECTS } from '../quick';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
-import type { Board, Bot, BotHomePlan, BotItem, DevicesView, Lane, PendingMove, StartPlace, TeamBot } from '../types';
+import type { Board, Bot, BotHomePlan, BotItem, DevicesView, Heard, Lane, PendingMove, StartPlace, TeamBot } from '../types';
 import type { LinkedSettings } from './LinkedBot';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
@@ -37,7 +37,7 @@ import { BotMemory, BotTeam, Part, People, SharedInstructions, StopSharing } fro
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon, Select, SessionEmblem, Tabs } from './primitives';
+import { Button, CheckBox, Dialog, Icon, Seg, Select, SessionEmblem, Tabs, type SegOption } from './primitives';
 import { useBotWatch } from './useBotWatch';
 
 // Each says what it is, with no label beside it.
@@ -70,7 +70,7 @@ const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken 
 
 /** A new bot's draft, starting in `folder`. */
 export function newBot(folder: string): Bot {
-  return { id: '', slug: '', name: '', prompt: '', folder, account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0 };
+  return { id: '', slug: '', name: '', prompt: '', folder, account: '', freshAfter: '', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0 };
 }
 
 /** What a name comes to as a slug, as the engine makes one (bots/mod.rs `slug_of`). */
@@ -471,6 +471,7 @@ function BotSettings({ bot, shared, other, draft, setDraft, choices, watch, link
             onPick={(access) => setDraft({ ...draft, asksFirst: access === 'ask' })}
           />
         )}
+        <Seg label="How much you hear from it" options={HEARD} value={draft.heard ?? 'normal'} onPick={(heard) => setDraft({ ...draft, heard: heard === 'normal' ? undefined : heard })} />
         <BotMay draft={draft} setDraft={setDraft} />
         {!bot && !shared && <TeamCanAsk draft={draft} setDraft={setDraft} project={worktree?.project} />}
         {!bot && <DraftsReplies draft={draft} setDraft={setDraft} project={worktree?.project} other={other} />}
@@ -510,15 +511,18 @@ function LeaveBotPage({ bot, draft, make, busy, savable, onSave }: { bot: BotIte
   );
 }
 
-/** How a bot goes about things and what it may do past what every agent may, each a checkbox:
- *  quiet, starting and messaging sessions, and waking them. */
+/** How much you hear of a bot's own turns: one scale, Loud being the opposite of Quiet. */
+const HEARD: SegOption<Heard>[] = [
+  { id: 'quiet', label: 'Quiet', title: 'It waits on you only when it needs you: what it says is in its conversation, for when you look' },
+  { id: 'normal', label: 'Normal', title: 'What it says to you is Your turn' },
+  { id: 'loud', label: 'Loud', title: 'What it says to you goes ahead of the rest of what waits on you, and your phone is told' },
+];
+
+/** What a bot may do past what every agent may, each a checkbox: starting and messaging sessions,
+ *  and waking them. */
 function BotMay({ draft, setDraft }: { draft: Bot; setDraft: (b: Bot) => void }) {
   return (
     <div className="ca-scheddlg-checks">
-      <label className="ca-check" title="Its sessions don't wait on you when they end their turn: only when they ask you something">
-        <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
-        <span>Quiet</span>
-      </label>
       <label className="ca-check" title={`It may start sessions (codealong start, a helper), each spending usage. ${NEVER}`}>
         <CheckBox checked={draft.may.start} onChange={(start) => setDraft({ ...draft, may: { ...draft.may, start } })} />
         <span>May start sessions</span>

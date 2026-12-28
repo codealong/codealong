@@ -13,7 +13,7 @@ const NOW = fx.NOW;
 const S1 = 'claude:atlas:s1';
 
 function botItem(over: Partial<BotItem> = {}): BotItem {
-  return { id: 'b1', slug: 'security', name: 'Security', prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: S1, face: { emoji: '🛡️', name: 'shield robot' }, ...over };
+  return { id: 'b1', slug: 'security', name: 'Security', prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: S1, face: { emoji: '🛡️', name: 'shield robot' }, ...over };
 }
 
 const ASK: BotAsk = { id: 'ask-1', at: NOW - 60_000, title: 'Rotate the staging key?', questions: [{ question: 'Rotate the staging key now?', options: [{ label: 'Yes' }, { label: 'Not yet' }] }] };

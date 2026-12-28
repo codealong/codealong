@@ -284,6 +284,15 @@ describe('lanesAhead', () => {
     expect(settled(made, boardView(NOW, [marked]), NOW)).toBeNull();
   });
 
+  it('quiets a bot by its session, whether or not its last turn said anything', () => {
+    const night = { id: 'b-1', name: 'Night', slug: 'night', n: 1, current: true };
+    const lanes = [lane([session('b', 'idle', { quiet: true, bot: night })])];
+    const quiet = change({ kind: 'quiet', keys: ['b'], quiet: true }, { doneAt: NOW });
+    expect(lanesAhead(lanes, [quiet])[0].sessions[0].bot?.heard).toBe('quiet');
+    expect(settled(quiet, boardView(NOW, [lanes]), NOW)).not.toBeNull();
+    expect(settled(quiet, boardView(NOW, [[lane([session('b', 'idle', { quiet: true, bot: { ...night, heard: 'quiet' } })])]]), NOW)).toBeNull();
+  });
+
   it('takes a page sent mid-turn up as you see it or answer it, its turn going on', () => {
     const page = { at: NOW - 9_000, kind: 'paged' as const, agent: true, note: 'Search is down' };
     const lanes = [lane([session('p', 'working', { paged: page, raised: page }), session('w', 'working')])];

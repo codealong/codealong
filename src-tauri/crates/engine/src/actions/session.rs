@@ -693,23 +693,40 @@ pub(super) fn urgent(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(crate) const ONLY_YOU_MAKE_LOUD: &str = "Only your user makes a session Loud: in its menu in Codealong, or with `codealong session loud` in their own terminal.";
 
 /// Makes sessions (`keys`) Loud, or takes that off with `loud` false, by your word
-/// (`board::apply_raise`). Not a helper, which goes by the session it works for, nor a bot's, which
-/// goes from one session to the next.
+/// (`board::apply_raise`): a bot's is said of the bot (`hear_bots`). Not a helper, which goes by the
+/// session it works for.
 pub(super) fn loud(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Loud = c.read()?;
-    if p.loud {
-        let board = engine.board();
-        for s in p.keys.iter().filter_map(|k| board.session(k)).map(|(_, s)| s) {
-            if s.helps_an_agent() {
-                return Err(format!("“{}” is a helper: it goes ahead with the session it works for, once that one is Loud.", s.title));
-            }
-            if s.bot.is_some() {
-                return Err(format!("“{}” is a bot’s session, and a bot can’t be Loud yet.", s.title));
-            }
+    let board = engine.board();
+    if let Some((_, s)) = p.keys.iter().filter_map(|k| board.session(k)).find(|(_, s)| p.loud && s.helps_an_agent()) {
+        return Err(format!("“{}” is a helper: it goes ahead with the session it works for, once that one is Loud.", s.title));
+    }
+    let keys = hear_bots(&crate::config::support_dir(), &board, p.keys, Heard::Loud, p.loud)?;
+    Ok(shown_at(c, engine.raise(keys, p.loud, made_loud())?))
+}
+
+/// What puts a session ahead for being Loud.
+fn made_loud() -> crate::model::Raised {
+    crate::model::Raised { kind: crate::model::RaisedAs::Loud, ..Default::default() }
+}
+
+/// Says of each bot whose session now is among `keys` (or its stand-in, with none) that you hear it
+/// as `heard`, or with `on` false, no longer, and gives the rest of `keys`: the bot goes on from one session to the next, so
+/// it's the bot you hear from.
+fn hear_bots(support: &std::path::Path, board: &crate::model::Board, keys: Vec<String>, heard: Heard, on: bool) -> Result<Vec<String>, String> {
+    let mut rest = Vec::new();
+    for key in keys {
+        let id = crate::bots::id_of_stand_in(&key).or_else(|| board.session(&key).and_then(|(_, s)| s.bot.as_ref()).filter(|b| b.current).map(|b| b.id.as_str()));
+        let Some(bot) = id.and_then(|id| board.bots.iter().find(|i| i.bot.id == id)).map(|i| &i.bot) else {
+            rest.push(key);
+            continue;
+        };
+        if (bot.heard == heard) != on {
+            let heard = if on { heard } else { Heard::Normal };
+            crate::bots::apply_op_in(support, crate::bots::Op::Hear { id: bot.id.clone(), heard }, None, Some(board), &*cfg()?, now_ms()).map_err(words)?;
         }
     }
-    let by = crate::model::Raised { kind: crate::model::RaisedAs::Loud, ..Default::default() };
-    Ok(shown_at(c, engine.raise(p.keys, p.loud, by)?))
+    Ok(rest)
 }
 
 /// Says the work a session is on is urgent, or no longer is, by its own agent's word: whether
@@ -738,11 +755,14 @@ pub(super) fn agent_urgent(engine: &Handle, c: &Call) -> Result<Value, String> {
 const URGENT_WHY_LONGEST: usize = 160;
 
 /// Quiets sessions (`keys`), or makes them heard again with `quiet` false. By your word, one that
-/// was Loud no longer is.
+/// was Loud no longer is, and a bot's is said of the bot (`hear_bots`).
 pub(super) fn quiet(engine: &Handle, c: &Call) -> Result<Value, String> {
-    let p: params::Quiet = c.read()?;
-    if p.quiet && !matches!(c.from, From::Command(_)) {
-        engine.raise(p.keys.clone(), false, crate::model::Raised { kind: crate::model::RaisedAs::Loud, ..Default::default() })?;
+    let mut p: params::Quiet = c.read()?;
+    if !matches!(c.from, From::Command(_)) {
+        p.keys = hear_bots(&crate::config::support_dir(), &engine.board(), p.keys, Heard::Quiet, p.quiet)?;
+        if p.quiet {
+            engine.raise(p.keys.clone(), false, made_loud())?;
+        }
     }
     Ok(shown_at(c, engine.quiet(p.keys, p.quiet)))
 }
@@ -782,6 +802,30 @@ pub(super) fn make_own(engine: &Handle, c: &Call) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bot goes on from one session to the next, so it's the bot that's Loud or Quiet, by its
+    /// session now or with none, and not one of the sessions it had.
+    #[test]
+    fn how_much_you_hear_of_a_bots_session_is_said_of_the_bot() {
+        use crate::bots::{Bot, Item};
+        use crate::model::{Board, Session, SessionBot};
+        let dir = crate::fixtures::scratch("hear-bots");
+        let bot = Bot { id: "b-1".into(), slug: "night".into(), name: "Night".into(), prompt: "Keep watch.".into(), ..Bot::default() };
+        crate::bots::change_in(&dir, |f| Ok(f.bots.push(bot.clone()))).unwrap();
+        let of = |key: &str, current: bool| Session { bot: Some(SessionBot { id: "b-1".into(), current, ..Default::default() }), ..crate::fixtures::session(key) };
+        let hear = |keys: &[&str], heard: Heard, on: bool| {
+            let bot = crate::bots::load_in(&dir).unwrap().bots.remove(0);
+            let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![of("claude:claude:now", true), of("claude:claude:before", false), crate::fixtures::session("claude:claude:mine")])], bots: vec![Item { bot, ..Item::default() }], ..Board::default() };
+            let rest = hear_bots(&dir, &board, keys.iter().map(|k| k.to_string()).collect(), heard, on).unwrap();
+            (rest, crate::bots::load_in(&dir).unwrap().bots.remove(0).heard)
+        };
+        assert_eq!(hear(&["claude:claude:mine", "claude:claude:now"], Heard::Loud, true), (vec!["claude:claude:mine".to_string()], Heard::Loud));
+        // Saying it isn't Quiet leaves it Loud, and Quiet takes Loud's place.
+        assert_eq!(hear(&["claude:claude:now"], Heard::Quiet, false).1, Heard::Loud);
+        assert_eq!(hear(&["bot:b-1"], Heard::Quiet, true), (vec![], Heard::Quiet));
+        assert_eq!(hear(&["bot:b-1"], Heard::Quiet, false).1, Heard::Normal);
+        assert_eq!(hear(&["claude:claude:before"], Heard::Loud, true), (vec!["claude:claude:before".to_string()], Heard::Normal));
+    }
 
     #[test]
     fn a_bot_is_named_with_its_session_by_you_and_never_by_an_agent() {

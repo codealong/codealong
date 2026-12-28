@@ -12,7 +12,7 @@
   };
   const home = {
     id, slug: 'patrol', name: 'Patrol', emoji: '🔎', prompt: 'Keep watch over the deploys.', folder: '', account: '', freshAfter: '1d',
-    quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 10, updatedAt: 40,
+    paused: false, may: { send: true, start: true, wake: false }, createdAt: 10, updatedAt: 40,
   };
   mockInvoke({
     devices: async (_, next) => {

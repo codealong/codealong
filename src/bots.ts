@@ -421,8 +421,8 @@ export const BOT_PLACES: { id: StartPlace | ''; label: string }[] = [
 
 /** A bot as it's saved, from what the windows have of it. */
 export function botOfItem(b: BotItem): Bot {
-  const { id, slug, name, emoji, drawn, prompt, takes, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, asksFirst, team, draftsReplies, shared, own, createdAt, updatedAt, createdBy } = b;
-  return { id, slug, name, emoji, drawn, prompt, takes: takes || undefined, folder, account, model, effort, place, freshAfter, helperDevice, quiet, paused, may, asksFirst, team, draftsReplies, shared, own, createdAt, updatedAt, createdBy };
+  const { id, slug, name, emoji, drawn, prompt, takes, folder, account, model, effort, place, freshAfter, helperDevice, heard, paused, may, asksFirst, team, draftsReplies, shared, own, createdAt, updatedAt, createdBy } = b;
+  return { id, slug, name, emoji, drawn, prompt, takes: takes || undefined, folder, account, model, effort, place, freshAfter, helperDevice, heard, paused, may, asksFirst, team, draftsReplies, shared, own, createdAt, updatedAt, createdBy };
 }
 
 /** Whether Bot settings on `b` hold something Save would change (BotDialog.tsx): its settings, but
@@ -630,14 +630,16 @@ export function canBecomeBot(lane: Pick<Lane, 'device' | 'teammate'>, s: Pick<Se
 /** What a new bot made of your session `s` starts out as, for you to change: named for it, on its
  *  account, with a standing prompt that has it run the work it's on; its later sessions starting
  *  in the repo's main checkout, which outlives the branch it's on (asked 2026-12-22), or where it
- *  is with none on the board, and in a chat of their own for one in no repo. */
-export function botOfSession(s: Pick<Session, 'title' | 'account'>, lane: Lane, lanes: readonly Lane[]): Pick<Bot, 'name' | 'prompt' | 'folder' | 'account'> {
+ *  is with none on the board, and in a chat of their own for one in no repo. One of a Loud session is
+ *  Loud. */
+export function botOfSession(s: Pick<Session, 'title' | 'account' | 'loud'>, lane: Lane, lanes: readonly Lane[]): Pick<Bot, 'name' | 'prompt' | 'folder' | 'account' | 'heard'> {
   const main = lanes.find((l) => !l.device && l.origin === 'main' && l.repo === lane.repo && l.project === lane.project);
   return {
     name: s.title,
     prompt: `You run “${s.title}” through to the end. Keep track of what’s done, what’s going on and what’s next. Start a helper for each piece of work that can go on by itself, check what comes back, and keep its branches and pull requests moving. Tell your user when something needs their decision, or the plan changes.`,
     folder: lane.startsChats ? '' : (main ?? lane).path,
     account: s.account,
+    ...(s.loud && { heard: 'loud' as const }),
   };
 }
 

@@ -12,7 +12,7 @@ import { helperPlaces } from './ui/BotDialog';
 const NOW = 1_800_000_000_000;
 
 function bot(id: string, over: Partial<BotItem> = {}): BotItem {
-  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
+  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
 }
 
 describe('what Bot settings would save', () => {
@@ -444,6 +444,8 @@ describe('putting an existing session under a bot', () => {
     expect([made.name, made.folder, made.account]).toEqual(['Move checkout to the new API', '/app', 'work']);
     expect(made.prompt).toContain('“Move checkout to the new API”');
     expect(botOfSession(s, work, [other, work]).folder).toBe('/app-checkout');
+    // You wanted to hear from it first: so you do of its bot.
+    expect([made.heard, botOfSession({ ...s, loud: { at: 1, kind: 'loud' } }, work, [main]).heard]).toEqual([undefined, 'loud']);
     expect(botOfSession(s, at('/chats', { startsChats: true }), [main]).folder).toBe('');
     // One that's yours alone, here.
     expect(canBecomeBot(work, s)).toBe(true);

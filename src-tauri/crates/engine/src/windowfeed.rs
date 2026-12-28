@@ -1409,7 +1409,6 @@ mod tests {
                 folder: "/work/other".into(),
                 account: "other".into(),
                 fresh_after: "1d".into(),
-                quiet: false,
                 paused: true,
                 may: crate::bots::May { send: false, start: false, wake: true },
                 created_at: 42,

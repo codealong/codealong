@@ -35,7 +35,7 @@ export function useBotWatch(bot: BotItem | null, board: Board, draft: Bot, setDr
         if (!t || (d.prompt.trim() && d.prompt !== was?.prompt)) return;
         const name = !d.name.trim() || d.name === was?.name ? t.name : d.name;
         filled.current = { name: t.name, prompt: t.prompt };
-        setDraft((d) => ({ ...d, name, prompt: t.prompt, folder: t.folder, freshAfter: t.freshAfter, quiet: t.quiet, may: t.may }));
+        setDraft((d) => ({ ...d, name, prompt: t.prompt, folder: t.folder, freshAfter: t.freshAfter, heard: t.heard, may: t.may }));
         if (t.emoji) chooseFace(t.emoji);
       },
       // Not filled in, it's a new bot like any other: its prompt is yours to write.

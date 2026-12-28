@@ -31,7 +31,6 @@ function bot(over: Partial<BotItem> = {}): BotItem {
     folder: '/p/api',
     account: 'claude',
     freshAfter: '',
-    quiet: true,
     paused: false,
     may: { start: true, send: true, wake: false },
     createdAt: 1,

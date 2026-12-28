@@ -624,9 +624,16 @@ impl Engine {
             // Quiet and a helper's or headless run's rule first, so that what you do to it
             // yourself after (a side conversation you asked, a mark of unread, a snooze that
             // ends) still brings it back.
-            // A schedule quiets the session it keeps going again as it runs, Loud or not.
-            let raises = seen.raises_of(&s.key);
-            board::apply_quiet(s, seen.is_quiet(&s.key) && board::made_loud(s, raises).is_none());
+            // How much you hear of a bot is the bot's; a turn of its that says nothing to you is
+            // quiet even so (bots/voice.rs).
+            let bots = s.bot.is_some().then(|| board::bots_raises(s, seen.raises_of(&s.key)));
+            let raises: Vec<&crate::state::Raise> = bots.as_ref().map_or_else(|| seen.raises_of(&s.key).to_vec(), |r| r.iter().collect());
+            let quiet = match &s.bot {
+                Some(b) => seen.is_quiet(&s.key) || (b.current && b.heard == crate::bots::Heard::Quiet),
+                // A schedule quiets the session it keeps going again as it runs, Loud or not.
+                None => seen.is_quiet(&s.key) && board::made_loud(s, &raises).is_none(),
+            };
+            board::apply_quiet(s, quiet);
             board::apply_helper(s);
             board::apply_round_to_come(s, to_come.contains(s.key.as_str()));
             board::apply_headless(s);
@@ -637,7 +644,7 @@ impl Engine {
             // A mark of unread next: a snooze keeps a session marked unread off the bar too.
             board::apply_unread(s, seen.unread_of(&s.key), seen_at);
             board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
-            board::apply_raise(s, raises);
+            board::apply_raise(s, &raises);
             board::settle_agent_seen(s);
             board::apply_labels(s, seen.labels_of(&s.key), &self.todos.labels);
             // Where it moves once it's free, which placemove.rs makes.

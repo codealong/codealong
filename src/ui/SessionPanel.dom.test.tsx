@@ -268,7 +268,7 @@ describe('SessionPanel for a bot', () => {
   it('gives a shell block in the bot’s conversation Run, for its session in its folder', async () => {
     const session = fx.session({ key: 'antigravity:antigravity:kestrel-bot', harness: 'antigravity', account: 'antigravity', cwd: '/r/kestrel', status: 'idle', live: true, bot: { id: 'b-kestrel', slug: 'kestrel', name: 'Kestrel', n: 1, current: true } });
     const lane = fx.lane({ id: '/r/kestrel', path: '/r/kestrel', sessions: [session] });
-    const bot: BotItem = { id: 'b-kestrel', slug: 'kestrel', name: 'Kestrel', prompt: 'Keep watch.', folder: '/r/kestrel', account: 'antigravity', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 1, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: session.key };
+    const bot: BotItem = { id: 'b-kestrel', slug: 'kestrel', name: 'Kestrel', prompt: 'Keep watch.', folder: '/r/kestrel', account: 'antigravity', freshAfter: '', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 1, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: session.key };
     engine.answer('bot_conversation', { entries: [{ kind: 'reply', at: fx.NOW - 60_000, text: 'Paste this:\n\n```zsh\necho hi\n```', session: session.key, n: 1 }], start: 0 });
     engine.answer('run_command', 'Running');
     const el = renderPanel([lane], { lane, session, bot, apps: fx.board().apps, now: fx.NOW, onOpen: () => {} });
@@ -296,7 +296,6 @@ describe('SessionPanel for a bot', () => {
       folder: '/r/spot',
       account: 'claude',
       freshAfter: '',
-      quiet: true,
       paused: false,
       may: { send: true, start: true, wake: false },
       createdAt: 0,
@@ -357,7 +356,6 @@ describe('SessionPanel for a bot', () => {
       folder: '/Users/me/projects/spot',
       account: 'claude',
       freshAfter: '',
-      quiet: true,
       paused: false,
       may: { send: true, start: true, wake: false },
       createdAt: 0,

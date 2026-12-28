@@ -3048,8 +3048,14 @@ Options:
           the same
 
       --quiet[=<YES|NO>]
-          Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
-          it shows only when it asks your user something
+          It's quiet (a new bot isn't): what it says is in its conversation for when
+          your user looks, and it waits on them only when it needs them. A turn that
+          says nothing to them never does
+
+      --loud[=<YES|NO>]
+          It's Loud, the opposite of quiet: each time it waits on your user their queue
+          goes to it ahead of the rest, and their phone is told each time it says
+          something to them. Theirs alone to say
 
       --may-send[=<YES|NO>]
           Let it message other sessions (a new bot may) or not (`=no`). Whatever it's
@@ -3225,8 +3231,14 @@ Options:
           the same
 
       --quiet[=<YES|NO>]
-          Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
-          it shows only when it asks your user something
+          It's quiet (a new bot isn't): what it says is in its conversation for when
+          your user looks, and it waits on them only when it needs them. A turn that
+          says nothing to them never does
+
+      --loud[=<YES|NO>]
+          It's Loud, the opposite of quiet: each time it waits on your user their queue
+          goes to it ahead of the rest, and their phone is told each time it says
+          something to them. Theirs alone to say
 
       --may-send[=<YES|NO>]
           Let it message other sessions (a new bot may) or not (`=no`). Whatever it's

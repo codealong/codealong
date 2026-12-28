@@ -512,6 +512,12 @@ fn same_session(e: &Entry, key: &str, n: u32) -> bool {
     e.session == key || (n > 0 && e.n == n && !e.session.is_empty())
 }
 
+/// What bot `bot` last said to you from its session `key`, and when.
+pub fn last_said(support: &Path, bot: &str, key: &str) -> Option<(String, i64)> {
+    let last = read_in(support, bot).into_iter().rev().find(|e| matches!(e.kind, Kind::Post | Kind::Reply) && e.session == key && !e.text.trim().is_empty())?;
+    Some((last.text, last.at))
+}
+
 /// The session a bot's log names last, with its number: the one it had when last looked at.
 pub fn last_session(entries: &[Entry]) -> Option<(String, u32)> {
     entries.iter().rev().find(|e| !e.session.is_empty()).map(|e| (e.session.clone(), e.n))

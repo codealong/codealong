@@ -20,7 +20,7 @@ import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
 import { DELETES, EDITS, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
-import { asideable, closable, endedOnApiError, endedSignedOut, helpsAnAgent, seenable, stoppable, unreadable, waitsOnYou } from './lanes';
+import { asideable, canBeLoud, closable, endedOnApiError, endedSignedOut, helpsAnAgent, madeQuiet, seenable, stoppable, unreadable, waitsOnYou } from './lanes';
 import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './snooze';
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
@@ -687,10 +687,11 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
       ? undefined
       : {
           label: 'Quiet',
-          checked: !!s.quiet,
+          checked: madeQuiet(s),
           run: () => {
-            const act = quietAhead([s.key], !s.quiet);
-            if (!s.quiet && s.status === 'unread') settle('quieted')(act);
+            const quiet = !madeQuiet(s);
+            const act = quietAhead([s.key], quiet);
+            if (quiet && s.status === 'unread') settle('quieted')(act);
             else act.catch((e: unknown) => report.error(errorText(e)));
           },
         },
@@ -943,12 +944,6 @@ function urgentItem(list: Session[], label: string, report: Report): MenuAction 
   };
 }
 
-/** Whether a session can be made Loud, or be so no longer: not a helper, which goes by the session it
- *  works for, nor a bot's, which is one of many: it's the bot that's heard from (session.rs `loud`). */
-function canBeLoud(s: Session): boolean {
-  return !s.archived && !helpsAnAgent(s) && !s.bot && !s.orchestrator;
-}
-
 /** Whether `list` is Loud, checked while all of it is: picked, they're all made so, or none is. */
 function loudItem(list: Session[], label: string, report: Report): MenuAction {
   const all = list.every((s) => s.loud);
@@ -1021,7 +1016,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
   // An orchestrator's session it keeps going itself, picked with others, is turned off from its
   // own menu alone, never marked done with them.
   const done = doneOrOff.filter((s) => !keptByOrchestrator(s));
-  const allQuiet = quiet.length > 0 && quiet.every((s) => s.quiet);
+  const allQuiet = quiet.length > 0 && quiet.every(madeQuiet);
   const allRaised = raise.length > 0 && raise.every(outOfLine);
   const carryOn = all.flatMap((s) => {
     const how = carriesOn(s);
@@ -1145,7 +1140,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
             label: `Quiet ${count(quiet.length, 'session')}`,
             checked: allQuiet,
             run: () => {
-              const leaving = allQuiet ? [] : quiet.filter((s) => !s.quiet && s.status === 'unread');
+              const leaving = allQuiet ? [] : quiet.filter((s) => !madeQuiet(s) && s.status === 'unread');
               if (leaving.length > 0) can.left?.('quieted', keysOf(leaving));
               quietAhead(keysOf(quiet), !allQuiet).catch((e: unknown) => report.error(errorText(e)));
             },

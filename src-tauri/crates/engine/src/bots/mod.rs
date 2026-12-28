@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{support_dir, Config};
 use crate::model::Board;
 use crate::schedules::{self, rule::Zone, Fired, Leaving, Runs, Schedule, To, Track, When};
-pub use codealong_model::bots::{Bot, CopyOf, Item, May, PrBot, FRESH_AFTER};
+pub use codealong_model::bots::{Bot, CopyOf, Heard, Item, May, PrBot, FRESH_AFTER};
 
 /// How much context, in tokens, a bot's session goes on with: once its harness says the latest call
 /// sent more (`Session::context`), the bot's next message starts another session from its notes
@@ -183,7 +183,8 @@ pub fn schedule(bot: &Bot) -> Schedule {
             fresh_after: bot.fresh_after.clone(),
             ..schedules::Run::default()
         },
-        quiet: bot.quiet,
+        // Until its log says a turn spoke to you (voice.rs).
+        quiet: true,
         notes: true,
         created_at: bot.created_at,
         updated_at: bot.updated_at,
@@ -318,6 +319,8 @@ pub enum Op {
     },
     /// Pauses a bot, so the schedules that wake it are skipped, or lets them wake it again.
     Pause { id: String, paused: bool },
+    /// How much you hear of it.
+    Hear { id: String, heard: Heard },
     /// Hide the bot after its current turn, refusing new work immediately, or restore it.
     Archive { id: String, archived: bool },
     /// Starts its session afresh: a new one takes over now, from its notes, and the one it had is
@@ -838,6 +841,16 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
             None => bail!("There's no bot named {id}. `codealong bot list` lists them."),
         }
     };
+    // One setting of the bot `id` names.
+    let set = |id: &str, set: &dyn Fn(&mut Bot)| {
+        change_in(support, |file| {
+            let bot = found(file, id)?;
+            let b = file.bots.iter_mut().find(|b| b.id == bot.id).expect("found");
+            set(b);
+            b.updated_at = now;
+            Ok(b.clone())
+        })
+    };
     let out = match op {
         Op::Save { bot } => OpResult::Bot(save_in(support, bot, by, cfg, now)?),
         Op::Adopt { bot, session } => OpResult::Bot(adopt_in(support, bot, &session, by, board, cfg, now)?),
@@ -883,13 +896,8 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
             OpResult::Removed { removed: bot.id }
         }
         Op::Archive { id, archived } => OpResult::Bot(archive_in(support, &id, archived, now)?),
-        Op::Pause { id, paused } => OpResult::Bot(change_in(support, |file| {
-            let bot = found(file, &id)?;
-            let b = file.bots.iter_mut().find(|b| b.id == bot.id).expect("found");
-            b.paused = paused;
-            b.updated_at = now;
-            Ok(b.clone())
-        })?),
+        Op::Pause { id, paused } => OpResult::Bot(set(&id, &|b| b.paused = paused)?),
+        Op::Hear { id, heard } => OpResult::Bot(set(&id, &|b| b.heard = heard)?),
         Op::Fresh { id } => {
             let bot = found(&load_in(support)?, &id)?;
             available(&bot)?;
@@ -1361,7 +1369,7 @@ pub fn sessions(bots: &File, runs: &Runs) -> HashMap<String, crate::model::Sessi
     let mut out = HashMap::new();
     for bot in &bots.bots {
         let Some(t) = runs.of.get(&bot.id) else { continue };
-        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused, asks_first: bot.asks_first };
+        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused, asks_first: bot.asks_first, heard: bot.heard };
         for past in &t.was {
             out.insert(past.key.clone(), of(past.n, false));
         }
@@ -1762,6 +1770,12 @@ pub(crate) fn active_bot_id<'a>(board: &'a Board, key: &str) -> Option<&'a str> 
 /// stayed on while it may not message sessions gets it back as `send` is turned on again.
 pub fn lets_wake(was: Option<&Bot>, now: &Bot) -> bool {
     now.wakes() && !was.is_some_and(Bot::wakes)
+}
+
+/// Whether saving `now` over `was` (none for a new bot) makes it Loud, or no longer, which only your
+/// user says (cli/bot.rs), as of a session.
+pub fn changes_loud(was: Option<&Bot>, now: &Bot) -> bool {
+    was.is_some_and(|w| w.heard == Heard::Loud) != (now.heard == Heard::Loud)
 }
 
 /// Whether saving `now` over `was` (none for a new bot) stops its sessions asking before they change
