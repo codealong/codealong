@@ -187,6 +187,66 @@ describe('PDF preview', () => {
     expect(fake.destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('zooms with ⌘-scroll about the pointer, drawing the pages again only once it stops', async () => {
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as null);
+    const fake = fakeOpenedPdf([
+      { width: 600, height: 750, text: 'Page one', annotations: [{ subtype: 'Link', id: 'ext', url: 'https://www.codealong.com', rect: [60, 300, 300, 330] }] },
+      { width: 600, height: 750, text: 'Page two' },
+    ]);
+    vi.spyOn(pdfMod, 'openPdfDocument').mockResolvedValue(fake.opened);
+    await openFiles([BRIEF]);
+    await click(q('.ca-fileview-zoompct'));
+    expect(q('.ca-fileview-zoompct')?.textContent).toBe('100%');
+
+    // A stage at 100, 50 with the two pages down it, 20 around them and 16 between.
+    const stage = q('.ca-fileview-stage.is-pdf')!;
+    const pages = [...dialog().querySelectorAll<HTMLElement>('.ca-pdf-page')];
+    const size = (el: HTMLElement) => ({ w: parseFloat(el.style.width), h: parseFloat(el.style.height) });
+    const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+    stage.getBoundingClientRect = () => box(100, 50, 840, 700);
+    pages.forEach((p, i) => {
+      p.getBoundingClientRect = () => box(120 - stage.scrollLeft, 70 - stage.scrollTop + i * (size(pages[0]).h + 16), size(p).w, size(p).h);
+    });
+    const [first, second] = pages;
+    const canvas = second.querySelector('canvas')!;
+    const wheel = (deltaY: number, metaKey = true) => {
+      const e = new WheelEvent('wheel', { deltaY, metaKey, clientX: 520, clientY: 400, bubbles: true, cancelable: true });
+      act(() => void second.dispatchEvent(e));
+      return e.defaultPrevented;
+    };
+    const pct = () => q('.ca-fileview-zoompct')?.textContent;
+    const link = () => parseFloat(q('.ca-pdf-link')!.style.width);
+
+    expect([wheel(-120, false), pct()]).toEqual([false, '100%']);
+    stage.scrollTop = 1200;
+    const was = { along: (520 - second.getBoundingClientRect().left) / size(second).w, down: (400 - second.getBoundingClientRect().top) / size(second).h };
+    const drawnAt = canvas.width;
+    expect(link()).toBeCloseTo(320);
+    vi.useFakeTimers();
+    try {
+      expect(wheel(-Math.log(2) / 0.0025)).toBe(true);
+      expect([pct(), size(second).w]).toEqual(['200%', 1600]);
+      // What was under the pointer is still there, on the second page.
+      expect((520 - second.getBoundingClientRect().left) / 1600).toBeCloseTo(was.along);
+      expect((400 - second.getBoundingClientRect().top) / 2000).toBeCloseTo(was.down);
+      // Its links are where they were on it, and it's as it was drawn, only bigger.
+      expect(link()).toBeCloseTo(640);
+      expect([canvas.width, drawImage.mock.calls.length]).toEqual([drawnAt, 0]);
+      act(() => void vi.advanceTimersByTime(1000));
+    } finally {
+      vi.useRealTimers();
+    }
+    await settled();
+    expect([canvas.width, drawImage.mock.calls.length]).toEqual([drawnAt * 2, 2]);
+
+    wheel(-10_000);
+    expect(pct()).toBe('300%');
+    wheel(10_000);
+    expect(pct()).toBe('50%');
+    expect(size(first).w).toBe(400);
+  });
+
   it('brings a remote PDF and skips auto-pulling one larger than the preview limit', async () => {
     const fake = fakeOpenedPdf([{ width: 612, height: 792, text: 'Remote brief' }]);
     vi.spyOn(pdfMod, 'openPdfDocument').mockResolvedValue(fake.opened);

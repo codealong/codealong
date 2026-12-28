@@ -1,5 +1,5 @@
-// Shared spatial viewport controller for CanvasView and WorkingSetCanvas, and a picture in the file
-// preview (ui/filePreview/usePictureZoom.ts), for the same wheel and pinch: camera clamping,
+// Shared spatial viewport controller for CanvasView and WorkingSetCanvas, and what the file
+// preview zooms (ui/filePreview/useStageZoom.ts), for the same wheel and pinch: camera clamping,
 // zoom-about-cursor math, screen-to-world projection, wheel/pinch/WebKit gesture zoom and pan,
 // and Space-bar pan state (clearing cleanly on keyup or window blur).
 
