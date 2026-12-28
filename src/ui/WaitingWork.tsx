@@ -490,6 +490,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
           }}
           autoFocus={quiet !== shownKey}
           keys
+          autoAdvance
           reconnecting={holding}
           queue={way.queue}
           notice={way.notice}

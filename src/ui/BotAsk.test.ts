@@ -79,10 +79,10 @@ const ask2: BotAsk = {
 const now = fx.session({ key: 'claude:claude:sec', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 14, current: true, paused: false } });
 const botWith = (asks?: BotAsk[]) => ({ id: 'b-sec', name: 'Security', asks } as unknown as BotItem);
 
-function show(b: BotItem | undefined, session = now, props: { compact?: boolean; keys?: boolean; now?: number } = {}): HTMLElement {
+function show(b: BotItem | undefined, session = now, props: { compact?: boolean; keys?: boolean; now?: number; advance?: { onDone: (done: string) => void; hasNext: boolean; promptsAdvance: boolean } } = {}): HTMLElement {
   const host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
-  act(() => root!.render(createElement(BotAskOver, { bot: b, session, now: props.now ?? 5000, compact: props.compact, keys: props.keys })));
+  act(() => root!.render(createElement(BotAskOver, { bot: b, session, now: props.now ?? 5000, compact: props.compact, keys: props.keys, advance: props.advance })));
   return host;
 }
 
@@ -282,5 +282,67 @@ describe('a bot’s open-asks tray over its composer', () => {
         face: null,
       },
     ]);
+  });
+
+  it('advances the queue only after the bot’s final open ask closes, following triage vs workspace rules', async () => {
+    const done: string[] = [];
+    const triage = { onDone: (s: string) => done.push(s), hasNext: true, promptsAdvance: true };
+    const host = show(botWith([ask1, ask2]), now, { keys: true, advance: triage });
+
+    // Answering the first of two asks surfaces the second ask without advancing the outer queue.
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-question-choice')[0].click());
+    const answerBtn = () => [...host.querySelectorAll<HTMLButtonElement>('.ca-composer-foot button')].find((b) => b.textContent?.includes('Answer'))!;
+    act(() => answerBtn().click());
+    await settle();
+    expect(done).toEqual([]);
+    expect(host.querySelector('.ca-botask-title')?.textContent).toBe('Log triage & infra decisions');
+
+    // Dismissing the final open ask in a triage queue advances automatically.
+    const dismissBtn = [...host.querySelectorAll<HTMLButtonElement>('.ca-composer-foot button')].find((b) => b.textContent?.trim() === 'Dismiss')!;
+    act(() => dismissBtn.click());
+    await settle();
+    expect(done).toEqual(['dismissed.']);
+  });
+
+  it('stays on plain click in Sessions and advances on ⌘-click or ⌘⏎ for the final bot ask, but yields to a pending tool approval', async () => {
+    const done: string[] = [];
+    const workspace = { onDone: (s: string) => done.push(s), hasNext: true, promptsAdvance: false };
+
+    // Plain click in Sessions answers without advancing.
+    let host = show(botWith([ask1]), now, { advance: workspace });
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-question-choice')[0].click());
+    const findAnswer = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('.ca-composer-foot button')].find((b) => b.textContent?.includes('Answer'))!;
+    expect(findAnswer(host).title).toContain('⌘-click also goes on to the next');
+    act(() => findAnswer(host).click());
+    await settle();
+    expect(done).toEqual([]);
+
+    // ⌘-click in Sessions advances on the final ask.
+    act(() => root?.unmount());
+    host.remove();
+    host = show(botWith([ask1]), now, { advance: workspace });
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-question-choice')[0].click());
+    act(() => void findAnswer(host).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
+    await settle();
+    expect(done).toEqual(['answered.']);
+
+    // ⌘⏎ in a triage queue advances on the final ask too.
+    act(() => root?.unmount());
+    host.remove();
+    host = show(botWith([ask1]), now, { keys: true, advance: { onDone: (s) => done.push(s), hasNext: false, promptsAdvance: true } });
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-question-choice')[0].click());
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
+    await settle();
+    expect(done).toEqual(['answered.', 'answered.']);
+
+    // If the session is also waiting on a blocking harness approval (!takesReply), closing the last bot ask must not advance past the approval.
+    act(() => root?.unmount());
+    host.remove();
+    const blocked: Session = { ...now, status: 'needs', asks: false, need: 'approval' };
+    host = show(botWith([ask1]), blocked, { keys: true, advance: { onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true } });
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-question-choice')[0].click());
+    act(() => findAnswer(host).click());
+    await settle();
+    expect(done).toEqual(['answered.', 'answered.']);
   });
 });

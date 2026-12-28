@@ -5103,8 +5103,10 @@ window is the one you're in, ⌥⌘. puts it away and gives the keyboard back to
 with the bar docked it opens the notch even then, so close the window as you would any other. A
 session shows as the card the bar's peek shows: the same header (the ways to open the session, the
 check, ⋯), the session's whole menu on ⋯ and on a right-click, its conversation, and a box that
-sends it a message where it runs (⏎ sends and stays, to watch the reply; ⌘⏎ sends and goes on to the
-next), or what it waits on you to allow, with Allow and Deny (⌘⏎ allows, ⌘⌫ denies). A PR shows with
+sends it a message where it runs (⏎ sends and stays, to watch the reply; ⌘⏎ or ⌘-click on Send
+sends and goes on to the next), or what it waits on you to allow or answer (Answer, Allow, Always
+and a bot’s last open ask go on to the next on a click here, in the Queue page and in the notch;
+in Sessions a plain click stays and ⌘-click or ⌘⏎ goes on; ⌘⌫ denies). A PR shows with
 its details and a box that reviews it (⌘⏎ approves, ⌥⌘⏎ comments, Review with… starts Codealong's
 review on an account, as below). A click on a session's PR chip, or on a link to a PR in its
 conversation, shows that PR here in the session's place, waiting on your review or not, with a link

@@ -3,6 +3,7 @@ import * as fx from '../testing/fixtures';
 import { setPlatform } from '../platform';
 import type { Question, Session } from '../types';
 import { bangSays, bangTitle, boxAnswers, boxPlace, remoteAnswerWhere, replyPlaceholder, sendTitle, stopTimedOutNote, takesReply, typesCommands } from './SessionReply';
+import { sendButtonTitle } from './SendButton';
 import { boundedSet, hint } from './replyWays';
 import { givenBack, stillOffered } from './QuestionList';
 
@@ -208,6 +209,11 @@ describe('Send now', () => {
     expect(sendTitle(false)).toBe('Send (⏎)');
     expect(sendTitle(false, true)).toBe('Send (⏎) · Send and mark done (⌥⌘⏎)');
     expect(sendTitle(true, true)).toBe('Send (⏎) · Send and mark done (⌥⌘⏎) · Send now, into the turn it’s taking (⌃⏎)');
+    expect(sendTitle(false, false, true)).toBe('Send (⏎) · Send and next (⌘⏎ or ⌘-click)');
+    expect(sendButtonTitle({ canSendNow: false, canSendDone: false, advance: { hasNext: true, promptsAdvance: true } })).toBe('Send (⏎) · Send and next (⌘⏎ or ⌘-click)');
+    expect(sendButtonTitle({ canSendNow: false, canSendDone: false, advance: { hasNext: false, promptsAdvance: true } })).toBe('Send (⏎) · ⌘-click also finishes it');
+    expect(sendButtonTitle({ waiting: true, denies: 'question', canSendNow: false, canSendDone: false, advance: { hasNext: true, promptsAdvance: true } })).toBe('Decline it, and send this instead (⏎) · ⌘-click also goes on to the next');
+    expect(sendButtonTitle({ waiting: true, canSendNow: false, canSendDone: false, advance: { hasNext: true, promptsAdvance: true } })).toBe('Send this once it isn’t waiting on you');
     expect(hint(false, false, false)).toBe('');
     expect(hint(false, true, false)).toBe('⌘⏎ send + next');
   });

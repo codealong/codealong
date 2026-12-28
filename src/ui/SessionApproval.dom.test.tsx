@@ -120,7 +120,7 @@ describe('Accept all button on approval cards', () => {
     engine.answer('session_pending', () => cmdPending);
     engine.answer('set_session_accept_all', () => 'Accept all is on.');
     let nextSaid: string | null = null;
-    const el = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} onNext={(said) => { nextSaid = said; }} />);
+    const el = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} advance={{ onDone: (said) => { nextSaid = said; }, hasNext: true, promptsAdvance: false }} />);
     await settle();
     await settle();
     const btn = button(el, 'Accept all');
@@ -151,5 +151,139 @@ describe('Accept all button on approval cards', () => {
       root = null;
       host = null;
     }
+  });
+});
+
+describe('Queue advancement on questions and approvals', () => {
+  const session = fx.session({ key: 'claude:claude:q-adv', harness: 'claude', account: 'claude', status: 'needs', need: 'question', live: true });
+  const qPending: Pending = {
+    id: 'ask-adv',
+    label: 'Asks you · Ship it?',
+    input: null,
+    cannot: null,
+    questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }, { label: 'Wait' }] }],
+    held: [{ id: 'held-1', from: 'Helper', fromKey: 'claude:claude:h1', text: 'Ship it now.', at: Date.now() - 10_000 }],
+  };
+  const callPending: Pending = { id: 'call-adv', label: 'Bash · `npm test`', input: 'npm test', cannot: null, always: true };
+  const clickCmd = (el: HTMLElement) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
+
+  it('auto-advances on plain Answer / Use as answer in triage queues, while Decline requires ⌘-click', async () => {
+    engine.answer('session_pending', () => qPending);
+    engine.answer('session_answer', () => 'Answered.');
+    engine.answer('session_use_held', () => 'Answered with held message.');
+    const done: string[] = [];
+    const el = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} keys advance={{ onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true }} />);
+    await settle();
+    await settle();
+
+    act(() => button(el, 'Yes')!.click());
+    act(() => button(el, 'Answer')!.click());
+    await settle();
+    expect(done).toEqual(['Answered.']);
+
+    // Use as answer also advances on plain click in triage queues.
+    act(() => root?.unmount());
+    host?.remove();
+    const elHeld = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} keys advance={{ onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true }} />);
+    await settle();
+    await settle();
+    act(() => button(elHeld, 'Use as answer')!.click());
+    await settle();
+    expect(done).toEqual(['Answered.', 'Answered with held message.']);
+
+    // Plain Decline stays so you can follow up; ⌘-click Decline advances.
+    act(() => root?.unmount());
+    host?.remove();
+    engine.answer('session_answer', () => 'Declined.');
+    const elDecline = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} keys advance={{ onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true }} />);
+    await settle();
+    await settle();
+    act(() => button(elDecline, 'Decline')!.click());
+    await settle();
+    expect(done).toEqual(['Answered.', 'Answered with held message.']);
+
+    act(() => root?.unmount());
+    host?.remove();
+    const elDeclineCmd = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} keys advance={{ onDone: (s) => done.push(s), hasNext: false, promptsAdvance: true }} />);
+    await settle();
+    await settle();
+    clickCmd(button(elDeclineCmd, 'Decline')!);
+    await settle();
+    expect(done).toEqual(['Answered.', 'Answered with held message.', 'Declined.']);
+  });
+
+  it('stays on plain click in Sessions and advances on ⌘-click for Answer, Allow, Always, and Deny', async () => {
+    engine.answer('session_pending', () => qPending);
+    engine.answer('session_answer', () => 'Answered.');
+    const done: string[] = [];
+    const workspace = { onDone: (s: string) => done.push(s), hasNext: true, promptsAdvance: false };
+
+    let el = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} advance={workspace} />);
+    await settle();
+    await settle();
+    act(() => button(el, 'Yes')!.click());
+    expect(button(el, 'Answer')?.title).toContain('⌘-click also goes on to the next');
+    act(() => button(el, 'Answer')!.click());
+    await settle();
+    expect(done).toEqual([]);
+
+    act(() => root?.unmount());
+    host?.remove();
+    el = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} advance={workspace} />);
+    await settle();
+    await settle();
+    act(() => button(el, 'Yes')!.click());
+    clickCmd(button(el, 'Answer')!);
+    await settle();
+    expect(done).toEqual(['Answered.']);
+
+    // Allow & Always in triage advance on plain click; in Sessions they stay on plain click and advance on ⌘-click.
+    engine.answer('session_pending', () => callPending);
+    engine.answer('session_answer', () => 'Allowed.');
+    act(() => root?.unmount());
+    host?.remove();
+    el = mount(<Approval session={{ ...session, need: 'approval' }} terminal="Ghostty" onOpen={() => {}} advance={workspace} />);
+    await settle();
+    await settle();
+    act(() => button(el, 'Allow')!.click());
+    await settle();
+    expect(done).toEqual(['Answered.']);
+
+    act(() => root?.unmount());
+    host?.remove();
+    el = mount(<Approval session={{ ...session, need: 'approval' }} terminal="Ghostty" onOpen={() => {}} advance={workspace} />);
+    await settle();
+    await settle();
+    clickCmd(button(el, 'Always')!);
+    await settle();
+    expect(done).toEqual(['Answered.', 'Allowed.']);
+
+    act(() => root?.unmount());
+    host?.remove();
+    el = mount(<Approval session={{ ...session, need: 'approval' }} terminal="Ghostty" onOpen={() => {}} keys advance={{ onDone: (s) => done.push(s), hasNext: false, promptsAdvance: true }} />);
+    await settle();
+    await settle();
+    act(() => button(el, 'Allow')!.click());
+    await settle();
+    expect(done).toEqual(['Answered.', 'Allowed.', 'Allowed.']);
+  });
+
+  it('captures the advance callback at submit time even if advance drops while session_answer is in flight', async () => {
+    let resolveAnswer!: (v: string) => void;
+    engine.answer('session_pending', () => qPending);
+    engine.answer('session_answer', () => new Promise<string>((r) => (resolveAnswer = r)));
+    const done: string[] = [];
+    const el = mount(<Approval session={session} terminal="Ghostty" onOpen={() => {}} keys advance={{ onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true }} />);
+    await settle();
+    await settle();
+
+    act(() => button(el, 'Yes')!.click());
+    act(() => button(el, 'Answer')!.click());
+    // Re-render without `advance` (as happens when optimistic status takes the session off the queue) before IPC settles.
+    act(() => root!.render(<Approval session={session} terminal="Ghostty" onOpen={() => {}} keys advance={undefined} />));
+    await settle();
+    resolveAnswer('Answered.');
+    await settle();
+    expect(done).toEqual(['Answered.']);
   });
 });

@@ -16,8 +16,8 @@
 // buttons that say their keys (SessionPanel.tsx `Hotkeys`) and says how many more wait
 // and how the last one went. Marked seen, snoozed or archived, a session leaves the bar, and the
 // next that waits takes its place; with none left, the end of what waits does (QueueEnd.tsx),
-// saying how the last one went, as the waiting window and the iPhone say it. (⌘⏎ goes on only
-// while something's next: on the last one it sends and stays, as ⏎ does.) So does the shortcut with nothing waiting, though some run, and a click on the notch
+// saying how the last one went, as the waiting window and the iPhone say it. Answering or pressing
+// ⌘⏎ on the last one ends what waits the same way. So does the shortcut with nothing waiting, though some run, and a click on the notch
 // with nothing on the bar. The end keeps the
 // keyboard until it's put away as a session is, and what comes to wait on you meanwhile takes its
 // place by itself. The session's own shortcuts (⌃⌘A, ⌃⌘R, ⌃⌘P) are its card's.
@@ -526,6 +526,7 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
         onFollowPr={followPr}
         autoFocus
         keys
+        autoAdvance
         queue={queue}
         notice={notice}
         hotkeys={{ onBack, onClose }}

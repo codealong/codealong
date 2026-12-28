@@ -157,4 +157,50 @@ describe('a bot’s ask that merges a PR', () => {
     expect(button(host)?.textContent).toBe('Add #17 to the merge queue');
     expect(host.querySelector('.ca-botmerge-what')?.textContent).toBe('northwind/web#17 at 1a2b3c4 · Through its merge queue');
   });
+
+  it('advances the queue on plain merge click in triage queues, and on ⌘-click in Sessions', async () => {
+    engine.answer('merge_box', box('OPEN'));
+    engine.answer('bot_merge', () => ({ message: 'Merged #20 as 9f8e7d6.', repo: 'northwind/web', number: 20, merged: true, queued: false, commit: '9f8e7d6c5b' }));
+    const done: string[] = [];
+
+    // Triage queue: plain click on Merge settles the last ask and advances.
+    let host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        createElement(BotAskOver, {
+          bot: botWith(asking(20)),
+          session,
+          now: 5000,
+          advance: { onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true },
+        }),
+      ),
+    );
+    await settle();
+    act(() => button(host)!.click());
+    await settle();
+    expect(done).toEqual(['Merged #20 as 9f8e7d6.']);
+
+    // Sessions: plain click stays (showing the merged note), while ⌘-click advances.
+    act(() => root?.unmount());
+    host.remove();
+    engine.answer('bot_merge', () => ({ message: 'Merged #21 as 8e7d6c5.', repo: 'northwind/web', number: 21, merged: true, queued: false, commit: '8e7d6c5b4a' }));
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        createElement(BotAskOver, {
+          bot: botWith(asking(21)),
+          session,
+          now: 5000,
+          advance: { onDone: (s) => done.push(s), hasNext: true, promptsAdvance: false },
+        }),
+      ),
+    );
+    await settle();
+    expect(button(host)?.title).toContain('⌘-click also goes on to the next');
+    act(() => void button(host)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
+    await settle();
+    expect(done).toEqual(['Merged #20 as 9f8e7d6.', 'Merged #21 as 8e7d6c5.']);
+  });
 });
