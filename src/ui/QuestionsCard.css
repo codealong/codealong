@@ -43,6 +43,14 @@
 .ca-questions-card.is-dragged :is(.ca-question-body, .ca-questions) {
   max-height: none;
 }
+/* A question without choices to scroll to is only its words, which keep all their room otherwise
+   (QuestionList.css): here they scroll too, or a long one would push its answer and the buttons out
+   of the card. A line of it is all that's kept for it here, as more would leave a short one blank
+   room; a drag leaves a long one three (QuestionsCard.tsx). */
+.ca-questions-card.is-dragged :is(.ca-question-body:not(:has(.ca-question-choice)), .ca-questions:not(:has(li + li))) {
+  flex-shrink: 1;
+  min-height: 18px;
+}
 .ca-questions-card.is-dragged > .ca-botask-context {
   max-height: max(220px, calc(var(--card-h) * 0.4));
 }

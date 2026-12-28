@@ -18,6 +18,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { Question, TranscriptItem } from './types';
+import { boundedSet } from './ui/replyWays';
 
 /** The call a session's box shows: its id there, and what it asks (`askedOf`, `calledOf`). */
 export interface ShownCall {
@@ -126,7 +127,7 @@ export function questionsFolded(key: string, call: string | null): boolean {
 export function setCardHeight(owner: string, card: string, height: number | null) {
   if (cardHeight(owner, card) === height) return;
   if (height === null) heights.delete(owner);
-  else heights.set(owner, { card, height });
+  else boundedSet(heights, owner, { card, height });
   tell();
 }
 

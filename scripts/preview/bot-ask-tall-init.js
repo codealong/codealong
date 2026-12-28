@@ -1,7 +1,7 @@
 // Shows Security obligations asking you something with more to read than its card has room for: its
-// own words over the question, a long question with choices that say a lot, two more asks queued
-// under it, and a message that waits for its turn to end between the conversation and the card
-// (questions-drag-check.js drags it taller).
+// own words over the question, a long question with choices that say a lot, three more asks queued
+// under it, one of them a long question without choices, and a message that waits for its turn to
+// end between the conversation and the card (questions-drag-check.js drags it taller).
 //   PREVIEW_FIXTURE=1 PREVIEW_INIT=scripts/preview/bot-ask-tall-init.js PREVIEW_NAME=bot-ask-tall scripts/preview.sh sessions
 (function () {
   window.__BOTS__ = { started: true, asking: true, waiting: true };
@@ -30,6 +30,8 @@
         { question: 'Do links open in the browser they were asked for in, or in any?', header: 'Which browser', options: [{ label: 'Any browser' }, { label: 'Only the same one' }], multiSelect: false },
       ];
       bot.asks.push({ id: 'ask-banner', at: Date.now() - 60e3, title: 'Does the cookie banner go on the help pages too?', questions: [{ question: 'Does it?', header: 'Banner', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] });
+      var clause = 'Say that carts are kept for thirty days on a device that isn’t signed in, that signing in keeps them for good, and that emptying one takes nothing off an order already placed. ';
+      bot.asks.push({ id: 'ask-notice', at: Date.now() - 30e3, title: 'What should the notice say?', questions: [{ question: 'What should the notice about kept carts say?\n\n' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map(function (n) { return 'Draft ' + n + ': ' + clause; }).join('\n\n'), header: 'Notice', options: [], multiSelect: false }] });
       return board;
     });
   };

@@ -20,16 +20,18 @@ interface QuestionsCardProps extends HTMLAttributes<HTMLDivElement> {
   grows?: boolean;
 }
 
+/** What a drag leaves of a question: three lines, as QuestionList.css keeps of one with choices. */
+const LEAST_QUESTION = 54;
+
 /** How tall the card is, and the shortest a drag leaves it: every part of it whole but the
- *  question, which keeps the least its own style gives it, so the buttons are never dragged out
+ *  question, which keeps three lines, or all of a shorter one, so the buttons are never dragged out
  *  of sight. */
 function tallness(card: HTMLElement): Tallness {
   const height = card.offsetHeight;
-  const question = card.querySelector<HTMLElement>('.ca-question-body, .ca-questions');
-  if (!question) return { height, least: height };
-  const style = getComputedStyle(question);
-  const floor = style.flexShrink === '0' ? question.offsetHeight : Math.min(question.offsetHeight, parseFloat(style.minHeight) || 0);
-  return { height, least: height - (question.offsetHeight - floor) };
+  const question = card.querySelector<HTMLElement>('.ca-question-body, .ca-questions')?.offsetHeight ?? 0;
+  // A card too short for its parts scrolls as a whole: they come to more than its height.
+  const parts = Math.max(height, card.scrollHeight);
+  return { height, least: Math.min(height, parts - Math.max(0, question - LEAST_QUESTION)) };
 }
 
 export function QuestionsCard({ owner, card, folded = false, grows = true, className, children, ...rest }: QuestionsCardProps) {
