@@ -721,11 +721,14 @@ fn answer_hosted(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::An
     let said = noting_deny(engine, c, key, answer == api::Answer::Deny, || acp::answer(key, id, answer)).map_err(words)?;
     let deliver = |key: &str, text: &str, sender: send::Sender| {
         let may_go_in = denying.is_some() && matches!(sender, send::Sender::You);
-        let sent = send::send_here(engine, key, text, sender, false)?;
-        Ok(if may_go_in && sent.queued.is_some() { "Queued: it goes into the current turn if the agent takes it, or after it.".into() } else { sent.message })
+        let mut sent = send::send_here(engine, key, text, sender, false)?;
+        if may_go_in && sent.queued.is_some() {
+            sent.message = "Queued: it goes into the current turn if the agent takes it, or after it.".into();
+        }
+        Ok(sent)
     };
     let said = match saying {
-        Some(m) => sent_after_with(engine, c, key, m, &said, cfg, deliver),
+        Some(m) => sent_after_with(engine, c, key, m, &said, &crate::config::support_dir(), cfg, deliver),
         None => Ok(Value::String(said)),
     };
     // Once your words are queued, so they go in too, after what you'd queued before them.
@@ -752,19 +755,24 @@ pub(super) fn noting_deny<E: std::fmt::Display>(engine: &Handle, c: &Call, key: 
 
 /// Sends `text` to the session `key` after a deny that couldn't carry it (`said` says how that
 /// went), once the session no longer waits on you: typed into a prompt that's still up, a
-/// Return would answer it (send.rs never types into one).
+/// Return would answer it (send.rs never types into one). Written to a bot's session, it goes in
+/// the bot's conversation as yours, as what you send it does (`ToBot`).
 pub(crate) fn sent_after(engine: &Handle, c: &Call, key: &str, text: &str, said: &str) -> Result<Value, String> {
-    sent_after_with(engine, c, key, text, said, cfg, |k, t, s| send::send_here(engine, k, t, s, false).map(|sent| sent.message))
+    sent_after_with(engine, c, key, text, said, &crate::config::support_dir(), cfg, |k, t, s| send::send_here(engine, k, t, s, false))
 }
 
+/// `sent_after`, with Codealong's data folder `support`, its settings and how it's sent, which a
+/// test stands in for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sent_after_with(
     engine: &Handle,
     c: &Call,
     key: &str,
     text: &str,
     said: &str,
+    support: &std::path::Path,
     load_cfg: impl Fn() -> Result<std::sync::Arc<config::Config>, String>,
-    deliver: impl FnOnce(&str, &str, send::Sender) -> anyhow::Result<String>,
+    deliver: impl FnOnce(&str, &str, send::Sender) -> anyhow::Result<send::Sent>,
 ) -> Result<Value, String> {
     let until = std::time::Instant::now() + ANSWERED_WAIT;
     while !acp::hosts(key) {
@@ -779,9 +787,11 @@ pub(crate) fn sent_after_with(
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let msg = deliver(key, text, sender_of(c.from)).map_err(|e| format!("{said} What you wrote wasn't sent: {}", words(e)))?;
+    let to_bot = ToBot::of(engine, c.from, key, text);
+    let sent = deliver(key, text, sender_of(c.from)).map_err(|e| format!("{said} What you wrote wasn't sent: {}", words(e)))?;
     note_talking(engine, c, key);
-    Ok(Value::String(format!("Denied it, then sent what you wrote. {msg}")))
+    to_bot.went(support, key, text, &sent);
+    Ok(Value::String(format!("Denied it, then sent what you wrote. {}", sent.message)))
 }
 
 /// Notes who sent the session `key` a message, or asked about it on the side, so an automatic PR
