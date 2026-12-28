@@ -77,8 +77,8 @@ what's pinned, a bot listed under Bots, and a worktree's heading in Sessions gro
 ⌥⌘F filters where you are, as Mail and Notes filter their lists: a PR's files in its panel, else
 the view's list (*Find in the list*), which `/` opens too. ⌘K, or the box in the middle of the
 title bar, opens the quick panel, to find a session, a todo or a PR anywhere or to start one.
-The two icons at the title bar's right end are New session (+, ⌘N) and Improve Codealong (the
-bulb). ⌃- goes back to the session you were looking at before and ⌃⇧- forward again, as in VS
+The three icons at the title bar's right end are New session (+, ⌘N), General chat (the speech
+bubble, ⌥⌘' from any app: *Chats*) and Improve Codealong (the bulb). ⌃- goes back to the session you were looking at before and ⌃⇧- forward again, as in VS
 Code, from any view or text field, and through the boards you showed, each in the layout it had
 (Map, Kanban or Canvas) with the session selected on it; the two arrows beside the sidebar's
 toggle do the same and say where they go. ⌃` opens a new terminal in the folder of what's shown, as VS Code opens its terminal,
@@ -4847,7 +4847,7 @@ it would have. Folded, a file let go on the chip opens the panel again with the 
 #### Chats
 
 **General chat**, first in the repo picker, starts a chat for a question that belongs to none of
-your repos: the session gets a folder of its own under `~/Library/Application
+your repos, as the speech bubble at the title bar's right end and ⌥⌘' do: the session gets a folder of its own under `~/Library/Application
 Support/Codealong/chats` (trusted once for Claude Code, for all of them, and each one for Codex and
 `agy`, which trust a folder only by itself), and no new worktree. The
 chats are listed together in one lane, Chats, in Elsewhere, and `codealong start --chat` starts one.
@@ -4882,7 +4882,7 @@ first, nor on another Mac (⌘D).
 
 ### Improve Codealong
 
-*The bulb at the title bar's right end, beside New session's +; ⌥⌘, from any app (`[shortcuts] improve`, Settings
+*The bulb at the title bar's right end, beside General chat's bubble; ⌥⌘, from any app (`[shortcuts] improve`, Settings
 › General)*
 
 A session that improves Codealong itself, from whatever you just saw. The quick panel opens on

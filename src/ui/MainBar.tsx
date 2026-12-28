@@ -1,8 +1,8 @@
 // The main window's title bar (App.tsx; its styles are App.css's): the sidebar's toggle, back and
 // forward through the sessions you looked at, and the project switcher at its start; the box that
 // opens the quick panel in the middle; and at its end the sessions hearing now, Meetings, where
-// the agents bar shows, New session and Improve Codealong. It keeps nothing itself: what each
-// control does is the window's.
+// the agents bar shows, New session, General chat and Improve Codealong. It keeps nothing itself:
+// what each control does is the window's.
 
 import type { ReactNode } from 'react';
 import type { BarMode } from '../api';
@@ -12,7 +12,7 @@ import { meetingWhen } from '../meetings';
 import * as menus from '../menus';
 import { keysIn } from '../platform';
 import { QUEUE_CHORDS } from '../queue';
-import { QUICK_PLACEHOLDER, shortcutKeys, shortcutLabel } from '../quick';
+import { GENERAL_CHAT, QUICK_PLACEHOLDER, shortcutKeys, shortcutLabel } from '../quick';
 import type { BarListening, Board, Lane } from '../types';
 import { ListeningNow } from './Listening';
 import { MeetingCountdown } from './Meeting';
@@ -35,9 +35,11 @@ interface Props {
   /** Your other devices' worktrees: a session there that hears with this Mac's ear (the engine's
    *  farear.rs) is among those hearing. */
   elsewhere: Lane[];
-  /** Shows a session that's hearing; and Listen now, while voice is on. */
+  /** Shows a session that's hearing. */
   onShowListening: (l: BarListening) => void;
-  onListen: () => void;
+  /** Opens the quick panel for one thing: Listen now (while voice is on), General chat or Improve
+   *  Codealong. */
+  onPanel: (on: 'listen' | 'chat' | 'improve') => void;
   onMeetings: () => void;
   /** Where the agents bar shows, and a pick of one of its places (the one it's in turns it off). */
   barPlace: BarMode;
@@ -46,12 +48,12 @@ interface Props {
   pickedTodos: number;
   todoSelected: boolean;
   onNew: () => void;
-  onImprove: () => void;
 }
 
-export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar, history, historyTitle, onTravel, switcher, onQuick, onShowListening, onListen, onMeetings, barPlace, onBarPlace, pickedTodos, todoSelected, onNew, onImprove }: Props) {
+export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar, history, historyTitle, onTravel, switcher, onQuick, onShowListening, onPanel, onMeetings, barPlace, onBarPlace, pickedTodos, todoSelected, onNew }: Props) {
   // The quick panel's shortcut from any app, which the box in the title bar shows; ⌘K without one.
   const quickKeys = shortcutKeys(board?.quickShortcut);
+  const chatKeys = shortcutLabel(board?.chatShortcut);
   const listenings = hearingNow([...(board?.lanes ?? []), ...elsewhere], board?.listenings);
   const voiceOn = !!board?.experimental?.voice;
   const meetingsBtn = voiceOn && (
@@ -125,7 +127,7 @@ export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar,
         ) : (
           voiceOn && (
             <div className="ca-win-bar-group">
-              <ListeningNow listenings={listenings} onShow={onShowListening} onListen={onListen} shortcut={shortcutLabel(board?.listenShortcut)} />
+              <ListeningNow listenings={listenings} onShow={onShowListening} onListen={() => onPanel('listen')} shortcut={shortcutLabel(board?.listenShortcut)} />
               {meetingsBtn}
             </div>
           )
@@ -151,9 +153,16 @@ export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar,
             title={keysIn(pickedTodos > 0 ? `Start one session for the ${pickedTodos} selected todos (⌘N)` : todoSelected ? 'Start a session for the selected todo (⌘N)' : 'Start a session in the selected worktree (⌘N)')}
             onClick={onNew}
           />
+          {/* The quick panel on General chat, as its shortcut opens it (`[shortcuts] chat`). */}
+          <Button
+            icon="message-circle"
+            aria-label={GENERAL_CHAT}
+            title={`${GENERAL_CHAT}: ask something that belongs to none of your repos, or have your Codealong setup, a bot or a schedule changed${chatKeys ? ` (${chatKeys})` : ''}`}
+            onClick={() => onPanel('chat')}
+          />
           {/* Improve Codealong (improve.ts): the quick panel on Codealong's own project, with pictures
               of its windows as they are, for a session that changes Codealong itself. */}
-          <Button icon="bulb" className="ca-improve" aria-label="Improve Codealong" title={improveTitle(shortcutLabel(board?.improveShortcut))} onClick={onImprove} />
+          <Button icon="bulb" className="ca-improve" aria-label="Improve Codealong" title={improveTitle(shortcutLabel(board?.improveShortcut))} onClick={() => onPanel('improve')} />
         </div>
       </div>
     </div>
