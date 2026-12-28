@@ -37,6 +37,9 @@ export interface ViewCounts {
   waiting?: number;
 }
 
+/** What Queue's number counts, which is more than the sessions that need you. */
+const waitWords = (n: number) => (n === 1 ? '1 waits on you' : `${n} wait on you: sessions, PRs and todos`);
+
 /** The views as the sidebar lists them, with their counts: the Board view once, for Kanban and
  *  Canvas both, with the keys of the layout a click on it shows (`layoutShown`: the one showing,
  *  else the last). */
@@ -66,7 +69,7 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
                     ? ''
                     : counts.prs,
         badge: v.id === 'prs' && counts.requested > 0 ? counts.requested : v.id === 'queue' && counts.waiting ? counts.waiting : undefined,
-        badgeTitle: v.id === 'prs' ? `${counts.requested} want your review` : v.id === 'queue' ? `${counts.waiting ?? 0} wait on you` : undefined,
+        badgeTitle: v.id === 'prs' ? `${counts.requested} want your review` : v.id === 'queue' ? waitWords(counts.waiting ?? 0) : undefined,
       };
     });
 }

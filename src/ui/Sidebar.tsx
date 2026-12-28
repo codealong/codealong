@@ -152,6 +152,13 @@ interface SidebarProps {
   loading: boolean;
 }
 
+/** What a view's icon on the rail says: its name, its keys, and what the number on it counts. The
+ *  one on Sessions is the sessions that need you alone (`needs`), Queue's everything that waits. */
+export function railLabel(v: Pick<SideView, 'id' | 'label' | 'kbd' | 'badge' | 'badgeTitle'>, needs: number): string {
+  const counts = v.id === 'sessions' ? needs > 0 && `${needs} need${needs === 1 ? 's' : ''} you` : !!v.badge && v.badgeTitle;
+  return `${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${counts ? ` · ${counts}` : ''}`;
+}
+
 /** What the Analytics buttons at the sidebar's foot and on its rail say. Its key is the View menu's,
  *  which only macOS has (the README's keys for Linux), so it's said only there. */
 export function analyticsTitle(): string {
@@ -216,7 +223,7 @@ function Rail(p: SidebarProps) {
   return (
     <nav className="ca-rail" aria-label="Sidebar">
       {p.views.map((v) => (
-        <RailButton key={v.id} icon={v.icon} label={`${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={viewLit(v.id, p.view, team)} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => go(v.id)} />
+        <RailButton key={v.id} icon={v.icon} label={railLabel(v, needs)} active={viewLit(v.id, p.view, team)} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => go(v.id)} />
       ))}
       <SideBots {...p.bots} rail />
       {faces.length > 0 && <span className="ca-rail-sep" aria-hidden="true" />}

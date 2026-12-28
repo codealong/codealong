@@ -25,7 +25,7 @@ const on = (over: Partial<FiltersOn> = {}): FiltersOn => ({
 describe('the sidebar’s views', () => {
   it('lists the Board view once, for Kanban and Canvas both, with the keys of the layout a click on it shows', () => {
     const [queue, ...views] = sideViewsOf(VIEWS, 'canvas', { ...counts, waiting: 7 });
-    expect([queue.label, queue.count, queue.badge, queue.badgeTitle, queue.kbd]).toEqual(['Queue', '', 7, '7 wait on you', ['⇧', '⌘', 'I']]);
+    expect([queue.label, queue.count, queue.badge, queue.badgeTitle, queue.kbd]).toEqual(['Queue', '', 7, '7 wait on you: sessions, PRs and todos', ['⇧', '⌘', 'I']]);
     expect(views.map((v) => [v.id, v.label, v.count])).toEqual([
       ['sessions', 'Sessions', 12],
       ['prs', 'PRs', 5],
