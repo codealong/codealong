@@ -3,8 +3,8 @@
 // (Mine is where it starts), and open in the session's own panel, read only, its box writing a
 // comment for the team. Comments show in the conversation, yours on your own sessions too.
 (async function () {
-  function pick(word) { all('.ca-session-people button').find(function (b) { return b.textContent === word; }).click(); }
-  function pressed() { return all('.ca-session-people button[aria-pressed=true]').map(function (b) { return b.textContent; }).join(','); }
+  function pick(word) { all('.ca-whose button').find(function (b) { return b.textContent === word; }).click(); }
+  function pressed() { return all('.ca-whose button[aria-pressed=true]').map(function (b) { return b.textContent; }).join(','); }
   function badges() { return all('.ca-lane .ca-devbadge.is-teammate').map(function (b) { return b.textContent; }); }
   function own() { return all('.ca-lane.is-agent').filter(function (r) { return !r.querySelector('.ca-devbadge.is-teammate'); }).length; }
   // A row is selected as the button goes down; it comes up again, or React takes it as held.
@@ -19,7 +19,7 @@
     box.dispatchEvent(new KeyboardEvent('keyup', {key: 'a', bubbles: true}));
   }
 
-  await waitFor('.ca-session-people');
+  await waitFor('.ca-whose');
   await waitFor(function () { return own() > 0; });
   check('Mine is where it starts, with no teammate’s session', pressed() === 'Mine' && badges().length === 0);
 

@@ -3,7 +3,7 @@
 // newest opened or added first under the same headings, no day's, each row's age saying so,
 // remembers it, and leaves Todo's order alone; on two lines every PR row has its repo's chip, leading the second, whose
 // double-click shows only that repo's PRs and picks it in the View menu, and again shows them all;
-// the View menu's Repos, Labels, Authors (you first) and Agents narrow PRs, Todo and Sessions
+// the View menu's Repos, Labels, Authors (Me first) and Agents narrow PRs, Todo and Sessions
 // (archived ones too), each pick with its count, Clear undoes them, the strip names them with the
 // sidebar folded, and a saved view keeps them.
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/list-facets-check.js
@@ -111,7 +111,7 @@
         var authorOf = {};
         board.prs.forEach(function (p) { authorOf['row-pr:' + p.key] = p.author; });
         var names = authors.map(function (c) { return q('span', c).textContent; });
-        check('the View menu lists who opened them, you first where you did', names.indexOf('you') <= 0, names.join(', '));
+        check('the View menu lists who opened them, Me first where you did', names.indexOf('Me') <= 0, names.join(', '));
         // Its login, from its tooltip: "PRs ana opened", or "PRs you opened, as ana".
         var login = authors[0].title.replace(/^PRs you opened, as /, '').replace(/^PRs (.+) opened$/, '$1');
         authors[0].click();

@@ -1989,9 +1989,9 @@ that wait on your review), a view with none of them yet says it's reading them, 
 than that there are none. When GitHub can't be asked (`gh` missing or signed out, a rate limit), it
 says why instead.
 
-Tabs at the head of the list, beside View, show All the PRs, Yours (the ones you
-opened) or Others (everyone else's), each counting the PRs in it that need you; the list keeps the tab you last picked, and a
-PR shown from elsewhere (a link, the queue, the history) that the tab doesn't list switches to its
+Tabs at the head of the list, beside View, show Mine (the PRs you opened), Others (everyone
+else's) or All, where it starts, each counting the PRs in it that need you; the list keeps the tab
+you last picked, and a PR shown from elsewhere (a link, the queue, the history) that the tab doesn't list switches to its
 own. Pinned PRs show in every tab. Sorted by status, as it starts, each tab leads with what you can
 act on now, under what it needs of you: Review requested, the PRs
 that wait on your review (one your review is back with too, once commits come after the agent's
@@ -2008,8 +2008,8 @@ for review, where what an agent does is answer what came of it (changes asked fo
 failing checks, a conflict, a branch behind its base); and Working, the drafts, not ready for
 review yet. They leave Ready to merge and Needs work while the agent works, since what those ask
 of you waits on it; a review asked of you stays under Review requested. Codealong's own review of
-a PR isn't an agent at work on it. The rest go under headings of the tab's own: in All, Yours,
-Others and Snoozed; in Yours, Waiting on others (on a review, or checks still running), Drafts and Snoozed;
+a PR isn't an agent at work on it. The rest go under headings of the tab's own: in All, Mine,
+Others and Snoozed; in Mine, Waiting on others (on a review, or checks still running), Drafts and Snoozed;
 in Others, Snoozed and Not asking you. Grouped, the tab's headings give way to its groups, and a PR
 that needs you is never folded away in one (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree)); Merged & closed stays at the end, grouped among
@@ -3628,7 +3628,7 @@ narrows it, which shows as chips under the head while any is on: to the devices 
 pick, to what was active in the last 24h, 3d or 7d, and to the statuses you pick (Needs you, Your
 turn, Working, In review, PR needs work; any of them). Some views have more to narrow by, each pick
 with its count: Sessions its agents (the accounts sessions run on) and the [labels](#labels) you put
-on them, PRs their repos, their labels on GitHub and who opened them (you first), Todo and the
+on them, PRs their repos, their labels on GitHub and who opened them (Me first, for yours), Todo and the
 Board view (Map, Kanban and Canvas) their labels (a double-click on a label's chip on a session or a todo
 shows only that label, as a repo's does in PRs). A long list shows its first eight and the rest under "more".
 Each view keeps its picks while another shows, and showing a row from elsewhere (a link, the quick
@@ -3636,7 +3636,8 @@ panel) clears what would hide it. Devices, statuses and these toggle; within one
 picks shows, none picked shows all, and Clear unpicks them. Save the view as it is under a name to
 come back to it (Saved views, at the menu's foot); right-click a saved view to update or delete it
 (they're kept per Mac, not in config.toml), with the agents, repos and labels picked. Whose rows
-a list shows (Sessions' people, PRs' All, Yours and Others) is at its head, beside View.
+a list shows is at its head, beside View, yours first and everyone's last: Mine, your teammates by
+name and All over Sessions, Mine, Others and All over PRs, and Mine and Team over Todo.
 
 The title bar, the sidebar and the status bar are one ground, with no line between them, and the
 list and the panel beside it are one sheet lying on it, with rounded corners and a soft shadow, their

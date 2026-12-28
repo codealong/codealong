@@ -34,7 +34,7 @@
 .ca-joint-list > .ca-listbar > .ca-start-select { flex: 0 1 auto; }
 @container todo-list (max-width: 507px) {
   .ca-joint-list > .ca-listbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ca-joint-list > .ca-listbar > .ca-todo-scope { grid-row: 1; grid-column: 2; justify-self: end; }
+  .ca-joint-list > .ca-listbar > .ca-whose { grid-row: 1; grid-column: 2; justify-self: end; }
   .ca-joint-list > .ca-listbar > .ca-start-select { grid-row: 2; max-width: none; }
   .ca-joint-list > .ca-listbar:not(:has(> .ca-start-select + .ca-start-select)) > .ca-start-select { grid-column: 1 / -1; }
 }

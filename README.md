@@ -382,7 +382,7 @@ Seven views of your work, each in a window of its own if you like (⇧⌘N):
 | View | What it shows |
 | --- | --- |
 | **Sessions** | Every agent session in one list, the ones that need you first, or grouped under each project, repo or worktree (its branch, its PR, how far it is from main), in groups you fold and put in your own order. Pin the ones you're watching. |
-| **PRs** | Every pull request in your repos, with its review, checks and the sessions that worked on it. Tabs for all of them, yours and others', what needs you first in each: Review requested, Ready to merge, Needs work, plus Fixing and Working for PRs an agent is at work on. Group them by project, repo or worktree too. |
+| **PRs** | Every pull request in your repos, with its review, checks and the sessions that worked on it. Tabs for yours, others' and all of them, what needs you first in each: Review requested, Ready to merge, Needs work, plus Fixing and Working for PRs an agent is at work on. Group them by project, repo or worktree too. |
 | **Todo** | Work you mean to hand an agent, with notes, screenshots, labels and what each todo waits on, grouped by project, repo or worktree if you like, with a Mine and Team switch for a project team's shared todos. |
 | **Schedules** | Sessions started, messages sent, bots woken or commands run, at the times you set, when something happens or on spare usage, with every run and how it went. |
 | **Team** | A project team's inbox, channels, direct messages, threads and settings, synced directly over iroh (with optional offline history and 1Password identity backup); teammates' sessions show in Sessions, shared PRs in PRs, team todos in Todo and shared dashboards in Dashboards. |

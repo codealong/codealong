@@ -39,6 +39,7 @@ type Node = { type: string } & Record<string, unknown>;
 const isNode = (n: unknown): n is Node => !!n && typeof n === 'object' && typeof (n as Node).type === 'string';
 const called = (n: unknown, name: string | Set<string>) => isNode(n) && n.type === 'Identifier' && (typeof name === 'string' ? n.name === name : name.has(n.name as string));
 const KEYS = new Set(['metaKey', 'ctrlKey']);
+const WHOSE = new Set(['Mine', 'Yours', 'Others']);
 
 /** Where a node keeps types, which say nothing of what runs. */
 const TYPES = new Set(['typeAnnotation', 'typeArguments', 'typeParameters', 'returnType', 'superTypeArguments', 'implements']);
@@ -195,11 +196,13 @@ function tsCognitiveIn(program: Node): Record<string, number> {
  *  - `chords`: a call of `chordPressed` whose chord, or some of it, is written into it;
  *  - `storage`: `localStorage` itself, read, handed on or taken out of `window`; not a
  *    property someone named so;
+ *  - `whose`: a word for whose something is, alone, as a choice or a heading says it (`Mine`),
+ *    quoted or on the page;
  *  - `complexity`: cognitive complexity of each top-level function, component, hook, or method. */
-function uses(file: string, source: string): { keys: number; chords: number; storage: number; complexity: Record<string, number> } {
+function uses(file: string, source: string): { keys: number; chords: number; storage: number; whose: number; complexity: Record<string, number> } {
   const { program, errors } = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' });
   if (errors.length) throw new Error(`${file} doesn't parse: ${errors[0].message}`);
-  const found = { keys: 0, chords: 0, storage: 0, complexity: tsCognitiveIn(program as unknown as Node) };
+  const found = { keys: 0, chords: 0, storage: 0, whose: 0, complexity: tsCognitiveIn(program as unknown as Node) };
   const walk = (n: unknown, parent?: Node, grand?: Node) => {
     if (Array.isArray(n)) return n.forEach((each) => walk(each, parent, grand));
     if (!isNode(n) || n.type === 'TSTypeAliasDeclaration' || n.type === 'TSInterfaceDeclaration') return;
@@ -213,6 +216,7 @@ function uses(file: string, source: string): { keys: number; chords: number; sto
       const written = isNode(chord) && (chord.type === 'Literal' ? typeof chord.value === 'string' : chord.type === 'TemplateLiteral' && (chord.quasis as { value: { raw: string } }[]).some((q) => q.value.raw.trim()));
       if (written) found.chords++;
     }
+    if ((n.type === 'Literal' || n.type === 'JSXText') && typeof n.value === 'string' && WHOSE.has(n.value.trim())) found.whose++;
     if (taken && called(n.key, 'localStorage')) found.storage++;
     // The name as a key (`{ localStorage: 1 }`), or said twice by a `{ localStorage }` taken
     // out, which is counted above, isn't a use of its own.
@@ -1001,6 +1005,9 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(count("const label = 'Your browser has localStorage disabled.'; const what = { localStorage: 1 };").storage).toBe(0);
     expect(count('type Kept = Pick<typeof window.localStorage, "getItem">; const s: typeof localStorage = other as typeof localStorage;').storage).toBe(0);
     expect(count('const a = <p>Your browser has localStorage disabled.</p>;').storage).toBe(0);
+    // A word for whose something is, by itself: not in a sentence, nor what an id says.
+    expect(count("const tab = { id: 'mine', label: 'Yours' }; const b = <button title=\"Others\">\n  Mine\n</button>;").whose).toBe(3);
+    expect(count("// Mine\nconst says = 'Yours and everyone else’s'; const a = <p>Mine is picked</p>; type T = 'Mine';").whose).toBe(0);
     // A glob in a label isn't a comment's start: what follows it is still read.
     expect(count("const a = <p>github.com/owner/*</p>;\nfunction clear() { window.localStorage.clear(); }\nconst b = <i>{/* later */}</i>;").storage).toBe(1);
   });
@@ -1290,6 +1297,14 @@ describe('the windows', { timeout: 300_000 }, () => {
     const allowed: Record<string, number> = {};
     const found = counted(files(), within('src/stored.ts'), (file) => inWindows()[file].storage);
     expect(drift(found, allowed, 'What a window remembers goes through src/stored.ts (`useStored`, `readStored`, `writeStored`), which reads a value that can be missing or unreadable and keeps each key written one way.')).toEqual([]);
+  });
+
+  it('say whose rows a list shows in whose.ts’s words', () => {
+    // PRs said Yours and put All first while Sessions said Mine and put it last, each list having
+    // written its own.
+    const allowed: Record<string, number> = {};
+    const found = counted(files(), within('src/whose.ts'), (file) => inWindows()[file].whose);
+    expect(drift(found, allowed, 'Whose rows a list shows is ListBar.tsx `Whose`, and a heading over them has its word from src/whose.ts `WHOSE_WORDS`, so every list says it alike.')).toEqual([]);
   });
 });
 

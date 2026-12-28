@@ -389,7 +389,7 @@ describe('the sidebar’s facets', () => {
     ]);
   });
 
-  it('counts open PRs by who opened them, yours first as you', () => {
+  it('counts open PRs by who opened them, yours first as Me', () => {
     const rows = [
       pr('o/app', 1, ['bug'], { author: 'ana' }),
       pr('o/app', 2, [], { author: 'ana' }),
@@ -398,7 +398,7 @@ describe('the sidebar’s facets', () => {
       pr('o/web', 5, [], { author: null }),
     ];
     expect(prFacetOptions(rows, {}).authors.map((o) => [o.id, o.label, o.count])).toEqual([
-      ['me', 'you', 1],
+      ['me', 'Me', 1],
       ['ana', 'ana', 2],
     ]);
     // The other facets narrow its counts, and a pick with none left stays to unpick.
@@ -408,9 +408,9 @@ describe('the sidebar’s facets', () => {
     ]);
     // Picked, it narrows the others' counts.
     expect(prFacetOptions(rows, { authors: ['me'] }).repos.map((o) => [o.id, o.count])).toEqual([['o/web', 1]]);
-    // Under Yours, only yours count, and you're still you.
+    // Under Mine, only yours count, and you're still Me.
     const yours = prFacetOptions(rows, {}, (r) => r.pr.mine);
-    expect(yours.authors.map((o) => [o.id, o.label, o.count])).toEqual([['me', 'you', 1]]);
+    expect(yours.authors.map((o) => [o.id, o.label, o.count])).toEqual([['me', 'Me', 1]]);
     expect(yours.repos.map((o) => [o.id, o.count])).toEqual([['o/web', 1]]);
   });
 

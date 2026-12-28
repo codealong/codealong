@@ -40,6 +40,7 @@ describe('project identity', () => {
     });
     const options = assigneeChoices(rooms);
     expect(options.size).toBe(3);
+    expect(options.get('me')!.label).toBe('Me');
     expect([...options.get('me')!.assignees.values()]).toEqual(['mine0', 'mine1', 'mine2']);
     expect([...options.get('b')!.assignees.values()]).toEqual(['alias0', 'alias1']);
   });

@@ -346,7 +346,7 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
     });
     const common = {
       pinned: [],
-      sections: [{ id: 'mine' as const, label: 'Yours', rows: [row(1, disposable), row(2, reusable)] }],
+      sections: [{ id: 'mine' as const, label: 'Mine', rows: [row(1, disposable), row(2, reusable)] }],
       sort: 'status' as const,
       now: fx.NOW,
       selectedKey: null,

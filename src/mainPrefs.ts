@@ -103,7 +103,7 @@ const CANVAS_MODE_STORED = oneOf<CanvasMode>(['board', 'working-set']);
 const AGE_STORED = oneOf(AGES.map((a) => a.id));
 const SORT_STORED = oneOf(SESSION_SORTS.map((o) => o.id));
 const PR_SORT_STORED = oneOf(PR_SORTS.map((o) => o.id));
-const PR_TAB_STORED = oneOf(PR_TABS.map((o) => o.id));
+const PR_TAB_STORED = oneOf(PR_TABS);
 const TODO_SORT_STORED = oneOf(TODO_SORTS.map((o) => o.id));
 const SCHEDULE_SORT_STORED = oneOf(SCHEDULE_SORTS.map((o) => o.id));
 const SCHEDULE_GROUP_STORED = oneOf(SCHEDULE_GROUPS.map((o) => o.id));

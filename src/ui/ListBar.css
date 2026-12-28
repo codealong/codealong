@@ -352,10 +352,10 @@
   outline-offset: 1px;
 }
 
-/* Whose rows a list shows (ListBar.tsx `Whose`), alike over every list, and a board's layouts: words
-   on one track, the one picked raised off it. With more than the head holds (many teammates), it
-   takes a line of its own and scrolls. */
-.ca-whose,
+/* What a list shows (ListBar.tsx `BarChoices`: whose rows, alike over every list, and Team's pages),
+   and a board's layouts: words on one track, the one picked raised off it. With more than the head
+   holds (many teammates), it takes a line of its own and scrolls. */
+.ca-barchoices,
 .ca-boardbar .ca-boardbar-layout {
   display: flex;
   flex: 0 1 auto;
@@ -365,18 +365,17 @@
   min-width: 0;
   height: 32px;
   padding: 4px;
+  border: 0;
   overflow-x: auto;
   border-radius: var(--radius-pill);
   background: var(--neutral-tint);
 }
 .ca-boardbar .ca-boardbar-layout { flex: none; }
-.ca-whose > *, .ca-whose > .ca-tabs > * { flex: none; }
-.ca-whose button,
+.ca-barchoices > * { flex: none; }
+.ca-barchoices button,
 .ca-boardbar .ca-boardbar-layout button { height: 24px; margin: 0; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--ink-2); font: var(--type-meta-strong); cursor: pointer; }
-.ca-whose button:hover { color: var(--ink); }
-.ca-whose button[aria-pressed='true'],
-.ca-whose button[aria-selected='true'],
+.ca-barchoices button:hover { color: var(--ink); }
+.ca-barchoices button[aria-pressed='true'],
+.ca-barchoices button[aria-selected='true'],
 .ca-boardbar .ca-boardbar-layout button.is-on { background: var(--seg-selected); color: var(--ink); box-shadow: var(--shadow-lift); }
-.ca-whose button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
-/* PRs' tabs (All, Yours, Others) are its choices, each with how many need you after it. */
-.ca-whose > .ca-tabs { gap: 0; border-bottom: 0; }
+.ca-barchoices button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }

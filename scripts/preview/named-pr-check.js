@@ -13,7 +13,7 @@
     (await waitFor('#ca-team-msg-' + id + ' .ca-team-attachment')).click();
   }
   await waitFor(function () { return window.namedPr && row(); }, 20000, 'the list');
-  check('the list has no Team of its own', all('.ca-whose button').map(function (t) { return text(t).replace(/\d+$/, ''); }).join() === 'All,Yours,Others');
+  check('the list has no Team of its own', all('.ca-whose button').map(function (t) { return text(t).replace(/\d+$/, ''); }).join() === 'Mine,Others,All');
 
   (await waitFor(function () { return nav('general'); }, 20000, 'the channel')).click();
   await waitFor(function () { return text(q('#ca-team-msg-listed .ca-team-attachment')).indexOf(window.namedPr.title) >= 0; }, 10000, 'its title on the link');

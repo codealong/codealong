@@ -83,7 +83,7 @@ describe('prSections', () => {
       ['ready', 'Ready to merge', [2]],
       ['work', 'Needs work', [4, 6]],
       ['agent', 'Agent reviewing', [3]],
-      ['mine', 'Yours', [1, 7, 9]],
+      ['mine', 'Mine', [1, 7, 9]],
       ['others', 'Others', [8]],
     ]);
   });
@@ -108,14 +108,14 @@ describe('prSections', () => {
         ['Review requested', [5]],
         ['Ready to merge', [2]],
         ['Agent reviewing', [3]],
-        ['Yours', [1, 4]],
+        ['Mine', [1, 4]],
         ['Others', [7]],
         ['Snoozed', [6]],
         ['Merged & closed', [8, 9]],
       ]);
     });
 
-    it('Yours lists yours: ready to merge, then waiting on others, then drafts', () => {
+    it('Mine lists yours: ready to merge, then waiting on others, then drafts', () => {
       expect(shown('mine')).toEqual([
         ['Ready to merge', [2]],
         ['Waiting on others', [1]],

@@ -1,6 +1,7 @@
 // The project has one list of work. Only a repo's PR number identifies the same thing
 // across machines. Session and checkout IDs are meaningful only alongside their publisher.
 import { teammateKey } from './teammates';
+import { ME } from './whose';
 import type { ProjectFeed, SharedPull, TeamMessage, TeamTopic, TeamView } from './types';
 
 export type Destination = TeamList | 'members' | TeamTopic;
@@ -69,7 +70,7 @@ export function assigneeChoices(rooms: {view: TeamView; project: string}[]) {
       if (!token) continue;
       const own = mine(v, member.id);
       const key = own ? 'me' : v.identity?.verified?.[member.id] ? representative.get(member.id) ?? member.id : JSON.stringify([v.room, token]);
-      const group = options.get(key) ?? {label: own ? 'Me' : member.name, projects: [] as string[], assignees: new Map<string, string>()};
+      const group = options.get(key) ?? {label: own ? ME : member.name, projects: [] as string[], assignees: new Map<string, string>()};
       group.projects.push(project);
       group.assignees.set(v.room, token);
       options.set(key, group);
