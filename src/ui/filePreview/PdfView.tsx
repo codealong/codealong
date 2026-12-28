@@ -1,0 +1,446 @@
+// A PDF in the file preview: pages rendered onto crisp high-DPI canvases with a selectable text
+// layer and safe link overlays, lazily drawn only near what's in view so large documents stay
+// fast and light. Controls along the foot match ImageView's page counter and CanvasView's zoom.
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { filePdf, openUrl } from '../../api';
+import { count } from '../../format';
+import {
+  effectiveZoom,
+  isPdfCancelled,
+  openPdfDocument,
+  pdfErrorKind,
+  PDF_MAX_BYTES,
+  PDF_TO_CSS_UNITS,
+  renderPixelRatio,
+  safePdfUrl,
+  stepZoom,
+  visiblePage,
+  ZOOM_STEPS,
+  type OpenedPdf,
+  type PageViewport,
+  type PdfZoom,
+} from '../../pdf';
+import { errorText } from '../../report';
+import type { FileEntry } from '../../types';
+import { Button } from '../primitives';
+import type { FileActs } from './FilePreview';
+import { factsOf, Foot, Note, type StageProps } from './FileStage';
+
+type PdfStageProps = StageProps & { path: string | null };
+
+interface PageSize {
+  width: number;
+  height: number;
+}
+
+interface PdfLink {
+  id: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  url: string | null;
+  dest: unknown;
+}
+
+type LoadedPdf =
+  | { kind: 'ready'; opened: OpenedPdf; defaultSize: PageSize }
+  | { kind: 'error'; error: 'password' | 'invalid' | 'other'; why: string };
+
+/** Pages beyond this count release offscreen canvases so long PDFs stay light on memory. */
+const KEEP_ALL_PAGES = 16;
+
+/** How many leading pages render immediately when IntersectionObserver isn't available (static
+ *  screenshots and jsdom tests). */
+const STATIC_PAGES = 5;
+
+/** Loads a PDF from disk and reads its first page's natural size; null while loading. */
+function usePdf(path: string | null, asked: boolean): LoadedPdf | null {
+  const [state, setState] = useState<{ path: string; asked: boolean; result: LoadedPdf } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    const stop = new AbortController();
+    let opened: OpenedPdf | null = null;
+    filePdf(path, asked)
+      .then((bytes) => (stop.signal.aborted ? null : openPdfDocument(bytes, stop.signal)))
+      .then(async (pdf) => {
+        if (!pdf) return;
+        opened = pdf;
+        if (pdf.doc.numPages < 1) throw Object.assign(new Error('PDF has no pages.'), { name: 'InvalidPDFException' });
+        const first = await pdf.doc.getPage(1);
+        const vp = first.getViewport({ scale: 1 });
+        if (stop.signal.aborted) {
+          pdf.destroy();
+          return;
+        }
+        setState({ path, asked, result: { kind: 'ready', opened: pdf, defaultSize: { width: vp.width, height: vp.height } } });
+      })
+      .catch((err: unknown) => {
+        opened?.destroy();
+        opened = null;
+        if (stop.signal.aborted) return;
+        setState({ path, asked, result: { kind: 'error', error: pdfErrorKind(err), why: errorText(err) } });
+      });
+    return () => {
+      stop.abort();
+      opened?.destroy();
+    };
+  }, [path, asked]);
+  return path && state?.path === path && state.asked === asked ? state.result : null;
+}
+
+/** Tracks `el`'s inner width so Fit zoom responds to window resizes and toggling the sidebar. */
+function useStageWidth(el: RefObject<HTMLDivElement | null>, active: boolean): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!active || !el.current) return;
+    const node = el.current;
+    const measure = () => {
+      if (node.clientWidth > 0) setWidth(node.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [el, active]);
+  return width;
+}
+
+/** A note with the standard Open / Reveal (or Open locally / Save copy) actions for PDFs that
+ *  cannot be previewed (oversize, encrypted, corrupt, or unreadable). */
+function PdfNote({ icon, title, name, entry, away, acts, children }: { icon: string; title: string; name: string; entry: FileEntry | null; away: boolean; acts: FileActs; children: ReactNode }) {
+  return (
+    <Note
+      icon={icon}
+      title={title}
+      foot={factsOf(name, entry)}
+      acts={
+        <>
+          <Button size="sm" icon="external" onClick={acts.open}>
+            {away ? 'Open locally' : 'Open'}
+          </Button>
+          {away ? (
+            <Button size="sm" icon="download" onClick={acts.save}>
+              Save copy…
+            </Button>
+          ) : (
+            <Button size="sm" icon="folder" onClick={acts.reveal}>
+              Reveal in Finder
+            </Button>
+          )}
+        </>
+      }
+    >
+      {children}
+    </Note>
+  );
+}
+
+/** Resolves a PDF internal link destination (named string or explicit array) to a 1-based page
+ *  number, or null when it doesn't point to a page in this document. */
+async function resolveDestPage(doc: OpenedPdf['doc'], dest: unknown): Promise<number | null> {
+  try {
+    const resolved = typeof dest === 'string' ? await doc.getDestination(dest) : Array.isArray(dest) ? dest : null;
+    const ref = Array.isArray(resolved) ? resolved[0] : null;
+    if (typeof ref === 'number' && Number.isInteger(ref) && ref >= 0 && ref < doc.numPages) return ref + 1;
+    if (ref && typeof ref === 'object') {
+      const index = await doc.getPageIndex(ref as Parameters<typeof doc.getPageIndex>[0]);
+      return index >= 0 && index < doc.numPages ? index + 1 : null;
+    }
+  } catch {
+    // Malformed destinations in untrusted PDFs simply stay inert.
+  }
+  return null;
+}
+
+/** Extracts safe external links and internal page jumps from a page's annotations. */
+function linksOf(annotations: unknown[], viewport: Pick<PageViewport, 'convertToViewportPoint'>): PdfLink[] {
+  const out: PdfLink[] = [];
+  for (let i = 0; i < annotations.length; i++) {
+    const a = annotations[i] as { subtype?: string; url?: unknown; dest?: unknown; rect?: unknown; id?: string } | null;
+    if (!a || a.subtype !== 'Link' || !Array.isArray(a.rect) || a.rect.length !== 4) continue;
+    const url = safePdfUrl(a.url);
+    const dest = url ? null : (a.dest ?? null);
+    if (!url && !dest) continue;
+    const rect = a.rect as number[];
+    const [x1, y1] = viewport.convertToViewportPoint(rect[0], rect[1]) as [number, number];
+    const [x2, y2] = viewport.convertToViewportPoint(rect[2], rect[3]) as [number, number];
+    const left = Math.min(x1, x2);
+    const top = Math.min(y1, y2);
+    const width = Math.abs(x2 - x1);
+    const height = Math.abs(y2 - y1);
+    if (width < 1 || height < 1) continue;
+    out.push({ id: a.id || `${i}`, left, top, width, height, url, dest });
+  }
+  return out;
+}
+
+/** Whether a page slot is near the stage viewport. Keeps rendered pages hot on short PDFs. */
+function usePageNear(box: RefObject<HTMLDivElement | null>, stage: RefObject<HTMLDivElement | null>, pageNumber: number, keepOnceNear: boolean): boolean {
+  const staticMode = typeof IntersectionObserver === 'undefined';
+  const [near, setNear] = useState(staticMode ? pageNumber <= STATIC_PAGES : pageNumber === 1);
+  useEffect(() => {
+    if (staticMode || !box.current) return;
+    const watch = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.some((e) => e.isIntersecting);
+        setNear((was) => (hit ? true : keepOnceNear ? was : false));
+      },
+      { root: stage.current, rootMargin: '600px 0px' },
+    );
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [box, stage, keepOnceNear, staticMode]);
+  return near;
+}
+
+interface PdfPageProps {
+  opened: OpenedPdf;
+  pageNumber: number;
+  defaultSize: PageSize;
+  cssScale: number;
+  keepOnceNear: boolean;
+  stage: RefObject<HTMLDivElement | null>;
+  onDest: (dest: unknown) => void;
+}
+
+function PdfPage({ opened, pageNumber, defaultSize, cssScale, keepOnceNear, stage, onDest }: PdfPageProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<PageSize>(defaultSize);
+  const [links, setLinks] = useState<PdfLink[]>([]);
+  const near = usePageNear(box, stage, pageNumber, keepOnceNear);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const textEl = textRef.current;
+    if (!near) {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      textEl?.replaceChildren();
+      setLinks([]);
+      return;
+    }
+    let cancelled = false;
+    let renderTask: { cancel: () => void; promise: Promise<unknown> } | null = null;
+    let textLayer: { cancel: () => void; render: () => Promise<unknown> } | null = null;
+
+    opened.doc
+      .getPage(pageNumber)
+      .then(async (page) => {
+        if (cancelled || !canvasRef.current) return;
+        const natural = page.getViewport({ scale: 1 });
+        setSize((was) => (Math.abs(was.width - natural.width) < 0.5 && Math.abs(was.height - natural.height) < 0.5 ? was : { width: natural.width, height: natural.height }));
+
+        const viewport = page.getViewport({ scale: cssScale });
+        const dpr = renderPixelRatio(viewport.width, viewport.height, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+        const target = canvasRef.current;
+        target.width = Math.max(1, Math.floor(viewport.width * dpr));
+        target.height = Math.max(1, Math.floor(viewport.height * dpr));
+        target.style.width = `${Math.floor(viewport.width)}px`;
+        target.style.height = `${Math.floor(viewport.height)}px`;
+
+        const annotationsTask = page.getAnnotations({ intent: 'display' }).catch(() => []);
+        renderTask = page.render({
+          canvas: target,
+          viewport,
+          transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0],
+        });
+        await renderTask.promise;
+        if (cancelled) return;
+
+        if (textRef.current) {
+          textRef.current.replaceChildren();
+          textLayer = new opened.TextLayer({
+            textContentSource: page.streamTextContent(),
+            container: textRef.current,
+            viewport,
+          });
+          await textLayer.render().catch((err: unknown) => {
+            if (!isPdfCancelled(err)) throw err;
+          });
+        }
+        if (cancelled) return;
+
+        const annotations = await annotationsTask;
+        if (!cancelled) setLinks(linksOf(annotations, viewport));
+      })
+      .catch((err: unknown) => {
+        // Cancellations happen normally on zoom, fast scroll, or unmount; other per-page failures
+        // leave the page slot visible without crashing the rest of the document.
+        if (!cancelled && !isPdfCancelled(err)) setLinks([]);
+      });
+
+    return () => {
+      cancelled = true;
+      renderTask?.cancel();
+      textLayer?.cancel();
+    };
+  }, [opened, pageNumber, cssScale, near]);
+
+  const cssWidth = Math.max(1, Math.floor(size.width * cssScale));
+  const cssHeight = Math.max(1, Math.floor(size.height * cssScale));
+  return (
+    <div
+      ref={box}
+      className="ca-pdf-page"
+      data-page={pageNumber}
+      style={
+        {
+          width: cssWidth,
+          height: cssHeight,
+          '--total-scale-factor': cssScale,
+          '--scale-round-x': '1px',
+          '--scale-round-y': '1px',
+        } as CSSProperties
+      }
+    >
+      <canvas ref={canvasRef} className="ca-pdf-canvas" />
+      <div ref={textRef} className="ca-pdf-text" />
+      {links.length > 0 && (
+        <div className="ca-pdf-links">
+          {links.map((link) => (
+            <a
+              key={link.id}
+              className="ca-pdf-link"
+              href={link.url ?? '#'}
+              title={link.url ?? undefined}
+              aria-label={link.url ? undefined : 'Jump to section'}
+              style={{ left: link.left, top: link.top, width: link.width, height: link.height }}
+              onClick={(e) => {
+                e.preventDefault();
+                if (link.url) void openUrl(link.url);
+                else if (link.dest) onDest(link.dest);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Shows the loaded PDF: scrollable stack of pages, page counter, and zoom controls. */
+function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file: StageProps['file']; opened: OpenedPdf; defaultSize: PageSize }) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState<PdfZoom>('fit');
+  const [page, setPage] = useState(1);
+  const stageWidth = useStageWidth(stage, true);
+  const pageCount = opened.doc.numPages;
+  const pages = useMemo(() => Array.from({ length: pageCount }, (_, i) => i + 1), [pageCount]);
+  const currentZoom = effectiveZoom(zoom, defaultSize.width, stageWidth);
+  const cssScale = currentZoom * PDF_TO_CSS_UNITS;
+
+  const syncPage = useCallback(() => {
+    const el = stage.current;
+    if (!el || pageCount <= 1) return;
+    const box = el.getBoundingClientRect();
+    const targetY = box.top + box.height * 0.3;
+    const rects = [...el.querySelectorAll<HTMLElement>('.ca-pdf-page')].map((node) => {
+      const r = node.getBoundingClientRect();
+      return { page: Number(node.dataset.page || 1), top: r.top, bottom: r.bottom };
+    });
+    setPage(visiblePage(rects, targetY));
+  }, [pageCount]);
+
+  const goTo = useCallback(
+    (next: number) => {
+      const clamped = Math.max(1, Math.min(pageCount, next));
+      setPage(clamped);
+      stage.current?.querySelector<HTMLElement>(`[data-page="${clamped}"]`)?.scrollIntoView?.({ block: 'start' });
+    },
+    [pageCount],
+  );
+
+  const onDest = useCallback(
+    (dest: unknown) => {
+      void resolveDestPage(opened.doc, dest).then((target) => {
+        if (target !== null) goTo(target);
+      });
+    },
+    [opened.doc, goTo],
+  );
+
+  const keepOnceNear = pageCount <= KEEP_ALL_PAGES;
+  return (
+    <>
+      <div ref={stage} className="ca-fileview-stage is-pdf" tabIndex={-1} onScroll={syncPage}>
+        <div className="ca-pdf-pages">
+          {pages.map((n) => (
+            <PdfPage key={n} opened={opened} pageNumber={n} defaultSize={defaultSize} cssScale={cssScale} keepOnceNear={keepOnceNear} stage={stage} onDest={onDest} />
+          ))}
+        </div>
+      </div>
+      <Foot
+        facts={factsOf(name, file.entry, count(pageCount, 'page'))}
+        middle={
+          pageCount > 1 && (
+            <span className="ca-fileview-nth">
+              <Button variant="ghost" size="sm" icon="chevron-left" aria-label="Previous page" title="Previous page" disabled={page <= 1} onClick={() => goTo(page - 1)} />
+              <span>
+                {page} / {pageCount}
+              </span>
+              <Button variant="ghost" size="sm" icon="chevron-right" aria-label="Next page" title="Next page" disabled={page >= pageCount} onClick={() => goTo(page + 1)} />
+            </span>
+          )
+        }
+      >
+        <span className="ca-fileview-zoom">
+          <Button variant="ghost" size="sm" icon="zoom-out" aria-label="Zoom out" title="Zoom out" disabled={currentZoom <= ZOOM_STEPS[0] + 0.001} onClick={() => setZoom(stepZoom(currentZoom, -1))} />
+          <button type="button" className="ca-fileview-zoompct" title={zoom === 'fit' ? 'Fitted to width; click for 100%' : 'Fit to width'} onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}>
+            {zoom === 'fit' ? 'Fit' : `${Math.round(zoom * 100)}%`}
+          </button>
+          <Button variant="ghost" size="sm" icon="zoom-in" aria-label="Zoom in" title="Zoom in" disabled={currentZoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001} onClick={() => setZoom(stepZoom(currentZoom, 1))} />
+        </span>
+      </Foot>
+    </>
+  );
+}
+
+export function PdfView({ path, name, file, asked, from, acts }: PdfStageProps) {
+  const tooLarge = path === null || (file.entry !== null && file.entry.size > PDF_MAX_BYTES);
+  const loaded = usePdf(tooLarge ? null : path, asked || from.away);
+
+  if (tooLarge) {
+    return (
+      <PdfNote icon="file-text" title={name} name={name} entry={file.entry} away={from.away} acts={acts}>
+        This PDF is too large to preview here. {from.away ? 'Open a copy in an app on this machine.' : 'Open it in an app that can.'}
+      </PdfNote>
+    );
+  }
+  if (!loaded) {
+    return (
+      <>
+        <div className="ca-fileview-stage is-pdf" aria-busy="true" />
+        <Foot facts={factsOf(name, file.entry)} />
+      </>
+    );
+  }
+  if (loaded.kind === 'error') {
+    if (loaded.error === 'password') {
+      return (
+        <PdfNote icon="lock" title="Password-protected PDF" name={name} entry={file.entry} away={from.away} acts={acts}>
+          This PDF asks for a password. {from.away ? 'Open a copy in an app on this machine.' : 'Open it in an app that can unlock it.'}
+        </PdfNote>
+      );
+    }
+    if (loaded.error === 'invalid') {
+      return (
+        <PdfNote icon="alert" title="Couldn’t show this PDF" name={name} entry={file.entry} away={from.away} acts={acts}>
+          This file doesn’t read as a PDF. {from.away ? 'Open a copy in an app on this machine.' : 'Open it in an app that can.'}
+        </PdfNote>
+      );
+    }
+    return (
+      <PdfNote icon="alert" title="Couldn’t show this PDF" name={name} entry={file.entry} away={from.away} acts={acts}>
+        {loaded.why}
+      </PdfNote>
+    );
+  }
+  return <LoadedPdfView key={path} name={name} file={file} opened={loaded.opened} defaultSize={loaded.defaultSize} />;
+}

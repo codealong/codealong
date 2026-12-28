@@ -410,6 +410,7 @@ describe('local file links, images and Markdown previews', () => {
     engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
     engine.answer('open_file', () => null);
     engine.answer('edit_file', () => null);
+    engine.answer('file_pdf', () => new Promise(() => {}));
     filesHere({ [BRIEF]: null, [ZIP]: null, [PAGE]: 'export default 1;', [DOC]: '# Guide\n\nHello.' });
 
     const md = [
@@ -441,14 +442,16 @@ describe('local file links, images and Markdown previews', () => {
       await settle();
       return titleOf(preview());
     };
-    // One Codealong can't show says so, and opens in its app from there.
+    // A PDF opens in the PDF preview; one Codealong can't show says so, and opens in its app from there.
     expect(await click(links[0])).toBe('brief (final).pdf');
-    expect(preview()!.querySelector('.ca-fileview-note')?.textContent).toContain('Codealong can’t show PDFs. Open it in an app that can.');
-    act(() => preview()!.querySelector<HTMLButtonElement>('.ca-fileview-acts button')!.click());
-    await settle();
-    expect(engine.sent('open_file')).toEqual([{ path: BRIEF }]);
+    expect(preview()!.querySelector('.ca-fileview-stage.is-pdf')).not.toBeNull();
+    expect(engine.sent('file_pdf')).toEqual([{ path: BRIEF, asked: false }]);
     closeIt();
     expect(await click(links[1])).toBe('datasets.zip');
+    expect(preview()!.querySelector('.ca-fileview-note')?.textContent).toContain('Codealong can’t show archives. Open it in an app that can.');
+    act(() => preview()!.querySelector<HTMLButtonElement>('.ca-fileview-acts button')!.click());
+    await settle();
+    expect(engine.sent('open_file')).toEqual([{ path: ZIP }]);
     closeIt();
     // Balanced parentheses in a bare path are the path's.
     expect(await click(links[2])).toBe('page.tsx');

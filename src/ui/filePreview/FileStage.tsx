@@ -13,6 +13,7 @@ import type { FilesDevice, PreviewAsk } from './filesHere';
 import type { FileActs } from './FilePreview';
 import { HtmlView, ImageView, MediaView, TextView } from './FileViews';
 import { FolderView } from './FolderView';
+import { PdfView } from './PdfView';
 import type { ShownFile } from './useShownFile';
 
 export interface StageProps {
@@ -236,6 +237,7 @@ export function FileStage(props: StageProps) {
 function Shown(props: StageProps & { path: string | null }) {
   const { path, name, file, from, acts } = props;
   const view = fileView(name);
+  if (view === 'pdf') return <PdfView {...props} path={path} />;
   if (view === 'binary' || path === null) return <CantShow name={name} entry={file.entry} away={from.away} acts={acts} />;
   if (view === 'image') return <ImageView {...props} path={path} />;
   if (view === 'video' || view === 'audio') return <MediaView {...props} path={path} kind={view} />;

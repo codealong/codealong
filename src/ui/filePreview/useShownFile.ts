@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listFolder, lookFiles, type FilesFrom } from '../../api';
 import { bringFile, Stopped } from '../../fileLooks';
 import { fileView, spotId } from '../../filePreview';
+import { PDF_MAX_BYTES } from '../../pdf';
 import { errorText } from '../../report';
 import type { FileAt, FileEntry, FolderList } from '../../types';
 import type { FilesDevice } from './filesHere';
@@ -48,7 +49,8 @@ async function stageOf(from: FilesFrom, at: FileAt, hint: FileEntry | undefined,
     return { entry: list.folder, stage: list.folder.protected && !asked ? { kind: 'asks' } : { kind: 'folder', list } };
   }
   if (!from.away) return { entry, stage: { kind: 'file', path: entry.path } };
-  if (fileView(entry.name) === 'binary') return { entry, stage: { kind: 'file', path: null } };
+  const view = fileView(entry.name);
+  if (view === 'binary' || (view === 'pdf' && entry.size > PDF_MAX_BYTES)) return { entry, stage: { kind: 'file', path: null } };
   return { entry, stage: { kind: 'file', path: await bring(entry) } };
 }
 

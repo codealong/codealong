@@ -16,7 +16,7 @@ describe('what a file is', () => {
       ['text', 'JSON', 'code'],
       ['text', 'File', 'file-text'],
       ['binary', '3D model (glTF binary)', 'box'],
-      ['binary', 'PDF', 'box'],
+      ['pdf', 'PDF', 'file-text'],
     ]);
     // A file can be named anything, what every object has included.
     expect(fileView('x.constructor')).toBe('text');

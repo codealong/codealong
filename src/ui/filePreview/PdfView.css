@@ -1,0 +1,89 @@
+/* A PDF in the file preview (PdfView.tsx): white paper sheets stacked over the sunken stage, with
+   PDF.js's transparent selectable text layer and safe clickable link overlays above each canvas. */
+.ca-pdf-pages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  min-width: 100%;
+  width: max-content;
+  padding: var(--space-5);
+}
+.ca-pdf-page {
+  position: relative;
+  flex: none;
+  margin: 0 auto;
+  background: #fff;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.ca-pdf-canvas {
+  display: block;
+}
+/* PDF.js TextLayer overlay: invisible positioned spans aligned with the rendered canvas so text
+   selects and copies naturally in both light and dark themes. */
+.ca-pdf-text {
+  color-scheme: only light;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.ca-pdf-text[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.ca-pdf-text[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.ca-pdf-text[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}
+.ca-pdf-text :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.ca-pdf-text > :not(.markedContent),
+.ca-pdf-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.ca-pdf-text .markedContent {
+  display: contents;
+}
+.ca-pdf-text ::selection {
+  background: color-mix(in srgb, var(--unread-solid), transparent 72%);
+  color: transparent;
+}
+.ca-pdf-text br::selection {
+  background: transparent;
+}
+.ca-pdf-links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ca-pdf-link {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 2px;
+}
+.ca-pdf-link:hover {
+  background: color-mix(in srgb, var(--unread-solid), transparent 86%);
+}

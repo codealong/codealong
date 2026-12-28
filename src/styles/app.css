@@ -137,6 +137,7 @@
 @import '../ui/SentFiles.css';
 @import '../ui/filePreview/FileBits.css';
 @import '../ui/filePreview/FilePreview.css';
+@import '../ui/filePreview/PdfView.css';
 @import '../ui/Listening.css';
 @import '../ui/Call.css';
 @import '../ui/Meetings.css';

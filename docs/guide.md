@@ -1128,7 +1128,8 @@ counts them (*4 files, 2 folders*: what was presented, however much its folders 
 there opens the **file preview** on its list.
 
 The file preview shows any file a session presents or names, in one window: an image fitted or at
-its own size, a film or a recording in its player, a Markdown document drawn as a reply is or as its
+its own size, a film or a recording in its player, a PDF rendered page by page with selectable
+text, page controls and zoom, a Markdown document drawn as a reply is or as its
 source, code and text with its lines numbered and in its colors (**Wrap lines**, **Copy content**),
 an HTML page or its source, and a folder as a grid of its images with its other files under them, or
 a list. Beside it, a list of all the session presented, together as it presented them, with folders
@@ -1154,7 +1155,7 @@ showed you, the link stays inside that folder. (On Windows a page's source shows
 Along the top: **Copy image**, **Open
 in** your editor (`[apps] editor`), **Open** in the app that opens its kind, **Reveal in Finder**
 and **Copy path**. An app, a script or a program is shown in the Finder rather than opened, so a
-click never runs anything. A file of a kind Codealong can't show (a 3D model, a PDF) says so, and
+click never runs anything. A file of a kind Codealong can't show (a 3D model, a ZIP archive) says so, and
 opens from there.
 
 It's the same for a session on another of your machines, both on a Codealong that has this: its cards

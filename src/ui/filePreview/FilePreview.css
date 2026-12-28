@@ -561,6 +561,32 @@
 .ca-fileview-stage.is-media > audio {
   width: min(100%, 520px);
 }
+.ca-fileview-stage.is-pdf {
+  background: var(--surface-sunken);
+  outline: none;
+}
+.ca-fileview-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  font-variant-numeric: tabular-nums;
+}
+.ca-fileview-zoompct {
+  min-width: 44px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ca-fileview-zoompct:hover {
+  background: var(--surface-hover);
+}
 
 .ca-fileview-facts {
   display: flex;

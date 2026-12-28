@@ -1,7 +1,7 @@
 // Opens PREVIEW_FILES' session for a screenshot (PREVIEW_INIT, with PREVIEW_DEVICES' sample): the
 // one devices-sample.json has on the Mac mini, or with `here` one on this machine.
 // `window.__FILES_SHOW__`, set by an init that goes on to this one, says what of it, in words:
-// thread (the default), image, coming, markdown, code, folder, filter (with folder: words typed in its
+// thread (the default), image, coming, markdown, pdf, code, folder, filter (with folder: words typed in its
 // filter), page, binary or protected.
 (async function () {
   localStorage.setItem('codealong.project', 'All projects');
@@ -29,6 +29,10 @@
   if (has('image')) await pick('07-drawing');
   if (has('coming')) await pick('08-plan');
   if (has('markdown')) await pick('README');
+  if (has('pdf')) {
+    await pick('brief.pdf');
+    await until(() => all('.ca-pdf-canvas').some((c) => c.width > 0) && q('.ca-pdf-text span'), 15000, 'the PDF pages');
+  }
   if (has('code')) await pick('rooms.json');
   if (has('page')) await pick('tour.html');
   if (has('folder')) await pick('eye-level/');

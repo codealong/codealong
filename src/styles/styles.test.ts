@@ -338,6 +338,8 @@ describe('the stylesheets', () => {
     '.ca-md math': { set: "font-family: 'STIX Two Math', 'Cambria Math', math; line-height: normal", why: 'native MathML in an agent’s Markdown: the platform math face at the surrounding text’s size, with natural line height so tall fractions and sums aren’t clipped' },
     '.ca-md.is-github code': { set: 'font-family: var(--font-mono); font-size: 0.9em', why: 'inline code in a PR’s description, which GitHub’s HTML gives no class: as .ca-ic is' },
     '.ca-prfile-path mark, .ca-prfolder-name mark, .ca-patch mark': { set: 'font-weight: 600', why: 'what the Files changed filter matched, in a path, a folder of the tree or a diff: semibold at the size of the code it marks' },
+    '.ca-pdf-text': { set: 'line-height: 1', why: 'PDF.js selectable text layer overlay: unit line height keeps transparent spans aligned with the rendered page canvas' },
+    '.ca-pdf-text > :not(.markedContent), .ca-pdf-text .markedContent span:not(.markedContent)': { set: 'font-size: calc(var(--text-scale-factor) * var(--font-height))', why: 'PDF.js text layer runs compute their size from each PDF glyph run’s metrics and the page’s zoom factor' },
   };
   it('write no font family, size, line height or weight by hand around a type style, but the specials listed here', () => {
     const tokens = JSON.parse(read(join(root, 'design/tokens.json'))) as {
