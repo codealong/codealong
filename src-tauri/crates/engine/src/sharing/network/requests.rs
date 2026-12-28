@@ -307,7 +307,7 @@ impl Service {
         if slot.as_deref().is_some_and(|was| *was == now) || (slot.is_none() && now == Open::default()) { return; }
         *slot = Some(Arc::new(now));
         drop(slot);
-        self.engine.team_asks_changed();
+        self.engine.asks_changed();
     }
 }
 

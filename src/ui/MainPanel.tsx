@@ -390,6 +390,7 @@ export function MainPanel(props: MainPanelProps) {
           usage={board?.usage ?? []}
           reviews={repoReviews(board, item.pr.repoSlug)}
           apps={board?.apps}
+          bots={board?.bots}
           teamFiles={board?.teamFiles}
           onMenu={(at) => prMenu(item, at)}
           onShowSession={showFromPanel}

@@ -430,11 +430,14 @@ export function prsAhead(prs: PrItem[], changes: Ahead[]): PrItem[] {
   const out = prs.map((p) => {
     let next = p;
     const at = merged.get(p.key);
-    if (at !== undefined && p.state !== 'merged' && p.state !== 'closed') next = { ...next, state: 'merged', mergedAt: at, closedAt: at, reviewRequested: false, teamAsks: undefined, snoozedUntil: null };
+    if (at !== undefined && p.state !== 'merged' && p.state !== 'closed') next = { ...next, state: 'merged', mergedAt: at, closedAt: at, reviewRequested: false, teamAsks: undefined, asked: undefined, snoozedUntil: null };
     const review = done.get(p.key);
     if (review && next.reviewRequested) next = { ...next, reviewRequested: false };
     // It answers what teammates' agents had asked by then (board/teamasks.rs).
     if (review && next.teamAsks?.some((a) => a.at < review.at)) next = { ...next, teamAsks: next.teamAsks.filter((a) => a.at >= review.at) };
+    // And what it asked you itself, but for a bot's card, which only its answer closes; an approval
+    // says nothing of it (board/asked.rs).
+    if (review && review.state !== 'approved' && next.asked && next.asked.at < review.at && (!next.asked.bot || next.asked.bot.preparing)) next = { ...next, asked: undefined };
     // Yours shows until the board has it, or one given after it (the engine's, ghpoll.rs
     // `on_approved`, is a moment later).
     if (review && !p.mine && !((next.lastReview?.at ?? -Infinity) >= review.at)) next = { ...next, lastReview: { state: review.state, commit: review.commit ?? next.headOid ?? null, at: review.at } };

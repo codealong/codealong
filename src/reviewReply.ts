@@ -1,12 +1,40 @@
 // A review as an agent writes one for Codealong (autoreview/format.rs `LAYOUT`): what it makes of
-// the PR, its comments on lines in a `review-comments` block of JSON, and its verdict on the last
-// line. The engine reads it to post the review or hand it back; in the reviewer's own conversation
-// it's drawn as the review it is (ui/Markdown.tsx `Review`), not as the JSON it was asked for.
+// the PR, its comments on lines in a `review-comments` block of JSON, what the PR asks you with
+// the answers it suggests in a `questions-for-you` one, and its verdict on the last line. The
+// engine reads it to post the review or hand it back, and takes the questions out for you alone; in
+// the reviewer's own conversation it's drawn as the review it is (ui/Markdown.tsx `Review`), not as
+// the JSON it was asked for.
 
 import type { LineComment } from './types';
 
 /** The language its block of comments names on its fence. */
 export const REVIEW_FENCE = 'review-comments';
+
+/** The language its block of questions for you names on its fence (autoreview/questions.rs). */
+export const QUESTIONS_FENCE = 'questions-for-you';
+
+/** A question of such a block, and the answer it would pick. */
+export interface SuggestedAnswer {
+  question: string;
+  answer: string | null;
+}
+
+/** The questions in a `questions-for-you` block; null when it doesn't read, so it shows as written. */
+export function questionsIn(json: string): SuggestedAnswer[] | null {
+  let items: unknown;
+  try {
+    items = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(items)) return null;
+  const said = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const out = (items as (Record<string, unknown> | null)[]).map((it) => {
+    const options = Array.isArray(it?.options) ? (it.options as (Record<string, unknown> | null)[]) : [];
+    return { question: said(it?.question), answer: said(options.find((o) => o?.recommended === true)?.label) || null };
+  });
+  return out.every((q) => q.question) ? out : null;
+}
 
 export type Verdict = 'approve' | 'comment' | 'request changes';
 
@@ -82,6 +110,11 @@ export function plainReview(reply: string): string {
     if (!comments) return block;
     review = true;
     return comments.map((c) => `${c.path}:${c.line}\n${c.body}`).join('\n\n');
+  }).replace(/^```questions-for-you[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm, (block, json: string) => {
+    const questions = questionsIn(json);
+    if (!questions) return block;
+    review = true;
+    return questions.map((q) => [q.question, q.answer].filter(Boolean).join('\n')).join('\n\n');
   });
   if (!review && !verdict) return reply;
   return verdict ? `${read.trimEnd()}\n\n${VERDICTS[verdict].says}` : read;

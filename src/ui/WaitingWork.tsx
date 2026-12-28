@@ -555,6 +555,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
           lanes={board?.lanes ?? []}
           usage={board?.usage ?? []}
           reviews={repoReviews(board, reviewing.repoSlug)}
+          bots={board?.bots}
           teamFiles={board?.teamFiles}
           can={reviewCan(reviewing)}
           from={cameFrom ? { ...cameFrom, onBack: (said) => returnFrom(reviewing.key, said) } : undefined}

@@ -143,6 +143,26 @@ pub fn open_asks(entries: &[Entry]) -> Vec<OpenAsk> {
     out
 }
 
+/// When a bot last asked you about each PR, or you last answered or dismissed an ask of its about
+/// one, by the PR's key in lower case.
+pub fn asked_about(entries: &[Entry]) -> BTreeMap<String, i64> {
+    let prs = |e: &Entry| e.about.iter().filter_map(|a| super::handover::named(a).ok()).filter(|a| a.contains('#')).map(|a| crate::prlinks::pr_key(&a)).collect::<Vec<_>>();
+    let asks: HashMap<&str, Vec<String>> = entries.iter().filter(|e| e.kind == Kind::Ask && !e.id.is_empty()).map(|e| (e.id.as_str(), prs(e))).collect();
+    let mut out: BTreeMap<String, i64> = BTreeMap::new();
+    for e in entries {
+        let about = match e.kind {
+            Kind::Ask => prs(e),
+            Kind::You | Kind::Dismiss => e.reply_to.as_deref().and_then(|id| asks.get(id)).cloned().unwrap_or_default(),
+            _ => continue,
+        };
+        for pr in about {
+            let at = out.entry(pr).or_insert(e.at);
+            *at = e.at.max(*at);
+        }
+    }
+    out
+}
+
 /// The `limit` entries of bot `id`'s conversation before its `before`th, or its last ones. An
 /// entry keeps its place: the log is only added to, and a line torn at its end is one that's
 /// still being written.

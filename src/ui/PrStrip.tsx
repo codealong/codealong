@@ -87,6 +87,8 @@ interface PrStripProps {
    *  verdict from the box alone (PrBox.tsx `ownKeys`), whose buttons are the ones for it, and the
    *  rest go ahead of the list's. */
   panel?: boolean;
+  /** What the PR asks you waits over its box, and has ⌘⏎ until it's answered (PrAsked.tsx). */
+  asksFirst?: boolean;
   /** The PR shown is on its way out: the window asked for another, which hasn't come yet. Its
    *  keys do nothing until then. */
   outgoing?: boolean;
@@ -95,15 +97,16 @@ interface PrStripProps {
   back?: PanelBackTo;
 }
 
-export function PrStrip({ pr, actions, queue, notice, hotkeys, head, panel = false, outgoing = false, back }: PrStripProps) {
+export function PrStrip({ pr, actions, queue, notice, hotkeys, head, panel = false, asksFirst = false, outgoing = false, back }: PrStripProps) {
   const latest = useLatest(actions);
   const leaving = useLatest(outgoing);
+  const asking = useLatest(asksFirst);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Under a dialog (the merge box's), its keys are the dialog's: ⌘⏎ there isn't Approve.
       if (e.defaultPrevented || e.isComposing || dialogUp()) return;
       const name = menus.prChordOf(e);
-      if (!name || (panel && (name === 'approve' || name === 'comment'))) return;
+      if (!name || (panel && (name === 'approve' || name === 'comment')) || (name === 'approve' && asking.current)) return;
       // Taken whether it applies or not, so that what's behind the PR (the row selected in the
       // main window's list) doesn't take it instead.
       e.preventDefault();
@@ -116,7 +119,7 @@ export function PrStrip({ pr, actions, queue, notice, hotkeys, head, panel = fal
     // comes back up, after what in the card has ⌘⏎ for itself (a draft comment's editor's).
     window.addEventListener('keydown', onKey, panel);
     return () => window.removeEventListener('keydown', onKey, panel);
-  }, [latest, leaving, panel]);
+  }, [latest, leaving, asking, panel]);
 
   const { snooze, autoSnooze: prAuto, review, github } = actions;
   const autoSnoozeAction = autoSnoozeIn(snooze);

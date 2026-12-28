@@ -57,6 +57,7 @@ impl Engine {
             reviewed_elsewhere: crate::autoreview::done_elsewhere(&self.machines),
             team_asks: asked.asks.clone(),
             replies: asked.replies.clone(),
+            asks: crate::autoreview::asks(&self.reviews, &self.machines),
         }
     }
 
@@ -305,10 +306,13 @@ impl Engine {
         board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));
         board.bots.iter_mut().for_each(|i| i.asks = self.bot_asks.get(&i.bot.id).cloned().unwrap_or_default());
+        board.bots.iter_mut().for_each(|i| i.asked_about = self.bot_asked.get(&i.bot.id).cloned().unwrap_or_default());
         crate::bots::home::carried(&crate::config::support_dir(), &mut board.bots);
         board.bots.iter_mut().for_each(|i| i.attached = self.seen.attached_to_bot(&i.bot.id));
         // Once the bots have what you put under them, and the PRs their primary sessions.
         board.pr_bots = crate::bots::owner::of_prs(&board, &crate::bots::handover::kept().hand_overs);
+        let Board { prs, bots, pr_bots, .. } = &mut board;
+        board::who_asks(prs, bots, |pr| pr_bots.get(pr).map(|b| b.id.clone()), &crate::pranswers::kept(), now);
         // The dashboards each keeps, a click from its settings, while there are dashboards.
         if self.cfg.experimental.dashboards {
             let mut kept = crate::dashboards::kept_by_bots(now);
@@ -932,6 +936,7 @@ mod tests {
             requested_at: None,
             reviewers_asked: Vec::new(),
             team_asks: Vec::new(),
+            asked: None,
             snoozed_until: None,
             snoozed_wake: None,
             nudge: true,

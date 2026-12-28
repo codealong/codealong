@@ -1214,6 +1214,11 @@ fn yours_here<'a>(board: &'a Board, key: &str, what: &str) -> std::result::Resul
     Ok((lane, sess))
 }
 
+/// Whether what an ask is about (`OpenAsk::about`) names PR `key` (`prlinks::pr_key`).
+pub(crate) fn is_about(about: &[String], key: &str) -> bool {
+    about.iter().filter_map(|a| handover::named(a).ok()).any(|a| crate::prlinks::pr_key(&a) == key)
+}
+
 /// Asks a bot to take a message, as a run asked of the schedule it runs as: it goes once its
 /// session can take it, or starts one (runner.rs).
 pub fn post(asked: Fired) -> Result<()> {
@@ -1282,6 +1287,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 said: crate::util::mtime_ms(&voice::path_in(&support_dir(), &bot.id)),
                 // The engine's (publish.rs).
                 asks: Vec::new(),
+                asked_about: Default::default(),
                 attached: Vec::new(),
                 carried: Vec::new(),
                 bot: bot.clone(),

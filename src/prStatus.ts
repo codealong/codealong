@@ -3,7 +3,7 @@
 // they fold into a single "Ready to merge". The PRs view also flags the rows that are your move.
 
 import { absolute, count } from './format';
-import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrComment, PrDeploy, PrItem, PrimaryBy, PrState, PrStopped, StaleApproval, TeamAsk, Turn } from './types';
+import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrAsked, PrComment, PrDeploy, PrimaryBy, PrItem, PrState, PrStopped, StaleApproval, TeamAsk, Turn } from './types';
 
 /** A pill's color: green for approved and passing, amber for what needs you, red for failing. */
 export type PrTone = 'ready' | 'pass' | 'attn' | 'alert' | 'plain' | 'quiet' | 'merged';
@@ -43,6 +43,8 @@ export interface PrFacts {
   turn?: Turn;
   /** What teammates' agents asked you about it (`questionPill`). */
   teamAsks?: TeamAsk[];
+  /** What it asks you itself, with answers suggested (`askedPill`). */
+  asked?: PrAsked;
   /** How far a merged one has gone toward production, where its repo records deploys
    *  (`mergedPill`). */
   deploy?: PrDeploy;
@@ -166,6 +168,18 @@ export function questionPill(pr: PrFacts): PrPill | null {
   return reviewPillOf('attn', asks.length === 1 ? one : many, questionWords(asks), 'help');
 }
 
+/** The PR asks you something its review doesn't answer: a bot of yours puts it to you, or the agent
+ *  that reviewed it suggests answers, over its box (PrAsked.tsx). It goes before what the agent
+ *  makes of the PR, which says nothing of it: one approved with it open is a decision nobody made. */
+export function askedPill(pr: PrFacts): PrPill | null {
+  const a = pr.asked;
+  if (!a || !isOpen(pr.state)) return null;
+  const n = plural(a.count, 'question');
+  if (a.bot?.preparing) return reviewPillOf('plain', 'Answers coming', `It asks you ${n}. ${a.bot.name} has ${a.count === 1 ? 'it' : 'them'}, to put to you with its answers`, 'robot');
+  if (a.bot) return reviewPillOf('attn', `${a.bot.name} asks you`, `${a.bot.name} asks you ${n} about it`, 'help');
+  return reviewPillOf('attn', 'Answers ready', `It asks you ${n}. The agent that reviewed it suggests answers`, 'help');
+}
+
 /** A bot of yours is drafting a reply to a question on a PR nothing else has wait on you: it's
  *  yours once there's a draft, or ten minutes after it was asked. */
 function draftingPill(pr: PrFacts): PrPill | null {
@@ -260,7 +274,7 @@ function reviewPill(pr: PrFacts): PrPill {
   const pill = reviewPillOf;
   // A draft that asks for your review is reviewed too ([reviews] drafts): where the agent stands
   // says more than Draft, which its chip's icon still says.
-  const agent = questionPill(pr) ?? agentPill(pr) ?? draftingPill(pr);
+  const agent = questionPill(pr) ?? askedPill(pr) ?? agentPill(pr) ?? draftingPill(pr);
   if (agent) return agent;
   const turn = turnPill(pr);
   if (turn) return turn;
@@ -390,10 +404,10 @@ export function prPills(pr: PrFacts): PrPill[] {
   if (prReady(pr)) {
     const why = [pr.state === 'approved' ? 'Approved' : null, c.passed > 0 ? `${plural(c.passed, 'check')} passed` : null, 'no conflicts'].filter(Boolean).join(', ');
     const ready: PrPill = { key: 'ready', tone: 'ready', icon: 'merge', text: 'Ready to merge', short: null, title: `${why[0].toUpperCase()}${why.slice(1)}: GitHub can merge it` };
-    // A teammate's agent's question goes beside it, else where the agent stands, else whose move
+    // A teammate's agent's question goes beside it, else what it asks you itself, else where the agent stands, else whose move
     // it is, else, asked for your review again, Re-review: a review it waits on isn't to be taken
     // for one done.
-    const first = questionPill(pr) ?? agentPill(pr) ?? draftingPill(pr) ?? turnPill(pr) ?? reReviewPill(pr);
+    const first = questionPill(pr) ?? askedPill(pr) ?? agentPill(pr) ?? draftingPill(pr) ?? turnPill(pr) ?? reReviewPill(pr);
     return [first, ready].filter((p): p is PrPill => p !== null);
   }
   const base = pr.base ?? 'its base';

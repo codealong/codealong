@@ -627,6 +627,7 @@ fn pr_item_with(idx: &PrIndex<'_>, owners: &Owners<'_>, slug: &str, (project, re
         requested_at,
         reviewers_asked: p.reviewers_asked.clone(),
         team_asks: super::teamasks::unanswered(p, &key, login, links),
+        asked: super::asked::unanswered(p, &key, login, links),
         snoozed_until: None, snoozed_wake: None,
         nudge,
         nudge_by_default: nudge && !by_hand,
@@ -1013,7 +1014,7 @@ mod tests {
         // Asking you again isn't words to answer: Re-review says it.
         assert_eq!(kind(&p(vec![wrote("me", 100), asked("gwen", "me", 110)]), false), None);
         // Approved as it is, their thanks are theirs to act on; after new commits, yours again.
-        let approved = |commit: &str| Some(LastReview { state: LastReviewState::Approved, commit: Some(commit.into()), at: Some(100) });
+        let approved = |commit: &str| Some(LastReview { state: LastReviewState::Approved, commit: Some(commit.into()), at: Some(100), words: false });
         let thanked = |commit: &str| PrRaw { last_review: approved(commit), ..p(vec![wrote("me", 100), wrote("gwen", 110)]) };
         assert_eq!(kind(&thanked("0ef4ed2"), false), None);
         assert_eq!(kind(&thanked("a11ce55"), false).map(|t| t.0), Some(TurnKind::AuthorReplied));
@@ -1027,7 +1028,7 @@ mod tests {
         assert_eq!(elsewhere, None);
         // A review you submitted after it answers them, as soon as it's submitted here, before
         // GitHub's next answer has it among what was said.
-        let submitted = |state| PrRaw { last_review: Some(LastReview { state, commit: Some("a11ce55".into()), at: Some(120) }), ..p(vec![wrote("me", 100), wrote("gwen", 110)]) };
+        let submitted = |state| PrRaw { last_review: Some(LastReview { state, commit: Some("a11ce55".into()), at: Some(120), words: false }), ..p(vec![wrote("me", 100), wrote("gwen", 110)]) };
         assert_eq!(kind(&submitted(LastReviewState::Commented), false), None);
         assert_eq!(kind(&submitted(LastReviewState::Changes), false), None);
     }
@@ -1038,7 +1039,7 @@ mod tests {
         // Assigned, with no review of yours since: your move, from whoever assigned you.
         assert_eq!(kind(&p(vec![], 100), false), Some((TurnKind::Assigned, "ken".into(), Some(100))));
         // A review of yours after it answers it, as soon as it's submitted here; one before doesn't.
-        let reviewed = |at| PrRaw { last_review: Some(LastReview { state: LastReviewState::Commented, commit: None, at: Some(at) }), ..p(vec![], 100) };
+        let reviewed = |at| PrRaw { last_review: Some(LastReview { state: LastReviewState::Commented, commit: None, at: Some(at), words: false }), ..p(vec![], 100) };
         assert_eq!(kind(&reviewed(120), false), None);
         assert_eq!(kind(&reviewed(90), false).map(|t| t.0), Some(TurnKind::Assigned));
         // GitHub asking for your review says it itself, and a PR of yours is never yours to review.

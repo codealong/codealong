@@ -252,6 +252,7 @@ mod tests {
             requested_at: None,
             reviewers_asked: Vec::new(),
             team_asks: Vec::new(),
+            asked: None,
             snoozed_until: None, snoozed_wake: None,
             nudge: true,
             nudge_by_default: false,

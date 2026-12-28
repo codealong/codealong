@@ -838,6 +838,19 @@ calls! {
         Ok(done)
     }
 
+    // Posts `text`, your answers to `questions` a PR asks you as the window showed them, as your
+    // comment on it (pranswers.rs): your click's alone, as it speaks for you on GitHub.
+    fn answer_pr(c, pr: String, questions: Vec<String>, text: String) -> Result<(), String> {
+        app_only(c, "Only your click in Codealong's own window answers a pull request as you.")?;
+        crate::pranswers::answer(&c.engine, &pr, &questions, &text).map_err(words)
+    }
+
+    // Puts questions a PR asks you away, answered or not worth one: yours to do, never an agent's.
+    fn dismiss_pr_questions(c, pr: String, questions: Vec<String>) -> Result<(), String> {
+        app_only(c, "Only your click in Codealong's own window puts a pull request's questions away.")?;
+        crate::pranswers::put_away(&c.engine, &pr, &questions).map_err(words)
+    }
+
     /// Your review of a PR on GitHub, for its Review tab (github.rs `your_review`).
     fn pr_draft(c, repo: String, number: u64) -> Result<github::YourReview, String> {
         github::your_review(&repo, number).map_err(words)

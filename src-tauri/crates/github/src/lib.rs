@@ -313,7 +313,7 @@ fragment pr on PullRequest {
   baseRepository { viewerPermission }
   isInMergeQueue autoMergeRequest { enabledAt }
   labels(first: 100, orderBy: {field: NAME, direction: ASC}) { nodes { name color description } }
-  viewerLatestReview { state submittedAt commit { oid } }
+  viewerLatestReview { state submittedAt body commit { oid } }
   commits(last: 1) { nodes { commit { message committedDate statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on CheckRun { name status conclusion }
@@ -1132,7 +1132,9 @@ fn last_review_of(n: &Value) -> Option<LastReview> {
         "DISMISSED" => LastReviewState::Dismissed,
         _ => return None,
     };
-    Some(LastReview { state, commit: r.pointer("/commit/oid").and_then(Value::as_str).map(String::from), at: r.get("submittedAt").and_then(Value::as_str).and_then(parse_rfc3339_ms) })
+    // An agent's review sent as yours carries Codealong's mark, with or without words of yours.
+    let words = r.get("body").and_then(Value::as_str).is_some_and(|b| !b.trim().is_empty() && !b.contains(reviews::REVIEW_MARK));
+    Some(LastReview { state, commit: r.pointer("/commit/oid").and_then(Value::as_str).map(String::from), at: r.get("submittedAt").and_then(Value::as_str).and_then(parse_rfc3339_ms), words })
 }
 
 /// A PR's labels. A color that isn't six hex digits is left empty, since it goes into a window's
@@ -1309,13 +1311,16 @@ mod tests {
     fn reads_your_last_review_and_the_commit_it_was_of() {
         let pr = |latest: &str| -> Value { serde_json::from_str(&format!(r#"{{"number":7,"viewerLatestReview":{latest}}}"#)).unwrap() };
         let approved = pr(r#"{"state":"APPROVED","submittedAt":"2026-10-12T09:30:00Z","commit":{"oid":"abc1234"}}"#);
-        assert_eq!(last_review_of(&approved), Some(LastReview { state: LastReviewState::Approved, commit: Some("abc1234".into()), at: parse_rfc3339_ms("2026-10-12T09:30:00Z") }));
+        assert_eq!(last_review_of(&approved), Some(LastReview { state: LastReviewState::Approved, commit: Some("abc1234".into()), at: parse_rfc3339_ms("2026-10-12T09:30:00Z"), words: false }));
+        // Whether it says anything of your own, which an agent's review sent as yours doesn't.
+        let words = |body: &str| last_review_of(&pr(&serde_json::json!({ "state": "APPROVED", "submittedAt": "2026-10-12T09:30:00Z", "body": body }).to_string())).unwrap().words;
+        assert_eq!((words("Three retries, please."), words(" \n"), words(&format!("Fine.\n{REVIEW_MARK}northwind/shop#7 abc1234 -->"))), (true, false, false));
         let dismissed = pr(r#"{"state":"DISMISSED","submittedAt":"2026-10-11T08:00:00Z","commit":null}"#);
         assert_eq!(last_review_of(&dismissed).map(|r| (r.state, r.commit)), Some((LastReviewState::Dismissed, None)));
         // None before any review of yours, and a draft isn't one.
         assert_eq!(last_review_of(&pr("null")), None);
         assert_eq!(last_review_of(&pr(r#"{"state":"PENDING","submittedAt":null,"commit":{"oid":"abc1234"}}"#)), None);
-        assert!(PR_FIELDS.contains("viewerLatestReview { state submittedAt commit { oid } }"), "{PR_FIELDS}");
+        assert!(PR_FIELDS.contains("viewerLatestReview { state submittedAt body commit { oid } }"), "{PR_FIELDS}");
     }
 
     #[test]

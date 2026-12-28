@@ -126,6 +126,9 @@
 //! after you did, though GitHub asks nobody. An agent that can't
 //! tell leaves it to you. The PR's box submits it by hand, as the verdict its agent suggests, with
 //! what you wrote before it (`submit_now`, through calls.rs `review_pr`).
+//!
+//! What a PR asks you, a decision or a rating its description or its discussion wants of you, is
+//! no reviewer's to answer. It suggests answers to it instead, for you alone (questions.rs).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -149,6 +152,7 @@ mod flags;
 mod format;
 mod own;
 mod project;
+mod questions;
 mod scheduling;
 mod verify;
 #[cfg(test)]
@@ -159,6 +163,7 @@ pub(crate) use execute::review_ref;
 pub use execute::{again, begun, glance, is_held_notice, plan, review_now, run, send_now, submit_now, Begun};
 pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, numbered, parse_reply, reply_after, skipped, Reading};
 pub use own::{back_message, nest_own, review_file};
+pub use questions::asks;
 #[cfg(test)]
 pub use own::held_message;
 pub use project::{apply, asked_again, done_elsewhere, failure_streak_notices, submissions, reviewers, reviews_for, to_come, written, WrittenReview};
@@ -315,6 +320,10 @@ pub struct Part {
     /// Its review once read: its session's last message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<String>,
+    /// What the PR asks you, with the answers its reviewer suggests: taken out of `review`, which
+    /// is posted (questions.rs `take`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<codealong_peer::pr::PrQuestion>,
     /// Who wrote it, as what's posted says: its harness, and its model where that's known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
@@ -340,7 +349,7 @@ pub struct Part {
 
 impl Part {
     pub fn asked(who: &str, session: Option<String>, pending: Option<Pending>, at: i64) -> Part {
-        Part { who: who.to_string(), session, pending, account: None, at, state: PartState::Reviewing, review: None, agent: None, note: None, carried_on: Vec::new(), began: None, left: false, verified: false }
+        Part { who: who.to_string(), session, pending, account: None, at, state: PartState::Reviewing, review: None, asks: Vec::new(), agent: None, note: None, carried_on: Vec::new(), began: None, left: false, verified: false }
     }
 
     pub fn failed(who: &str, why: String, at: i64) -> Part {
@@ -1328,6 +1337,7 @@ fn shared_review(t: Option<&Tracked>, head: &str, would: bool) -> SharedReview {
         }),
         last_done: rounds.iter().rev().find(|r| claim_state(r.stage, false) == ClaimState::Done && !found_posted(r)).map(|r| r.ended_at.unwrap_or(r.at)),
         submitted: t.and_then(submitted_for_you),
+        asks: t.and_then(questions::latest),
         ..SharedReview::default()
     }
 }
@@ -1720,7 +1730,8 @@ impl Reviewer {
                 match went {
                     Went::Read { review, agent } => {
                         p.state = PartState::Done;
-                        p.review = Some(review);
+                        let (review, asks) = questions::take(&review);
+                        (p.review, p.asks) = (Some(review), asks);
                         p.agent = Some(agent);
                     }
                     Went::Skipped(why) => {
@@ -1938,6 +1949,7 @@ mod tests {
             requested_at: Some(NOW - 60_000 + n as i64),
             reviewers_asked: Vec::new(),
             team_asks: Vec::new(),
+            asked: None,
             snoozed_until: None, snoozed_wake: None,
             nudge: false,
             nudge_by_default: false,
@@ -2798,7 +2810,7 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), ["the round", "the review"]);
         assert_eq!(submissions(&r.store, &Machines::default()), [("o/r#7".to_string(), vec![NOW + 65_000])].into());
         // GitHub asks nobody now: your latest review is the one submitted, a comment.
-        let yours = |state: LastReviewState, at: i64| Some(LastReview { state, commit: Some(HEAD.into()), at: Some(at) });
+        let yours = |state: LastReviewState, at: i64| Some(LastReview { state, commit: Some(HEAD.into()), at: Some(at), words: false });
         let after = |head: &str, last_review: Option<LastReview>| PrItem { review_requested: false, requested_at: None, last_review, ..pr(7, head) };
         let again = |prs: &[PrItem], store: &Store| {
             let mut prs = prs.to_vec();
@@ -5463,7 +5475,7 @@ mod tests {
         use codealong_peer::pr::{Submitted, Verdict as V};
         // The other machine submitted its agent's review of HEAD for you as a comment, and the
         // author pushed NEXT since: GitHub asks nobody.
-        let yours = |at: i64| Some(crate::model::LastReview { state: LastReviewState::Commented, commit: Some(HEAD.into()), at: Some(at) });
+        let yours = |at: i64| Some(crate::model::LastReview { state: LastReviewState::Commented, commit: Some(HEAD.into()), at: Some(at), words: false });
         let after = |last_review: Option<crate::model::LastReview>| PrItem { review_requested: false, requested_at: None, last_review, ..pr(7, NEXT) };
         let sent = Submitted { head: HEAD.into(), verdict: V::Comment, at: NOW - 600_000 };
         let them = |submitted: Option<Submitted>, online: bool, r: Option<AutoReview>| {

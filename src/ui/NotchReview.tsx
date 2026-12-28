@@ -95,6 +95,7 @@ export function NotchReview({ prKey, now, queue, notice, onBack, keys, onKeys, o
         lanes={live.lanes}
         usage={live.usage}
         reviews={repoReviews(live.board, pr.repoSlug)}
+        bots={live.board?.bots}
         teamFiles={live.board?.teamFiles}
         can={can}
         from={from ? { ...from, onBack: (said) => onReturn(pr.key, said) } : undefined}

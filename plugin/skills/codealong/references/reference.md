@@ -3716,8 +3716,9 @@ Options:
       --about <ABOUT>
           A session, todo, PR or schedule this ask concerns, or a teammate's session by
           its id in `sessions team`, shown as link chips. Give it more than once for
-          more. One about a PR or a todo that's with another bot (`bot hand-over`, or a
-          helper of that bot's works on it) is turned down, naming the bot
+          more. A PR's box shows the question too, over where your user reviews it. One
+          about a PR or a todo that's with another bot (`bot hand-over`, or a helper of
+          that bot's works on it) is turned down, naming the bot
 
       --verbose
           Say on stderr whether Codealong's server or the files answered

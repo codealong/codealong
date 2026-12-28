@@ -648,6 +648,7 @@ reviews_first = true
             requested_at: None,
             reviewers_asked: Vec::new(),
             team_asks: Vec::new(),
+            asked: None,
             snoozed_until: None, snoozed_wake: None,
             nudge: false,
             nudge_by_default: false,

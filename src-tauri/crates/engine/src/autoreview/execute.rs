@@ -205,7 +205,7 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
     }
     if let Some(key) = kept_session(board, cfg, seat, at) {
         let reviews = board.repo_settings.reviews(&cfg.reviews, pr);
-        match hand(engine, board, cfg, pr, key, seat.model.as_deref(), seat.effort.as_deref(), again_prompt(pr, head, since, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files)) {
+        match hand(engine, board, cfg, pr, key, seat.model.as_deref(), seat.effort.as_deref(), again_prompt(pr, head, since, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, pr, login)) {
             Ok((session, pending)) => return Part::asked(&seat.who, session, pending, at),
             // A session that can't go on is replaced by a new one, and one still running but not
             // at work is closed rather than left beside it: one waiting at what its harness asks
@@ -324,7 +324,7 @@ pub(super) fn new_start(board: &Board, cfg: &Config, pr: &PrItem, head: &str, si
     let in_lane = crate::side::pr_lane(board, pr);
     let (account, model, effort, place) = reviewer_place(cfg, board, seat, avoid, in_lane.as_ref().map(|(l, _)| l.project.as_str()))?;
     let (lane, holds) = in_lane.ok_or_else(|| format!("there's no checkout of {} on this machine", pr.repo_slug))?;
-    let prompt = first_prompt(pr, head, since, holds, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files);
+    let prompt = first_prompt(pr, head, since, holds, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, pr, login);
     Ok(StartSpec { lane_id: lane.id.clone(), account, place, prompt, model, effort, worktree: false, todos: Vec::new(), from: None, helper: false, report: false })
 }
 

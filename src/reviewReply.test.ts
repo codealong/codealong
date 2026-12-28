@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commentsIn, commentsSaid, plainReview, verdictOf, withLead } from './reviewReply';
+import { commentsIn, commentsSaid, plainReview, questionsIn, verdictOf, withLead } from './reviewReply';
 import { shownText } from './threadFind';
 import replies from './testing/reviewReplies.json';
 
@@ -24,6 +24,19 @@ describe('a review’s comments', () => {
 
   it('stay as written when one of them doesn’t read', () => {
     for (const json of ['[{"path":"a.rs"}]', '[{"path":"a.rs","line":"","body":"x"}]', '[{"path":"a.rs","line":null,"body":"x"}]', '{"path":"a.rs"}', '[null]', '[{"path":']) expect(commentsIn(json), json).toBeNull();
+  });
+});
+
+describe('a review’s questions for you', () => {
+  const ASKS = '[{"question":"Is five retries right?","options":[{"label":"Keep five"},{"label":"Three","recommended":true}]},{"question":"Ship it?","options":[]}]';
+
+  it('are read each with the answer it would pick', () => {
+    expect(questionsIn(ASKS)).toEqual([{ question: 'Is five retries right?', answer: 'Three' }, { question: 'Ship it?', answer: null }]);
+    for (const json of ['[{"header":"No words"}]', '{}', '[null]', '[{"question":']) expect(questionsIn(json), json).toBeNull();
+  });
+
+  it('are found as they read', () => {
+    expect(plainReview(`Fine.\n\n\`\`\`questions-for-you\n${ASKS}\n\`\`\`\n\nVerdict: approve`)).toBe('Fine.\n\nIs five retries right?\nThree\n\nShip it?\n\nApprove');
   });
 });
 

@@ -1,0 +1,49 @@
+/* What a PR asks you (PrAsked.tsx), over its box: a bot's tray as it is (BotAsk.css), the
+   reviewer's questions in the same card, or the line saying which bot has them. */
+.ca-prasked-by {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-prasked-unchecked {
+  margin: 0 0 var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+/* The comment your picks make, as it will be posted. */
+.ca-prasked-reply {
+  display: grid;
+  flex: none;
+  gap: var(--space-1);
+  max-height: 160px;
+  overflow: auto;
+  padding: var(--space-2) 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+}
+.ca-prasked-reply-head {
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-prasked-preparing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--space-4) var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-prasked-preparing > .ca-icon,
+.ca-prasked-preparing > .ca-linkbtn {
+  flex: none;
+}
+.ca-prasked-preparing > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
