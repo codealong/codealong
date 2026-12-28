@@ -191,7 +191,8 @@ export function actionOf(s: Session, prs: Pr[], timers: SessionTimer[], now: num
     const label = s.need === 'question' || s.asks ? 'Asks you' : s.need === 'approval' ? 'Approve' : s.need === 'message' ? 'Message' : s.need === 'stuck' ? 'Stuck' : 'Approve';
     return { tier: 'urgent', label, deadline, rank: 0 };
   }
-  if (s.status === 'error' || s.limit || s.signedOut || s.apiError || s.cutOff) {
+  // One that waits on a command its stopped turn left running is working until that's done.
+  if (s.status === 'error' || (s.status !== 'working' && (s.limit || s.signedOut || s.apiError || s.cutOff))) {
     const label = s.limit ? 'Limit hit' : s.signedOut ? 'Signed out' : s.cutOff ? 'Cut off' : 'Error';
     return { tier: 'urgent', label, deadline, rank: 0 };
   }

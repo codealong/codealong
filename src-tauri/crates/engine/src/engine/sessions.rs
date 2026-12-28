@@ -577,11 +577,11 @@ impl Engine {
     /// it's still open where it stopped (a process that takes up the new sign-in by itself), the
     /// refusal is recent enough to (`reconnect::MAX_AGE_MS`), and the account is on, its usage
     /// read. One at work again (Codealong's own, whose turn shows before its transcript has the
-    /// prompt) is past it.
+    /// prompt) is past it; one that only waits on what its turn left running isn't.
     fn with_sign_ins(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let on = self.cfg.sessions.continue_after_sign_in;
         for s in &mut sessions {
-            if s.status == Status::Working {
+            if s.signed_out.is_some() && s.status == Status::Working && (!s.waits_in_background() || crate::acp::taking_turn(s)) {
                 s.signed_out = None;
             }
             let open = crate::reconnect::open_where_it_stopped(s) && !self.cfg.sessions.blocks(s);
@@ -1035,6 +1035,7 @@ mod tests {
         assert_eq!(continues(&e, out(NOW - crate::reconnect::MAX_AGE_MS - 1)), Some(false), "too long ago");
         assert_eq!(continues(&e, crate::model::Session { live: false, ..out(NOW - 60_000) }), Some(false), "its terminal closed");
         assert_eq!(continues(&e, crate::model::Session { status: Status::Working, ..out(NOW - 60_000) }), None, "at work again");
+        assert_eq!(continues(&e, crate::model::Session { status: Status::Working, background: Some("npm run build".into()), ..out(NOW - 60_000) }), Some(true), "waiting on a command its turn left running");
         e.cfg.accounts = vec![account(true)];
         assert_eq!(continues(&e, out(NOW - 60_000)), Some(false), "its account is off");
         e.cfg.accounts = vec![account(false)];

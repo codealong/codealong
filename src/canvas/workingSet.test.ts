@@ -59,6 +59,9 @@ describe('actionOf, extractDeadline and summaryOf', () => {
     const limit = mkSession('s:limit', { status: 'error', limit: { meter: 'weekly', at: NOW - 1000, resetsAt: NOW + HOUR, moveTo: null } });
     expect(actionOf(limit, [], [], NOW)).toMatchObject({ tier: 'urgent', label: 'Limit hit', rank: 0 });
 
+    const leftRunning = mkSession('s:left', { status: 'working', background: 'npm run build', limit: limit.limit });
+    expect(actionOf(leftRunning, [], [], NOW).label).not.toBe('Limit hit');
+
     const handoff = mkSession('s:handoff', {
       status: 'stopped',
       insight: { ending: 'handoff', finished: 0, note: 'Ship #204 by Sun 11-29 21:00Z before freeze.' },

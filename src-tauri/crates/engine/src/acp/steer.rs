@@ -1108,12 +1108,32 @@ fn take_held_turn(s: &crate::model::Session) -> bool {
     }
     {
         let mut st = state();
-        let Some(h) = st.sessions.get_mut(&s.key).filter(|h| h.running && h.queue.is_empty() && h.pending_model.is_none() && h.pending_effort.is_none()) else { return false };
+        let Some(h) = st.sessions.get_mut(&s.key).filter(|h| takes_a_message(h)) else { return false };
         h.text.clear();
         h.tool = None;
     }
     notify(Change::Stream(super::Stream { key: s.key.clone(), text: String::new(), tool: None }));
     true
+}
+
+/// Whether a message goes into the hosted session's held turn rather than after it
+/// (`take_held_turn`).
+fn takes_a_message(h: &Hosted) -> bool {
+    h.running && h.queue.is_empty() && h.pending_model.is_none() && h.pending_effort.is_none()
+}
+
+/// Whether the session `s` is one Codealong runs that's in a turn (`in_turn`), so what's sent to
+/// it would wait for that turn's end: not one whose turn is over by its records and only held
+/// open for the agents it left running, which takes a message now (`steer_into`).
+pub fn taking_turn(s: &crate::model::Session) -> bool {
+    state().sessions.get(&s.key).is_some_and(|h| !h.permissions.is_empty() || (h.running && (s.agents.is_empty() || !takes_a_message(h))))
+}
+
+/// `taking_turn`, or its agent has begun a turn by itself, as it does when a command it left
+/// running ends: the adapter may say so before the records do (`Hosted::autonomous_busy`). The
+/// board clears that as it next reads them, so it's for a last look before something is sent.
+pub fn begun_a_turn(s: &crate::model::Session) -> bool {
+    taking_turn(s) || state().sessions.get(&s.key).is_some_and(|h| h.autonomous_busy)
 }
 
 /// How the messages that waited for each hosted session's turn go into it while its adapter
@@ -1183,10 +1203,9 @@ pub(super) fn unconfirmed(title: &str) -> String {
 /// The hosted sessions on `board` (with their titles) whose turn, ended by its records with
 /// agents left running (`Session::agents`), has messages waiting for it that one can go in from
 /// now, each marked as on its way; it forgets the sessions no longer so. Whether that turn ended
-/// on an error isn't known here, where a turn ending on one otherwise sends nothing that waited
-/// (`return_on_error`): while the agents run, the session's busy registry hides the API error or
-/// usage limit its records have (claude/session.rs), and a refusal or the token limit they don't
-/// keep (`.claude/rules/acp.md`).
+/// on an error isn't looked at, where a turn ending on one otherwise sends nothing that waited
+/// (`return_on_error`): its records say so of an API error or a usage limit
+/// (claude/session.rs), but not of a refusal or the token limit (`.claude/rules/acp.md`).
 fn held_queues_due(board: &crate::model::Board) -> Vec<(String, String)> {
     let held: Vec<&crate::model::Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.hosted && !s.agents.is_empty() && !s.queued.is_empty()).collect();
     let ready: Vec<&crate::model::Session> = {
@@ -2706,6 +2725,32 @@ mod tests {
         let waits = crate::send::send(&board(&s), &cfg, &key, "after it", crate::send::Sender::You, false).unwrap();
         assert!(waits.queued.is_some());
         cleanup(acct, &key, &dir);
+    }
+
+    /// What Codealong sends by itself goes to a session only between its turns (reconnect.rs): a
+    /// turn held open for the agents it left running takes it, but not past what already waits,
+    /// and a turn its agent has begun by itself is one before its records say so.
+    #[test]
+    fn a_turn_held_for_agents_isnt_one_being_taken_and_one_begun_by_itself_is() {
+        let acct = "test-taking-turn";
+        let key = key_of(Harness::Claude, acct, "s1");
+        let mut s = held_session(acct, &key);
+        assert!(!taking_turn(&s) && !begun_a_turn(&s), "not one Codealong runs");
+        state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, ..Default::default() });
+        let set = |f: &dyn Fn(&mut Hosted)| f(state().sessions.get_mut(&key).unwrap());
+        assert!(!taking_turn(&s), "held for its agents");
+        set(&|h| drop(queue::enqueue(h, "earlier".into(), Some(QueueAuthor::User))));
+        assert!(taking_turn(&s), "another would only wait behind it");
+        set(&|h| h.queue.clear());
+        s.agents.clear();
+        assert!(taking_turn(&s));
+        // A command its turn left running holds no turn open.
+        s.background = Some("npm run build".into());
+        set(&|h| h.running = false);
+        assert!(!taking_turn(&s) && !begun_a_turn(&s));
+        set(&|h| super::super::mark_autonomous(h));
+        assert!(begun_a_turn(&s), "the command ended, and its agent went on from it");
+        state().sessions.remove(&key);
     }
 
     /// One the adapter won't take into the held turn (claude-agent-acp refuses a command there)

@@ -82,7 +82,7 @@ use start_mode::start_mode;
 #[cfg(test)]
 use turn::run_turn;
 use turn::{abandon, abandon_with, begin, finish_turn_fields, resume_turn, run_turn_as, run_turn_loop, TurnStart};
-pub use steer::{answered_aside, can_steer, note_answered_aside, steer, steer_aside_if, steer_held_queues, steer_into, steer_queued, steer_waited, waited_turns, Waited, LONG_WAIT_MS};
+pub use steer::{answered_aside, begun_a_turn, can_steer, note_answered_aside, steer, steer_aside_if, steer_held_queues, steer_into, steer_queued, steer_waited, taking_turn, waited_turns, Waited, LONG_WAIT_MS};
 pub(crate) use steer::package_at_least;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -2155,6 +2155,15 @@ done"#,
         assert_eq!(shown(records(Status::Working, 6_000)).0, Status::Working);
         assert_eq!(shown(records(Status::Unread, 9_000)), (Status::Unread, Some("Landed".into())));
         assert_eq!(state().sessions[&key].error, None);
+        // A turn that left a command running waits on it by its row, whichever of the turn's end
+        // and its records' last word came later, the stop it's to be carried on from kept.
+        for at in [4_900, 5_100] {
+            state().sessions.get_mut(&key).unwrap().error = Some(failed.into());
+            let lost = crate::model::ConnectionLost { at: 4_900, continues: true };
+            let mut s = Session { background: Some("npm run build".into()), connection_lost: Some(lost.clone()), api_error: Some(crate::model::ApiError { at: 4_900, said: "Can't reach the API server".into() }), ..records(Status::Working, at) };
+            overlay(&mut s, 0);
+            assert_eq!((s.status, s.connection_lost), (Status::Working, Some(lost)), "{at}");
+        }
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);

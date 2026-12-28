@@ -27,6 +27,11 @@
 //! `session-send`), on a thread of its own, since connecting and sending take a moment. A cut-off
 //! session isn't running, and the message picks it up again in a new process of its adapter.
 //!
+//! A command or agents its turn left running don't put that off: the session counts as working
+//! while it waits on them, but its turn is over, and nothing else goes on. One of them ending
+//! begins its next turn at any moment, so what's about to be told is looked at once more
+//! (`stands`).
+//!
 //! Each stop is answered once. A session stopped again straight after it was answered is answered
 //! again, a few times in a row at most; then it's left for you, and a notice says so. A stop long
 //! ago is left as it is, and so is a session waiting on you to answer a prompt (what's typed would
@@ -162,6 +167,9 @@ pub enum Went {
     Sent,
     /// Another caller (e.g. manual reply or Carry on) already claimed this cut: nothing sent.
     AlreadyGoing,
+    /// It no longer stood where it stopped as it came to be told (`stands`), its next turn begun
+    /// say: nothing sent.
+    MovedOn,
     /// The API couldn't be reached: nothing was sent.
     Offline,
     Failed,
@@ -293,8 +301,8 @@ pub struct Continuer {
     /// (`ended_with_server`).
     ended: HashMap<String, i64>,
     /// Whether a session Codealong runs is still in a turn its adapter hasn't settled
-    /// (`acp::in_turn`), whatever the board says.
-    in_turn: fn(&str) -> bool,
+    /// (`acp::taking_turn`), whatever the board says.
+    in_turn: fn(&Session) -> bool,
     /// Whether an acknowledged hosted `carry_on` aborted before dispatching `session/prompt`
     /// (`acp::take_carry_on_aborted`), so `Continuer` re-schedules a retry instead of staying done.
     carry_on_aborted: fn(&str) -> bool,
@@ -315,7 +323,7 @@ impl Default for Continuer {
             dns: BTreeMap::new(),
             shown: None,
             ended: HashMap::new(),
-            in_turn: crate::acp::in_turn,
+            in_turn: crate::acp::taking_turn,
             carry_on_aborted: crate::acp::take_carry_on_aborted,
             cut_turn: crate::acp::cut_off_turn,
             cleanup_blocked: crate::procs::is_cleanup_blocked,
@@ -417,7 +425,7 @@ impl Continuer {
             // (acp.rs `send` queues it), and each server it outlives would queue one more: on
             // 2026-12-02 a turn left open by a lost connection overnight took 17 in a row as it
             // closed. It's told once its turn is over, if it still stands where it stopped.
-            if in_turn(&s.key) {
+            if in_turn(s) {
                 continue;
             }
             run.sending = true;
@@ -497,7 +505,9 @@ impl Continuer {
                 run.done = true;
                 false
             }
-            Went::Offline => {
+            // Looked at again shortly, for a turn that began and went without a word: one that said
+            // something leaves this stop behind it, and nothing is owed then.
+            Went::Offline | Went::MovedOn => {
                 run.retry.delay(now, OFFLINE_RETRY_MS);
                 let next_at = run.retry.next_at;
                 self.wake.schedule_at(next_at);
@@ -579,6 +589,17 @@ fn probe(engine: &Handle, continuer: &Mutex<Continuer>, address: &str) -> bool {
     result == Some(true)
 }
 
+/// Whether the session `job` is for still stands where it stopped, on the latest `board`. Since it
+/// came due the API was tried, which can take seconds, and the jobs before it were sent: in that
+/// time a command its turn left running may have ended and begun its next turn, or you may have
+/// sent it something. A cut is claimed as it's told instead (`send::tell_cut_off`).
+fn stands(board: &Board, job: &Job, now: i64) -> bool {
+    job.why == Why::CutOff
+        || board.session(&job.session).is_some_and(|(_, s)| {
+            !s.archived && !crate::send::waits_on_you(s) && !crate::acp::begun_a_turn(s) && matches!(owed(s, &board.usage, now, false, None), Some((why, at, _)) if (why, at) == (job.why, job.at))
+        })
+}
+
 /// Says who was left for you, then does each job: tries the API's address after a lost
 /// connection (once for the jobs that share it), and sends the session the message as a window's
 /// send does; tells `continuer` how each went, and the engine, which says so in a notice when
@@ -591,6 +612,9 @@ pub fn send_now(engine: &Handle, continuer: &Mutex<Continuer>, due: Due) {
         let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if job.address.is_some_and(|a| !*reached.entry(a).or_insert_with(|| probe(engine, continuer, a))) {
                 return Ok(Went::Offline);
+            }
+            if !engine.read(|b| stands(b, &job, crate::util::now_ms())) {
+                return Ok(Went::MovedOn);
             }
             match job.why {
                 Why::CutOff => crate::send::tell_cut_off(engine, &job.session, job.at)
@@ -722,7 +746,7 @@ mod tests {
     #[test]
     fn a_session_still_in_its_adapters_turn_is_told_once_the_turn_is_over() {
         let b = board(vec![Session { hosted: true, ..lost(A, NOW - 60_000) }, lost(B, NOW - 60_000)]);
-        let mut c = Continuer { in_turn: |key| key == A, ..Continuer::default() };
+        let mut c = Continuer { in_turn: |s| s.key == A, ..Continuer::default() };
         assert_eq!(keys(&c.due(&b, NOW, true)), [B], "A's turn is still open");
         assert!(c.due(&b, NOW + 10 * OFFLINE_RETRY_MS, true).jobs.is_empty(), "nor later while it stays open");
         c.in_turn = |_| false;
@@ -730,6 +754,35 @@ mod tests {
         assert_eq!(keys(&due), [A]);
         assert!(!c.told(&due.jobs[0], Went::Sent, NOW + 11 * OFFLINE_RETRY_MS));
         assert!(c.due(&b, NOW + 12 * OFFLINE_RETRY_MS, true).jobs.is_empty(), "answered once");
+    }
+
+    /// Its command ended as the API was tried, and began its next turn: told then too, it would hear
+    /// of the same stop twice, the second time in the middle of a turn.
+    #[test]
+    fn a_session_whose_next_turn_began_as_the_api_was_tried_isnt_told() {
+        let waits = |s: Session| Session { status: Status::Working, background: Some("npm run build".into()), ..s };
+        let mut c = Continuer::default();
+        let due = c.due(&board(vec![waits(lost(A, NOW - 60_000))]), NOW, true);
+        assert_eq!(keys(&due), [A], "waiting on a command isn't a turn");
+        let job = &due.jobs[0];
+        assert!(stands(&board(vec![waits(lost(A, NOW - 60_000))]), job, NOW));
+        let begun = board(vec![Session { status: Status::Working, connection_lost: None, ..lost(A, NOW - 60_000) }]);
+        assert!(!stands(&begun, job, NOW));
+        assert!(!stands(&board(vec![waits(lost(A, NOW - 1_000))]), job, NOW), "stopped again since, which is a stop of its own");
+        assert!(!stands(&board(vec![Session { archived: true, ..waits(lost(A, NOW - 60_000)) }]), job, NOW));
+        assert!(!stands(&board(vec![]), job, NOW));
+        // Nothing went. The turn it took says the stop is behind it; one that said nothing leaves
+        // it owed, and it's told then, once.
+        assert!(c.told(job, Went::MovedOn, NOW));
+        assert_eq!(c.wake(), Some(NOW + OFFLINE_RETRY_MS));
+        assert!(c.due(&begun, NOW + OFFLINE_RETRY_MS, true).is_empty());
+        let still = board(vec![waits(lost(A, NOW - 60_000))]);
+        let again = c.due(&still, NOW + 2 * OFFLINE_RETRY_MS, true);
+        assert_eq!(keys(&again), [A]);
+        c.told(&again.jobs[0], Went::Sent, NOW + 2 * OFFLINE_RETRY_MS);
+        // The command ending later, its turn or none, finds the stop answered.
+        assert!(c.due(&still, NOW + 3 * OFFLINE_RETRY_MS, true).is_empty());
+        assert!(c.due(&board(vec![lost(A, NOW - 60_000)]), NOW + 4 * OFFLINE_RETRY_MS, true).is_empty());
     }
 
     #[test]
