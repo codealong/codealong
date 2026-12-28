@@ -1156,8 +1156,9 @@ export interface ReplyProps extends Pick<ComposerProps, 'session' | 'project' | 
   /** What its panel offers inside the composer right above the field (`ComposerProps.above`):
    *  moved note or snooze suggestion. */
   above?: ReactNode;
-  /** A docked card rendered alongside `Approval` as a direct flex sibling over `SideStrip` and
-   *  `Composer` (e.g. a bot's open-asks tray `BotAskOver`), never nested inside `Composer`. */
+  /** Withholds `advance` from `Approval` (e.g. while a bot's open-asks tray is up on this session), keeping `Composer`'s explicit ⌘⏎ / ⌘-click Send advancing. */
+  holdApprovalAdvance?: boolean;
+  /** Docked card rendered alongside `Approval` over `SideStrip` and `Composer` (e.g. `BotAskOver`). */
   docked?: ReactNode;
 }
 
@@ -1176,7 +1177,7 @@ export function SideReply({ session, terminal, inWindow }: { session: Session; t
 /** The bottom of a session's panel: what it waits on you for, if anything, its side conversation
  *  while it has one, and the box that sends it a message. The box is the same one throughout, so
  *  it keeps what's in it as the session starts and stops waiting. */
-export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, draftOnly: reconnecting, keys, onSending, onSent, onFailed, onAnswered, advance, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
+export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, draftOnly: reconnecting, keys, onSending, onSent, onFailed, onAnswered, advance, holdApprovalAdvance, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
   const draftOnly = reconnecting || !!awayOf(device);
   const waiting = !draftOnly && !takesReply(session);
   // What the box's ⌘⏎ and ⌘⌫ do, once there's a call to answer here.
@@ -1186,7 +1187,7 @@ export function Reply({ session, project, terminal, device, runIn, runsUnder, on
   useSideAnswer(session.key, session.sideAnswer);
   return (
     <>
-      {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} advance={advance} onFollowMove={onFollowMove} />}
+      {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} advance={holdApprovalAdvance ? undefined : advance} onFollowMove={onFollowMove} />}
       {docked}
       <SideStrip key={`side:${session.key}`} sideKey={session.key} words={SESSION_SIDES} />
       {session.hostApp ? (

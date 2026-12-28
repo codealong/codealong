@@ -116,18 +116,45 @@ describe('Accept all button on approval cards', () => {
   const hosted = fx.session({ key: 'antigravity:antigravity:r1', harness: 'antigravity', account: 'antigravity', hosted: true, status: 'needs' });
   const cmdPending = { id: 'call-1', label: 'run_command · `git status`', input: 'git status', cannot: null } as Pending;
 
-  it('shows Accept all on a standard hosted tool call, calls set_session_accept_all, and advances', async () => {
+  it('shows Accept all on a standard hosted tool call, calls set_session_accept_all, and advances in triage queues', async () => {
     engine.answer('session_pending', () => cmdPending);
     engine.answer('set_session_accept_all', () => 'Accept all is on.');
     let nextSaid: string | null = null;
-    const el = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} advance={{ onDone: (said) => { nextSaid = said; }, hasNext: true, promptsAdvance: false }} />);
+    const el = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} advance={{ onDone: (said) => { nextSaid = said; }, hasNext: true, promptsAdvance: true }} />);
     await settle();
     await settle();
     const btn = button(el, 'Accept all');
     expect(btn).toBeDefined();
+    expect(btn!.title).not.toContain('⌘-click');
     act(() => btn!.click());
     await settle();
     expect(engine.sent('set_session_accept_all')).toEqual([{ key: hosted.key, on: true }]);
+    expect(nextSaid).toBe('Accept all is on.');
+  });
+
+  it('stays on plain click and advances on ⌘-click for Accept all in Sessions', async () => {
+    engine.answer('session_pending', () => cmdPending);
+    engine.answer('set_session_accept_all', () => 'Accept all is on.');
+    let nextSaid: string | null = null;
+    const el1 = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} advance={{ onDone: (said) => { nextSaid = said; }, hasNext: true, promptsAdvance: false }} />);
+    await settle();
+    await settle();
+    const btn1 = button(el1, 'Accept all')!;
+    expect(btn1.title).toContain('⌘-click also goes on to the next');
+    act(() => btn1.click());
+    await settle();
+    expect(nextSaid).toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+
+    const el2 = mount(<Approval session={hosted} terminal="Ghostty" onOpen={() => {}} advance={{ onDone: (said) => { nextSaid = said; }, hasNext: true, promptsAdvance: false }} />);
+    await settle();
+    await settle();
+    const btn2 = button(el2, 'Accept all')!;
+    act(() => btn2.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })));
+    await settle();
     expect(nextSaid).toBe('Accept all is on.');
   });
 
