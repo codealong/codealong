@@ -365,6 +365,21 @@ pub fn own_row<'a>(lanes: &'a [Lane], key: &str) -> Option<(&'a Lane, &'a Sessio
     lanes.iter().find_map(|l| l.sessions.iter().find(|s| s.key == key && s.visitor.is_none()).map(|s| (l, s)))
 }
 
+/// Whether what session `writer` left behind (a bot's status line, its question) may go to `decider`: by
+/// its own projects and boundary while it's on the board, else by its account (`account` where its key
+/// names none) in every project. Never one that isn't known, nor one written on another machine, whose
+/// accounts are its own.
+pub fn carries_writers(decider: &Decider, cfg: &Config, lanes: &[Lane], writer: &str, account: Option<&str>) -> bool {
+    let writer = writer.trim();
+    if writer.is_empty() || crate::peerfeed::split_remote(writer).is_some() {
+        return false;
+    }
+    match own_row(lanes, writer) {
+        Some((lane, s)) => decider.carries(of_session(cfg, lanes, lane, s).as_ref()),
+        None => crate::boundary::account_of_key(writer).or(account).is_some_and(|a| decider.carries(for_session_anywhere(cfg, a).as_ref())),
+    }
+}
+
 /// The projects a session's text may be about, by its key, owned, for a reader off the
 /// engine's thread (the ledger's, stance.rs): None when the board doesn't list it as its own.
 pub fn session_projects(cfg: &Config, lanes: &[Lane], key: &str) -> Option<Vec<Option<String>>> {
@@ -885,6 +900,20 @@ pub fn delete_key(provider: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_session_left_goes_by_whoever_wrote_it() {
+        let mut cfg = Config::default();
+        let jev = for_project(&cfg, None).unwrap();
+        let here = Lane { project: "Atlas".into(), ..crate::fixtures::lane("/r/atlas", vec![crate::fixtures::session("claude:claude:s1")]) };
+        let lanes = [here];
+        let may = |cfg: &Config, writer: &str| carries_writers(&jev, cfg, &lanes, writer, None);
+        assert!(may(&cfg, "claude:claude:s1") && may(&cfg, "claude:claude:gone"));
+        assert!(!may(&cfg, "") && !may(&cfg, "@mini:claude:claude:s1"), "nobody known, or on another machine");
+        // One project keeps to itself: one still listed goes by its own, and one that's gone might be that's.
+        cfg.projects.push(crate::config::ProjectCfg { name: "Kestrel".into(), decisions: Some("none".into()), ..Default::default() });
+        assert_eq!((may(&cfg, "claude:claude:s1"), may(&cfg, "claude:claude:gone")), (true, false));
+    }
     use crate::config::{GroupMemberCfg, ProjectCfg, RoutingGroupCfg};
 
     fn model(name: &str, provider: &str, fallback: Option<&str>) -> DecisionModelCfg {
