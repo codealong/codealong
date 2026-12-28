@@ -128,6 +128,7 @@ pub fn run() -> i32 {
         let writing = std::thread::Builder::new().name("codealong-last-words".into()).spawn(move || {
             crate::call::shut_down();
             crate::listen::shut_down();
+            crate::ledger::finish_notes();
             let _ = done.send(());
         });
         if writing.is_ok() {

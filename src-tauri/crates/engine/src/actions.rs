@@ -2982,7 +2982,10 @@ mod tests {
         let account = config::AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         config::write(&config::Config { accounts: vec![account], experimental: config::ExperimentalCfg { analytics: true, ..Default::default() }, ..Default::default() }).unwrap();
         // What Analytics counts as sessions you left, and how they stood (dismissed.rs).
-        let noted = || crate::ledger::with_db(|db| Ok(db.query_row("SELECT count(*) FROM dismissals WHERE session = 'opencode:opencode:bot-old'", [], |r| r.get::<_, i64>(0))?)).unwrap();
+        let noted = || {
+            crate::ledger::notes_written();
+            crate::ledger::with_db(|db| Ok(db.query_row("SELECT count(*) FROM dismissals WHERE session = 'opencode:opencode:bot-old'", [], |r| r.get::<_, i64>(0))?)).unwrap()
+        };
         let before = noted();
 
         let repo = home.join("repo");

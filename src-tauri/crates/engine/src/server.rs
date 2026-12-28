@@ -1491,6 +1491,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 crate::call::shut_down();
                 // What the listenings were in the middle of hearing is written first.
                 crate::listen::shut_down();
+                crate::ledger::finish_notes();
                 std::process::exit(0);
             });
             Reply::ok(std::process::id())
@@ -1502,6 +1503,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 std::thread::sleep(Duration::from_millis(200));
                 crate::call::shut_down();
                 crate::search::saved_while(SEARCH_SAVE_WAIT, || crate::views::quit_all(Duration::from_secs(5), None));
+                crate::ledger::finish_notes();
                 if hands {
                     eprintln!("Codealong's server becoming the build at its path, its terminals and agents handed over.");
                     let why = crate::serve::hand_over(lifelines);
@@ -1518,6 +1520,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 std::thread::sleep(Duration::from_millis(200));
                 crate::call::shut_down();
                 crate::search::saved_while(SEARCH_SAVE_WAIT, || ());
+                crate::ledger::finish_notes();
                 eprintln!("Codealong's server quitting to be started again, as asked.");
                 std::process::exit(0);
             });

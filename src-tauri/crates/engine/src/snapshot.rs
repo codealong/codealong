@@ -903,16 +903,22 @@ fn as_its_option(args: &Args, mode: &str, option: &str) -> bool {
 }
 
 pub fn cli(args: &[String]) -> i32 {
-    let args = Args(args);
-    let mode = match mode_of(&args) {
+    let code = run(&Args(args));
+    // What it noted in the ledger (a request to a decision model, usage it read) goes in first.
+    crate::ledger::finish_notes();
+    code
+}
+
+fn run(args: &Args) -> i32 {
+    let mode = match mode_of(args) {
         Ok(Some(mode)) => mode,
-        Ok(None) => return print_board(&args),
+        Ok(None) => return print_board(args),
         Err(why) => {
             eprintln!("{why}");
             return 2;
         }
     };
-    match (mode.run)(&args, args.after(mode.flag)) {
+    match (mode.run)(args, args.after(mode.flag)) {
         Ok(text) => {
             if !text.is_empty() {
                 println!("{text}");

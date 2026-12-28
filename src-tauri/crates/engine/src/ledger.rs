@@ -29,6 +29,10 @@
 //! asked and the provider and model that answered: they belong to no session or account, and
 //! Settings › Decisions reports them (`jev_report`), not the Analytics window.
 //!
+//! Two of the server's threads write here, each on a connection of its own: the one that reads the
+//! records in, and the one that writes the small rows of what just happened (notes.rs `note`). The
+//! rest of it only reads, through the shared connection (`with_db`), which refuses a write.
+//!
 //! With `[experimental] analytics` on, the same file keeps what came in to each session and who
 //! from (turns.rs, which gives each call its turn), where each session came from (began.rs) and
 //! how the sessions you marked done stood (dismissed.rs). Their tables are made here, with the
@@ -53,6 +57,12 @@ use sha2::{Digest, Sha256};
 use crate::config::AccountCfg;
 use crate::prices::{self, Price, Tier, Used};
 use crate::util::{now_ms, DAY_MS};
+
+mod notes;
+
+#[cfg(test)]
+pub use notes::{notes_written, while_held};
+pub use notes::{finish_notes, note};
 
 /// What one model call used, as a harness's records say.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -405,11 +415,16 @@ fn migrate_file_cursors_with(db: &mut Connection, before_tx: impl FnOnce()) -> R
 }
 
 pub fn open(path: &Path) -> Result<Connection> {
+    open_waiting(path, Duration::from_secs(10))
+}
+
+/// `open`, whose writes wait up to `wait` for another's to end.
+fn open_waiting(path: &Path, wait: Duration) -> Result<Connection> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let mut db = Connection::open(path).with_context(|| format!("Couldn't open {}", path.display()))?;
-    db.busy_timeout(Duration::from_secs(10))?;
+    db.busy_timeout(wait)?;
     // A transaction takes the write lock as it begins, waiting out another process's write as the
     // timeout lets it. Every one here writes, and some look something up first (a call's session,
     // up its parents): taken at the first write instead, the lock is refused at once when another
@@ -428,10 +443,15 @@ fn shared() -> &'static Mutex<Option<Connection>> {
     DB.get_or_init(|| Mutex::new(None))
 }
 
+/// Reads the app's ledger. Only reads: a write here would have its caller, and every window's
+/// report behind it on this one connection, wait out whatever else is being written. A row to
+/// write goes through `note`.
 pub(crate) fn with_db<R>(f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
     let mut slot = shared().lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
-        *slot = Some(open(&path())?);
+        let db = open(&path())?;
+        db.pragma_update(None, "query_only", true)?;
+        *slot = Some(db);
     }
     f(slot.as_ref().expect("opened above"))
 }
@@ -1003,10 +1023,8 @@ fn put_uses(db: &Connection, account: &AccountCfg, tag: &str, uses: &[TokenUse])
 /// reading the same as the last is kept only after six hours, so the file doesn't grow with each
 /// two-minute read.
 pub fn note_extra(account: &str, at: i64, used: f64, monthly_limit: Option<f64>, currency: &str) {
-    let done = with_db(|db| note_extra_in(db, account, at, used, monthly_limit, currency));
-    if let Err(e) = done {
-        eprintln!("The token ledger couldn't note {account}'s extra usage: {e:#}");
-    }
+    let (name, currency) = (account.to_string(), currency.to_string());
+    note(format!("The token ledger couldn't note {account}'s extra usage"), move |db| note_extra_in(db, &name, at, used, monthly_limit, &currency));
 }
 
 fn note_extra_in(db: &Connection, account: &str, at: i64, used: f64, monthly_limit: Option<f64>, currency: &str) -> Result<()> {
@@ -1524,51 +1542,14 @@ pub struct JevUse {
     pub tokens: crate::decisions::Tokens,
 }
 
-/// Keeps a request to a decision model. A thread of its own writes it, on a connection of its own, so an
-/// answer never waits on the ledger: the quick panel's suggestions wait on theirs, and the read
-/// of every account's records holds the ledger's writes a file at a time. A process that ends
-/// right after asking (a snapshot) may end before its row is written.
+/// Keeps a request to a decision model, off to the side (`note`): the quick panel's suggestions
+/// wait on their answer, which never waits on the ledger.
 pub fn note_jev(u: JevUse) {
-    static TX: OnceLock<Mutex<Sender<JevUse>>> = OnceLock::new();
-    let tx = TX.get_or_init(|| {
-        let (tx, rx) = channel::<JevUse>();
-        std::thread::spawn(move || {
-            crate::os::system::utility_thread();
-            let mut db = None;
-            for u in rx {
-                let problem = keep_jev(&mut db, &u, || open_for_jev(&path()));
-                *jev_problem_slot().lock().unwrap_or_else(|e| e.into_inner()) = problem;
-            }
-        });
-        Mutex::new(tx)
-    });
-    let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(u);
+    notes::note_then(move |db| put_jev(db, &u), |kept| *jev_problem_slot().lock().unwrap_or_else(|e| e.into_inner()) = jev_unkept(kept));
 }
 
-/// How long a request waits for another's write to end. Its row is written once, on a thread
-/// nothing waits for, and the thread reading the records in writes at the lowest priority: at a
-/// load of 890 on ten cores a read of 3 MB took 42 s (2026-12-23), and a request that waited
-/// `open`'s ten seconds beside it was left out of the counts.
-const JEV_WAIT: Duration = Duration::from_secs(120);
-
-fn open_for_jev(path: &Path) -> Result<Connection> {
-    let db = open(path)?;
-    db.busy_timeout(JEV_WAIT)?;
-    Ok(db)
-}
-
-/// Writes a request to Jev, opening the ledger first when it isn't open: one that couldn't open
-/// (a full disk) is tried again with the next request, so counting starts again once it can. Why
-/// it wasn't kept, when it wasn't.
-fn keep_jev(db: &mut Option<Connection>, u: &JevUse, open: impl FnOnce() -> Result<Connection>) -> Option<String> {
-    let kept = match db.take().map_or_else(open, Ok) {
-        Ok(d) => {
-            let kept = put_jev(&d, u);
-            *db = Some(d);
-            kept
-        }
-        Err(e) => Err(e),
-    };
+/// Why a request to a decision model wasn't kept, when it wasn't.
+fn jev_unkept(kept: Result<()>) -> Option<String> {
     kept.err().map(|e| format!("Codealong couldn't keep a request to a decision model in the token ledger, so Settings › Decisions leaves it out: {e:#}"))
 }
 
@@ -1691,7 +1672,11 @@ mod tests {
         let file = path();
         assert!(file.starts_with(std::env::temp_dir()), "{}", file.display());
         assert!(!file.starts_with(crate::config::support_dir()), "{}", file.display());
-        with_db(|db| set_meta(db, "test-note", "kept here")).unwrap();
+        // What only reads can't write: that's a note's to do, which nobody waits on.
+        let refused = with_db(|db| set_meta(db, "test-note", "written by a reader")).unwrap_err();
+        assert!(format!("{refused:#}").contains("readonly"), "{refused:#}");
+        note("Couldn't note a test's".into(), |db| set_meta(db, "test-note", "kept here"));
+        notes_written();
         assert_eq!(with_db(|db| meta(db, "test-note")).unwrap().as_deref(), Some("kept here"));
         assert!(file.exists());
     }
@@ -2426,26 +2411,9 @@ mod tests {
         assert_eq!((today.features["sessions"].requests, today.features["sessions"].tokens), (2, 12_500));
     }
 
-    /// The thread reading the records in held the lock for longer than `open` waits (2026-12-23),
-    /// and a request to a decision model wasn't counted.
     #[test]
-    fn a_request_to_jev_waits_out_a_longer_write_than_others_do() {
-        let path = crate::fixtures::scratch("ledger-jev-waits").join("ledger.sqlite");
-        let waits = |db: &Connection| db.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0)).unwrap();
-        assert_eq!(waits(&open_for_jev(&path).unwrap()), JEV_WAIT.as_millis() as i64);
-        assert!(JEV_WAIT.as_millis() as i64 > waits(&open(&path).unwrap()));
-    }
-
-    #[test]
-    fn a_ledger_that_wouldnt_open_is_tried_again_with_the_next_request_to_jev() {
-        let u = JevUse { at: now_ms(), feature: "sessions".into(), provider: "typesafe".into(), model: "jev-1.14.0".into(), tokens: crate::decisions::Tokens { input: 2_500, output: 20, ..Default::default() } };
-        let mut open = None;
-        let problem = keep_jev(&mut open, &u, || anyhow::bail!("disk full"));
-        assert!(problem.is_some_and(|p| p.contains("disk full")), "says why");
-        assert!(open.is_none());
-        assert_eq!(keep_jev(&mut open, &u, || Ok(db())), None);
-        assert_eq!(keep_jev(&mut open, &u, || panic!("opened again")), None);
-        let kept: i64 = open.unwrap().query_row("SELECT count(*) FROM jev", [], |r| r.get(0)).unwrap();
-        assert_eq!(kept, 2);
+    fn a_request_to_a_decision_model_that_wasnt_kept_says_why_until_one_is() {
+        assert!(jev_unkept(Err(anyhow::anyhow!("disk full"))).is_some_and(|p| p.contains("disk full")));
+        assert_eq!(jev_unkept(Ok(())), None);
     }
 }
