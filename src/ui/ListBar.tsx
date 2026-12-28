@@ -37,7 +37,7 @@ export interface BarChoice<T extends string> {
   id: T;
   label: string;
   title?: string;
-  /** Said quieter after it; none says nothing. */
+  /** Said quieter after it; none, or 0, says nothing. */
   count?: number | null;
 }
 
@@ -58,7 +58,7 @@ interface BarChoicesProps<T extends string> {
  *  words them; Team's are its own (TeamInbox.tsx). */
 export function BarChoices<T extends string>({ label, choices, picked, onPick, tabs, className }: BarChoicesProps<T>) {
   const look = cx('ca-barchoices', className);
-  if (tabs) return <Tabs className={look} label={label} idBase={tabs} tabs={choices} value={picked[0] as T} onPick={onPick} />;
+  if (tabs) return <Tabs className={look} label={label} idBase={tabs} tabs={choices.map((c) => ({ ...c, count: c.count || null }))} value={picked[0] as T} onPick={onPick} />;
   return (
     <div className={look} role="group" aria-label={label}>
       {choices.map((c) => (
