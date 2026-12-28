@@ -423,6 +423,16 @@ fn letting_a_bot_wake_sessions_goes_by_what_it_can_do() {
 }
 
 #[test]
+fn only_your_user_makes_a_bot_loud_or_no_longer_and_anyone_quiets_it() {
+    let heard = |heard| Bot { heard, ..bot("b-1", "security") };
+    let (quiet, normal, loud) = (heard(Heard::Quiet), heard(Heard::Normal), heard(Heard::Loud));
+    assert!(changes_loud(None, &loud) && changes_loud(Some(&normal), &loud) && changes_loud(Some(&quiet), &loud));
+    assert!(changes_loud(Some(&loud), &normal) && changes_loud(Some(&loud), &quiet), "agents take it off no more than they put it on");
+    assert!(!changes_loud(None, &normal) && !changes_loud(None, &quiet) && !changes_loud(Some(&loud), &loud));
+    assert!(!changes_loud(Some(&normal), &quiet) && !changes_loud(Some(&quiet), &normal));
+}
+
+#[test]
 fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
     use codealong_peer::api;
     let all = May { send: true, start: true, wake: false };

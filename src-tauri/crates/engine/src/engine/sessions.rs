@@ -609,7 +609,9 @@ impl Engine {
 
     fn with_snoozes_with(&self, mut sessions: Vec<Session>, sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, now: i64, seen: &crate::state::SeenIndex<'_>) -> Vec<Session> {
         let unattended = sessions.iter().any(|s| s.helper.is_some() || s.headless) || !listenings.is_empty();
-        if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && self.seen.moving.is_empty() && self.seen.done_after.is_empty() && self.seen.done_after_kept.is_empty() && sides.is_empty() && !unattended {
+        // How much you hear of a bot is kept with the bot, not with what you've done to its sessions.
+        let bots_heard = sessions.iter().any(|s| s.bot.as_ref().is_some_and(|b| b.current && b.heard != crate::bots::Heard::Normal));
+        if self.seen.snoozed.is_empty() && self.seen.unread.is_empty() && self.seen.quiet.is_empty() && self.seen.raised.is_empty() && self.seen.agent_seen.is_empty() && self.seen.labels.is_empty() && self.seen.moving.is_empty() && self.seen.done_after.is_empty() && self.seen.done_after_kept.is_empty() && sides.is_empty() && !unattended && !bots_heard {
             return sessions;
         }
         // The commits of the PRs whose next round here is of newer commits than their last

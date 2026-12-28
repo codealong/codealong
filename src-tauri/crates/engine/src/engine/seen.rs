@@ -477,18 +477,23 @@ mod tests {
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let key = "claude:claude:a".to_string();
-        assert_eq!(e.on_raise(std::slice::from_ref(&key), true, Raised { kind: RaisedAs::Loud, ..Default::default() }, now_ms()), Ok(true));
         let shown = |e: &Engine, heard: crate::bots::Heard, current: bool| {
             let bot = Some(crate::model::SessionBot { id: "b-1".into(), current, heard, ..Default::default() });
             let s = e.with_snoozes(vec![Session { status: Status::Unread, bot, ..crate::fixtures::session(&key) }], &Default::default(), &Default::default(), now_ms()).remove(0);
             (s.status, s.is_loud(), s.raised.is_some())
         };
         use crate::bots::Heard;
-        // Its turn said something to you.
-        assert_eq!(shown(&e, Heard::Normal, true), (Status::Unread, false, false));
-        assert_eq!(shown(&e, Heard::Loud, true), (Status::Unread, true, true));
-        assert_eq!(shown(&e, Heard::Quiet, true), (Status::Idle, false, false));
-        assert_eq!(shown(&e, Heard::Loud, false), (Status::Unread, false, false), "one it had before");
+        // Its turn said something to you, with nothing marked or kept of any session, and then with
+        // its session made Loud by itself.
+        for marked in [false, true] {
+            if marked {
+                assert_eq!(e.on_raise(std::slice::from_ref(&key), true, Raised { kind: RaisedAs::Loud, ..Default::default() }, now_ms()), Ok(true));
+            }
+            assert_eq!(shown(&e, Heard::Normal, true), (Status::Unread, false, false), "{marked}");
+            assert_eq!(shown(&e, Heard::Loud, true), (Status::Unread, true, true), "{marked}");
+            assert_eq!(shown(&e, Heard::Quiet, true), (Status::Idle, false, false), "{marked}");
+            assert_eq!(shown(&e, Heard::Loud, false), (Status::Unread, false, false), "one it had before, {marked}");
+        }
         // Or nothing.
         e.seen.set_quiet(&key, true);
         assert_eq!(shown(&e, Heard::Loud, true), (Status::Idle, true, true));

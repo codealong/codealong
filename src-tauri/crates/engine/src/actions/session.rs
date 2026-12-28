@@ -701,8 +701,9 @@ pub(super) fn loud(engine: &Handle, c: &Call) -> Result<Value, String> {
     if let Some((_, s)) = p.keys.iter().filter_map(|k| board.session(k)).find(|(_, s)| p.loud && s.helps_an_agent()) {
         return Err(format!("“{}” is a helper: it goes ahead with the session it works for, once that one is Loud.", s.title));
     }
-    let keys = hear_bots(&crate::config::support_dir(), &board, p.keys, Heard::Loud, p.loud)?;
-    Ok(shown_at(c, engine.raise(keys, p.loud, made_loud())?))
+    let (keys, bots) = hear_bots(&crate::config::support_dir(), &board, p.keys, Heard::Loud, p.loud)?;
+    let at = engine.raise(keys, p.loud, made_loud())?;
+    Ok(shown_at(c, at.filter(|_| !bots)))
 }
 
 /// What puts a session ahead for being Loud.
@@ -711,10 +712,12 @@ fn made_loud() -> crate::model::Raised {
 }
 
 /// Says of each bot whose session now is among `keys` (or its stand-in, with none) that you hear it
-/// as `heard`, or with `on` false, no longer, and gives the rest of `keys`: the bot goes on from one session to the next, so
-/// it's the bot you hear from.
-fn hear_bots(support: &std::path::Path, board: &crate::model::Board, keys: Vec<String>, heard: Heard, on: bool) -> Result<Vec<String>, String> {
-    let mut rest = Vec::new();
+/// as `heard`, or with `on` false, no longer: the bot goes on from one session to the next, so it's
+/// the bot you hear from. Gives the rest of `keys`, and whether a bot was changed, which no board
+/// shows till the engine has read bots.json again: a window that asked is given no time for one
+/// (`shown_at`), so that it waits for a board that does (ahead.ts `settled`).
+fn hear_bots(support: &std::path::Path, board: &crate::model::Board, keys: Vec<String>, heard: Heard, on: bool) -> Result<(Vec<String>, bool), String> {
+    let (mut rest, mut changed) = (Vec::new(), false);
     for key in keys {
         let id = crate::bots::id_of_stand_in(&key).or_else(|| board.session(&key).and_then(|(_, s)| s.bot.as_ref()).filter(|b| b.current).map(|b| b.id.as_str()));
         let Some(bot) = id.and_then(|id| board.bots.iter().find(|i| i.bot.id == id)).map(|i| &i.bot) else {
@@ -724,9 +727,10 @@ fn hear_bots(support: &std::path::Path, board: &crate::model::Board, keys: Vec<S
         if (bot.heard == heard) != on {
             let heard = if on { heard } else { Heard::Normal };
             crate::bots::apply_op_in(support, crate::bots::Op::Hear { id: bot.id.clone(), heard }, None, Some(board), &*cfg()?, now_ms()).map_err(words)?;
+            changed = true;
         }
     }
-    Ok(rest)
+    Ok((rest, changed))
 }
 
 /// Says the work a session is on is urgent, or no longer is, by its own agent's word: whether
@@ -758,13 +762,14 @@ const URGENT_WHY_LONGEST: usize = 160;
 /// was Loud no longer is, and a bot's is said of the bot (`hear_bots`).
 pub(super) fn quiet(engine: &Handle, c: &Call) -> Result<Value, String> {
     let mut p: params::Quiet = c.read()?;
+    let mut bots = false;
     if !matches!(c.from, From::Command(_)) {
-        p.keys = hear_bots(&crate::config::support_dir(), &engine.board(), p.keys, Heard::Quiet, p.quiet)?;
+        (p.keys, bots) = hear_bots(&crate::config::support_dir(), &engine.board(), p.keys, Heard::Quiet, p.quiet)?;
         if p.quiet {
             engine.raise(p.keys.clone(), false, made_loud())?;
         }
     }
-    Ok(shown_at(c, engine.quiet(p.keys, p.quiet)))
+    Ok(shown_at(c, engine.quiet(p.keys, p.quiet).filter(|_| !bots)))
 }
 
 /// Puts labels on sessions (`keys`), by name or id, making a label of a name that's none yet, and
@@ -813,11 +818,14 @@ mod tests {
         let bot = Bot { id: "b-1".into(), slug: "night".into(), name: "Night".into(), prompt: "Keep watch.".into(), ..Bot::default() };
         crate::bots::change_in(&dir, |f| Ok(f.bots.push(bot.clone()))).unwrap();
         let of = |key: &str, current: bool| Session { bot: Some(SessionBot { id: "b-1".into(), current, ..Default::default() }), ..crate::fixtures::session(key) };
+        let bots_heard = || crate::bots::load_in(&dir).unwrap().bots.remove(0).heard;
         let hear = |keys: &[&str], heard: Heard, on: bool| {
             let bot = crate::bots::load_in(&dir).unwrap().bots.remove(0);
             let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![of("claude:claude:now", true), of("claude:claude:before", false), crate::fixtures::session("claude:claude:mine")])], bots: vec![Item { bot, ..Item::default() }], ..Board::default() };
-            let rest = hear_bots(&dir, &board, keys.iter().map(|k| k.to_string()).collect(), heard, on).unwrap();
-            (rest, crate::bots::load_in(&dir).unwrap().bots.remove(0).heard)
+            let was = bots_heard();
+            let (rest, changed) = hear_bots(&dir, &board, keys.iter().map(|k| k.to_string()).collect(), heard, on).unwrap();
+            assert_eq!(changed, bots_heard() != was, "a window waits for the board that shows it only when there's one to come");
+            (rest, bots_heard())
         };
         assert_eq!(hear(&["claude:claude:mine", "claude:claude:now"], Heard::Loud, true), (vec!["claude:claude:mine".to_string()], Heard::Loud));
         // Saying it isn't Quiet leaves it Loud, and Quiet takes Loud's place.
