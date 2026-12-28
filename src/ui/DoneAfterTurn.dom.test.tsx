@@ -222,7 +222,7 @@ describe('Done after turn workflow', () => {
     // Waiting on approval: `/done <text>` refuses, keeps draft, never declines (`session_answer`) or advances.
     el = document.body.appendChild(document.createElement('div'));
     root = createRoot(el);
-    act(() => root.render(<Reply session={s} terminal="Ghostty" onOpen={() => {}} onNext={onNext} />));
+    act(() => root.render(<Reply session={s} terminal="Ghostty" onOpen={() => {}} advance={{ onDone: onNext, hasNext: true, promptsAdvance: false }} />));
     cleanup = () => {
       act(() => root.unmount());
       el.remove();
@@ -334,5 +334,30 @@ describe('Done after turn workflow', () => {
     await settle();
     expect(el.querySelector('.ca-composer-note.is-attn')?.textContent).toContain('Esc again stops');
     expect(engine.calls.filter((c) => c.cmd === 'session_cancel')).toHaveLength(0);
+  });
+
+  it('advances on ⌘-click of Send (including on the last waiting item) while plain click stays', async () => {
+    const onDone = vi.fn();
+    const s = fx.session({ key: 'claude:claude:d10', status: 'unread', live: true });
+    // Last waiting item (`next: null`, `waiting: true`) still settles on ⌘-click / ⌘⏎.
+    const el = renderSession(s, {
+      onDone,
+      autoAdvance: true,
+      queue: { next: null, left: 0, waiting: true, onNext: vi.fn() },
+    });
+    await settle();
+
+    typeInBox(el, 'Stay first');
+    const sendBtn = () => el.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+    act(() => sendBtn().click());
+    await settle();
+    expect(onDone).not.toHaveBeenCalled();
+
+    typeInBox(el, 'Finish and leave');
+    act(() => {
+      sendBtn().dispatchEvent(new MouseEvent('click', { button: 0, metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(onDone).toHaveBeenCalledWith('sent.');
   });
 });

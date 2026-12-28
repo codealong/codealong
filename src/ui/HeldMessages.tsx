@@ -42,12 +42,13 @@ export interface HeldMessagesProps {
   held: HeldMessage[];
   busy: boolean;
   /** When set, offers "Use as answer" to resolve an open question with this message. */
-  onUseAsAnswer?: (heldId: string) => void;
+  onUseAsAnswer?: (heldId: string, e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => void;
+  useAsAnswerTitle?: string;
   /** Discards a held message from the outbox without sending it. */
   onDiscard: (heldId: string) => void;
 }
 
-export function HeldMessages({ session, held, busy, onUseAsAnswer, onDiscard }: HeldMessagesProps) {
+export function HeldMessages({ session, held, busy, onUseAsAnswer, useAsAnswerTitle, onDiscard }: HeldMessagesProps) {
   if (held.length === 0) return null;
   const now = Date.now();
   const device = shortOf(session.key);
@@ -72,7 +73,7 @@ export function HeldMessages({ session, held, busy, onUseAsAnswer, onDiscard }: 
             {m.at > 0 && <span className="ca-held-at">{agoPhrase(m.at, now)}</span>}
             <span className="ca-held-actions">
               {onUseAsAnswer && (
-                <Button size="sm" icon="send" disabled={busy} title="Answer the question with this message and clear it from the queue" onClick={() => onUseAsAnswer(m.id)}>
+                <Button size="sm" icon="send" disabled={busy} title={useAsAnswerTitle ?? 'Answer the question with this message and clear it from the queue'} onClick={(e) => onUseAsAnswer(m.id, e)}>
                   Use as answer
                 </Button>
               )}

@@ -43,7 +43,7 @@ import { replyUnavailable, shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
 import { asideable, seenable, waitsOnYou } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
-import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
+import { AWAY_CHORD, QUEUE_CHORDS, queueAdvance, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Sent, Session, TerminalGlance } from '../types';
 import type { Report } from '../report';
@@ -146,6 +146,9 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'named' | 'c
   autoFocus?: boolean;
   /** ⌘⏎ allows what it waits on (the waiting window and the notch, which are used from the keyboard). */
   keys?: boolean;
+  /** Dedicated triage queue (Queue page, Waiting window, Notch): plain-clicking discrete prompt
+   *  buttons advances automatically; elsewhere plain click stays and ⌘-click advances. */
+  autoAdvance?: boolean;
   /** As a message goes on its way; `onSent` once it went, `onFailed` if it didn't and the box
    *  isn't showing to say so (SessionReply.tsx). */
   onSending?: () => void;
@@ -436,15 +439,15 @@ function OverBox({ session, copy, now, snooze, onShow }: { session: Session; cop
   return <SnoozeSuggestion session={session} snooze={snooze} now={now} />;
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, reconnecting, report, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, autoAdvance, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, reconnecting, report, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
   const [placeDialogs, dialogHost] = useDialogPlace();
   const terminal = apps.terminal;
   const openIt = () => onOpen(s.openTarget);
-  // Sending and marking seen go on to the next only from a session that waits on you itself.
-  const goesOn = queue?.waiting !== false && queue?.next;
+  // Answering or sending with ⌘ moves the queue on only while this session itself waits on you.
+  const advance = queueAdvance(queue, onDone, !!autoAdvance, reconnecting);
   const key = s.key;
   // The terminals its drawer lists: this Mac's, or another Mac's, read from it while shown.
   const shownTerminals = useSessionTerminals(key, terminals, device);
@@ -581,13 +584,13 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
                 onSent={onSent}
                 onFailed={onFailed}
                 onAnswered={onAnswered}
-                onNext={goesOn ? onDone : undefined}
+                advance={advance}
                 onAsked={ownActions?.askAside}
                 sayKeys={!!hotkeys}
                 moves={ownActions?.moveAccounts}
                 onMove={copy ? undefined : ask}
                 onFollowMove={ownActions?.followMove}
-                docked={answersHere(copy, device, away) ? <BotAskOver bot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} /> : undefined}
+                docked={answersHere(copy, device, away) ? <BotAskOver bot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} advance={advance} /> : undefined}
                 above={<OverBox session={s} copy={copy} now={now} snooze={acts?.snooze} onShow={header.onShowSession} />}
               />
             </RunContext.Provider>

@@ -8,6 +8,7 @@ import { openCall } from '../api';
 import { useVoice } from '../listening';
 import { chordKeys, REPLY_CHORDS } from '../menus';
 import { keysIn } from '../platform';
+import { advanceClickHint, type QueueAdvance } from '../queue';
 import { shortcutLabel } from '../quick';
 import { errorText } from '../report';
 import { dropBegunIn, talkedInto, talkInto, talksHere, useGoing } from '../talk';
@@ -34,7 +35,7 @@ export interface SendButtonProps {
   canSendDone: boolean;
   canSendNow: boolean;
   hasNext: boolean;
-  onSend: () => void;
+  onSend: (e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => void;
   onSendNext?: () => void;
   onSendDone?: () => void;
   onSendNow?: () => void;
@@ -86,7 +87,7 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
 
   if (!showSplit) {
     return (
-      <button type="button" className="ca-composer-send" aria-label="Send" title={title} disabled={disabled} onClick={onSend}>
+      <button type="button" className="ca-composer-send" aria-label="Send" title={title} disabled={disabled} onClick={(e) => onSend(e)}>
         <Icon name="arrow-up" size={16} stroke={2} />
       </button>
     );
@@ -107,9 +108,9 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
         title={title}
         disabled={disabled}
         onMouseDown={keepFocus}
-        onClick={() => {
+        onClick={(e) => {
           setOpen(false);
-          onSend();
+          onSend(e);
         }}
       >
         <Icon name="arrow-up" size={16} stroke={2} />
@@ -140,7 +141,7 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
       </button>
       {menuOpen && (
         <div className="ca-menu ca-send-menu" role="menu" aria-label="Send options">
-          <button type="button" className="ca-menu-item" role="menuitem" onMouseDown={keepFocus} onClick={pick(onSend)}>
+          <button type="button" className="ca-menu-item" role="menuitem" onMouseDown={keepFocus} onClick={pick(() => onSend())}>
             <Icon name="arrow-up" size={14} />
             <span className="ca-menu-label">Send</span>
             <Kbd keys={['⏎']} />
@@ -180,11 +181,23 @@ export function SendButton({ stopButton, stopping, onStop, single, disabled, tit
 
 /** What Send says on hover: ⏎ sends, ⌥⌘⏎ sends and marks done once finished cleanly, and where
  *  the turn it's taking can take a message at once, ⌃⏎ sends it into that turn now. */
-export function sendTitle(sendsNow: boolean, sendsDone = false): string {
+export function sendTitle(sendsNow: boolean, sendsDone = false, sendsNext = false): string {
   const parts = ['Send (⏎)'];
+  if (sendsNext) parts.push('Send and next (⌘⏎ or ⌘-click)');
   if (sendsDone) parts.push('Send and mark done (⌥⌘⏎)');
   if (sendsNow) parts.push('Send now, into the turn it’s taking (⌃⏎)');
   return parts.join(' · ');
+}
+
+/** Hover text for the main Send button, combining waiting-decline copy or normal send modes with
+ *  the ⌘-click queue-advance hint when in a queue. */
+export function sendButtonTitle(o: { waiting?: boolean; denies?: 'call' | 'question'; canSendNow: boolean; canSendDone: boolean; advance?: Pick<QueueAdvance, 'hasNext' | 'promptsAdvance'> }): string {
+  if (o.waiting) {
+    const base = keysIn(o.denies === 'question' ? 'Decline it, and send this instead (⏎)' : o.denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you');
+    return o.denies ? (advanceClickHint(base, o.advance) ?? base) : base;
+  }
+  const base = keysIn(sendTitle(o.canSendNow, o.canSendDone, !!o.advance?.hasNext));
+  return o.advance?.hasNext ? base : (advanceClickHint(base, o.advance) ?? base);
 }
 
 /** Placeholder for a side conversation's box: says it queues while answering, with stop keys when

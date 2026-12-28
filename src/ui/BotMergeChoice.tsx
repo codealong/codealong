@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { mergeBoxSoon, mergeButton, mergeTerms, mergeWhat, mergeWorking, staleOf } from '../botMerge';
+import { advanceClickHint, type QueueAdvance } from '../queue';
 import type { AskMerge } from '../types';
 import { Button, cx, Icon, Rich } from './primitives';
 
@@ -29,10 +30,12 @@ interface Props {
   compact?: boolean;
   /** The bot runs on another machine, which merges it (calls.rs `bot_merge` refuses it here). */
   elsewhere?: boolean;
-  onMerge: () => void;
+  /** Set when merging settles the bot's last open ask in a queue (for the ⌘-click hint in Sessions). */
+  advance?: Pick<QueueAdvance, 'hasNext' | 'promptsAdvance'>;
+  onMerge: (e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => void;
 }
 
-export function BotMergeChoice({ merge, busy, merging, note, done, compact = false, elsewhere = false, onMerge }: Props) {
+export function BotMergeChoice({ merge, busy, merging, note, done, compact = false, elsewhere = false, advance, onMerge }: Props) {
   const [stale, setStale] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -72,7 +75,7 @@ export function BotMergeChoice({ merge, busy, merging, note, done, compact = fal
           </span>
         )}
         {!stale && !done && !there && (
-          <Button variant="primary" size="sm" icon="merge" className="ca-botmerge-go" disabled={busy} title={compact ? terms : undefined} onClick={onMerge}>
+          <Button variant="primary" size="sm" icon="merge" className="ca-botmerge-go" disabled={busy} title={advanceClickHint(compact ? terms : undefined, advance, true)} onClick={(e) => onMerge(e)}>
             {merging ? mergeWorking(merge) : mergeButton(merge)}
           </Button>
         )}

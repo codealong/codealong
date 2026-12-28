@@ -8,7 +8,7 @@
 
 import { byRaise } from './lanes';
 import type { Left } from './menus';
-import { chordPressed } from './platform';
+import { chordPressed, cmd, keysIn } from './platform';
 import type { QueueCfg, Raised, Status } from './types';
 
 /** Sessions you answered, marked seen, closed or archived from the queue, with the time of the
@@ -532,4 +532,60 @@ export function firstLeft<T>(view: Pick<QueueView<T>, 'waiting' | 'reads'>, hand
 export function standing<T>(view: QueueView<T>, handled: Handled): { left: T[]; waiting: boolean } | null {
   const s = view.shown;
   return s ? { left: leftAfter(view.waiting, s.key, handled, view.reads, view.was, view.came, view.passed), waiting: waits(view.waiting, s.key, view.reads.keyOf) } : null;
+}
+
+/** How settling or answering the session shown moves the queue on across surfaces (Sessions'
+ *  panel, Queue page, Waiting window, Notch):
+ *  - `onDone`: marks the session dealt with and advances to the next waiting item, or to the end
+ *    of what waits (`QueueEnd`) on the last one.
+ *  - `hasNext`: whether another item waits after this one (for "send + next" hints and menus).
+ *  - `promptsAdvance`: whether plain-clicking a discrete prompt button (Questions Answer/Use as
+ *    answer, Bot ask Answer/Dismiss/Merge, Approval Allow/Always) advances automatically — true
+ *    in dedicated triage queues (Queue page, Waiting window, Notch), false in Sessions (where
+ *    plain click stays and ⌘-click / ⌘⏎ advances). */
+export interface QueueAdvance {
+  onDone: (done: string) => void;
+  hasNext: boolean;
+  promptsAdvance: boolean;
+}
+
+/** Builds a session's `QueueAdvance` from its queue strip, `onDone` callback and surface mode;
+ *  undefined outside a queue (Peek, kept windows, Canvas), on a non-waiting session, or while a
+ *  bot reconnects so its draft migrates before leaving. */
+export function queueAdvance(
+  queue: { waiting?: boolean; next: unknown } | undefined,
+  onDone: ((done: string) => void) | undefined,
+  promptsAdvance: boolean,
+  reconnecting = false,
+): QueueAdvance | undefined {
+  if (!onDone || !queue || queue.waiting === false || reconnecting) return undefined;
+  return { onDone, hasNext: !!queue.next, promptsAdvance };
+}
+
+/** Whether clicking an action button advances the queue after acting:
+ *  - Never outside a queue (`advance == null`).
+ *  - Always on ⌘-click (`cmd(e)`), on every action in every queue surface.
+ *  - On plain click, only for discrete prompt actions (`prompt: true`) in dedicated triage
+ *    surfaces (`advance.promptsAdvance`). */
+export function clickAdvances(
+  advance: Pick<QueueAdvance, 'promptsAdvance'> | null | undefined,
+  e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'> | null,
+  prompt = false,
+): boolean {
+  if (!advance) return false;
+  if (e && cmd(e)) return true;
+  return prompt && advance.promptsAdvance;
+}
+
+/** Appends a ⌘-click advance hint to a button's tooltip when plain click stays by default and
+ *  ⌘-click advances. */
+export function advanceClickHint(
+  base: string | undefined,
+  advance: Pick<QueueAdvance, 'hasNext' | 'promptsAdvance'> | null | undefined,
+  prompt = false,
+): string | undefined {
+  if (!advance || (prompt && advance.promptsAdvance)) return base;
+  const suffix = keysIn(advance.hasNext ? '⌘-click also goes on to the next' : '⌘-click also finishes it');
+  if (!base) return suffix;
+  return `${base}${/[.!?]$/.test(base) ? ' ' : ' · '}${suffix}`;
 }

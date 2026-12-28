@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { setPlatform } from './platform';
 import type { Raised } from './types';
-import { answered, asQueued, chordPressed, firstLeft, inOrder, inQueueOrder, keyStep, left, leftAfter, leftGoesOn, placeOf, QUEUE_CHORDS, queueKey, queueKinds, seenStep, standing, statusWaits, stepAlong, stepTo, WAITS, waits, withKind, type Handled, type QueueView, type Reads, type Shown, type Waits } from './queue';
+import { advanceClickHint, answered, asQueued, chordPressed, clickAdvances, firstLeft, inOrder, inQueueOrder, keyStep, left, leftAfter, leftGoesOn, placeOf, QUEUE_CHORDS, queueAdvance, queueKey, queueKinds, seenStep, standing, statusWaits, stepAlong, stepTo, WAITS, waits, withKind, type Handled, type QueueView, type Reads, type Shown, type Waits } from './queue';
 
 // A window's rows, as the bar's pills are: a session's key, when its status began, what it waits
 // on you as, its title.
@@ -591,5 +592,55 @@ describe('a session that left what waits on you', () => {
 
   it('moves nothing when it isn’t the one shown', () => {
     expect(left(card(B), none, 'A', 'archived', NOW)).toMatchObject({ went: 'away' });
+  });
+});
+
+describe('queue advance policy', () => {
+  afterEach(() => setPlatform(null));
+  const onDone = () => {};
+
+  it('builds QueueAdvance only for waiting sessions in a queue, including the last waiting item', () => {
+    expect(queueAdvance(undefined, onDone, true)).toBeUndefined();
+    expect(queueAdvance({ waiting: true, next: { title: 'B' } }, undefined, true)).toBeUndefined();
+    expect(queueAdvance({ waiting: false, next: { title: 'B' } }, onDone, true)).toBeUndefined();
+    expect(queueAdvance({ waiting: true, next: { title: 'B' } }, onDone, true, true)).toBeUndefined();
+    expect(queueAdvance({ waiting: true, next: { title: 'B' } }, onDone, true)).toEqual({ onDone, hasNext: true, promptsAdvance: true });
+    expect(queueAdvance({ waiting: true, next: null }, onDone, true)).toEqual({ onDone, hasNext: false, promptsAdvance: true });
+    expect(queueAdvance({ waiting: true, next: { title: 'B' } }, onDone, false)).toEqual({ onDone, hasNext: true, promptsAdvance: false });
+  });
+
+  it('advances on plain click only for discrete prompts in triage surfaces, and always on ⌘-click / Ctrl-click', () => {
+    setPlatform('mac');
+    const triage = { promptsAdvance: true };
+    const workspace = { promptsAdvance: false };
+    const plain = { metaKey: false, ctrlKey: false };
+    const meta = { metaKey: true, ctrlKey: false };
+    const ctrl = { metaKey: false, ctrlKey: true };
+
+    expect(clickAdvances(undefined, meta, true)).toBe(false);
+    expect(clickAdvances(triage, plain, true)).toBe(true);
+    expect(clickAdvances(triage, plain, false)).toBe(false);
+    expect(clickAdvances(triage, meta, false)).toBe(true);
+    expect(clickAdvances(workspace, plain, true)).toBe(false);
+    expect(clickAdvances(workspace, plain, false)).toBe(false);
+    expect(clickAdvances(workspace, meta, true)).toBe(true);
+    expect(clickAdvances(workspace, meta, false)).toBe(true);
+    expect(clickAdvances(workspace, ctrl, true)).toBe(false);
+
+    setPlatform('linux');
+    expect(clickAdvances(workspace, ctrl, true)).toBe(true);
+    expect(clickAdvances(workspace, meta, true)).toBe(false);
+  });
+
+  it('adds a platform-aware ⌘-click hint only when plain click stays by default', () => {
+    setPlatform('mac');
+    expect(advanceClickHint('Allow once', undefined, true)).toBe('Allow once');
+    expect(advanceClickHint('Allow once', { hasNext: true, promptsAdvance: true }, true)).toBe('Allow once');
+    expect(advanceClickHint('Allow once', { hasNext: true, promptsAdvance: false }, true)).toBe('Allow once · ⌘-click also goes on to the next');
+    expect(advanceClickHint('Tell it no.', { hasNext: true, promptsAdvance: true }, false)).toBe('Tell it no. ⌘-click also goes on to the next');
+    expect(advanceClickHint(undefined, { hasNext: false, promptsAdvance: false }, true)).toBe('⌘-click also finishes it');
+
+    setPlatform('linux');
+    expect(advanceClickHint('Allow once', { hasNext: true, promptsAdvance: false }, true)).toBe('Allow once · Ctrl-click also goes on to the next');
   });
 });

@@ -19,6 +19,7 @@ import { readAnswers, readDraft, writeDraft } from '../drafts';
 import { absolute, ago, agoPhrase, count } from '../format';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed } from '../platform';
+import { advanceClickHint, clickAdvances, type QueueAdvance } from '../queue';
 import { setCardHeight } from '../questionsBox';
 import { errorText } from '../report';
 import { plainOf } from '../threadFind';
@@ -87,10 +88,11 @@ interface ActiveAskBodyProps {
   now: number;
   compact: boolean;
   keys: boolean;
+  advance?: QueueAdvance;
   moreCount: number;
   folded: boolean;
   onFold: (on: boolean) => void;
-  onClosed: (key: string) => void;
+  onClosed: (key: string, done: string, onDone?: (done: string) => void) => void;
   choicesOnly: boolean;
   onWrite?: () => void;
 }
@@ -133,8 +135,66 @@ function trayNoteText(botName: string, compact: boolean, busy: Busy, failed: str
   return compact ? 'Keeps working until you answer' : `${botName} keeps working until you answer`;
 }
 
+interface AskFootProps {
+  botName: string;
+  compact: boolean;
+  busy: Busy;
+  failed: string | null;
+  unseen: boolean;
+  settled: boolean;
+  keys: boolean;
+  hasMerge: boolean;
+  next: number | null;
+  allAnswered: boolean;
+  advance?: QueueAdvance;
+  leafAdvance?: QueueAdvance;
+  onDismiss: (goNext: boolean) => void;
+  onWrite?: () => void;
+  onNextStep: (index: number) => void;
+  onSubmit: (goNext: boolean) => void;
+}
+
+/** Action bar under an open bot ask: status note, Dismiss, optional Write…, and Next / Answer. */
+function AskFoot({ botName, compact, busy, failed, unseen, settled, keys, hasMerge, next, allAnswered, advance, leafAdvance, onDismiss, onWrite, onNextStep, onSubmit }: AskFootProps) {
+  const answerTitle = unseen
+    ? 'You wrote words of your own in its conversation: answer there, where they show (Write…)'
+    : !allAnswered
+      ? 'Answer every question first'
+      : advanceClickHint(undefined, leafAdvance, true);
+  return (
+    <div className="ca-composer-foot">
+      <span className={cx('ca-composer-note', failed && 'is-error')}>{trayNoteText(botName, compact, busy, failed, unseen)}</span>
+      <Button size="sm" disabled={busy !== null || settled} onClick={(e) => onDismiss(clickAdvances(advance, e, true))} title={advanceClickHint("Dismiss this ask and tell the bot you're dropping it", leafAdvance, true)}>
+        Dismiss
+      </Button>
+      {onWrite && (
+        <Button size="sm" disabled={busy !== null} onClick={onWrite} title="Write your own answer in its conversation, where the keyboard goes">
+          Write…
+        </Button>
+      )}
+      {next !== null ? (
+        <Button variant="primary" size="sm" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null} onClick={() => onNextStep(next)}>
+          Next
+        </Button>
+      ) : (
+        <Button
+          variant={hasMerge ? 'secondary' : 'primary'}
+          size="sm"
+          icon="check"
+          kbd={keys ? ['⌘', '⏎'] : undefined}
+          disabled={busy !== null || !allAnswered || unseen || settled}
+          title={answerTitle}
+          onClick={(e) => onSubmit(clickAdvances(advance, e, true))}
+        >
+          Answer
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** The active expanded ask (or its single-line folded bar), with per-ask draft sync and `⌘⏎`. */
-function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
+function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCount, folded, onFold, onClosed, choicesOnly, onWrite }: ActiveAskBodyProps) {
   const draft = botAskDraftKey(bot.id, askKey);
   const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
   // The choice that merges a PR is its own card with its own button (BotMergeChoice.tsx), never a
@@ -152,12 +212,19 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [merged, setMerged] = useState<{ note: MergeNote; done: boolean } | null>(null);
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+  const nextStep = (goNext: boolean) => (goNext ? advanceRef.current?.onDone : undefined);
+  // Only the bot's final open ask moves the outer queue on; earlier ones surface the next ask.
+  const leafAdvance = moreCount === 0 ? advance : undefined;
 
   // Your click on the merge's own button: the engine asks GitHub, merges when it may, and keeps
-  // your answer; the ask stays shown, saying what came of it, until the board drops it. A refusal
-  // says why on the card, the ask open to try again or answer otherwise.
-  const runMerge = () => {
+  // your answer; in a queue (plain click in triage surfaces, ⌘-click in Sessions) it settles and
+  // advances, otherwise the ask stays shown, saying what came of it, until the board drops it. A
+  // refusal says why on the card, the ask open to try again or answer otherwise.
+  const runMerge = (e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => {
     if (!merge || busy || merged?.done) return;
+    const onDone = nextStep(clickAdvances(advanceRef.current, e, true));
     setBusy('merge');
     setFailed(null);
     setMerged(null);
@@ -165,7 +232,8 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
       (r) => {
         writeDraft(draft, '');
         setBusy(null);
-        setMerged({ note: { text: r.message, error: false }, done: true });
+        if (onDone) onClosed(askKey, r.message, onDone);
+        else setMerged({ note: { text: r.message, error: false }, done: true });
       },
       (e: unknown) => {
         setBusy(null);
@@ -174,14 +242,14 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
     );
   };
 
-  const runOp = (kind: 'answer' | 'dismiss', op: Parameters<typeof botOp>[0]) => {
+  const runOp = (kind: 'answer' | 'dismiss', op: Parameters<typeof botOp>[0], onDone?: (done: string) => void) => {
     setBusy(kind);
     setFailed(null);
     botOp(op).then(
       () => {
         writeDraft(draft, '');
         setBusy(null);
-        onClosed(askKey);
+        onClosed(askKey, kind === 'dismiss' ? 'dismissed.' : 'answered.', onDone);
       },
       (e: unknown) => {
         setBusy(null);
@@ -191,28 +259,28 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   };
 
   const settled = !!merged?.done;
-  const submit = () => {
+  const submit = (goNext: boolean) => {
     if (!allAnswered || busy || unseen || settled) return;
     const payload = wireAnswers(answers);
-    if (Object.keys(payload).length) runOp('answer', { op: 'answer', id: bot.id, ask_id: ask.id || null, at: ask.at, answers: payload });
+    if (Object.keys(payload).length) runOp('answer', { op: 'answer', id: bot.id, ask_id: ask.id || null, at: ask.at, answers: payload }, nextStep(goNext));
   };
 
-  const dismiss = () => {
-    if (!busy && !settled) runOp('dismiss', { op: 'dismiss-ask', id: bot.id, ask_id: ask.id || null, at: ask.at });
+  const dismiss = (goNext: boolean) => {
+    if (!busy && !settled) runOp('dismiss', { op: 'dismiss-ask', id: bot.id, ask_id: ask.id || null, at: ask.at }, nextStep(goNext));
   };
 
-  const actRef = useRef(() => {});
-  actRef.current = () => {
+  const actRef = useRef((_goNext: boolean) => {});
+  actRef.current = (goNext) => {
     if (folded) onFold(false);
     else if (next !== null) go(next);
-    else if (allAnswered) submit();
+    else if (allAnswered) submit(goNext);
   };
   useEffect(() => {
     if (!keys) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !chordPressed(REPLY_CHORDS.send, e) || dialogUp() || editingText(e.target)) return;
       e.preventDefault();
-      actRef.current();
+      actRef.current(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -243,29 +311,27 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
         busy={busy !== null || settled}
         choicesOnly={choicesOnly}
         hideSingleHeader={questions.length === 1 && !!ask.title?.trim()}
-        lead={merge && <BotMergeChoice merge={merge} busy={busy !== null} merging={busy === 'merge'} note={merged?.note ?? null} done={settled} compact={compact} elsewhere={shortOf(bot.id) !== null} onMerge={runMerge} />}
-        onAnswer={() => actRef.current()}
+        lead={merge && <BotMergeChoice merge={merge} busy={busy !== null} merging={busy === 'merge'} note={merged?.note ?? null} done={settled} compact={compact} elsewhere={shortOf(bot.id) !== null} advance={leafAdvance} onMerge={runMerge} />}
+        onAnswer={() => actRef.current(true)}
       />
-      <div className="ca-composer-foot">
-        <span className={cx('ca-composer-note', failed && 'is-error')}>{trayNoteText(bot.name, compact, busy, failed, unseen)}</span>
-        <Button size="sm" disabled={busy !== null || settled} onClick={dismiss} title="Dismiss this ask and tell the bot you're dropping it">
-          Dismiss
-        </Button>
-        {onWrite && (
-          <Button size="sm" disabled={busy !== null} onClick={onWrite} title="Write your own answer in its conversation, where the keyboard goes">
-            Write…
-          </Button>
-        )}
-        {next !== null ? (
-          <Button variant="primary" size="sm" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null} onClick={() => go(next)}>
-            Next
-          </Button>
-        ) : (
-          <Button variant={merge ? 'secondary' : 'primary'} size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !allAnswered || unseen || settled} title={unseen ? 'You wrote words of your own in its conversation: answer there, where they show (Write…)' : !allAnswered ? 'Answer every question first' : undefined} onClick={submit}>
-            Answer
-          </Button>
-        )}
-      </div>
+      <AskFoot
+        botName={bot.name}
+        compact={compact}
+        busy={busy}
+        failed={failed}
+        unseen={unseen}
+        settled={settled}
+        keys={keys}
+        hasMerge={!!merge}
+        next={next}
+        allAnswered={allAnswered}
+        advance={advance}
+        leafAdvance={leafAdvance}
+        onDismiss={dismiss}
+        onWrite={onWrite}
+        onNextStep={go}
+        onSubmit={submit}
+      />
     </>
   );
 }
@@ -277,6 +343,8 @@ export interface BotAskOverProps {
   now?: number;
   compact?: boolean;
   keys?: boolean;
+  /** Advances the queue once this bot's last open ask is settled (`SessionPanel.tsx`). */
+  advance?: QueueAdvance;
   /** Answered with a click alone, in a window that never takes the keyboard (a bot's card on the
    *  desktop): no box for your own words, and `onWrite` takes you where you can write them. */
   choicesOnly?: boolean;
@@ -286,7 +354,7 @@ export interface BotAskOverProps {
 /** Docked open-asks tray over a bot's composer while the bot has one or more open asks:
  *  renders in the Main Window (with or without a current session), Waiting Window, Notch, and Peek,
  *  and over a bot's face on the desktop. */
-export function BotAskOver({ bot, session, now = 0, compact = false, keys = false, choicesOnly = false, onWrite }: BotAskOverProps) {
+export function BotAskOver({ bot, session, now = 0, compact = false, keys = false, advance, choicesOnly = false, onWrite }: BotAskOverProps) {
   const botId = bot?.id ?? '';
   const ui = useBotAskUi(botId);
   const [closedKeys, setClosedKeys] = useState<string[]>([]);
@@ -296,14 +364,18 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
   // without a session (`BotPanel`), show any open asks left behind by an earlier session.
   const isCurrent = session ? !!session.bot?.current : true;
   // When the session is also waiting on a blocking harness approval/question (`!takesReply`),
-  // `SessionApproval` is the sole owner of global ⌘⏎ so the shortcut can never collide with Allow.
-  const trayKeys = keys && (!session || takesReply(session));
+  // `SessionApproval` is the sole owner of global ⌘⏎ and advancing past the session.
+  const canOwnSession = !session || takesReply(session);
+  const trayKeys = keys && canOwnSession;
+  const trayAdvance = canOwnSession ? advance : undefined;
   const botAsks = bot?.asks;
   const open = useMemo(() => {
     if (!botAsks?.length || !isCurrent) return [];
     const closed = new Set(closedKeys);
     return botAsks.filter((a) => !closed.has(askKeyOf(a)));
   }, [botAsks, isCurrent, closedKeys]);
+  const openNow = useRef(open);
+  openNow.current = open;
 
   const openKeys = useMemo(() => open.map(askKeyOf), [open]);
   useBotAskDrafts(botId, openKeys);
@@ -330,10 +402,11 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
   const visibleQueued = showAllQueue || queued.length <= QUEUE_CAP + 1 ? queued : queued.slice(0, QUEUE_CAP);
   const hiddenCount = queued.length - visibleQueued.length;
 
-  const onClosed = (key: string) => {
+  const onClosed = (key: string, done: string, onDone?: (done: string) => void) => {
     setClosedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
-    const nextAsk = open.find((a) => askKeyOf(a) !== key);
+    const nextAsk = openNow.current.find((a) => askKeyOf(a) !== key);
     selectBotAsk(bot.id, nextAsk ? askKeyOf(nextAsk) : null);
+    if (!nextAsk) onDone?.(done);
   };
 
   return (
@@ -348,6 +421,7 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
           now={now}
           compact={compact}
           keys={trayKeys}
+          advance={trayAdvance}
           moreCount={queued.length}
           folded={ui.folded}
           onFold={(on) => foldBotAsk(bot.id, on)}

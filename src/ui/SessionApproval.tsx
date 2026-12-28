@@ -9,6 +9,7 @@ import type { MoveFollow } from '../handoff';
 import { HARNESS_APP, sessionPlace } from '../harness';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
+import { advanceClickHint, clickAdvances, type QueueAdvance } from '../queue';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
 import { errorText } from '../report';
 import { readStored, strings, writeStored } from '../stored';
@@ -76,10 +77,11 @@ interface ApprovalProps {
    *  (the waiting window, the notch). */
   keys?: boolean;
   /** Hands the box the call's keys (null while there's nothing to answer here): ⌘⏎ allows,
-   *  then goes on to the next with `onNext` where there is one, and ⌘⌫ denies. Questions hand it
+   *  then goes on to the next where `advance` is set, and ⌘⌫ denies. Questions hand it
    *  only `denySaying`. */
   onKeys?: (keys: CallKeys | null) => void;
-  onNext?: (done: string) => void;
+  /** Advances the queue when settling this prompt (`queue.ts`). */
+  advance?: QueueAdvance;
   /** Follows an allowed move confirmation in place once its copy lands on the board. */
   onFollowMove?: (copy: Promise<MoveFollow>) => void;
 }
@@ -202,7 +204,7 @@ function useLinkAsk(s: Session, pending: Pending | null | undefined, onError: (w
 }
 
 /** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
-export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, onNext, onFollowMove }: ApprovalProps) {
+export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, advance, onFollowMove }: ApprovalProps) {
   const [pending, setPending] = useState<Pending | null | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -281,8 +283,15 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
 
   const followRef = useRef(onFollowMove);
   followRef.current = onFollowMove;
-  const nextRef = useRef(onNext);
-  nextRef.current = onNext;
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+
+  /** Captures the queue's advance callback when an action begins so a mid-flight re-render cannot
+   *  drop it before `session_answer` resolves. */
+  const nextStep = (go: boolean): ((said: string) => void) | undefined => {
+    const onDone = go ? advanceRef.current?.onDone : undefined;
+    return onDone ? (said) => onDone(said) : undefined;
+  };
 
   /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
    *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
@@ -290,7 +299,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => {
     // A link to open is opened before it's allowed, and the box stays for Continue.
     if (a === 'allow' && link.asks && !link.opened) return link.open();
-    const onMoveResult = startMoveFollow(followRef.current, pending, a, !!(then && nextRef.current), s.key);
+    const onMoveResult = startMoveFollow(followRef.current, pending, a, !!then, s.key);
     const term = pending?.terminal;
     return runAnswer(
       (id) =>
@@ -304,12 +313,12 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     );
   };
 
-  const answerWithHeld = (heldId: string) => {
-    void runAnswer((id) => answerHeldAhead(s, id, heldId, pending?.instance));
+  const answerWithHeld = (heldId: string, e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => {
+    void runAnswer((id) => answerHeldAhead(s, id, heldId, pending?.instance), nextStep(clickAdvances(advanceRef.current, e, true)));
   };
 
   const acceptAll = () => {
-    void runAnswer(() => acceptAllAhead(s), andNext);
+    void runAnswer(() => acceptAllAhead(s), nextStep(true));
   };
 
   const asks = !!pending?.questions?.length;
@@ -319,8 +328,6 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const allowable = answerable && !pending.noOnce;
   const allowRef = useRef(answer);
   allowRef.current = answer;
-  /** After an answer ⌘⏎ gave: on to the next that waits on you, where there's one to go on to. */
-  const andNext = (said: string) => nextRef.current?.(said);
   useEffect(() => {
     if (!keys || !answerable) return;
     const onKey = (e: KeyboardEvent) => {
@@ -329,7 +336,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       // ⌘⌫ denies, unless it's deleting words you wrote.
       if (e.key === 'Enter') {
         e.preventDefault();
-        if (allowable) void allowRef.current('allow', andNext);
+        if (allowable) void allowRef.current('allow', nextStep(true));
       } else if (e.key === 'Backspace' && !editingText(e.target)) {
         e.preventDefault();
         void allowRef.current('deny');
@@ -343,8 +350,8 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const declinable = !!pending && !pending.cannot && asks;
   useEffect(() => {
     if (!onKeys) return;
-    const denySaying = (words: string, next: boolean) => allowRef.current('deny', next ? andNext : undefined, undefined, words);
-    onKeys(answerable ? { allow: allowable ? () => void allowRef.current('allow', andNext) : undefined, deny: () => void allowRef.current('deny'), denySaying } : declinable ? { denySaying, asked: true } : null);
+    const denySaying = (words: string, next: boolean) => allowRef.current('deny', nextStep(next), undefined, words);
+    onKeys(answerable ? { allow: allowable ? () => void allowRef.current('allow', nextStep(true)) : undefined, deny: () => void allowRef.current('deny'), denySaying } : declinable ? { denySaying, asked: true } : null);
     return () => onKeys(null);
   }, [onKeys, answerable, allowable, declinable]);
 
@@ -435,13 +442,14 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         onUseHeld={pending.exiting || pending.dialog || pending.noMessageAnswer || pending.questions.some((q) => q.form?.choicesOnly || q.form?.secret || q.form?.hint) ? undefined : answerWithHeld}
         onDiscardHeld={discardHeld}
         keys={keys}
+        advance={advance}
         busy={busy}
         note={note}
         given={failed?.answers}
         suggested={picked}
         onDismissSuggested={dismissPicked}
-        onAnswer={(answers, on) => answer('allow', on ? andNext : undefined, answers)}
-        onDecline={() => answer('deny')}
+        onAnswer={(answers, on) => answer('allow', nextStep(on), answers)}
+        onDecline={(on) => answer('deny', nextStep(on))}
         exiting={!!pending.exiting}
         dialog={!!pending.dialog}
         form={s.hosted ? { says: pending.input, session: s } : undefined}
@@ -451,17 +459,19 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     );
   }
   const copy = approvalCopy(pending, s, link.opened, deviceName);
+  // A confirmed move stays to follow its copy in place on plain click; ⌘-click / ⌘⏎ advances.
+  const promptAllow = !pending.moveTo;
   return (
     <div className="ca-composer is-approval">
       <ApprovalRequest key={pending.id} pending={pending} session={s} icon={copy.icon} head={copy.head} prose={copy.prose} />
       <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', (note?.error || (!note?.text && copy.warn)) && 'is-error')}>{busy ? copy.busy : (note?.text ?? copy.says)}</span>
-        <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={copy.denies} onClick={() => answer('deny')}>
+        <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={advanceClickHint(copy.denies, advance, false)} onClick={(e) => answer('deny', nextStep(clickAdvances(advance, e, false)))}>
           Deny
         </Button>
         {pending.always && (
-          <Button size="sm" disabled={busy} title={pending.alwaysRule ?? 'Allows this call, and calls like it from now on.'} onClick={() => answer('always')}>
+          <Button size="sm" disabled={busy} title={pending.alwaysRule ?? advanceClickHint('Allows this call, and calls like it from now on.', advance, true)} onClick={(e) => answer('always', nextStep(clickAdvances(advance, e, true)))}>
             {copy.alwaysLabel}
           </Button>
         )}
@@ -476,7 +486,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
           </Button>
         )}
         {!pending.noOnce && (
-          <Button variant="primary" size="sm" icon={copy.allowIcon} kbd={['⌘', '⏎']} disabled={busy} title={copy.allows} onClick={() => answer('allow')}>
+          <Button variant="primary" size="sm" icon={copy.allowIcon} kbd={['⌘', '⏎']} disabled={busy} title={advanceClickHint(copy.allows, advance, promptAllow)} onClick={(e) => answer('allow', nextStep(clickAdvances(advance, e, promptAllow)))}>
             {copy.allowLabel}
           </Button>
         )}
@@ -804,10 +814,11 @@ interface QuestionsProps {
   session: Session;
   questions: Question[];
   held: HeldMessage[];
-  onUseHeld?: (heldId: string) => void;
+  onUseHeld?: (heldId: string, e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => void;
   onDiscardHeld: (heldId: string) => void;
   /** ⌘⏎ answers, where the keyboard is the way in (the waiting window). */
   keys?: boolean;
+  advance?: QueueAdvance;
   busy: boolean;
   note: { text: string; error: boolean } | null;
   /** Where your picks and words are kept as you go (drafts.ts `AnswersDraft`), and the call
@@ -816,10 +827,10 @@ interface QuestionsProps {
   call: string;
   /** Answers given before that didn't go: the box starts with their picks and words. */
   given?: Answers;
-  /** Your picks; `on` when ⌘⏎ gave them, which goes on to the next that waits on you as it
-   *  does from the box. The button answers and stays. */
+  /** Your picks; `on` advances the queue (⌘⏎, ⌘-click, or plain click in dedicated queue
+   *  surfaces). */
   onAnswer: (answers: Answers, on: boolean) => void;
-  onDecline: () => void;
+  onDecline: (on: boolean) => void;
   /** It's its harness asking whether to keep its worktree as it exits (`Pending.exiting`): its
    *  choices are all it takes, and declining calls the exit off. */
   exiting?: boolean;
@@ -841,7 +852,7 @@ interface QuestionsProps {
 
 /** Questions a session asks you (Claude Code's AskUserQuestion), answered as `QuestionSteps`
  *  has you answer them; your picks go back as its answer. */
-function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, call, keys, busy, note, given, onAnswer, onDecline, exiting = false, dialog = false, form, suggested, onDismissSuggested, folded, onFold }: QuestionsProps) {
+function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, call, keys, advance, busy, note, given, onAnswer, onDecline, exiting = false, dialog = false, form, suggested, onDismissSuggested, folded, onFold }: QuestionsProps) {
   // Your picks and words as you left them, in this window or another, on the question you were
   // on. Kept as they change, they're as new as an answer that didn't go or newer, which has them
   // only where nothing was kept (storage turned down, or the suggested picks sent untouched).
@@ -906,14 +917,18 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
         />
       </ImagesFrom.Provider>
       {suggesting && <SuggestionNote suggestions={suggested} note={pickNote} />}
-      <HeldMessages session={session} held={held} busy={busy} onUseAsAnswer={onUseHeld} onDiscard={onDiscardHeld} />
+      <HeldMessages session={session} held={held} busy={busy} onUseAsAnswer={onUseHeld} useAsAnswerTitle={advanceClickHint('Answer the question with this message and clear it from the queue', advance, true)} onDiscard={onDiscardHeld} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', note?.error && 'is-error')}>{busy ? 'Answering…' : note?.text}</span>
         <Button
           size="sm"
           disabled={busy}
-          onClick={onDecline}
-          title={exiting ? 'Call the exit off: it stays open at its prompt, as Escape in its terminal does' : dialog ? 'Pick one, as you would in its terminal. Cancel presses Escape there.' : form ? 'Don’t answer: its agent is told and goes on, or write below to say something else' : 'Stop the turn without an answer, or write below to say something else'}
+          onClick={(e) => onDecline(clickAdvances(advance, e, false))}
+          title={advanceClickHint(
+            exiting ? 'Call the exit off: it stays open at its prompt, as Escape in its terminal does' : dialog ? 'Pick one, as you would in its terminal. Cancel presses Escape there.' : form ? 'Don’t answer: its agent is told and goes on, or write below to say something else' : 'Stop the turn without an answer, or write below to say something else',
+            advance,
+            false,
+          )}
         >
           {exiting || dialog ? 'Cancel' : 'Decline'}
         </Button>
@@ -922,7 +937,15 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
             Next
           </Button>
         ) : (
-          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy || !ready} title={missing.length ? `Answer ${missing.map((q) => `“${q.header || q.question}”`).join(', ')} first: the form needs it` : undefined} onClick={() => answerRef.current(false)}>
+          <Button
+            variant="primary"
+            size="sm"
+            icon="check"
+            kbd={keys ? ['⌘', '⏎'] : undefined}
+            disabled={busy || !ready}
+            title={missing.length ? `Answer ${missing.map((q) => `“${q.header || q.question}”`).join(', ')} first: the form needs it` : advanceClickHint(undefined, advance, true)}
+            onClick={(e) => answerRef.current(clickAdvances(advance, e, true))}
+          >
             Answer
           </Button>
         )}

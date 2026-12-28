@@ -45,6 +45,7 @@ import { chordedReply, SuggestedReplies, type Denies, type PickHow } from './Sug
 import { useLatest } from '../latest';
 import { enterEndsTalk } from '../talk';
 import { callee, REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
+import { clickAdvances, type QueueAdvance } from '../queue';
 import type { MoveFollow } from '../handoff';
 import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
@@ -53,7 +54,7 @@ import { Approval, type CallKeys } from './SessionApproval';
 import { SessionAwayFoot } from './AwayBox';
 import { DeviceBadge } from './DeviceBadge';
 import { HostAppFoot } from './HostAppBits';
-import { asideTitle, SendButton, sendTitle, VoiceButtons } from './SendButton';
+import { asideTitle, SendButton, sendButtonTitle, VoiceButtons } from './SendButton';
 import { bangSays, bangTitle, boxAnswers, boxHint, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
 
 export { asideHint, asideTitle, sendTitle, VoiceButtons } from './SendButton';
@@ -98,8 +99,8 @@ interface ComposerProps {
   /** A message didn't go and no box on its session was showing to say so. It's back in the
    *  session's draft. */
   onFailed?: (why: string) => void;
-  /** ⌘⏎ sends, then goes on to the next session that waits on you, saying what was done. */
-  onNext?: (done: string) => void;
+  /** Advances the queue on ⌘⏎, ⌘-click, or discrete prompt clicks (`queue.ts`). */
+  advance?: QueueAdvance;
   /** ⌘⏎ asking its side conversation: it asks with what it's handed, and the session leaves what
    *  waits on you until the side conversation answers (menus.ts `askAside`). */
   onAsked?: (ask: (seen: boolean) => Promise<boolean>) => void;
@@ -257,7 +258,7 @@ function useStopControl(s: Session, aside: boolean, setNote: (n: Note | null) =>
   return { sideRun, canStop, stopping, stop, stopsAgain, setEscaped };
 }
 
-function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside = false, draftOnly, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
+function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside = false, draftOnly, waiting, onSending, onSent, onFailed, advance, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
   const away = awayOf(machine);
   // A side conversation shows above the box, in this window and every other, so the box is its.
   const aside = useAside(s.key) || onlyAside;
@@ -488,9 +489,10 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     return true;
   };
 
-  // The keyboard and Send menu advance only when the message actually left the box.
+  // The keyboard and Send button advance only when the message actually left the box.
   const submitMessage = (how: 'send' | 'next' | 'done') => {
-    if (send(false, false, undefined, how === 'done') && how !== 'send') onNext?.(how === 'done' ? 'sent · marks done when finished.' : 'sent.');
+    if (waiting) return void send(false, how === 'next');
+    if (send(false, false, undefined, how === 'done') && how !== 'send') advance?.onDone(how === 'done' ? 'sent · marks done when finished.' : 'sent.');
   };
 
   /** Runs `/done`: with a prompt, sends it and arms Done after turn; alone, arms or cancels Done
@@ -504,7 +506,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     }
     if (hasPrompt) {
       const went = send(false, false, undefined, true, rest);
-      if (went && goNext) onNext?.('sent · marks done when finished.');
+      if (went && goNext) advance?.onDone('sent · marks done when finished.');
       return went;
     }
     const key = s.key;
@@ -785,9 +787,9 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
       });
       return;
     }
-    const next = how === 'next' && !!onNext;
+    const next = how === 'next' && !!advance;
     // Sent and on to the next as ⌘⏎ does: a deny goes on once it's in.
-    if (send(false, next, reply) && next && !waiting) onNext?.('sent.');
+    if (send(false, next, reply) && next && !waiting) advance?.onDone('sent.');
   };
   const dismissSuggested = () => {
     const at = s.suggestions?.at;
@@ -837,7 +839,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   // Into the turn it's taking at once, where it can be reached that way.
   const canSendNow = aside ? sideRun.running : !!s.steerable && !waiting;
   const said = (text: string, keys = false, keysOnly = keys): BoxSays => ({ text, error: false, keys, keysOnly });
-  const keys = hint(waiting, !!onNext, !!onAllow, denies, !empty, !!suggested && !text);
+  const keys = hint(waiting, !!advance?.hasNext, !!onAllow, denies, !empty, !!suggested && !text);
   const says: BoxSays | null = stopsAgain
     ? { text: 'Esc again stops its turn', error: false, keys: false, attn: true }
     : note?.error
@@ -891,7 +893,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
           onDismiss={dismissSuggested}
           blocked={suggestionBlocked}
           denies={denies}
-          next={!!onNext}
+          next={!!advance}
           keyed={keyed}
           onLeave={() => box.current?.focus()}
         />
@@ -1110,11 +1112,11 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                   : null
               }
               disabled={draftOnly || empty || (!!waiting && !onDenySaying)}
-              title={keysIn(waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow, canSendDone))}
+              title={sendButtonTitle({ waiting, denies, canSendNow: !!canSendNow, canSendDone, advance })}
               canSendDone={canSendDone}
               canSendNow={!!canSendNow}
-              hasNext={!!onNext && !waiting}
-              onSend={() => submitMessage('send')}
+              hasNext={!!advance?.hasNext && !waiting}
+              onSend={(e) => submitMessage(clickAdvances(advance, e) ? 'next' : 'send')}
               onSendNext={() => submitMessage('next')}
               onSendDone={() => submitMessage('done')}
               onSendNow={() => send(true)}
@@ -1130,7 +1132,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   );
 }
 
-export interface ReplyProps extends Pick<ComposerProps, 'session' | 'project' | 'terminal' | 'draftOnly' | 'autoFocus' | 'onSending' | 'onSent' | 'onFailed'> {
+export interface ReplyProps extends Pick<ComposerProps, 'session' | 'project' | 'terminal' | 'draftOnly' | 'autoFocus' | 'onSending' | 'onSent' | 'onFailed' | 'advance'> {
   /** The device the session runs on, when that's another of yours. */
   device?: DeviceBadgeTag | null;
   /** Where a command led by `!` in the box runs (`ComposerProps.runIn`). */
@@ -1141,9 +1143,6 @@ export interface ReplyProps extends Pick<ComposerProps, 'session' | 'project' | 
   onOpen: () => void;
   keys?: boolean;
   onAnswered?: (said: string) => void;
-  /** Going on to the next session that waits on you: ⌘⏎ in the box sends, or allows the call this
-   *  one waits on, then goes on, saying what was done. */
-  onNext?: (done: string) => void;
   /** ⌘⏎ in its side conversation's box (`ComposerProps.onAsked`). */
   onAsked?: (ask: (seen: boolean) => Promise<boolean>) => void;
   /** The box says its own keys too, where the window says its keys on a strip
@@ -1177,7 +1176,7 @@ export function SideReply({ session, terminal, inWindow }: { session: Session; t
 /** The bottom of a session's panel: what it waits on you for, if anything, its side conversation
  *  while it has one, and the box that sends it a message. The box is the same one throughout, so
  *  it keeps what's in it as the session starts and stops waiting. */
-export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, draftOnly: reconnecting, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
+export function Reply({ session, project, terminal, device, runIn, runsUnder, onOpen, autoFocus, draftOnly: reconnecting, keys, onSending, onSent, onFailed, onAnswered, advance, onAsked, sayKeys, moves, onMove, onFollowMove, above, docked }: ReplyProps) {
   const draftOnly = reconnecting || !!awayOf(device);
   const waiting = !draftOnly && !takesReply(session);
   // What the box's ⌘⏎ and ⌘⌫ do, once there's a call to answer here.
@@ -1187,13 +1186,13 @@ export function Reply({ session, project, terminal, device, runIn, runsUnder, on
   useSideAnswer(session.key, session.sideAnswer);
   return (
     <>
-      {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} onNext={onNext} onFollowMove={onFollowMove} />}
+      {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} advance={advance} onFollowMove={onFollowMove} />}
       {docked}
       <SideStrip key={`side:${session.key}`} sideKey={session.key} words={SESSION_SIDES} />
       {session.hostApp ? (
         <HostAppFoot app={session.hostApp} remote={!!device} waiting={waiting} onOpen={onOpen} above={above} />
       ) : (
-        <Composer key={`box:${session.key}`} project={project} session={session} terminal={terminal} autoFocus={autoFocus} draftOnly={draftOnly} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
+        <Composer key={`box:${session.key}`} project={project} session={session} terminal={terminal} autoFocus={autoFocus} draftOnly={draftOnly} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} advance={advance} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
       )}
     </>
   );
