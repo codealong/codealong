@@ -638,7 +638,11 @@ describe('queue advance policy', () => {
     expect(advanceClickHint('Allow once', { hasNext: true, promptsAdvance: true }, true)).toBe('Allow once');
     expect(advanceClickHint('Allow once', { hasNext: true, promptsAdvance: false }, true)).toBe('Allow once · ⌘-click also goes on to the next');
     expect(advanceClickHint('Tell it no.', { hasNext: true, promptsAdvance: true }, false)).toBe('Tell it no. ⌘-click also goes on to the next');
-    expect(advanceClickHint(undefined, { hasNext: false, promptsAdvance: false }, true)).toBe('⌘-click also finishes it');
+    expect(advanceClickHint('Tell it no.', { hasNext: false, promptsAdvance: true }, false)).toBe('Tell it no. ⌘-click also ends the queue');
+    // Sessions has no QueueEnd screen, so omit the hint when nothing is next.
+    expect(advanceClickHint('Allow once', { hasNext: false, promptsAdvance: false }, true)).toBe('Allow once');
+    expect(advanceClickHint(undefined, { hasNext: false, promptsAdvance: false }, true)).toBeUndefined();
+    expect(advanceClickHint(undefined, { hasNext: false, promptsAdvance: true }, false)).toBe('⌘-click also ends the queue');
 
     setPlatform('linux');
     expect(advanceClickHint('Allow once', { hasNext: true, promptsAdvance: false }, true)).toBe('Allow once · Ctrl-click also goes on to the next');

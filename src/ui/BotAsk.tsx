@@ -217,14 +217,17 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
   const nextStep = (goNext: boolean) => (goNext ? advanceRef.current?.onDone : undefined);
   // Only the bot's final open ask moves the outer queue on; earlier ones surface the next ask.
   const leafAdvance = moreCount === 0 ? advance : undefined;
+  const leafAdvanceRef = useRef(leafAdvance);
+  leafAdvanceRef.current = leafAdvance;
 
   // Your click on the merge's own button: the engine asks GitHub, merges when it may, and keeps
-  // your answer; in a queue (plain click in triage surfaces, ⌘-click in Sessions) it settles and
-  // advances, otherwise the ask stays shown, saying what came of it, until the board drops it. A
-  // refusal says why on the card, the ask open to try again or answer otherwise.
+  // your answer; on the bot's final open ask in a queue (plain click in triage surfaces, ⌘-click
+  // in Sessions) it settles and advances, otherwise the ask stays shown, saying what came of it,
+  // until the board drops it. A refusal says why on the card, the ask open to try again or answer
+  // otherwise.
   const runMerge = (e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => {
     if (!merge || busy || merged?.done) return;
-    const onDone = nextStep(clickAdvances(advanceRef.current, e, true));
+    const onDone = clickAdvances(leafAdvanceRef.current, e, true) ? leafAdvanceRef.current?.onDone : undefined;
     setBusy('merge');
     setFailed(null);
     setMerged(null);
@@ -364,7 +367,7 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
   // without a session (`BotPanel`), show any open asks left behind by an earlier session.
   const isCurrent = session ? !!session.bot?.current : true;
   // When the session is also waiting on a blocking harness approval/question (`!takesReply`),
-  // `SessionApproval` is the sole owner of global ⌘⏎ and advancing past the session.
+  // `SessionApproval` owns global ⌘⏎ and neither side advances until the other clears.
   const canOwnSession = !session || takesReply(session);
   const trayKeys = keys && canOwnSession;
   const trayAdvance = canOwnSession ? advance : undefined;

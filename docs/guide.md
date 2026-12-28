@@ -5828,8 +5828,8 @@ the card goes on, and one still due comes round again) and Next, with how many w
 the ready todos apart. One linked
 to no worktree has nowhere to start from there: Start opens the quick panel on it, which asks where.
 The pill of the one shown is marked. Marked seen, snoozed, closed or archived, a session leaves what
-waits on you and the next takes its place. With none left, the end of what waits does (⌘⏎ goes on
-only while something's next: on the last one it sends and stays): it says nothing else waits on you
+waits on you and the next takes its place. With none left, the end of what waits does (when you
+answer, allow, press ⌘⏎, or ⌘-click Send on the last one too): it says nothing else waits on you
 and how the last one went, and keeps the keyboard
 until you put it away as you would a session (Escape, ⌥⌘., a click elsewhere). What comes to wait
 on you while it's up takes its place by itself. Drag the session's

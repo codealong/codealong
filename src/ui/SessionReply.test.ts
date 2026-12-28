@@ -211,7 +211,8 @@ describe('Send now', () => {
     expect(sendTitle(true, true)).toBe('Send (⏎) · Send and mark done (⌥⌘⏎) · Send now, into the turn it’s taking (⌃⏎)');
     expect(sendTitle(false, false, true)).toBe('Send (⏎) · Send and next (⌘⏎ or ⌘-click)');
     expect(sendButtonTitle({ canSendNow: false, canSendDone: false, advance: { hasNext: true, promptsAdvance: true } })).toBe('Send (⏎) · Send and next (⌘⏎ or ⌘-click)');
-    expect(sendButtonTitle({ canSendNow: false, canSendDone: false, advance: { hasNext: false, promptsAdvance: true } })).toBe('Send (⏎) · ⌘-click also finishes it');
+    expect(sendButtonTitle({ canSendNow: false, canSendDone: false, advance: { hasNext: false, promptsAdvance: true } })).toBe('Send (⏎) · ⌘-click also ends the queue');
+    expect(sendButtonTitle({ canSendNow: false, canSendDone: false, advance: { hasNext: false, promptsAdvance: false } })).toBe('Send (⏎)');
     expect(sendButtonTitle({ waiting: true, denies: 'question', canSendNow: false, canSendDone: false, advance: { hasNext: true, promptsAdvance: true } })).toBe('Decline it, and send this instead (⏎) · ⌘-click also goes on to the next');
     expect(sendButtonTitle({ waiting: true, canSendNow: false, canSendDone: false, advance: { hasNext: true, promptsAdvance: true } })).toBe('Send this once it isn’t waiting on you');
     expect(hint(false, false, false)).toBe('');
