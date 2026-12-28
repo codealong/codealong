@@ -156,8 +156,10 @@ or Next. You can read a finished card again without putting it back on the list.
 again. ↑ ↓ on the list show the row before or after, and ⏎ goes to its box; a
 click does both. Show in Sessions, Show in PRs and Show in Todo, in a row's menu, go to it there. At
 the foot is what isn't waiting: how many sessions are at work, how many things come back from a snooze
-later today, and how many todos are ready to start. With nothing waiting, it lists the sessions at
-work. Click the gear at the head of the list to open Settings › Queue. Under Order, choose
+later today, and how many todos are ready to start. With nothing waiting, the page says so across its
+whole width, with a light going round for each session at work, how many there are, and *View all
+sessions*, which shows them in Sessions; the next to wait on you takes its place by itself. Click the
+gear at the head of the list to open Settings › Queue. Under Order, choose
 *Longest wait first* or *Most recent first*. Point at the gear to see the current choice.
 You can also change which kinds of items appear and in what order. These settings apply
 everywhere the queue shows, including the notch. With voice on too, *Talk* beside it
@@ -3736,7 +3738,7 @@ show. At launch the tip comes with the line over it; a conversation or a descrip
 once it has taken a moment, since they often come at once. Another comes every 12 seconds while the
 wait goes on, and Next tip brings one at once. They come in turn, the ones you haven't seen first,
 wherever you saw the last. A conversation whose agent works gets one now and then too, under the
-line that says so (*While it works*). The end of what waits, in the notch and the waiting window,
+line that says so (*While it works*). The end of what waits, in the notch, the waiting window and Queue,
 has one under what it says, about what to do with nothing waiting and how what comes next reaches
 you; it keeps that tip while it shows, since the notch is as tall as what it says, and has another
 each time it opens.
@@ -5151,7 +5153,7 @@ archived, the next that waits on you takes its place. ⌘] or ⌥⇧↓ skips to
 comes round again after the rest) and ⌘[ or ⌥⇧↑ goes back, ⌥↑ ⌥↓ step along what waits, and ⌃- ⌃⇧-
 go back and forward through the ones you looked at. A message that doesn't go is back in its
 session's box, and that session comes round again. With nothing waiting it says so, and how many
-sessions are working; once you're through the last one, it says nothing else waits on you and how
+sessions are working, with the way to all of them in the main window; once you're through the last one, it says nothing else waits on you and how
 that one went ("Fix the login: sent."), as the iPhone's end page does. The next that comes to wait
 on you shows by itself. Brought up again while it's open, it stays
 where you were; closed and brought up again, it starts on the first that waits. Where it was is kept for

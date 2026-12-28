@@ -1,6 +1,7 @@
-/* The end of what waits on you (QueueEnd.tsx), in the waiting window and under the notch's line:
-   a check, what it says, and how the last one went, then a tip (Tip.css sets it). Gone on from
-   the last one, the check draws in. */
+/* The end of what waits on you (QueueEnd.tsx), in the waiting window, on the Queue page and under
+   the notch's line: a check, what it says, and how the last one went, then a tip (Tip.css sets it).
+   Gone on from the last one, the check draws in. Where there's room (`is-roomy`, all but the notch),
+   the sessions at work go round the check, over the way to them. */
 
 .ca-queue-end {
   display: flex;
@@ -43,8 +44,165 @@
     stroke-dashoffset: 0;
   }
 }
+
+/* With room. */
+.ca-queue-end.is-roomy {
+  max-width: 440px;
+}
+.is-roomy > .ca-queue-end-title {
+  font: var(--type-title);
+}
+
+/* The rings round the check, in a glow of the green the mark works in (glyphs.css), and on each its
+   lights: a dot on the line with its trail behind it. A ring turns as one, its lights drawn once, so
+   all WebKit has to move is a layer a ring; the farther out, the slower, and each has set out from
+   somewhere else. */
+.ca-orbits {
+  --light: var(--logo-working);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 192px;
+  height: 192px;
+  margin-bottom: var(--space-4);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--light) 12%, transparent), transparent);
+}
+/* None at work: no light, and no green. */
+.ca-orbits.is-idle {
+  --light: var(--ink-3);
+}
+.ca-orbits > .ca-queue-end-mark {
+  margin: 0;
+  color: var(--light);
+}
+.ca-orbit {
+  position: absolute;
+  inset: calc((2 - var(--ring)) * 14.6%);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) calc(100% - var(--ring) * 25%), transparent);
+  animation:
+    ca-orbit-in 480ms cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--ring) * 70ms) backwards,
+    ca-sweep calc(26s + var(--ring) * 14s) linear calc(var(--ring) * -17s - 5s) infinite;
+  will-change: transform;
+}
+.ca-orbit:empty {
+  animation: ca-orbit-in 480ms cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--ring) * 70ms) backwards;
+  will-change: auto;
+}
+@keyframes ca-orbit-in {
+  from {
+    opacity: 0;
+    scale: 0.7;
+  }
+}
+.ca-orbit > i {
+  position: absolute;
+  inset: 0;
+  transition: rotate 600ms cubic-bezier(0.3, 0, 0.2, 1);
+}
+.ca-orbit > i::before,
+.ca-orbit > i::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+}
+/* The trail: the last eighth of the ring's line up to the dot, which is at the top. */
+.ca-orbit > i::before {
+  inset: 0;
+  background: conic-gradient(from -52deg, transparent, var(--light) 52deg, transparent 52deg);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), black calc(100% - 1.5px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), black calc(100% - 1.5px));
+}
+.ca-orbit > i::after {
+  top: -3px;
+  left: calc(50% - 3.5px);
+  width: 7px;
+  height: 7px;
+  background: var(--light);
+}
+
+/* How many are at work, and the way to all of them: one button, a line between the two. */
+.ca-queue-end-sessions {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  margin-top: var(--space-4);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: var(--type-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ca-queue-end-sessions:hover {
+  border-color: var(--line-strong);
+}
+.ca-queue-end-sessions > span {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 var(--space-4);
+}
+.ca-queue-end-working {
+  gap: var(--space-2);
+  border-right: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.ca-queue-end-working b {
+  color: var(--ink);
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+}
+.ca-queue-end-all {
+  gap: var(--space-1);
+  font: var(--type-body-strong);
+}
+.ca-queue-end-all > .ca-icon {
+  color: var(--ink-3);
+  transition: transform var(--dur-fast) ease-out;
+}
+.ca-queue-end-sessions:hover .ca-icon {
+  transform: translateX(2px);
+}
+.ca-queue-end.is-roomy > .ca-tip {
+  margin-top: var(--space-8);
+}
+
+/* In a short window (the waiting window's least is 420) it's all closer together, so the tip still
+   has its room. */
+@media (max-height: 660px) {
+  .ca-queue-end.is-roomy {
+    padding: var(--space-4) var(--space-6);
+  }
+  .ca-orbits {
+    width: 128px;
+    height: 128px;
+    margin-bottom: var(--space-2);
+  }
+  .ca-queue-end-sessions {
+    margin-top: var(--space-3);
+  }
+  .ca-queue-end.is-roomy > .ca-tip {
+    margin-top: var(--space-5);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ca-queue-end.is-through .ca-queue-end-mark path:last-child {
     animation: none;
+  }
+  /* Still, each ring turned some of the way round. */
+  .ca-orbit,
+  .ca-orbit:empty {
+    animation: none;
+    transform: rotate(calc(var(--ring) * 130deg + 40deg));
+    will-change: auto;
+  }
+  .ca-orbit > i,
+  .ca-queue-end-all > .ca-icon {
+    transition: none;
   }
 }

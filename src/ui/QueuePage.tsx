@@ -5,7 +5,8 @@
 // the waiting window, and goes on to the next as it's dealt with (WaitingWork.tsx, whose list this
 // is). The gear opens Settings › Queue to change the order. Talk
 // goes through it out loud (queueTalk.ts), the page and the talk on one row. With nothing waiting it
-// lists the sessions at work. What's listed and counted is queueView.ts's.
+// says so, the page's whole width once no card shows, with how many sessions are at work and the way
+// to them (QueueEnd.tsx). Its headings and counts are queueView.ts's.
 
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
 import { openCall, type Reveal } from '../api';
@@ -16,8 +17,8 @@ import { bare, platform } from '../platform';
 import { queueWith, useFollowTalk, useQueueTalk } from '../queueTalk';
 import { waitOrder } from '../queue';
 import { errorText } from '../report';
-import { dueWants, queueFoot, queueListed, queueSections, queueWants, quickReply } from '../queueView';
-import { reviewSince, statusTime, type WindowRow } from '../quick';
+import { dueWants, queueFoot, queueSections, queueWants, quickReply } from '../queueView';
+import { reviewSince, statusTime, windowRows, type WindowRow } from '../quick';
 import type { Board, DevicesView, Lane } from '../types';
 import { CallActs } from './CallActs';
 import { DeviceBadge } from './DeviceBadge';
@@ -75,7 +76,7 @@ export function QueuePage({ navigation, engineBoard, board, devices, deviceLanes
         <>
           <QueueList q={q} project={project} loading={loading} lines={lines} onLines={onLines} setView={setView} onSettings={onSettings} />
           {/* Until the board is read there's no card either: the list takes its room, saying so. */}
-          {!loading && <Resizer panel="after" cssVar="--panel-w" onResize={onResize} />}
+          {!loading && !q.alone && <Resizer panel="after" cssVar="--panel-w" onResize={onResize} />}
         </>
       )}
     />
@@ -96,7 +97,7 @@ interface QueueListProps extends Pick<QueuePageProps, 'project' | 'loading' | 'l
 
 function QueueList({ q, project, loading, lines, onLines, setView, onSettings }: QueueListProps) {
   const { board, shown } = q;
-  const { waiting, rows } = board ? queueListed(board, project) : { waiting: 0, rows: [] };
+  const rows = board ? windowRows(board, project) : [];
   const voice = useVoice();
   const talk = useQueueTalk();
   // The talk and the page are on one row, whichever moved.
@@ -126,9 +127,9 @@ function QueueList({ q, project, loading, lines, onLines, setView, onSettings }:
     e.stopPropagation();
   };
   return (
-    <main className="ca-board ca-queue" aria-label="Queue">
+    <main className={cx('ca-board ca-queue', rows.length === 0 && 'is-empty', q.alone && 'is-alone')} aria-label="Queue">
       <ListBar>
-        <ListTitle count={waiting}>Queue</ListTitle>
+        <ListTitle count={rows.length}>Queue</ListTitle>
         <QueueSettings queue={loading ? null : board?.queue} onOpen={onSettings} />
         <ListTools label="How Queue is listed">
           <ViewMenu label="How Queue is listed" settings={[rowsSetting(QUEUE_ROWS, lines, onLines)]} />
@@ -142,9 +143,10 @@ function QueueList({ q, project, loading, lines, onLines, setView, onSettings }:
       <div className="ca-board-body">
         {loading || !board ? (
           <Reading what="Reading what waits on you…" place="board" className="ca-board-loading" server />
+        ) : rows.length === 0 ? (
+          q.end
         ) : (
           <div className="ca-board-list" role="listbox" tabIndex={0} aria-label="What waits on you" aria-activedescendant={shown ? domIdOf(shown) : undefined} onKeyDown={keys}>
-            {rows.length === 0 && <p className="ca-board-empty">Nothing waits on you, and no session is at work.</p>}
             {queueSections(rows).map((s) => (
               <section key={`${s.id}:${s.rows[0].key}`} className="ca-bayblock">
                 <SectionHeader label={s.label} count={s.rows.length} />
@@ -159,7 +161,7 @@ function QueueList({ q, project, loading, lines, onLines, setView, onSettings }:
         )}
       </div>
       {talk && <CallActs call={talk} onFailed={q.say} />}
-      {board && !loading && <Foot board={board} project={project} now={q.now} setView={setView} />}
+      {board && !loading && <Foot board={board} project={project} empty={rows.length === 0} now={q.now} setView={setView} />}
     </main>
   );
 }
@@ -289,11 +291,12 @@ function QueueRow({ r, q, slim, selected, talking }: { r: WindowRow; q: WaitingL
   );
 }
 
-/** What isn't waiting, and where it is. */
-function Foot({ board, project, now, setView }: { board: Board; project: string; now: number; setView: (view: View) => void }) {
+/** What isn't waiting, and where it is. With nothing waiting (`empty`), how many are at work is said
+ *  over it (QueueEnd.tsx). */
+function Foot({ board, project, empty, now, setView }: { board: Board; project: string; empty: boolean; now: number; setView: (view: View) => void }) {
   const n = queueFoot(board, project, now);
   const items: { n: number; words: string; to: View }[] = [
-    { n: n.working, words: 'working', to: 'sessions' },
+    { n: empty ? 0 : n.working, words: 'working', to: 'sessions' },
     { n: n.back.sessions + n.back.prs + n.back.todos, words: 'back from snooze today', to: n.back.sessions ? 'sessions' : n.back.prs ? 'prs' : 'todo' },
     { n: n.ready, words: n.ready === 1 ? 'todo ready' : 'todos ready', to: 'todo' },
   ];

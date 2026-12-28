@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dueWants, queueFoot, queueListed, queueSections, queueWants, quickReply } from './queueView';
-import { ALL_PROJECTS, WINDOW_READS, projectCounts } from './quick';
+import { dueWants, queueFoot, queueSections, queueWants, quickReply } from './queueView';
+import { ALL_PROJECTS, WINDOW_READS, projectCounts, windowRows } from './quick';
 import { bot } from './testing/fixtures';
 import { listedStatus, waitsOnYou } from './lanes';
 import type { Board, Lane, PrItem, Session, Todo } from './types';
@@ -27,8 +27,8 @@ describe('the Queue page', () => {
       ],
       { todoQueue: { due: [{ id: 't-1', title: 'Renew the certificate', project: 'Northwind', callsign: null, due: '2026-11-03', since: NOW, order: 0 }], ready: [] } },
     );
-    const { waiting, rows } = queueListed(b, ALL_PROJECTS);
-    expect(waiting).toBe(5);
+    const rows = windowRows(b, ALL_PROJECTS);
+    expect(rows).toHaveLength(5);
     expect(queueSections(rows).map((s) => [s.label, s.rows.map((r) => r.key)])).toEqual([
       ['Ahead of the rest', ['first']],
       ['Needs you', ['failed', 'asks']],
@@ -49,8 +49,8 @@ describe('the Queue page', () => {
     const bots = [bot({ session: busy.key, asks })];
     const other = session('later', { status: 'needs', statusSince: NOW - HOUR });
     const b = board([lane('Northwind', [other, busy])], { bots });
-    const { waiting, rows } = queueListed(b, ALL_PROJECTS);
-    expect([waiting, rows.map((r) => r.key)]).toEqual([2, ['watch', 'later']]);
+    const rows = windowRows(b, ALL_PROJECTS);
+    expect(rows.map((r) => r.key)).toEqual(['watch', 'later']);
     expect(queueSections(rows).map((s) => s.label)).toEqual(['Needs you']);
     expect(WINDOW_READS.sinceOf(rows[0])).toBe(askedAt);
     expect(queueWants(busy, bots, NOW)).toBe('3 questions · Storage');
@@ -63,7 +63,7 @@ describe('the Queue page', () => {
     expect(listedStatus({ ...busy, bot: { ...mark, current: false } })).toBe('working');
     expect(listedStatus({ ...busy, snoozedUntil: NOW + HOUR })).toBe('working');
     busy.bot = { ...mark, askedAt: undefined };
-    expect(queueListed(b, ALL_PROJECTS).rows.map((r) => r.key)).toEqual(['later']);
+    expect(windowRows(b, ALL_PROJECTS).map((r) => r.key)).toEqual(['later']);
     expect(queueFoot(b, ALL_PROJECTS, NOW).working).toBe(1);
   });
 
@@ -71,12 +71,6 @@ describe('the Queue page', () => {
     expect(dueWants('2026-11-01', NOW)).toBe('2 days overdue · nobody is on it');
     expect(dueWants('2026-11-03', NOW)).toBe('Due today · nobody is on it');
     expect(dueWants(null, NOW)).toBe('Nobody is on it');
-  });
-
-  it('lists the sessions at work once nothing waits, and counts none of them as waiting', () => {
-    const b = board([lane('Northwind', [session('busy', { status: 'working', statusSince: NOW })])]);
-    const { waiting, rows } = queueListed(b, ALL_PROJECTS);
-    expect([waiting, queueSections(rows).map((s) => s.label)]).toEqual([0, ['Working']]);
   });
 
   it('offers the first reply suggested, but not to a session at a prompt', () => {
