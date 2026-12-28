@@ -341,11 +341,12 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
     if (!el || pageCount <= 1) return;
     const box = el.getBoundingClientRect();
     const targetY = box.top + box.height * 0.3;
+    const atEnd = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
     const rects = [...el.querySelectorAll<HTMLElement>('.ca-pdf-page')].map((node) => {
       const r = node.getBoundingClientRect();
       return { page: Number(node.dataset.page || 1), top: r.top, bottom: r.bottom };
     });
-    setPage(visiblePage(rects, targetY));
+    setPage(visiblePage(rects, targetY, atEnd));
   }, [pageCount]);
 
   const goTo = useCallback(

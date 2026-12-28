@@ -62,6 +62,11 @@ describe('PDF zoom and layout helpers', () => {
     const ratio = renderPixelRatio(3000, 4000, 2);
     expect(ratio).toBeLessThan(2);
     expect(3000 * ratio * 4000 * ratio).toBeLessThanOrEqual(16_000_001);
+    // An oversized sheet whose CSS area itself exceeds 16M pixels (e.g. 24x36 in at 300%) scales
+    // below 1 rather than clamping at 1 and blowing past the backing-store cap.
+    const giant = renderPixelRatio(6912, 10368, 2);
+    expect(giant).toBeLessThan(1);
+    expect(Math.floor(6912 * giant) * Math.floor(10368 * giant)).toBeLessThanOrEqual(16_000_000);
   });
 
   it('tracks which page sits at the viewport target', () => {
@@ -74,15 +79,23 @@ describe('PDF zoom and layout helpers', () => {
     // In the gap between page 1 and page 2, picks the closer one.
     expect(visiblePage(pages, -45)).toBe(1);
     expect(visiblePage(pages, -38)).toBe(2);
+    // Short landscape pages scrolled to the bottom keep the final page current even when its top
+    // sits below the 30% viewport probe.
+    const slides = [
+      { page: 1, top: -122, bottom: 283 },
+      { page: 2, top: 299, bottom: 704 },
+    ];
+    expect(visiblePage(slides, 217, false)).toBe(1);
+    expect(visiblePage(slides, 217, true)).toBe(2);
     expect(visiblePage([], 0)).toBe(1);
   });
 });
 
 describe('PDF link safety and errors', () => {
-  it('allows only web and mailto URLs from PDF annotations', () => {
+  it('allows only web URLs that open_url accepts from PDF annotations', () => {
     expect(safePdfUrl('https://codealong.com/docs')).toBe('https://codealong.com/docs');
     expect(safePdfUrl('http://example.com')).toBe('http://example.com/');
-    expect(safePdfUrl('mailto:team@example.com')).toBe('mailto:team@example.com');
+    expect(safePdfUrl('mailto:team@example.com')).toBeNull();
     expect(safePdfUrl('javascript:alert(1)')).toBeNull();
     expect(safePdfUrl('file:///etc/passwd')).toBeNull();
     expect(safePdfUrl('data:text/html,<script>alert(1)</script>')).toBeNull();

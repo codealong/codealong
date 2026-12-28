@@ -139,6 +139,7 @@ describe('PDF preview', () => {
         annotations: [
           { subtype: 'Link', id: 'ext', url: 'https://www.codealong.com', rect: [56, 314, 300, 332] },
           { subtype: 'Link', id: 'bad', url: 'javascript:alert(1)', rect: [56, 290, 200, 308] },
+          { subtype: 'Link', id: 'mail', url: 'mailto:team@example.com', rect: [56, 266, 200, 284] },
           { subtype: 'Link', id: 'int', dest: 'appendix', rect: [56, 338, 260, 356] },
         ],
       },
@@ -231,5 +232,45 @@ describe('PDF preview', () => {
     spy.mockRejectedValueOnce(Object.assign(new Error('Invalid PDF structure'), { name: 'InvalidPDFException' }));
     await openFiles([BRIEF]);
     expect(q('.ca-fileview-note')?.textContent).toContain('This file doesn’t read as a PDF.');
+  });
+
+  it('keeps the last page current when scrolling to the end of short landscape pages', async () => {
+    const fake = fakeOpenedPdf([
+      { width: 720, height: 405, text: 'Slide 1' },
+      { width: 720, height: 405, text: 'Slide 2' },
+    ]);
+    vi.spyOn(pdfMod, 'openPdfDocument').mockResolvedValue(fake.opened);
+
+    await openFiles([BRIEF]);
+    const stage = q('.ca-fileview-stage.is-pdf')!;
+    const [p1, p2] = [...dialog().querySelectorAll<HTMLElement>('.ca-pdf-page')];
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 720, width: 720, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    let scrollTop = 0;
+    Object.defineProperty(stage, 'clientHeight', { value: 724, configurable: true });
+    Object.defineProperty(stage, 'scrollHeight', { value: 866, configurable: true });
+    Object.defineProperty(stage, 'scrollTop', { get: () => scrollTop, set: (v: number) => { scrollTop = v; }, configurable: true });
+    stage.getBoundingClientRect = () => rect(0, 724);
+    p1.getBoundingClientRect = () => rect(20 - scrollTop, 405);
+    p2.getBoundingClientRect = () => rect(441 - scrollTop, 405);
+
+    // Clicking Next scrolls to the bottom of the stage, where slide 2's top (299px) still sits
+    // below the 30% probe (~217px). The scroll handler must keep page 2 selected.
+    scrollIntoView.mockImplementation(() => {
+      scrollTop = 142;
+      stage.dispatchEvent(new Event('scroll'));
+    });
+    const nextBtn = () => q('button[aria-label="Next page"]') as HTMLButtonElement;
+    await click(nextBtn());
+    expect(q('.ca-fileview-nth')?.textContent).toBe('2 / 2');
+    expect(nextBtn().disabled).toBe(true);
+
+    // Scrolling back to the top returns to page 1.
+    act(() => {
+      scrollTop = 0;
+      stage.dispatchEvent(new Event('scroll'));
+    });
+    await settled();
+    expect(q('.ca-fileview-nth')?.textContent).toBe('1 / 2');
+    expect(nextBtn().disabled).toBe(false);
   });
 });
