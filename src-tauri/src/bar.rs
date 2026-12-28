@@ -12,7 +12,10 @@
 //! a window resized as it opens shows its old picture for a frame at the wrong place, since
 //! WebKit draws in a process of its own. A web page takes the clicks on its clear parts too, so
 //! the window takes clicks only while the pointer is on the shape the page says it shows
-//! (`notch_shape`); elsewhere they go through to the menu bar and the apps under it.
+//! (`notch_shape`); elsewhere they go through to the menu bar and the apps under it. macOS counts
+//! those clear parts as covering what's under them all the same, and Apple Pay's sheet asks for no
+//! Touch ID there, so at rest the window is cropped to the shape, its page left as it is under it
+//! (`watch_pointer`, `panel::crop`).
 //!
 //! It's a non-activating panel: macOS lets only those onto another app's full-screen Space. So a
 //! click in the bar doesn't make Codealong the active app, and it doesn't take the keyboard,
@@ -36,7 +39,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -53,6 +56,9 @@ const NOTCH_MENU_ID: &str = "notch-bar";
 const MENU_BAR_MENU_ID: &str = "menu-bar-bar";
 /// How often the pointer is looked at while the bar is docked, to take clicks on the shape only.
 const POINTER_EVERY: Duration = Duration::from_millis(40);
+/// How long the docked bar's shape has been the same before its window is cropped to it: longer
+/// than the page takes over any change of it (Notch.css `--takes`; bar.test.ts holds the two).
+const SETTLED_AFTER: Duration = Duration::from_millis(800);
 /// How often, and how many times after launch, a desktop that shows no tray items is asked again
 /// while the bar floats in the menu bar's place: a panel can come up after Codealong as you log in.
 const TRAY_EVERY: Duration = Duration::from_secs(10);
@@ -277,9 +283,8 @@ struct Bar {
     menu_bar_item: Mutex<Option<CheckMenuItem<Wry>>>,
     /// The notch the page was last told of, while docked.
     notch: Mutex<Option<Notch>>,
-    /// The shape the docked bar shows, in its window's points from the top left (`notch_shape`),
-    /// and whether the pointer was last on it.
-    shape: Mutex<Option<PageRect>>,
+    /// The shape the docked bar shows (`notch_shape`), and whether the pointer was last on it.
+    shape: Mutex<Option<Shape>>,
     on_shape: AtomicBool,
     /// Docked, it has the keyboard, for the session it shows under its pills.
     keys: AtomicBool,
@@ -294,6 +299,36 @@ struct Bar {
     drags: AtomicU64,
     /// Parks `codealong-notch` while the bar is not docked in the notch instead of polling every 40ms.
     notch_wake: Arc<(Mutex<()>, Condvar)>,
+}
+
+/// The shape the docked bar's page shows.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    /// Where it is, in the page's points from its top left.
+    at: PageRect,
+    /// How far past it the page draws, on each side and under it: its corners and its shadow.
+    reach: (f64, f64),
+    /// When it, or the page's size, last changed.
+    since: Instant,
+}
+
+impl Shape {
+    /// The part of the page that shows something, on the screen, given where the page is.
+    fn drawn(&self, page: Rect) -> Rect {
+        let (side, under) = self.reach;
+        let left = (self.at.x - side).floor().max(0.0);
+        let right = (self.at.x + self.at.w + side).ceil().min(page.w);
+        let bottom = (self.at.y + self.at.h + under).ceil().min(page.h);
+        PageRect { x: left, y: 0.0, w: right - left, h: bottom }.to_screen(page)
+    }
+
+    /// What the docked bar's window is cropped to: what shows, while nothing is `using` it (the
+    /// pointer, the keyboard, a drag) and its shape has settled. None is the whole page, which is
+    /// there before the shape grows into it.
+    fn crop(&self, page: Rect, using: bool, now: Instant) -> Option<Rect> {
+        let settled = now.saturating_duration_since(self.since) >= SETTLED_AFTER;
+        (settled && !using).then(|| self.drawn(page))
+    }
 }
 
 /// Counts the places picked for the bar, so a move to the menu bar whose desktop answers after
@@ -414,31 +449,35 @@ pub fn on_shape(p: (f64, f64), window: Rect, shape: PageRect) -> bool {
 
 /// Docked: the window takes clicks while the pointer is on the shape and lets them through
 /// elsewhere, and the page hears when the pointer comes onto the shape and leaves it, since a
-/// window letting clicks through tells its page nothing. On the main thread.
+/// window letting clicks through tells its page nothing. The window is cropped to the shape at
+/// rest, and whole again before the page hears of the pointer. On the main thread.
 fn watch_pointer(app: &AppHandle) {
     let (Some(bar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Bar>()) else {
         return;
     };
-    let (Some(frame), Some(p), Some(shape)) = (panel::frame(&bar), panel::pointer(), state.shape.lock().ok().and_then(|s| *s)) else {
+    let (Some(page), Some(p), Some(shape)) = (panel::content(&bar), panel::pointer(), state.shape.lock().ok().and_then(|s| *s)) else {
         return;
     };
-    let on = on_shape(p, frame, shape);
+    let on = on_shape(p, page, shape.at);
     // A press that began on the shape is the shape's until it's let go: text being selected in
     // the session it shows, a scroll bar being dragged.
     if !on && panel::button_down() && state.on_shape.load(Ordering::Relaxed) {
         return;
     }
+    let using = on || state.keys.load(Ordering::Relaxed) || dragging(app);
+    panel::crop(&bar, shape.crop(page, using, Instant::now()));
     if state.on_shape.swap(on, Ordering::Relaxed) != on {
         panel::set_clickable(&bar, on);
         let _ = app.emit_to(LABEL, "notch-pointer", on);
     }
 }
 
-/// The shape the docked bar's page shows now, in the window's points from its top left.
-pub fn set_shape(app: &AppHandle, shape: PageRect) {
+/// The shape the docked bar's page shows now, in the page's points from its top left, and how far
+/// past it the page draws, on each side and under it.
+pub fn set_shape(app: &AppHandle, at: PageRect, reach: (f64, f64)) {
     let Some(state) = app.try_state::<Bar>() else { return };
     if let Ok(mut s) = state.shape.lock() {
-        *s = Some(shape);
+        *s = Some(Shape { at, reach, since: Instant::now() });
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || watch_pointer(&handle));
@@ -534,7 +573,7 @@ pub fn fit(app: &AppHandle, width: f64, height: f64) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(bar) = handle.get_webview_window(LABEL) else { return };
-        let Some(current) = panel::frame(&bar) else { return };
+        let Some(current) = panel::content(&bar) else { return };
         let (w, h) = (width.ceil(), height.ceil());
         let next = match (mode_of(&handle), notch(&handle)) {
             // Being dragged, it stays under the pointer.
@@ -547,6 +586,11 @@ pub fn fit(app: &AppHandle, width: f64, height: f64) {
         };
         if next != current {
             panel::set_frame(&bar, next);
+            // Docked, the page says where its shape is at this size in a moment: until it has, the
+            // window isn't cropped to where the shape was.
+            if let Some(shape) = handle.state::<Bar>().shape.lock().ok().as_mut().and_then(|s| s.as_mut()) {
+                shape.since = Instant::now();
+            }
         }
     });
 }
@@ -569,9 +613,10 @@ pub fn publish(app: &AppHandle, mut feed: crate::barfeed::BarFeed) {
     let _ = app.emit_to(LABEL, "bar-feed", feed);
 }
 
-/// The bar's window frame, in screen points. On the main thread.
+/// Where the bar's page is, in screen points: its window's frame, but docked and cropped. On the
+/// main thread.
 pub fn frame(app: &AppHandle) -> Option<Rect> {
-    panel::frame(&app.get_webview_window(LABEL)?)
+    panel::content(&app.get_webview_window(LABEL)?)
 }
 
 /// The frame the peek opens by (peek.rs `place`): the floating bar's window, whose card sits
@@ -581,7 +626,7 @@ pub fn peek_frame(app: &AppHandle) -> Option<Rect> {
     let frame = frame(app)?;
     let shape = app.try_state::<Bar>().and_then(|s| s.shape.lock().ok().and_then(|s| *s));
     match (mode_of(app), shape) {
-        (Mode::Notch, Some(s)) => Some(shape_frame(frame, s)),
+        (Mode::Notch, Some(s)) => Some(shape_frame(frame, s.at)),
         _ => Some(frame),
     }
 }
@@ -771,7 +816,7 @@ fn place_for(app: &AppHandle, bar: &tauri::WebviewWindow, mode: Mode) {
         return;
     }
     let notch = notch(app);
-    if let (Some(n), Some(current)) = (notch, panel::frame(bar)) {
+    if let (Some(n), Some(current)) = (notch, panel::content(bar)) {
         panel::set_frame(bar, notch_frame(n, current.w, current.h));
     }
     if let Some(state) = app.try_state::<Bar>() {
@@ -789,7 +834,7 @@ fn place_for(app: &AppHandle, bar: &tauri::WebviewWindow, mode: Mode) {
 /// only a docked bar is dragged. On the main thread.
 pub fn drag(app: &AppHandle, dx: f64) -> bool {
     let (Some(state), Some(bar)) = (app.try_state::<Bar>(), app.get_webview_window(LABEL)) else { return false };
-    let (Some(p), Some(frame)) = (panel::pointer(), panel::frame(&bar)) else { return false };
+    let (Some(p), Some(frame)) = (panel::pointer(), panel::content(&bar)) else { return false };
     if mode_of(app) != Mode::Notch {
         return false;
     }
@@ -816,7 +861,7 @@ fn dragging(app: &AppHandle) -> bool {
 fn follow_drag(app: &AppHandle, n: u64) {
     let (Some(state), Some(bar)) = (app.try_state::<Bar>(), app.get_webview_window(LABEL)) else { return };
     let Some(grab) = state.moving.lock().ok().and_then(|m| *m).filter(|(_, at)| *at == n).map(|(grab, _)| grab) else { return };
-    let (Some(p), Some(frame)) = (panel::pointer(), panel::frame(&bar)) else { return };
+    let (Some(p), Some(frame)) = (panel::pointer(), panel::content(&bar)) else { return };
     let tops = panel::tops();
     let Some(top) = tops.iter().find(|t| t.screen.frame.contains(p)).or(tops.first()) else { return };
     if panel::button_down() {
@@ -996,6 +1041,31 @@ mod tests {
         assert!(on_shape((721.0, 1117.0), window, shape), "its top left corner");
         assert!(!on_shape((863.0, 1080.0), window, shape), "under it, in the window");
         assert!(!on_shape((600.0, 1110.0), window, shape), "beside it, over the menu bar");
+    }
+
+    #[test]
+    fn at_rest_the_window_covers_no_more_than_the_shape() {
+        // The docked bar on a 16-inch MacBook Pro as it was measured (2026-12-28): the page 1081
+        // by 998, most of the screen, and closed only the notch and its sides showing.
+        let page = r(324.0, 119.0, 1081.0, 998.0);
+        let start = Instant::now();
+        let closed = Shape { at: PageRect { x: 404.0, y: 0.0, w: 273.0, h: 32.0 }, reach: (6.0, 0.0), since: start };
+        let rest = start + SETTLED_AFTER;
+        let crop = closed.crop(page, false, rest).expect("cropped at rest");
+        // Within the menu bar (33 tall there), so an Apple Pay sheet is never under it.
+        assert_eq!(crop, r(722.0, 1085.0, 285.0, 32.0));
+        assert_eq!(crop.top(), page.top());
+        // Whole while it's used, and until a change of the shape has played out.
+        assert_eq!(closed.crop(page, true, rest), None);
+        assert_eq!(closed.crop(page, false, rest - Duration::from_millis(1)), None);
+        // Open and pinned, it has the shape and its shadow, and never more than the page.
+        let open = Shape { at: PageRect { x: 200.0, y: 0.0, w: 681.0, h: 66.0 }, reach: (20.0, 32.0), since: start };
+        assert_eq!(open.crop(page, false, rest), Some(r(504.0, 1019.0, 721.0, 98.0)));
+        let full = Shape { at: PageRect { x: 5.0, y: 0.0, w: 1071.0, h: 990.0 }, ..open };
+        assert_eq!(full.crop(page, false, rest), Some(page));
+        // A shape at a fraction of a point is all there.
+        let half = Shape { at: PageRect { x: 404.5, y: 0.0, w: 273.0, h: 32.5 }, ..closed };
+        assert_eq!(half.crop(page, false, rest), Some(r(722.0, 1084.0, 286.0, 33.0)));
     }
 
     #[test]

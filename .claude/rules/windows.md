@@ -38,13 +38,29 @@ links macOS opens with it) is in `tauri.md`.
   or fully covered (`panel::on_screen`).
 - Every window's level, and why each is where it is: `panel.rs` (`Level`; its test lists them as
   AppKit counts them, the menu bar being 24 and its status items 25).
-- The notch: how it's found and how the docked bar's window keeps one size and takes clicks only
+- The notch: how it's found and how the docked bar's page keeps one size and takes clicks only
   on its shape: `bar.rs` (module header, `notch_of`, `watch_pointer`), `panel.rs` (`Top`),
   `src/bar.ts` (`NOTCH`, `notchSizes`). On a 16-inch MacBook Pro (2026-09-28) the safe area is
   32, the notch 185 wide and the menu bar 33 tall (`frame` top less `visibleFrame` top). The
   screen it's dragged to is kept by the display's UUID (`CGDisplayCreateUUIDFromDisplayID` on
   its `NSScreenNumber`): the number alone can change when a display is plugged in again, and two
   of one model share a name (`os/windows/macos.rs` `display_id`, `bar.rs` `notch_on`, `drag`).
+- A window over Apple Pay's sheet, or the App Store's, keeps it from asking for Touch ID, however
+  clear it is and though it lets clicks through (issue 774): the sheet comes up without the prompt,
+  and PassKit logs `Payment UI is occluded: true`. PassKit asks AppKit's private
+  `NSOcclusionDetectionView` (named in PaymentUIBase's symbols), so what counts was measured with
+  one in a small window (macOS 27.2.1, 2026-12-28; `isOccluded` read by key, its layer kept
+  animating, as the verdict lapses to occluded about a second after it stops drawing). A clear
+  window with nothing in it doesn't cover, nor one at alpha 0, but a WKWebView covers all of its
+  window, wherever it draws, whether or not the window ignores the mouse; a layer mask or a
+  clipping view round it changes nothing, and only a smaller window does. `occlusionState` says
+  nothing of it: a window under a clear one is still visible. The closed notch's window was 1081 by
+  998 over the middle of the screen, so at rest it's cropped to what it draws, and the page keeps
+  its size and place under it: `bar.rs` (`Shape::crop`, `watch_pointer`), `os/windows/macos.rs`
+  (`crop`). Filmed with ScreenCaptureKit (a process may film its own windows without asking), a
+  page left at its size stayed put in every frame of 60 crops and restores; one resized with its
+  window was out of place or gone in 5 frames of 83. A new window that stays up with a clear page
+  needs the same.
 - The docked bar has the keyboard only while it shows a session, and gives it back through an
   unseen panel that takes it and is ordered out: a panel ordered out and in again, even in one
   turn of the run loop, has WebKit hide its page until it draws again, and the notch blinked

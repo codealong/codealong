@@ -290,7 +290,7 @@ export interface AppCommands {
   move_session: { args: { key: string; account?: string | null; lane?: string | null; model?: string | null; effort?: string | null; place?: Place | null; prompt?: string | null; keep?: boolean | null }; result: Started };
   notch_drag: { args: { dx: number }; result: boolean };
   notch_keys: { args: { on: boolean }; result: void };
-  notch_shape: { args: { x: number; y: number; w: number; h: number }; result: void };
+  notch_shape: { args: { x: number; y: number; w: number; h: number; side: number; under: number }; result: void };
   open_account_settings: { args: { account: string }; result: void };
   open_at_login: { args: Record<string, never>; result: AtLogin };
   open_attachment: { args: { path: string }; result: void };

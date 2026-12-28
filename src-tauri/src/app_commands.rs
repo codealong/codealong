@@ -383,11 +383,11 @@ async fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: 
             if !rename && kept::raise_session(&app, &key, focus) {
                 return Ok(());
             }
-            // The pill is in the window that asked: the bar or a card on the desktop, measured from its
-            // frame, or a row in a board window's page, from its inside, which is under the title bar on
-            // Linux and Windows.
+            // The pill is in the page of the window that asked, and measured from it: the bar, which
+            // reaches past its window while that's cropped, a card on the desktop, or a row in a board
+            // window, whose page is under the title bar on Linux and Windows.
             let beside = beside.unwrap_or(false).then(|| window.label().to_string());
-            let host = if beside.is_some() { panel::content(&window) } else { panel::frame(&window) };
+            let host = panel::content(&window);
             let pill = pill.and_then(|p| host.map(|host| (host, p)));
             peek::open(&app, target, pill, beside, face.unwrap_or(false), focus || rename, rename).map_err(words)
         },
@@ -761,11 +761,12 @@ fn bar_mode(app: tauri::AppHandle) -> bar::ModeView {
     bar::mode_view(&app)
 }
 
-/// The shape the docked bar shows now, in its window's points from the top left: the window takes
-/// clicks only on it.
+/// The shape the docked bar shows now, in its page's points from the top left, and how far past it
+/// the page draws, on each `side` and `under` it: the window takes clicks only on the shape, and at
+/// rest is no bigger than what's drawn.
 #[tauri::command]
-fn notch_shape(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) {
-    bar::set_shape(&app, geometry::PageRect { x, y, w, h });
+fn notch_shape(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64, side: f64, under: f64) {
+    bar::set_shape(&app, geometry::PageRect { x, y, w, h }, (side, under));
 }
 
 /// The notch itself is being dragged, `dx` across since the button went down: the engine takes
@@ -796,10 +797,10 @@ fn notch_keys(app: tauri::AppHandle, on: bool) {
 }
 
 /// Keeps the session the docked bar shows on the desktop, in a window of its own where its card
-/// is (kept.rs): the card as the bar's page measured it, in its window's points from the top left.
+/// is (kept.rs): the card as the bar's page measured it, in its own points from the top left.
 #[tauri::command]
 fn keep_notch_session(app: tauri::AppHandle, window: tauri::WebviewWindow, key: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    let host = panel::frame(&window).ok_or_else(|| "The bar isn't there.".to_string())?;
+    let host = panel::content(&window).ok_or_else(|| "The bar isn't there.".to_string())?;
     let card = geometry::PageRect { x, y, w, h }.to_screen(host);
     kept::keep(&app, key, card, true).map(|_| ()).map_err(words)
 }
@@ -1679,7 +1680,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(quick_shortcut(which: Option<quick::Keys>) -> quick::ShortcutStatus),
         app_cmd!(pause_quick_shortcut(paused: bool) -> ()),
         app_cmd!(bar_mode() -> bar::ModeView),
-        app_cmd!(notch_shape(x: f64, y: f64, w: f64, h: f64) -> ()),
+        app_cmd!(notch_shape(x: f64, y: f64, w: f64, h: f64, side: f64, under: f64) -> ()),
         app_cmd!(notch_drag(dx: f64) -> bool),
         app_cmd!(set_bar_mode(mode: bar::Mode) -> ()),
         app_cmd!(set_notch_open(keep: bool) -> ()),

@@ -44,6 +44,7 @@
       fitsAtStart = fits().length;
       var s = lastShape();
       check('says its closed shape', s.w === closedW && s.h === 32 && s.y === 0, JSON.stringify(s));
+      check('draws nothing under it closed, where its window would hold Touch ID back', s.under === 0 && s.side === 6, JSON.stringify(s));
       var count = document.querySelector('.ca-notch-side.is-right .ca-notch-count');
       check('shows a count', !!count);
       shut = { kind: /is-(needs|error|reviews|merges|due|unread|working)/.exec(count.className)[1], n: Number(count.textContent) };
@@ -86,6 +87,7 @@
           check('the corner reaches under the shape, in step with it throughout', least >= 2.5 && most - least < 0.5, 'overlap ' + least.toFixed(2) + ' to ' + most.toFixed(2));
           check('the shadow shows open', getComputedStyle(document.querySelector('.ca-notch-shadow')).opacity === '1');
           check('says its open shape', lastShape().w > closedW && lastShape().h > 32, JSON.stringify(lastShape()));
+          check('and the room its shadow takes', lastShape().side === 20 && lastShape().under === 32, JSON.stringify(lastShape()));
           check('the line below', all('.ca-notch-body .ca-line-bead').length > 0);
           check('and the mark back beside the camera', getComputedStyle(document.querySelector('.ca-notch-side.is-left .ca-hud-mark')).opacity === '1' && getComputedStyle(document.querySelector('.ca-notch-shut')).opacity === '0');
           // Closed, the count was all of what each kind open counts that waits on you, or what's

@@ -203,6 +203,10 @@ pub fn set_frame(w: &WebviewWindow, r: Rect) {
     let _ = w.set_size(PhysicalSize::new((width - bw).max(1.0).round() as u32, (height - bh).max(1.0).round() as u32));
 }
 
+/// Nothing to do: it's macOS that takes a page's clear parts for a cover over what's under them,
+/// and holds Touch ID back there (`macos.rs`). The window stays as big as its page.
+pub fn crop(_w: &WebviewWindow, _part: Option<Rect>) {}
+
 /// A monitor as Windows lists it: its rectangle and work area in physical pixels, whether it's
 /// the primary one, its device's name (`\\.\DISPLAY1`) and its scale.
 struct Monitor {

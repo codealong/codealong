@@ -1,5 +1,9 @@
+// @ts-expect-error no @types/node
+import { readFileSync } from 'node:fs';
+// @ts-expect-error no @types/node
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { closedWing, currentRow, elsewhereWaits, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchDragged, notchLineRoom, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type NotchHolds, type NotchRow } from './bar';
+import { closedWing, currentRow, elsewhereWaits, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchDragged, notchLineRoom, notchReach, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type NotchHolds, type NotchRow } from './bar';
 import { inQueueOrder, leftAfter, placeOf, queueKinds, stepTo, WAITS } from './queue';
 import { ALL_PROJECTS, QUEUE_READS, queueRows } from './quick';
 import * as fx from './testing/fixtures';
@@ -115,6 +119,28 @@ describe('the bar docked in the notch', () => {
   it('opens a session no taller than the screen has room for, and never too short to read', () => {
     expect(sizes(60, { w: 1512, h: 500 }).session.h).toBe(500 - NOTCH.session.clear);
     expect(sizes(60, { w: 1512, h: 200 }).session.h).toBe(UNDER + NOTCH.session.least);
+  });
+
+  it('says how far past the shape it draws, which is all the window keeps round it at rest', () => {
+    // Closed, nothing under it: the window stays within the menu bar, off an Apple Pay sheet.
+    for (const state of ['closed', 'hover'] as const) expect(notchReach(state)).toEqual({ side: NOTCH.ear.closed, under: 0 });
+    for (const state of ['line', 'session', 'end'] as const) {
+      const reach = notchReach(state);
+      expect(reach.under).toBe(NOTCH.shadow.bottom);
+      expect(reach.side).toBeGreaterThanOrEqual(Math.max(NOTCH.ear.open, NOTCH.shadow.side));
+      // The page has that room round the biggest shape.
+      const s = sizes(60, screen, { w: 5000, h: 5000 });
+      expect(s.full.w + 2 * reach.side).toBeLessThanOrEqual(s.window.w);
+      expect(s.full.h + reach.under).toBeLessThanOrEqual(s.window.h);
+    }
+  });
+
+  it('changes shape in less time than its window waits to be cropped to it', () => {
+    const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+    const takes = [...read('./ui/Notch.css').matchAll(/--takes: ([\d.]+)s;/g)].map((m) => Number(m[1]) * 1000);
+    expect(takes.length).toBeGreaterThanOrEqual(3);
+    const waits = Number(/const SETTLED_AFTER: Duration = Duration::from_millis\((\d+)\);/.exec(read('../src-tauri/src/bar.rs'))![1]);
+    expect(Math.max(...takes)).toBeLessThan(waits);
   });
 
   it('takes the size you drag the session to, within what there’s room for', () => {
