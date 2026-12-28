@@ -376,7 +376,8 @@ be lost (anything uncommitted, a commit that's on no remote and not in the defau
 or merge under way, files saved from connectors, another session at work there), and then it
 stays, and the toast says why. The repo's `WorktreeRemove` hook, where there is one, takes it down.
 Its branch goes with it where git's `branch -d` lets it, which keeps a branch whose work is merged
-nowhere. Codealong answers the question where it can read it off the session's terminal (a Rex or
+nowhere. A [reusable worktree](#reusable-worktrees) is never removed, so a session that holds one
+has its terminal closed instead, with no `/exit`. Codealong answers the question where it can read it off the session's terminal (a Rex or
 tmux terminal, or one of its own), so the session leaves your lists at once and doesn't come back
 to ask. One it can't answer stays, waiting on you: in a terminal it can't read (Ghostty, iTerm2,
 Terminal), where a key pressed blind could answer some other dialog, and in a session started
