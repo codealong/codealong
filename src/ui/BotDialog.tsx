@@ -65,7 +65,7 @@ const HINT = "Who it is, what it looks after and how: each of its sessions start
 const NEW_BOT_LEDE = "An agent with a name of its own that keeps one session going for you, woken by its schedules and by what's sent to it. Or just start a session and ask it to make the bot you want.";
 
 /** What keeping watch is, said where it's picked. */
-const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and tags and suggests replies for what waits on you. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
+const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a session idle for 12 hours, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, tags and suggests replies for what waits on you, and suggests archiving or revisiting idle sessions. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
 
 
 /** A new bot's draft, starting in `folder`. */

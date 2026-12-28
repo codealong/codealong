@@ -3208,6 +3208,15 @@ mod tests {
         assert!(!by_agent.ok && by_agent.error.as_deref().unwrap_or("").contains("merged only by your click"), "{by_agent:?}");
         let unverified = dispatch_call(&plain, "bot_merge", args, None, None, None);
         assert!(!unverified.ok && unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
+
+        // Same for a bot's ask's archive choice: only Codealong's own window.
+        let arch_args = serde_json::json!({ "bot": "watch", "ask": "ask-a", "keys": ["claude:claude:s1"] });
+        let script = dispatch_call(&plain, "bot_archive", arch_args.clone(), None, None, Some(std::process::id()));
+        assert!(!script.ok && script.error.as_deref().unwrap_or("").contains("archived only by your click"), "{script:?}");
+        let by_agent = dispatch_call(&with_agent, "bot_archive", arch_args.clone(), None, None, Some(std::process::id()));
+        assert!(!by_agent.ok && by_agent.error.as_deref().unwrap_or("").contains("archived only by your click"), "{by_agent:?}");
+        let unverified = dispatch_call(&plain, "bot_archive", arch_args, None, None, None);
+        assert!(!unverified.ok && unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
     }
 
     /// A process that subscribes as a view naming another process (here this test, naming its

@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, Profile, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotArchived, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, Profile, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -75,6 +75,14 @@ export async function deliverToBot(id: string, text: string, now = false): Promi
 export async function botMerge(bot: string, ask: string, head: string): Promise<BotMerged> {
   if (!inTauri) throw new Error('Merging needs the app.');
   return serverCall('bot_merge', { bot, ask, head });
+}
+
+/** Your click on the choice of a bot's ask that archives idle sessions (calls.rs `bot_archive`):
+ *  Codealong re-checks each checked session on the live board, archives the ones still idle and
+ *  unchanged in one batch, and records your answer. A refusal is the error; the ask stays open. */
+export async function botArchive(bot: string, ask: string, keys: string[]): Promise<BotArchived> {
+  if (!inTauri) throw new Error('Archiving needs the app.');
+  return serverCall('bot_archive', { bot, ask, keys });
 }
 
 /** Checks which boundary groups keep `session` (Put under bot) or a new helper on `account`

@@ -24,6 +24,7 @@
 //! reaches other people or can't be undone (`refused`), and starts and messages sessions only
 //! where its bot lets it (`May`).
 
+pub mod archive;
 pub mod cross;
 pub mod handover;
 pub mod home;
@@ -363,6 +364,10 @@ pub enum Op {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         merge: Option<codealong_peer::bots::AskMerge>,
+        /// The idle sessions one of its choices archives when you pick it (archive.rs).
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        archive: Option<codealong_peer::bots::AskArchive>,
         /// Its helpers it asks for (`bot ask --for`), by key: a question a helper's turn ended on.
         /// Your answer goes to each as yours (actions/bots.rs `pass_on_answer`).
         #[serde(default)]
@@ -491,10 +496,11 @@ fn matches_ask(a: &voice::OpenAsk, ask_id: Option<&str>, at: i64) -> bool {
 }
 
 /// What an ask is about, besides its questions (`Op::Ask`): what it links to, the PR one of its
-/// choices merges, and the helpers it asks for.
+/// choices merges, the idle sessions one of its choices archives, and the helpers it asks for.
 struct Asked {
     about: Vec<String>,
     merge: Option<codealong_peer::bots::AskMerge>,
+    archive: Option<codealong_peer::bots::AskArchive>,
     helpers: Vec<String>,
 }
 
@@ -524,12 +530,15 @@ pub(crate) fn helps_bot(board: &Board, bot_id: &str, key: &str) -> bool {
 /// (`helpers`), each one of its own (`helps_bot`), and links to them as what it's about too. One
 /// about a PR or a todo that's another bot's is turned down.
 #[allow(clippy::too_many_arguments)]
-fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, asked: Asked, now: i64) -> Result<voice::Entry> {
-    let Asked { about, merge, helpers } = asked;
+fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, cfg: &Config, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, asked: Asked, now: i64) -> Result<voice::Entry> {
+    let Asked { about, merge, archive, helpers } = asked;
     let (s, bot) = speaking(by, board)?;
     let helpers = helpers_asked_for(board, &bot.id, helpers)?;
     if merge.is_some() && !helpers.is_empty() {
         bail!("An ask for helpers can't merge a PR: ask about the merge on its own.");
+    }
+    if archive.is_some() && (!helpers.is_empty() || merge.is_some()) {
+        bail!("An archive card goes on its own single-question ask, without a merge or `--for` helpers.");
     }
     let title = title.trim().to_string();
     let text = text.trim().to_string();
@@ -540,6 +549,20 @@ fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, ti
             o.description = Some(merge::described(m));
         }
     }
+    let archive = match archive {
+        Some(a) => {
+            archive::fits(&a, &questions, &[]).map_err(anyhow::Error::msg)?;
+            let Some(board) = board else {
+                bail!("Codealong can't verify sessions to archive just now: ask again in a moment.");
+            };
+            let resolved = archive::resolve(&a, board, cfg, by, now).map_err(anyhow::Error::msg)?;
+            for o in questions.iter_mut().flat_map(|q| q.options.iter_mut()).filter(|o| o.label == resolved.option) {
+                o.description = Some(archive::described(&resolved));
+            }
+            Some(resolved)
+        }
+        None => None,
+    };
     let mut about: Vec<String> = about.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
     for h in &helpers {
         if !about.contains(h) {
@@ -551,7 +574,7 @@ fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, ti
     if let Some(why) = board.and_then(|b| owner::refuses(b, &owner::handed_in(support), &bot.id, about.iter().map(String::as_str).chain(merges.as_deref()))) {
         bail!(why);
     }
-    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, merge, helpers, ..voice::Entry::default() };
+    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, merge, archive, helpers, ..voice::Entry::default() };
     voice::append_in(support, &bot.id, std::slice::from_ref(&asked))?;
     Ok(asked)
 }
@@ -671,7 +694,7 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Opti
         bail!("That question of {}'s isn't open any more: it's been answered or dismissed.", bot.name)
     };
     let answers = normalize_answers(&asked, answers, text)?;
-    if let Some(why) = merge::refuses_answer(&bot.id, &asked, &answers) {
+    if let Some(why) = merge::refuses_answer(&bot.id, &asked, &answers).or_else(|| archive::refuses_answer(&bot.id, &asked, &answers)) {
         bail!(why);
     }
     if cross::is_question(&asked.id) {
@@ -716,6 +739,9 @@ fn dismiss_ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Bo
     };
     if merge::under_way(&bot.id, &asked.id) {
         bail!("Codealong is merging a PR from that ask now: it closes once that's done.");
+    }
+    if archive::under_way(&bot.id, &asked.id) {
+        bail!("Codealong is archiving sessions from that ask now: it closes once that's done.");
     }
     // Codealong's question whether its next session may cross a boundary is yours alone, and its
     // dismissal keeps what waited on it waiting, which the bot isn't told of (cross.rs).
@@ -909,7 +935,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::HandOver { hand } => OpResult::HandedOver(handover::apply_in(support, hand, by, board, cfg, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
-        Op::Ask { title, text, question, choices, questions, about, merge, helpers } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, Asked { about, merge, helpers }, now)?),
+        Op::Ask { title, text, question, choices, questions, about, merge, archive, helpers } => OpResult::Said(ask_in(support, by, board, cfg, &title, &text, &question, choices, questions, Asked { about, merge, archive, helpers }, now)?),
         Op::Answer { id, ask_id, at, answers, text } => answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?,
         Op::DismissAsk { id, ask_id, at, reason } => OpResult::Said(dismiss_ask_in(support, by, board, &id, ask_id.as_deref(), at, &reason, now)?),
     };

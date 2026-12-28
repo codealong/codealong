@@ -8613,7 +8613,8 @@ An orchestrator from before they were bots, which kept a session of its own, bec
 Codealong started: its bot took over its session, its earlier ones and its notes, and its account
 and what it may do. Its watch wakes it only when
 something it keeps watch over needs a look: a session that starts to wait on you (a call to allow,
-a question, an error; not another bot's question, which that bot asks you itself), a PR its sessions worked on, or of yours, approved, sent back or failing its
+a question, an error; not another bot's question, which that bot asks you itself), a non-bot session
+that has sat idle or stopped for 12 hours (once per idle stretch), a PR its sessions worked on, or of yours, approved, sent back or failing its
 checks while no session of its own is told of it (its nudge), and two agents working in one linked
 worktree at once, and a teammate's shared session that names the same branch or issue as one of
 yours (*Check for overlapping work*). A finished turn, or a PR opened or merged, isn't a run of its own: Codealong
@@ -8624,8 +8625,10 @@ several cost no more than what happens in their projects. A run that comes while
 work waits for its turn to end, several in one message.
 
 Each run it reads what changed (`codealong changes`, kept to what it keeps watch over), tags what
-waits on you and suggests replies (*Suggested replies*), moves what can't wait to the top, and
-points out agents getting in each other's way: two sessions in one worktree, two on one task, a
+waits on you and suggests replies (*Suggested replies*), moves what can't wait to the top, reviews
+sessions that have sat idle for 12 hours (offering a one-click archive ask card for finished ones
+and clickable links with suggested next replies for ones still waiting on work, keeping them in
+Idle), and points out agents getting in each other's way: two sessions in one worktree, two on one task, a
 teammate's session on the work of one of yours, PRs touching the same code, a production change
 planned while a deploy runs. A project's sessions are
 its own orchestrator's while that one is on, else All projects', so two never read the same session.
@@ -8680,7 +8683,8 @@ chats, listed together only for having no folder of yours); teammates' shared se
 or turned to other work, saying which session of yours names the same branch or issue; pairs of sessions messaging each other
 back and forth (each pair once, and again when they've sent more); and how many headless runs
 (*Headless runs*) changed in each folder, rather than a line each. With them comes every session that waits on
-you now, whether each has suggestions or a tag, and why Codealong took away ones it had. It tells
+you now, whether each has suggestions or a tag, and why Codealong took away ones it had, plus
+non-bot sessions that have sat idle or stopped for 12 hours (`idle`). It tells
 by difference from what that run saw,
 kept for a week in `changes.json`, so a busy app or GitHub not answering never makes a session or a
 PR look new, nor a todo look removed while the app starts: what it couldn't read it says, and tells

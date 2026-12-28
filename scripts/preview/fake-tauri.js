@@ -977,6 +977,54 @@ function withBots(out, opts) {
       Object.assign(home.session, { status: 'needs', asks: true, statusSince: mergeAsk.at, excerpt: 'Asks you · ' + mergeAsk.title });
     }
   }
+  // With `archiving`, its one open ask suggests archiving two stale idle sessions (bots/archive.rs
+  // `AskArchive`) and revisiting another with a session link; `archiving: 'stale'` sets `at` before
+  // their `lastActivity` so the card shows them active since it asked; `archiving: 'answered'` has
+  // them archived from the ask already.
+  if (opts.archiving) {
+    var s1 = (byKey('claude:claude:old-nav') || others[0] || home).session;
+    var s2 = (byKey('claude:claude:legacy-cleanup') || others[1] || home).session;
+    var revisit = (byKey('codex:codex:rate-limits') || byKey('claude:claude2:billing-retries') || others[2] || home).session;
+    var stale = opts.archiving === 'stale';
+    var archiveQ = 'Archive these finished idle sessions?';
+    var archive = {
+      option: 'Archive ready sessions',
+      sessions: [
+        { key: s1.key, title: s1.title, reason: 'Old navigation removed and merged 3d ago.', at: stale ? s1.lastActivity - min : s1.lastActivity },
+        { key: s2.key, title: s2.title, reason: 'Stopped 20d ago with no unsaved edits.', at: stale ? s2.lastActivity - min : s2.lastActivity },
+      ],
+    };
+    var archiveAsk = {
+      kind: 'ask',
+      id: 'ask-archive',
+      at: now - 5 * min,
+      session: key,
+      n: 14,
+      title: 'Idle sessions to clean up or revisit',
+      text: 'Two idle sessions look finished and safe to archive below. Also worth revisiting: [' + revisit.title + '](codealong://session/' + revisit.key + ') (PR waiting on review, tagged with a suggested follow-up).',
+      about: ['codealong://session/' + revisit.key],
+      questions: [
+        {
+          question: archiveQ,
+          options: [
+            { label: 'Archive ready sessions', description: 'Codealong archives 2 sessions (“' + s1.title + '”, “' + s2.title + '”) and removes their clean worktrees, picked in Codealong on the bot’s machine.' },
+            { label: 'Keep open', description: 'Leave them in Idle for now.' },
+          ],
+          multiSelect: false,
+        },
+      ],
+      archive: archive,
+    };
+    window.__BOT_SAID__.push(archiveAsk);
+    var arcBot = out.bots.filter(function (b) { return b.id === 'b-sec'; })[0];
+    if (opts.archiving === 'answered') {
+      window.__BOT_SAID__.push({ kind: 'you', at: now - 2 * min, replyTo: 'ask-archive', text: 'Codealong archived 2 sessions on your user’s click: “' + s1.title + '”, “' + s2.title + '”.', answers: { [archiveQ]: ['Archive ready sessions'] } });
+      arcBot.asks = [];
+    } else {
+      arcBot.asks = [{ id: archiveAsk.id, at: archiveAsk.at, title: archiveAsk.title, text: archiveAsk.text, about: archiveAsk.about, questions: archiveAsk.questions, archive: archive }];
+      Object.assign(home.session, { status: 'needs', asks: true, statusSince: archiveAsk.at, excerpt: 'Asks you · ' + archiveAsk.title });
+    }
+  }
   // Its session says its status as what it's doing, as the engine marks it (bots.rs `mark_status`).
   home.session.detail = '2 at work · 1 asks you · a PR to review · next sweep 9:00';
   out.schedules = (out.schedules || []).concat([

@@ -280,6 +280,12 @@
   gap: 3px;
   color: var(--pr-merged);
 }
+.ca-botask-past-status.is-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--suggest);
+}
 .ca-botask-done {
   margin: 0;
   color: var(--ink-2);

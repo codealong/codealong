@@ -153,7 +153,7 @@ pub(super) struct BotAskArgs {
     /// A helper of yours whose turn ended on this question (a go-ahead, a choice only your user makes), by key: their answer goes to it as their own words, as well as to you. Give it more than once for more.
     #[arg(long = "for", value_name = "HELPER")]
     pub(super) helpers: Vec<String>,
-    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`, `for`). For a merge queue, put `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single question. Your user's click on the bot's machine queues just that commit under their GitHub sign-in. Otherwise omit `merge` for a plain answer from any device. An explicit merge card for a direct merge also takes `"method": "merge|squash|rebase"`.
+    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`, `for`). For a merge queue, put `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single question. Your user's click on the bot's machine queues just that commit under their GitHub sign-in. Otherwise omit `merge` for a plain answer from any device. An explicit merge card for a direct merge also takes `"method": "merge|squash|rebase"`. To offer one-click archiving of finished idle sessions, put `"archive": {"sessions": [{"key": "<key>", "reason": "<brief why>"}]}` on one option of a single question alongside a non-archiving option; Codealong verifies each session on click and archives only the ones your user keeps checked.
     #[arg(long, conflicts_with_all = ["question", "dismiss"])]
     pub(super) file: Option<String>,
     /// Withdraw an open ask by its id (`ask-…`).
@@ -460,14 +460,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             return Ok(());
         }
         BotCmd::Asks { bot } => return list_asks(c, bot.as_deref(), json),
-        BotCmd::Ask(a) => match ask_op(a)? {
-            // The helpers it's for by their keys, as an id or its start names them.
-            Op::Ask { title, text, question, choices, questions, about, merge, helpers } => {
-                let helpers = helpers.iter().map(|h| super::lookup::resolve_any_session(c, h)).collect::<Result<Vec<_>>>()?;
-                Op::Ask { title, text, question, choices, questions, about, merge, helpers }
-            }
-            op => op,
-        },
+        BotCmd::Ask(a) => ask_op(c, a)?,
         // Run before the client is made, its stdout being the harness's connection (cli.rs `main`).
         BotCmd::Mcp { bot, n } => std::process::exit(super::mcp::bot_mcp(&bot, n)),
     };
@@ -639,6 +632,9 @@ fn print_op_result(done: OpResult, has_server: bool, had_session: bool) {
             println!("Asked ({}), in its conversation: your user answers there, and their answer comes to you.", e.id);
             if let Some(m) = &e.merge {
                 println!("{}", bots::merge::asked_line(m));
+            }
+            if let Some(a) = &e.archive {
+                println!("{}", bots::archive::asked_line(a));
             }
         }
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => println!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask")),
@@ -913,18 +909,32 @@ fn ended_words(p: &schedules::PastSession) -> &'static str {
     }
 }
 
-/// Parses `codealong bot ask` into an `Op::Ask` or `Op::DismissAsk`.
-fn ask_op(a: BotAskArgs) -> Result<Op> {
+/// Parses `codealong bot ask` into an `Op::Ask` or `Op::DismissAsk`, resolving any `--for`
+/// helper references and `archive.sessions` keys to full session keys.
+fn ask_op(c: &mut Client, a: BotAskArgs) -> Result<Op> {
     if let Some(ask_id) = a.dismiss {
         return Ok(Op::DismissAsk { id: a.bot.unwrap_or_default(), ask_id: Some(ask_id), at: 0, reason: a.reason.unwrap_or_default() });
     }
-    if let Some(path) = a.file {
+    let op = if let Some(path) = a.file {
         let raw = message_of(None, Some(path))?;
         let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| anyhow!("Couldn't parse ask JSON: {e}"))?;
-        return super::mcp::parse_ask_args(&val).map_err(|e| anyhow!("{e}"));
+        super::mcp::parse_ask_args(&val).map_err(|e| anyhow!("{e}"))?
+    } else {
+        let question = message_of(a.question, None)?;
+        Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about, merge: None, archive: None, helpers: a.helpers }
+    };
+    match op {
+        Op::Ask { title, text, question, choices, questions, about, merge, mut archive, helpers } => {
+            let helpers = helpers.iter().map(|h| super::lookup::resolve_any_session(c, h)).collect::<Result<Vec<_>>>()?;
+            if let Some(arc) = archive.as_mut() {
+                for s in &mut arc.sessions {
+                    s.key = super::lookup::resolve_any_session(c, &s.key)?;
+                }
+            }
+            Ok(Op::Ask { title, text, question, choices, questions, about, merge, archive, helpers })
+        }
+        other => Ok(other),
     }
-    let question = message_of(a.question, None)?;
-    Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about, merge: None, helpers: a.helpers })
 }
 
 /// Lists open asks awaiting your user's answer for `bot` (or for the current bot session when

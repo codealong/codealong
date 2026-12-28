@@ -1842,6 +1842,14 @@ calls! {
         bots::bot_merge(c, bot, ask, head)
     }
 
+    /// Your click on the choice of a bot's ask that archives idle sessions (bots/archive.rs
+    /// `pick_in`): re-checks each selected session on the live board, archives the ones still idle
+    /// and unchanged in one batch, records your answer, and tells the bot. Refused to agents and
+    /// to bots on other machines.
+    fn bot_archive(c, bot: String, ask: String, keys: Vec<String>) -> Result<crate::bots::archive::Picked, String> {
+        bots::bot_archive(c, bot, ask, keys)
+    }
+
     /// A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before
     /// the `before`th.
     fn bot_conversation(c, bot: String, before: Option<u32>, limit: u32) -> Result<crate::bots::voice::Conversation, String> {

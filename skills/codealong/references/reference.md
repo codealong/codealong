@@ -244,12 +244,16 @@ Commands:
                 (`untagged`, `unsuggested`: it was sent a prompt, or a turn of its
                 started, since), and `helper` when it works for another agent or a PR
                 (`start --helper`, an automatic review), whose reply is that agent's or
-                PR's to read, not a question for you. It prints a `cursor`: give it to
-                --since next time, and what changed is told by difference from what this
-                look saw, so a busy app or a GitHub error never makes a session or a PR
-                look new. What it couldn't read is said in `notes`, and told once it can
-                be. Without --since, or with a duration, it goes by times alone, which
-                can't tell a review's change. The session running it is left out
+                PR's to read, not a question for you; and every non-bot, non-helper idle
+                or stopped session quiet for at least 12 hours (`idle`, oldest idle
+                first, with its worktree, `unsaved`, PRs, todos, `idleSince`,
+                `lastPromptAt`, tags, suggestions, and latest turn text within
+                `--texts`). It prints a `cursor`: give it to --since next time, and what
+                changed is told by difference from what this look saw, so a busy app or
+                a GitHub error never makes a session or a PR look new. What it couldn't
+                read is said in `notes`, and told once it can be. Without --since, or
+                with a duration, it goes by times alone, which can't tell a review's
+                change. The session running it is left out
   hygiene       Processes left over from old sessions, and this machine's load, memory
                 and swap, for keeping a machine with many agents usable. It lists: the
                 processes of sessions quiet for --after (an agent's own process and what
@@ -3730,7 +3734,11 @@ Options:
           question. Your user's click on the bot's machine queues just that commit under
           their GitHub sign-in. Otherwise omit `merge` for a plain answer from any
           device. An explicit merge card for a direct merge also takes `"method":
-          "merge|squash|rebase"`
+          "merge|squash|rebase"`. To offer one-click archiving of finished idle
+          sessions, put `"archive": {"sessions": [{"key": "<key>", "reason": "<brief
+          why>"}]}` on one option of a single question alongside a non-archiving option;
+          Codealong verifies each session on click and archives only the ones your user
+          keeps checked
 
       --dismiss <ASK_ID>
           Withdraw an open ask by its id (`ask-…`)
@@ -7699,11 +7707,14 @@ the worktree they ran in (`headless`). With them, every session that waits on yo
 replies or a tag, why Codealong took away ones it had (`untagged`, `unsuggested`: it was
 sent a prompt, or a turn of its started, since), and `helper` when it works for another
 agent or a PR (`start --helper`, an automatic review), whose reply is that agent's or
-PR's to read, not a question for you. It prints a `cursor`: give it to --since next
-time, and what changed is told by difference from what this look saw, so a busy app or a
-GitHub error never makes a session or a PR look new. What it couldn't read is said in
-`notes`, and told once it can be. Without --since, or with a duration, it goes by times
-alone, which can't tell a review's change. The session running it is left out
+PR's to read, not a question for you; and every non-bot, non-helper idle or stopped
+session quiet for at least 12 hours (`idle`, oldest idle first, with its worktree,
+`unsaved`, PRs, todos, `idleSince`, `lastPromptAt`, tags, suggestions, and latest turn
+text within `--texts`). It prints a `cursor`: give it to --since next time, and what
+changed is told by difference from what this look saw, so a busy app or a GitHub error
+never makes a session or a PR look new. What it couldn't read is said in `notes`, and
+told once it can be. Without --since, or with a duration, it goes by times alone, which
+can't tell a review's change. The session running it is left out
 
 Usage: codealong changes [OPTIONS]
 

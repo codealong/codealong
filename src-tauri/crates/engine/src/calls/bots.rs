@@ -152,6 +152,15 @@ pub(super) fn bot_merge(c: &Ctx, bot: String, ask: String, head: String) -> Resu
     merge_for(&c.engine, &bot, &ask, &head)
 }
 
+/// Archives idle sessions chosen on a bot's ask (`calls::bot_archive`).
+pub(super) fn bot_archive(c: &Ctx, bot: String, ask: String, keys: Vec<String>) -> Result<crate::bots::archive::Picked, String> {
+    app_only(c, "Sessions a bot's ask offers to archive are archived only by your click on the ask in Codealong.")?;
+    if crate::peerfeed::split_remote(&bot).is_some() {
+        return Err("That bot runs on another machine: pick its archive in Codealong there.".into());
+    }
+    crate::bots::archive::pick_in(&config::support_dir(), &c.engine, &bot, &ask, &keys, util::now_ms())
+}
+
 /// `bot_merge`, once it's known to be yours: your click on the ask, or your word for it on a talk with your
 /// queue, its time to be stopped over (call/queue.rs).
 pub(crate) fn merge_for(on: &Handle, bot: &str, ask: &str, head: &str) -> Result<crate::bots::merge::Picked, String> {

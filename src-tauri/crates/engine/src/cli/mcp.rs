@@ -92,6 +92,34 @@ fn merge_schema() -> Value {
     })
 }
 
+/// A choice's `archive` in the `ask` tool's schema (bots/archive.rs `wanted`).
+fn archive_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": format!("An archive card on one option of a single question. {}", bots::archive::GUIDANCE),
+        "properties": {
+            "sessions": {
+                "type": "array",
+                "description": "Idle or stopped non-bot sessions ready to archive, as session keys or `{key, reason}` objects (at most 20).",
+                "items": {
+                    "oneOf": [
+                        { "type": "string", "description": "Full session key." },
+                        {
+                            "type": "object",
+                            "properties": {
+                                "key": { "type": "string", "description": "Full session key." },
+                                "reason": { "type": "string", "description": "Brief note on why it is ready to archive (at most 200 characters)." },
+                            },
+                            "required": ["key"],
+                        },
+                    ],
+                },
+            },
+        },
+        "required": ["sessions"],
+    })
+}
+
 fn tools() -> Value {
     json!([
         {
@@ -134,6 +162,7 @@ fn tools() -> Value {
                                             "description": { "type": "string", "description": "What picking this option does." },
                                             "recommended": { "type": "boolean", "description": "Mark as your recommended choice (prefer this over putting '(Recommended)' in the label)." },
                                             "merge": merge_schema(),
+                                            "archive": archive_schema(),
                                         },
                                         "required": ["label"],
                                     },
@@ -296,7 +325,12 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
     let op = op_of(tool, args)?;
     let (key, board, cfg, _reader) = speaker(tools)?;
     match bots::apply_op(op, Some(&key), Some(&board), &cfg, now_ms()).map_err(crate::util::words)? {
-        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok(format!("Asked ({}) in your conversation with your user: their answer comes to you as a message.{}", e.id, e.merge.as_ref().map(|m| format!(" {}", bots::merge::asked_line(m))).unwrap_or_default())),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok(format!(
+            "Asked ({}) in your conversation with your user: their answer comes to you as a message.{}{}",
+            e.id,
+            e.merge.as_ref().map(|m| format!(" {}", bots::merge::asked_line(m))).unwrap_or_default(),
+            e.archive.as_ref().map(|a| format!(" {}", bots::archive::asked_line(a))).unwrap_or_default()
+        )),
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => Ok(format!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask"))),
         OpResult::Said(_) => Ok("Said, in your conversation with your user.".into()),
         OpResult::Status(s) => Ok(format!("Your status: {}", s.line)),
@@ -362,7 +396,34 @@ pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
         return Err("Give a multi-question ask a short `title`.".into());
     }
     let merge = merge_of(args)?;
-    Ok(Op::Ask { title, text, question, choices, questions, about, merge, helpers })
+    let archive = archive_of(args)?;
+    if merge.is_some() && archive.is_some() {
+        return Err("An ask can carry either a merge card or an archive card, not both.".into());
+    }
+    Ok(Op::Ask { title, text, question, choices, questions, about, merge, archive, helpers })
+}
+
+/// The archive card one choice of an ask carries (bots/archive.rs): `archive` on one of
+/// `questions[].options`, or beside `question` and `choices`, naming its choice by `option`.
+fn archive_of(args: &Value) -> Result<Option<codealong_peer::bots::AskArchive>, String> {
+    let options = args.get("questions").and_then(Value::as_array).into_iter().flatten().flat_map(|q| q.get("options").and_then(Value::as_array).into_iter().flatten());
+    let mut found: Vec<codealong_peer::bots::AskArchive> = Vec::new();
+    for o in options {
+        if let (Some(a), Some(label)) = (o.get("archive").filter(|a| !a.is_null()), o.get("label").and_then(Value::as_str)) {
+            found.push(bots::archive::wanted(label, a)?);
+        }
+    }
+    if let Some(a) = args.get("archive").filter(|a| !a.is_null()) {
+        let label = a.get("option").and_then(Value::as_str).unwrap_or_default();
+        if label.trim().is_empty() {
+            return Err("An `archive` beside `choices` names the choice it goes on as `option`.".into());
+        }
+        found.push(bots::archive::wanted(label, a)?);
+    }
+    if found.len() > 1 {
+        return Err("Only one choice of an ask archives sessions.".into());
+    }
+    Ok(found.pop())
 }
 
 /// The merge one choice of an ask carries (bots/merge.rs): `merge` on one of `questions[].options`,
@@ -537,8 +598,18 @@ mod tests {
         assert!(op_of("status", &json!({})).is_err());
         assert_eq!(
             op_of("ask", &json!({ "question": "Upgrade now?", "choices": ["Upgrade", "Wait"] })).unwrap(),
-            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![], merge: None, helpers: vec![] }
+            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![], merge: None, archive: None, helpers: vec![] }
         );
+        assert!(archive_schema()["description"].as_str().unwrap().contains(bots::archive::GUIDANCE));
+        let arch = op_of("ask", &json!({ "questions": [{
+            "question": "Archive these idle sessions?",
+            "options": [
+                { "label": "Archive ready sessions", "archive": { "sessions": [{ "key": "claude:claude:s1", "reason": "Landed" }] } },
+                { "label": "Keep open" }
+            ]
+        }] })).unwrap();
+        let Op::Ask { archive: Some(a), .. } = arch else { panic!() };
+        assert_eq!((a.option.as_str(), a.sessions.len(), a.sessions[0].key.as_str(), a.sessions[0].reason.as_str()), ("Archive ready sessions", 1, "claude:claude:s1", "Landed"));
         let multi = op_of(
             "ask",
             &json!({

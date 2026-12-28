@@ -217,13 +217,13 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let ask = || Op::Ask { title: String::new(), text: String::new(), question: "Ship it now?".into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![PR.into()], merge: None, helpers: vec![] };
+        let ask = || Op::Ask { title: String::new(), text: String::new(), question: "Ship it now?".into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![PR.into()], merge: None, archive: None, helpers: vec![] };
         let run = |by: &str, op: Op| apply_op_in(&dir, op, Some(by), Some(&b), &crate::config::Config::default(), 1);
         assert!(run("c:a:ops", ask()).unwrap_err().to_string().contains("nothing was asked"));
         // Nor one that only offers to merge it, past the look at GitHub that asks where it stands.
         let head = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
         let merge = codealong_peer::bots::AskMerge { option: "Now".into(), repo: "northwind/web".into(), number: 12, head: head.into(), ..Default::default() };
-        let offers = Op::Ask { title: String::new(), text: String::new(), question: "Merge it?".into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![], merge: Some(merge), helpers: vec![] };
+        let offers = Op::Ask { title: String::new(), text: String::new(), question: "Merge it?".into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![], merge: Some(merge), archive: None, helpers: vec![] };
         let said = crate::bots::apply_locked(&dir, offers, Some("c:a:ops"), Some(&b), &crate::config::Config::default(), 1).unwrap_err().to_string();
         assert!(said.contains("northwind/web#12 is with [LEAD]"), "{said}");
         assert!(crate::bots::voice::read_in(&dir, "b-2").is_empty());

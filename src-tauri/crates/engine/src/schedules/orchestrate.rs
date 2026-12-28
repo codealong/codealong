@@ -24,6 +24,9 @@ use super::*;
 use crate::model::{Lane, Session, Status};
 pub use codealong_model::schedules::{Orchestrates, ALL};
 
+/// How long a non-bot, non-helper session sits idle (or stopped) before an orchestrator is woken
+/// to look at it and suggest archiving it if ready or revisiting it if waiting on work.
+pub const IDLE_AFTER_MS: i64 = 12 * 60 * 60_000;
 /// An orchestrator runs at most this often for what it finds: what comes meanwhile waits for its
 /// next run, which takes it all at once, so a burst of sessions waiting on you is one run rather
 /// than one each (`resting`). Most runs, one for each event, found nothing to tell you.
@@ -373,6 +376,52 @@ fn watched(s: &Session) -> bool {
     s.orchestrator.is_none() && !s.archived && s.visitor.is_none() && !s.headless && !s.listening && !s.helping()
 }
 
+/// When an idle or stopped session last had activity or entered its current status (e.g. woke
+/// from a snooze), whichever is later: how long it has sat idle untouched.
+pub fn idle_since(s: &Session) -> i64 {
+    s.last_activity.max(s.status_since.unwrap_or(0))
+}
+
+/// Whether `s` is a non-bot, non-helper session of yours that has sat idle (or stopped) for at
+/// least `IDLE_AFTER_MS` with nothing running, queued, waiting on helpers, or snoozed: eligible
+/// for its project's watching bot to review for archiving or revisiting.
+pub fn stale_idle(s: &Session, now: i64) -> bool {
+    watched(s)
+        && s.bot.is_none()
+        && !s.held_back()
+        && !s.waiting_on_helpers()
+        && matches!(s.status, Status::Idle | Status::Stopped)
+        && s.background.is_none()
+        && s.running.is_none()
+        && s.stalled_since.is_none()
+        && s.queued_at.is_none()
+        && s.queued.is_empty()
+        && {
+            let since = idle_since(s);
+            since > 0 && now - since >= IDLE_AFTER_MS
+        }
+}
+
+/// Brief context line for a stale idle session in an orchestrator's wake findings.
+fn idle_text(s: &Session, now: i64) -> String {
+    let mut parts = Vec::new();
+    if let Some(f) = &s.finished {
+        let label = if f.sure { "Finished" } else { "Looks finished" };
+        if f.why.is_empty() {
+            parts.push(label.to_string());
+        } else {
+            parts.push(format!("{label}: {}", f.why.join(", ")));
+        }
+    }
+    if let Some(e) = s.excerpt.as_deref() {
+        let line = crate::board::excerpt_at(e, now);
+        if !line.trim().is_empty() {
+            parts.push(line);
+        }
+    }
+    parts.join(" · ")
+}
+
 /// Whether what a session waits on you for is a bot's own question to you (`codealong bot ask`, or
 /// its reply to you): it's put to you in the bot's conversation, with its choices, and only you
 /// answer it, so a look at it finds nothing to do (196 of one project's 860 looks in three weeks
@@ -418,17 +467,26 @@ pub fn found(board: &Board, file: &File, s: &Schedule, team: &[TeamSessionSummar
     };
     for lane in board.lanes.iter().filter(|l| l.device.is_none() && keeps(&l.project)) {
         for x in lane.sessions.iter().filter(|x| watched(x) && !x.held_back() && !own_ask(x)) {
-            let what = match x.status {
-                Status::Needs => need_words(x),
-                Status::Error => "stopped with an error".to_string(),
-                _ => continue,
-            };
-            out.push(Found {
-                id: format!("waits:{}:{}", x.key, x.status_since.unwrap_or(x.last_activity)),
-                title: format!("“{}” {what}", x.title),
-                text: x.excerpt.as_deref().filter(|_| reads(&x.account)).map(|e| crate::board::excerpt_at(e, now)).unwrap_or_default(),
-                ..Found::default()
-            });
+            if let Some(what) = match x.status {
+                Status::Needs => Some(need_words(x)),
+                Status::Error => Some("stopped with an error".to_string()),
+                _ => None,
+            } {
+                out.push(Found {
+                    id: format!("waits:{}:{}", x.key, x.status_since.unwrap_or(x.last_activity)),
+                    title: format!("“{}” {what}", x.title),
+                    text: x.excerpt.as_deref().filter(|_| reads(&x.account)).map(|e| crate::board::excerpt_at(e, now)).unwrap_or_default(),
+                    ..Found::default()
+                });
+            } else if stale_idle(x, now) {
+                let since = idle_since(x);
+                out.push(Found {
+                    id: format!("idle:{}:{since}", x.key),
+                    title: format!("“{}” has been idle for {}", x.title, crate::idle::span(now - since)),
+                    text: if reads(&x.account) { idle_text(x, now) } else { String::new() },
+                    ..Found::default()
+                });
+            }
         }
         if let Some(found) = shared(lane, now) {
             out.push(found);
@@ -1227,5 +1285,36 @@ mod tests {
         .unwrap();
         adopt_in(&dir, &cfg, 400).unwrap();
         assert_eq!(load_in(&dir).unwrap().schedules[0].run.prompt, prompt(&scope));
+    }
+
+    #[test]
+    fn finds_stale_idle_and_stopped_sessions_past_threshold_once_per_idle_stretch() {
+        let file = File { schedules: vec![orch("web", Some("Web"))], ..File::default() };
+        let s = &file.schedules[0];
+        let fresh = session("fresh", Status::Idle, NOW - IDLE_AFTER_MS + 60_000);
+        let stale_idle = Session {
+            finished: Some(crate::model::Finished { sure: false, why: vec!["its reply reads as done".into()] }),
+            excerpt: Some("Build folder moved.".into()),
+            ..session("stale", Status::Idle, NOW - IDLE_AFTER_MS)
+        };
+        let stale_stopped = session("stopped", Status::Stopped, NOW - 2 * IDLE_AFTER_MS);
+        let bot = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), current: true, ..Default::default() }), ..session("bot", Status::Idle, NOW - 2 * IDLE_AFTER_MS) };
+        let snoozed = Session { snoozed_until: Some(NOW + 60_000), ..session("snoozed", Status::Idle, NOW - 2 * IDLE_AFTER_MS) };
+        let helper = Session { helper: Some(crate::model::Helper { parent: Some("claude:claude:stale".into()), report: true, ..Default::default() }), ..session("helper", Status::Idle, NOW - 2 * IDLE_AFTER_MS) };
+        let waiting_helpers = Session { waiting_helpers: Some(crate::model::WaitingHelpers { working: 1, waiting: 0, since: NOW - 60_000 }), ..session("coord", Status::Idle, NOW - 2 * IDLE_AFTER_MS) };
+        let background = Session { background: Some("npm run dev".into()), ..session("bg", Status::Idle, NOW - 2 * IDLE_AFTER_MS) };
+        let zero = Session { last_activity: 0, status_since: None, ..session("zero", Status::Idle, 0) };
+        // A session whose status_since moved forward recently (e.g. woke from snooze) waits 12h from then.
+        let woke = Session { last_activity: NOW - 2 * IDLE_AFTER_MS, status_since: Some(NOW - 60_000), ..session("woke", Status::Idle, NOW - 2 * IDLE_AFTER_MS) };
+        let board = Board {
+            lanes: vec![Lane { origin: crate::model::Origin::Main, ..lane("Web", "/w", vec![fresh, stale_idle, stale_stopped, bot, snoozed, helper, waiting_helpers, background, zero, woke]) }],
+            ..Board::default()
+        };
+        let told = found(&board, &file, s, &[], NOW, &[]);
+        assert_eq!(ids(told.clone()), vec![format!("idle:claude:claude:stale:{}", NOW - IDLE_AFTER_MS), format!("idle:claude:claude:stopped:{}", NOW - 2 * IDLE_AFTER_MS)]);
+        assert!(told[0].title.contains("has been idle for 12 hours"), "{}", told[0].title);
+        assert_eq!(told[0].text, "Looks finished: its reply reads as done · Build folder moved.");
+        // Idle findings wait out the 15-minute gap between looks.
+        assert!(resting(&[RunRecord { at: NOW - 60_000, outcome: Outcome::Sent, ..RunRecord::default() }], &told, NOW));
     }
 }
