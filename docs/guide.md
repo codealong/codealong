@@ -3613,7 +3613,9 @@ unread; ⌃⌘S (from a session's box too), or the button
 beside the traffic lights, opens and folds it, and it stays as you left it. While a panel takes
 the whole window (⇧⌘F), which hides the sidebar, either gives the list its place back with the
 sidebar open. In full screen, where macOS hides the traffic lights, that button takes their corner,
-over the rail. Its foot has Settings, Analytics, a button that opens Codealong's repo on GitHub and
+over the rail. On the rail, the number on Sessions is how many need you, the one on PRs how many want
+your review, and the one on Queue everything that waits on you, the turns that ended and the PRs ready to
+merge with them, so it's the larger; pointing at an icon says so. Its foot has Settings, Analytics, a button that opens Codealong's repo on GitHub and
 the theme switch; folded, the rail keeps the first three.
 
 Once another computer of yours is linked ([Your other devices](#your-other-devices)), **Machines**
