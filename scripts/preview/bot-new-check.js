@@ -66,7 +66,7 @@
       check('with no schedule it says so', often().value === 'never' && /does nothing by itself/.test(dialog().textContent) && !firstRun().checked);
       check('it wants a name', make().disabled);
       write(box(), '');
-      return until(function () { return !job('Keep watch') || !job('Morning brief').disabled; }, 3000, 'the jobs back');
+      return until(function () { return !job('Morning brief').disabled; }, 3000, 'the jobs back');
     })
     .then(function () {
       // Offered only while no bot keeps watch over everything.
