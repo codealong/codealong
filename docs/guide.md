@@ -5177,8 +5177,12 @@ has the same ways back, and its right and bottom edges and the corner between th
 opens at that size and place again after a relaunch. Terminals are drawn in Codealong's colors, light or dark as the app is,
 and programs that ask for the colors are told them.
 
-A terminal belongs to its session: marking the session done or archiving it closes its
-terminals. They run in Codealong's server, so they carry on while the app relaunches or is
+Marking a session done or archiving it closes its terminals. When a bot starts a fresh session
+on this machine, the shells you opened in its drawer move to the new session first. They keep
+their running programs, folders and scrollback. Tabs opened by Run, `!` or a command an agent
+asked you to allow close with the old session, as does any terminal the agent itself ran in.
+
+Terminals run in Codealong's server, so they carry on while the app relaunches or is
 closed, and an open window picks them up as they were. An update of the app where it's installed
 hands them to the new build as they are (below); a server that ends any other way (Restart
 server, a crash) ends them. To keep using your terminal app for all of this, set `run_in =

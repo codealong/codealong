@@ -866,10 +866,20 @@ pub fn close(id: &str) -> Result<(), String> {
 /// A session moved to another account goes on as a new session (start.rs `move_to`): its
 /// terminals go on as the copy's.
 pub fn follow(from: &str, to: &str) {
+    follow_matching(from, to, |_| true);
+}
+
+/// A new session takes over for a bot. Keep the user's shells, including programs they started
+/// in them. The agent's own terminal and tabs opened for commands belong to the old session.
+pub fn follow_shells(from: &str, to: &str) {
+    follow_matching(from, to, |g| !g.hosts && !g.runner && g.command.is_none());
+}
+
+fn follow_matching(from: &str, to: &str, keep: impl Fn(&Glance) -> bool) {
     let moved = {
         let mut st = state();
         let mut moved = false;
-        for e in st.list.iter_mut().filter(|e| e.glance.session == from) {
+        for e in st.list.iter_mut().filter(|e| e.glance.session == from && keep(&e.glance)) {
             e.glance.session = to.to_string();
             moved = true;
         }
@@ -1819,6 +1829,31 @@ mod tests {
         assert_eq!(glances().get("test:moves:new").map(|l| l.iter().map(|t| t.id.clone()).collect::<Vec<_>>()), Some(vec![g.id.clone()]));
         close_session("test:moves:new");
         assert!(glance(&g.id).is_none());
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
+    fn a_bots_shell_keeps_its_running_program_when_the_next_session_takes_over() {
+        let (old, next) = ("test:bot:old", "test:bot:next");
+        let shell = || open(Open { session: old.into(), folder: std::env::temp_dir(), shell: Some("/bin/sh".into()), close_on_exit: true, ..Default::default() }).unwrap();
+        let mine = shell();
+        let agent = shell();
+        adopt(&agent.id, old);
+        let runner = shell();
+        update(&runner.id, |g| g.runner = true);
+
+        // A program started by typing into a shell survives along with the screen it wrote.
+        write_to(&mine.id, b"/bin/sh -c 'echo waiting-$0; read word; echo received-$word' atlas\r".to_vec()).unwrap();
+        assert!(wait_for(|| text(&mine.id).is_ok_and(|t| t.contains("waiting-atlas"))));
+        follow_shells(old, next);
+        assert_eq!(glance(&agent.id).unwrap().session, old);
+        assert_eq!(glance(&runner.id).unwrap().session, old);
+        close_session(old);
+        assert_eq!(glance(&mine.id).unwrap().session, next);
+        write_to(&mine.id, b"kestrel\r".to_vec()).unwrap();
+        assert!(wait_for(|| text(&mine.id).is_ok_and(|t| t.contains("waiting-atlas") && t.contains("received-kestrel"))));
+        close_session(next);
+        assert!(glance(&mine.id).is_none());
     }
 
     /// A terminal opened to start a session (launch/codealong.rs) is typed its line as it

@@ -3013,7 +3013,22 @@ mod tests {
         let engine = Handle::for_tests_extracted(make_board());
         let bot_sched = crate::schedules::Schedule { id: "b-1".into(), bot: Some("ops".into()), run: crate::schedules::Run { to: crate::schedules::To::Thread, ..Default::default() }, ..Default::default() };
         let mut rec = crate::schedules::RunRecord { outcome: crate::schedules::Outcome::Started, session: Some("opencode:opencode:bot-new".into()), ..Default::default() };
+        // The drawer's shell goes with the bot before archiving closes the old session's tabs.
+        let shell = (!crate::os::is_windows()).then(|| {
+            let open = |command| crate::terminals::open(crate::terminals::Open {
+                session: "opencode:opencode:bot-old".into(), folder: repo.clone(), shell: Some("/bin/sh".into()), command, ..Default::default()
+            }).unwrap();
+            open(Some("read answer".into()));
+            open(None)
+        });
         crate::schedules::runner::retire(&engine, &bot_sched, Some("opencode:opencode:bot-old"), &mut rec);
+        if let Some(shell) = shell {
+            let tabs = crate::terminals::glances();
+            assert!(!tabs.contains_key("opencode:opencode:bot-old"));
+            let next = "opencode:opencode:bot-new";
+            assert_eq!(tabs.get(next).map(|ts| ts.iter().map(|t| &t.id).collect::<Vec<_>>()), Some(vec![&shell.id]));
+            crate::terminals::close_session(next);
+        }
         assert!(rec.said.is_empty(), "retire should succeed cleanly: {}", rec.said);
         assert_eq!(noted(), before, "its bot goes on: nobody left it");
 
