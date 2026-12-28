@@ -1682,7 +1682,12 @@ question without a header by its words drawn the same way. Where a question is s
 call that asked it, a bot's Asked you, the minimized box), it keeps its bold and code, its links
 only as their words. In a card too short for all of it (the
 peek under a tall header, say), the conversation gives up its room first, then the question and its
-choices scroll together while your own answer's box and the buttons stay in view. The arrow at the
+choices scroll together while your own answer's box and the buttons stay in view. Drag the box's top
+edge up to read more of a long question at once: the box grows over the conversation, then over
+messages that wait for the turn to end, then over the header's lines under its title, and stops
+once the question shows whole. Drag it down to give the conversation the room, and double-click the
+edge to put it back. It stays as you left it as you go to another session and back, until the
+session asks you something else. The arrow at the
 end of the box's head minimizes it to that head, which says the question on one line, so you can
 read the conversation above while you think about your answer; a click on the question, the arrow
 again, or ⌘⏎ where ⌘⏎ answers (the waiting window) shows the box again with your picks as you left
@@ -8901,7 +8906,8 @@ without replacing one another; `codealong bot asks` (MCP `asks`) lists open asks
 until every open ask is answered or dismissed: open asks dock in a tray above the composer in the
 main window, the notch, the waiting window and the peek, and pop up over its face where it's pinned
 to the desktop (the oldest expanded with `QuestionSteps`, any others waiting as one-line rows
-underneath, keeping your draft picks as you switch or minimize),
+underneath, keeping your draft picks as you switch or minimize; its top edge drags, as a session's
+own questions' does, and it stays as tall as you left it until none is open),
 while the conversation shows compact pointers to them, right-aligned bubbles for your answers, and
 settled asks folded on the left like tool-line rows (the same unified card style as agent sessions). Sending a
 regular chat message to the bot (such as a clarifying question) never closes open asks; your answer

@@ -28,6 +28,10 @@ export interface ShownCall {
 /** The call whose questions you minimized, by session, so its box stays minimized as you go to
  *  another session and back. The next call it waits on shows whole, whatever it asks. */
 const minimized = new Map<string, string>();
+/** How tall you dragged a card of questions (ui/QuestionsCard.tsx), by whose it is, a session or a
+ *  bot, for the one card it was: the next comes at its usual height, since a taller one covers
+ *  what's over it. */
+const heights = new Map<string, { card: string; height: number }>();
 /** What each session's box shows, while it shows a call. */
 const shown = new Map<string, ShownCall>();
 const heard = new Set<() => void>();
@@ -116,6 +120,25 @@ export function shownCall(key: string): ShownCall | null {
 /** Whether `call`'s questions are minimized in a session's box. */
 export function questionsFolded(key: string, call: string | null): boolean {
   return call !== null && minimized.get(key) === call;
+}
+
+/** Keeps the height you dragged `card` to, or with null puts it back to its usual one. */
+export function setCardHeight(owner: string, card: string, height: number | null) {
+  if (cardHeight(owner, card) === height) return;
+  if (height === null) heights.delete(owner);
+  else heights.set(owner, { card, height });
+  tell();
+}
+
+/** The height you dragged `card` to; null at its usual one. */
+export function cardHeight(owner: string, card: string): number | null {
+  const kept = heights.get(owner);
+  return kept?.card === card ? kept.height : null;
+}
+
+/** `cardHeight`, as it changes. */
+export function useCardHeight(owner: string, card: string): number | null {
+  return useSyncExternalStore(hear, () => cardHeight(owner, card));
 }
 
 /** `shownCall`, as it changes. */

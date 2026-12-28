@@ -158,6 +158,7 @@
 @import '../ui/terminal/terminal.css';
 @import '../ui/PrBox.css';
 @import '../ui/QuestionList.css';
+@import '../ui/QuestionsCard.css';
 @import '../ui/BotAsk.css';
 @import '../ui/BotMergeChoice.css';
 @import '../ui/DesktopBot.css';

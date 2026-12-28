@@ -15,6 +15,7 @@ import { useStored, type Codec } from '../../stored';
 import { askingNow, closeTerminal, drawerOf, openTerminal, setDrawer, shownOf, startedAsking, terminalName, useDrawer, usePoppedTerminals } from '../../terminals';
 import type { Session, TerminalGlance } from '../../types';
 import { Button, cx, Icon } from '../primitives';
+import { TopGrip } from '../TopGrip';
 import { TerminalView } from './TerminalView';
 
 const HEIGHT: Codec<number> = {
@@ -101,23 +102,17 @@ export function TerminalDrawer({ session, folder, terminals, onLeave }: Terminal
   const another = () => void openTerminal(sessionKey, shown?.folder || folder).catch(onError);
   const close = (t: TerminalGlance) => void closeTerminal(t).catch(onError);
   const theirs = !!shortOf(sessionKey);
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    const start = e.clientY;
-    const from = height;
-    const panel = self.current?.parentElement?.getBoundingClientRect().height ?? 800;
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => setHeight(Math.min(panel * 0.8, Math.max(LEAST_HEIGHT, from + start - m.clientY)));
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-  };
   return (
     <section ref={self} className={cx('ca-termdrawer', open && 'is-open')} aria-label="Terminals" style={open ? { height } : undefined}>
-      {open && <div className="ca-termdrawer-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the terminals" onPointerDown={drag} onDoubleClick={() => setHeight(DEFAULT_HEIGHT)} />}
+      {open && (
+        <TopGrip
+          className="ca-termdrawer-grip"
+          label="Drag to resize the terminals"
+          start={() => ({ height, least: LEAST_HEIGHT, most: (self.current?.parentElement?.getBoundingClientRect().height ?? 800) * 0.8 })}
+          onHeight={setHeight}
+          onReset={() => setHeight(DEFAULT_HEIGHT)}
+        />
+      )}
       <div className="ca-termdrawer-tabs" role="tablist" aria-label="Terminals">
         {terminals.map((t) => {
           const state = stateOf(t);
