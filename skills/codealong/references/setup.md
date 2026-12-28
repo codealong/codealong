@@ -112,10 +112,11 @@ codealong schedule add "Tidy scratch" --at "daily 7:00" --command "sh ~/bin/tidy
 - Try a watch's command yourself first. Each new line it prints is one thing that happened, and its
   first look only notes what's there, so it says nothing until something changes. `--value` is for a
   command whose whole output is one value.
-- Try it with `codealong schedule run "<name>"`, and look at the run in `schedule show`, with its
-  `outcome` and why (`said`) if it didn't go. For `--watch` and `--on` that tries nothing but the
-  prompt, with nothing found to go on, so leave it: `schedule show` has how a watch's own look went
-  (`check`).
+- Unless they said to wait or its run would reach other people, try it with `codealong schedule run
+  "<name>"`, and look at the run in `schedule show`, with its `outcome` and why (`said`) if it didn't
+  go. A trial doesn't use up `--once`: it runs again at its time, so don't try one whose job is to be
+  done once. For `--watch` and `--on` it tries nothing but the prompt, with nothing found to go on,
+  so leave it: `schedule show` has how a watch's own look went (`check`).
 
 ## Changing a bot or a schedule
 
