@@ -43,6 +43,19 @@ pub struct System {
     pub disk_free: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_size: Option<u64>,
+    /// What its CPUs have spent idle so far; None where it couldn't be read. It says something
+    /// only beside an earlier one (load.rs), so what prints the machine as it is leaves it out.
+    #[serde(skip)]
+    pub cpu_time: Option<CpuTime>,
+}
+
+/// How long the machine's CPUs have been idle, all of them together, out of all the time there
+/// was, since it started: counts that only go up, in units of the OS's own. The share idle over a
+/// stretch is what each went up by.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CpuTime {
+    pub idle: u64,
+    pub total: u64,
 }
 
 /// What a network interface has received and sent, in bytes, since it came up. Each OS's `traffic`

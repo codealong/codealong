@@ -8297,13 +8297,19 @@ and tries the best placed first, by how much room its disk has and how busy it i
   less), then those almost full (20 GB or less), however idle they are. A small disk is held to
   the same GB as a big one, since a build takes as much on either. Among machines alike in that,
   the calmer one comes first (calm, busy, strained), then the one with more free disk (past
-  100 GB more is no better), then the one with less load for each CPU.
-- **A chat** goes by load first: the calmer machine, then one whose disk isn't almost full, then
-  less load for each CPU, then more free disk.
+  100 GB more is no better), then the one whose CPUs are idle more of the time.
+- **A chat** goes by how busy they are first: the calmer machine, then one whose disk isn't almost
+  full, then more idle CPU time, then more free disk.
 
-The numbers only count when they differ enough to matter: by a quarter, and for load by half a
-task for each CPU too. When nothing sets them apart, it's this machine. A machine on an older
-Codealong may not say how much disk it has free: that counts as neither full nor empty.
+Calm, busy and strained go by what's left here: the share of their time a machine's CPUs sat idle
+over the last five minutes (busy at 25% or less, strained at 10% or less), or its memory getting
+short or critical. That isn't the word the app says for a machine, which goes by its load average:
+that can be high on a machine with CPUs to spare.
+
+The numbers only count when they differ enough to matter: by a quarter, and for idle time by ten
+points too. When nothing sets them apart, it's this machine. A machine on an older Codealong may
+not say how much disk it has free or how idle its CPUs are, nor does one say the second in the
+first half a minute after its server starts: that counts as neither full nor empty, and as busy.
 
 Each machine checks its own checkout, accounts, limits and available ways to run the session, and
 the next is tried when it can't. An existing checkout or an explicit folder stays here unless the

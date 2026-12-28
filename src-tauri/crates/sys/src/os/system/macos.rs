@@ -1,7 +1,7 @@
 //! The machine on macOS: `sysctl` and `proc_pid_rusage`, threads' quality-of-service classes, and
 //! App Nap.
 
-use super::{System, Traffic};
+use super::{CpuTime, System, Traffic};
 
 fn sysctl<T: Copy>(name: &str) -> Option<T> {
     let name = std::ffi::CString::new(name).ok()?;
@@ -32,7 +32,25 @@ pub fn system() -> System {
         pressure: sysctl::<i32>("kern.memorystatus_vm_pressure_level").and_then(super::Pressure::of_level),
         disk_free: disk.map(|d| d.0),
         disk_size: disk.map(|d| d.1),
+        cpu_time: cpu_time(),
     }
+}
+
+/// The CPUs' time from the kernel (`HOST_CPU_LOAD_INFO`, which `top` and Activity Monitor read), in
+/// ticks: 100 a second for each CPU. Its counts have 32 bits, so on ten CPUs the idle one starts
+/// again from 0 after some seven weeks up at the soonest.
+fn cpu_time() -> Option<CpuTime> {
+    // The machine's port is asked for once: each ask adds a reference to it.
+    static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
+    // SAFETY: mach_host_self takes nothing and returns a port.
+    #[allow(deprecated)] // libc would have it from the mach2 crate, for this one call.
+    let host = *HOST.get_or_init(|| unsafe { libc::mach_host_self() });
+    // SAFETY: a zeroed struct of plain counts, which host_statistics fills up to the length given.
+    let mut info: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT as libc::mach_msg_type_number_t;
+    let ok = unsafe { libc::host_statistics(host, libc::HOST_CPU_LOAD_INFO, (&raw mut info).cast(), &mut count) } == 0;
+    let ticks = info.cpu_ticks;
+    ok.then(|| CpuTime { idle: ticks[libc::CPU_STATE_IDLE as usize] as u64, total: ticks.iter().map(|&t| t as u64).sum() })
 }
 
 /// The room on the disk `path` is on: what's free for you to write (`f_bavail`, which leaves out

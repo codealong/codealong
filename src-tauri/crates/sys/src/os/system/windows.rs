@@ -1,16 +1,16 @@
 //! The machine on Windows: its memory as `GlobalMemoryStatusEx` counts it, its disk's room, a
 //! process's commit, threads' priorities, and whether the workstation is locked.
 
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
 use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_SWITCHDESKTOP};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenProcess, SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+use windows_sys::Win32::System::Threading::{GetCurrentThread, GetSystemTimes, OpenProcess, SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
 
-use super::{System, Traffic};
+use super::{CpuTime, System, Traffic};
 
 /// Windows' memory and page file. What's free is what it says is available; the page file is
 /// what its commit limit holds beyond the memory itself. It keeps no load average.
@@ -33,7 +33,17 @@ pub fn system() -> System {
         pressure: None,
         disk_free: disk.map(|d| d.0),
         disk_size: disk.map(|d| d.1),
+        cpu_time: cpu_time(),
     }
+}
+
+/// The CPUs' time (`GetSystemTimes`), in units of 100 ns. The kernel's has the idle time in it.
+fn cpu_time() -> Option<CpuTime> {
+    // SAFETY: three zeroed plain structs, which the call fills.
+    let (mut idle, mut kernel, mut user): (FILETIME, FILETIME, FILETIME) = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0;
+    let units = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    ok.then(|| CpuTime { idle: units(idle), total: units(kernel) + units(user) })
 }
 
 /// The room on the disk `path` is on: what's free for you to write (your quota's share of it) and

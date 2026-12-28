@@ -4382,6 +4382,13 @@ memoryShort: boolean,
  */
 cpuLevel?: LoadLevel | null, memoryLevel?: LoadLevel | null, 
 /**
+ * How much of their time its CPUs sat idle over the last five minutes, in percent, in steps
+ * of 5: what automatic placement goes by, since a load average can say far more is waiting
+ * than the CPUs have trouble with. None in a server's first half a minute, where it couldn't
+ * be read, or from an older build.
+ */
+cpuIdle?: number | null, 
+/**
  * The disk its home is on. None where not read, or from an older build.
  */
 disk?: Disk | null, };
