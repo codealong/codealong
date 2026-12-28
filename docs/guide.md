@@ -8324,7 +8324,8 @@ it.
 
 In Bot settings on the home machine, choose where helpers run. **Helpers on this machine** is
 the default. **Helpers on any available machine** lets Codealong choose for a chat or a new
-worktree in the current repo. You can also pick a linked machine by name. From a terminal on
+worktree, of the current repo or of another named by its main checkout's path (below). You can
+also pick a linked machine by name. From a terminal on
 the home machine, use `codealong bot edit <slug> --helper-device auto`, `here` or the machine's
 name. A bot still needs permission to start sessions.
 
@@ -8359,8 +8360,12 @@ not say how much disk it has free or how idle its CPUs are, nor does one say the
 first half a minute after its server starts: that counts as neither full nor empty, and as busy.
 
 Each machine checks its own checkout, accounts, limits and available ways to run the session, and
-the next is tried when it can't. An existing checkout or an explicit folder stays here unless the
-command names a device. Nothing copies uncommitted work between machines. Helpers for sessions in
+the next is tried when it can't. A new worktree of another repo is asked for by the path of its main
+checkout here (`--new-worktree --worktree ~/projects/northwind`), and any machine that has a main
+checkout of the same GitHub repo can make it, wherever its own is. An existing checkout, a worktree
+made from a linked one or a repo that isn't on GitHub stays here unless the command names a device.
+A bot whose helpers run on a machine you picked has its new worktrees made there by the same rule.
+Nothing copies uncommitted work between machines. Helpers for sessions in
 a boundary stay on their machine. Use `--dry-run` to check a choice: it says which machine was
 picked and why, such as *Picked Atlas: 93 GB of disk free, against 22 GB here.* Once a start goes
 out, a lost reply never causes a second launch on another machine.
