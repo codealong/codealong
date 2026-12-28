@@ -292,7 +292,10 @@
       return until(shows(items[2]), 3000, 'the session named');
     })
     .then(function () {
-      check('a click on a name shows its session, in the names’ place', getComputedStyle(document.querySelector('.ca-notch-names')).visibility === 'hidden' || getComputedStyle(document.querySelector('.ca-notch-names')).opacity !== '1');
+      return until(function () { return getComputedStyle(document.querySelector('.ca-notch-names')).visibility === 'hidden'; }, 3000, 'the names to give their place to the session');
+    })
+    .then(function () {
+      check('a click on a name shows its session, in the names’ place', true);
       // Looked at for a moment, a session is a stop on the way back.
       return wait(1200);
     })

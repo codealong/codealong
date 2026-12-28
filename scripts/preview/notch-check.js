@@ -108,14 +108,16 @@
       var goes = function (from, to) { from.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: to })); };
       var named = function (el) {
         goes(body, el);
-        return until(function () { return document.querySelector('.ca-line-named'); }, 2000, 'the name of the one pointed at')
-          .then(function () { return wait(200); })
+        var gone = function (w) { return getComputedStyle(w).opacity === '0'; };
+        return until(function () { return document.querySelector('.ca-line-named') && all('.ca-line-words', line).every(gone); }, 3000, 'the name of the one pointed at, in place of the counts')
           .then(function () {
             var name = document.querySelector('.ca-line-named');
             var r = name.getBoundingClientRect();
             var l = line.getBoundingClientRect();
             var title = name.querySelector('b').textContent;
-            check('the one pointed at is named under the line, in place of the counts', title.length > 0 && el.getAttribute('aria-label').indexOf(title) === 0 && all('.ca-line-words', line).every(function (w) { return getComputedStyle(w).opacity === '0'; }), title);
+            check('the one pointed at is named under the line, in place of the counts', title.length > 0 && el.getAttribute('aria-label').indexOf(title) === 0, title);
+            var words = name.querySelector('b');
+            check('its own name has at least half the room, or all it needs', words.scrollWidth <= words.clientWidth + 1 || r.width <= 2 * words.getBoundingClientRect().width + 12, words.clientWidth + ' of ' + Math.round(r.width));
             check('all of its name inside it', r.left >= l.left - 0.5 && r.right <= l.right + 0.5, Math.round(r.left) + ' to ' + Math.round(r.right) + ' in ' + Math.round(l.left) + ' to ' + Math.round(l.right));
             goes(el, body);
             return until(function () { return !document.querySelector('.ca-line-named'); }, 2000, 'its name to go');
@@ -136,15 +138,26 @@
           // is cut short at its end, never run off the notch.
           var long = 'A session with a name far longer than there is room for beside where it is on the line, in whichever direction it goes';
           return fetch('./bar-feed.json').then(function (r) { return r.json(); }).then(function (feed) {
-            var items = feed.items.map(function (i) { return Object.assign({}, i, { title: long }); });
-            window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: items, reviews: feed.reviews.map(function (r) { return Object.assign({}, r, { title: long }); }) }));
-            return wait(300).then(function () {
+            var far = 'a-worktree-named-for-everything-the-branch-was-ever-going-to-do-and-then-some';
+            var items = feed.items.map(function (i) { return Object.assign({}, i, { title: long, callsign: far }); });
+            var says = function (words) { return function () { return document.querySelector('.ca-notch-body .ca-line [data-key="' + feed.items[0].key + '"]').getAttribute('aria-label').indexOf(words) === 0; }; };
+            window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: items, reviews: feed.reviews.map(function (r) { return Object.assign({}, r, { title: long, repo: far }); }) }));
+            return until(says(long), 3000, 'the long names').then(function () {
               var middle = line.getBoundingClientRect().left + line.getBoundingClientRect().width / 2;
               var near = all('.ca-notch-body .ca-line [data-key]').sort(function (a, b) { return Math.abs(a.getBoundingClientRect().left - middle) - Math.abs(b.getBoundingClientRect().left - middle); });
               return named(near[0]).then(function () { return named(near[1]); }).then(function () { return named(near[2]); });
             }).then(function () {
+              // Zoomed out, the notch is as narrow as it gets, and with a bit of everything on the
+              // line the words under it give way rather than run past its end.
+              window.__emit('bar-feed', Object.assign({}, feed, { loading: false, zoom: 50, reviews: feed.reviews.map(function (r, n) { return Object.assign({}, r, { first: n === 0 }); }) }));
+              return until(function () { return says(feed.items[0].title)() && line.classList.contains('is-wordless'); }, 3000, 'the line zoomed out, its words gone');
+            }).then(function () {
+              var end = line.getBoundingClientRect().right;
+              var past = all('.ca-notch-body .ca-line-bead, .ca-notch-body .ca-line-light, .ca-notch-body .ca-line-close').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
+              check('zoomed out, a bit of everything still fits in it', past.length === 0 && all('.ca-notch-body .ca-line-kind').length > 5, past.map(function (el) { return el.textContent; }).join(', ') + ' past ' + Math.round(end));
               window.__emit('bar-feed', Object.assign({}, feed, { loading: false }));
-              return wait(300);
+              // And the shape back at its size, which it eases to.
+              return until(function () { return !line.classList.contains('is-wordless') && Math.abs(inset() - (notch().getBoundingClientRect().width - lastShape().w) / 2) < 0.5; }, 5000, 'the line as it was');
             });
           });
         });

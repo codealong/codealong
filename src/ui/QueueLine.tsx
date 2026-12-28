@@ -103,16 +103,18 @@ const worksWords = (works: BarItem[]) => `${works.length} working:\n${works.map(
  *  first is, and the words, and the room the line has. Fonts come after the first drawing, and
  *  the notch is dragged wider without the bar drawing again. */
 function useMeasured(line: RefObject<HTMLDivElement | null>, look: LineLook, roomFor: ((drawn: number) => number) | undefined): { m: LineMeasures; room: number } {
-  const [measured, setMeasured] = useState<{ m: LineMeasures; room: number }>({ m: { first: LINE[look].first, words: {}, works: 0 }, room: Infinity });
+  const [measured, setMeasured] = useState<{ m: LineMeasures; room: number }>({ m: { first: LINE[look].first, words: {}, works: 0, lights: 0 }, room: Infinity });
   const measure = useCallback(() => {
     const el = line.current;
     if (!el) return;
     // As laid out, not as drawn: the ring under the pointer is drawn larger, and measured so would
-    // fold another off a full line. In whole points, a word's as much as it could be over.
+    // fold another off a full line. The words in whole points, as much as they could be over, and
+    // as wide as they'd be where they've given way.
     const width = (sel: string) => el.querySelector<HTMLElement>(sel)?.offsetWidth ?? 0;
+    const lights = width('.ca-line-works-in');
     const words: LineMeasures['words'] = {};
-    for (const w of el.querySelectorAll<HTMLElement>('[data-words]')) words[w.dataset.words as LineKind] = w.offsetWidth + 1;
-    const m = { first: width('.ca-line-bead') || LINE[look].first, words, works: Math.max(width('.ca-line-works-in'), width('[data-works]')) };
+    for (const w of el.querySelectorAll<HTMLElement>('[data-words]')) words[w.dataset.words as LineKind] = w.scrollWidth + 1;
+    const m = { first: width('.ca-line-bead') || LINE[look].first, words, works: Math.max(lights, el.querySelector<HTMLElement>('[data-works]')?.scrollWidth ?? 0), lights };
     const next = { m, room: roomFor ? roomFor(el.getBoundingClientRect().width) : el.clientWidth };
     // The same measures leave it as it is: a session dragged wider asks again every frame.
     setMeasured((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
@@ -150,7 +152,7 @@ export function QueueLine({ groups, works, look, roomFor, now, shownKey, dragged
   const open = look === 'open';
   const line = useRef<HTMLDivElement>(null);
   const { m, room } = useMeasured(line, look, roomFor);
-  const fits = fitLine(groups.map((g) => ({ kind: g.kind, n: g.rows.length })), s, m, room);
+  const { fits, wordless } = fitLine(groups.map((g) => ({ kind: g.kind, n: g.rows.length })), s, m, room);
   // The one under the pointer, named across the open notch in place of how many there are.
   const [over, setOver] = useState<{ key: string; from: number; to: number } | null>(null);
   const rows = [...groups.flatMap((g) => g.rows), ...works.map((item): NotchRow => ({ kind: 'session', key: item.key, item }))];
@@ -176,7 +178,7 @@ export function QueueLine({ groups, works, look, roomFor, now, shownKey, dragged
   const alone = lightsOf(works.length).alone;
   const vars = { '--line-first': `${s.first}px`, '--line-space': `${s.space}px`, '--line-gap': `${s.gap}px` } as CSSProperties;
   return (
-    <div ref={line} className={cx('ca-line', open ? 'is-open' : 'is-row', named && 'is-naming')} style={vars}>
+    <div ref={line} className={cx('ca-line', open ? 'is-open' : 'is-row', named && 'is-naming', wordless && 'is-wordless')} style={vars}>
       {groups.map((g, i) => {
         const { shown, folded } = fits[i];
         const more = g.rows.slice(shown);
@@ -248,7 +250,10 @@ export function QueueLine({ groups, works, look, roomFor, now, shownKey, dragged
         // Under the one it names, running to whichever end of the line is further.
         <span className={cx('ca-line-named', over.from > over.to && 'is-back')} aria-hidden="true" style={over.from <= over.to ? { left: over.from } : { right: over.to }}>
           <b>{ROW_READS.titleOf(named)}</b>
-          <span>{[rowPlace(named, place), rowAge(named, now)].filter(Boolean).join(' · ')}</span>
+          <span className="ca-line-where">
+            <span>{rowPlace(named, place)}</span>
+            {rowAge(named, now) && <span>{` · ${rowAge(named, now)}`}</span>}
+          </span>
         </span>
       )}
     </div>

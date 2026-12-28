@@ -104,11 +104,13 @@ export const LINE: Record<LineLook, LineSize> = {
 export const lineSide = (kind: LineKind, s: LineSize): number => (kind === 'needs' || kind === 'top' ? s.near : s.far);
 
 /** What the page measures of the line: how wide the first is (it's named on the floating bar), the
- *  words under each kind, and what's working at the end, 0 for none. */
+ *  words under each kind, and what's working at the end, 0 for none: with its words, and its
+ *  `lights` alone. */
 export interface LineMeasures {
   first: number;
   words: Partial<Record<LineKind, number>>;
   works: number;
+  lights: number;
 }
 
 /** A kind on the line: its first `shown`, then one place counting the other `folded`. */
@@ -134,8 +136,16 @@ const fitIn = (n: number, places: number): LineFit => (n <= places ? { shown: n,
 
 /** Folds the line until it fits in `room`: a place at a time from the kind that has the most, the
  *  furthest back of those with as many, so a long tail of finished turns gives way before what
- *  needs you. The first of all always shows; any other kind can come down to its count alone. */
-export function fitLine(kinds: Kinds, s: LineSize, m: LineMeasures, room: number): LineFit[] {
+ *  needs you. The first of all always shows; any other kind can come down to its count alone. Where
+ *  even that is too wide, zoomed out with a bit of everything waiting, it's folded as if there were
+ *  no words under it, which then give way (`wordless`). */
+export function fitLine(kinds: Kinds, s: LineSize, m: LineMeasures, room: number): { fits: LineFit[]; wordless: boolean } {
+  const worded = foldLine(kinds, s, m, room);
+  if (lineWidth(kinds, worded, s, m) <= room || Object.keys(m.words).length === 0) return { fits: worded, wordless: false };
+  return { fits: foldLine(kinds, s, { ...m, words: {}, works: m.lights }, room), wordless: true };
+}
+
+function foldLine(kinds: Kinds, s: LineSize, m: LineMeasures, room: number): LineFit[] {
   const places = kinds.map(({ kind, n }) => Math.min(n, kind === 'needs' || kind === 'top' ? s.most.needs : s.most.rest));
   const least = kinds.map(({ n }, i) => (i === 0 ? Math.min(n, 2) : 1));
   const fits = () => kinds.map(({ n }, i) => fitIn(n, places[i]));
