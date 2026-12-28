@@ -176,8 +176,10 @@ pub fn for_session(s: &Session, pr: Option<&Pr>, now: i64, zone: &dyn Zone) -> A
         };
     }
 
+    // A bot's open questions outlast its turn, even when you snooze it again.
+    let status = if s.status == Status::Working && s.bot.as_ref().is_some_and(|b| b.current && b.asked_at.is_some()) { Status::Needs } else { s.status };
     // Tier 1D: Actively working turn (wakes when the turn finishes).
-    if s.status == Status::Working && s.agents.is_empty() && s.background.is_none() {
+    if status == Status::Working && s.agents.is_empty() && s.background.is_none() {
         return AutoSnooze {
             until: now + 30 * MIN,
             wake: Some(SnoozeWake::TurnDone),
@@ -249,7 +251,7 @@ pub fn for_session(s: &Session, pr: Option<&Pr>, now: i64, zone: &dyn Zone) -> A
             tier: 3,
         };
     }
-    match s.status {
+    match status {
         Status::Needs | Status::Error => AutoSnooze {
             until: now + HOUR,
             wake: None,
@@ -453,6 +455,19 @@ mod tests {
         s.status = Status::Working;
         let a = for_session(&s, None, now(), &z);
         assert_eq!((a.tier, a.wake, a.short.as_str()), (1, Some(SnoozeWake::TurnDone), "done"));
+    }
+
+    #[test]
+    fn a_bots_unanswered_questions_stay_snoozed_across_turns() {
+        let mut s = crate::fixtures::session("watch");
+        s.status = Status::Working;
+        s.bot = Some(crate::model::SessionBot { current: true, asked_at: Some(now() - MIN), ..Default::default() });
+        for background in [None, Some("Building".into())] {
+            s.background = background;
+            let a = for_session(&s, None, now(), &zone());
+            assert_eq!((a.tier, a.until, a.wake), (3, now() + HOUR, None));
+            s.snoozed_until = Some(a.until);
+        }
     }
 
     #[test]

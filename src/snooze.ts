@@ -223,7 +223,7 @@ const isPrOpen = (state: Pr['state']) => state !== 'merged' && state !== 'closed
  * (mirrors src-tauri/crates/engine/src/autosnooze.rs `for_session`).
  */
 export function autoSnooze(
-  s: Pick<Session, 'status' | 'archived' | 'limit' | 'insight' | 'background' | 'agents' | 'lastActivity'>,
+  s: Pick<Session, 'status' | 'archived' | 'limit' | 'insight' | 'background' | 'agents' | 'lastActivity' | 'bot'>,
   pr: Pick<Pr, 'number' | 'state' | 'checks'> | null | undefined,
   now: number,
 ): AutoSnooze {
@@ -249,8 +249,10 @@ export function autoSnooze(
     return { until: now + 30 * MIN, wake: 'checks-done', short: 'CI', label: 'Until CI finishes', why: `CI checks pending on PR #${pr.number} (30m max)`, tier: 1 };
   }
 
+  // A bot's open questions outlast its turn, even when you snooze it again.
+  const status = s.status === 'working' && s.bot?.current && s.bot.askedAt != null ? 'needs' : s.status;
   // Tier 1D: Actively working turn (wakes when this turn ends).
-  if (s.status === 'working' && !(s.agents && s.agents.length > 0) && !s.background) {
+  if (status === 'working' && !(s.agents && s.agents.length > 0) && !s.background) {
     return { until: now + 30 * MIN, wake: 'turn-done', short: 'done', label: 'Until turn ends', why: 'wakes when this turn finishes (30m max)', tier: 1 };
   }
 
@@ -292,10 +294,10 @@ export function autoSnooze(
   if (awaitingPrReview) {
     return { ...threeHoursOrMorning(now), wake: 'pr-activity', why: `waiting for review on PR #${awaitingPrReview.number}; wakes early on activity`, tier: 3 };
   }
-  if (s.status === 'needs' || s.status === 'error') {
+  if (status === 'needs' || status === 'error') {
     return { until: now + HOUR, short: '1h', label: 'For 1 hour', why: 'default for a session needing attention', tier: 3 };
   }
-  if (s.status === 'working') {
+  if (status === 'working') {
     return { until: now + 30 * MIN, wake: 'turn-done', short: 'done', label: 'Until turn ends', why: 'wakes when this turn finishes (30m max)', tier: 3 };
   }
   if (s.status === 'unread') {

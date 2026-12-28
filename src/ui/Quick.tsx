@@ -963,7 +963,7 @@ export function Quick() {
   const projectSections: PickerSection[] = projectMenu(projects, counts, board?.chatShortcut);
   const foundNothing = searching && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
   const sendLikely = !!sendList?.rows.some((r) => r.p != null);
-  const rowsShown: RowsShown = { active, numbered, now, route, lastRoute, suggested, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
+  const rowsShown: RowsShown = { active, numbered, now, bots: board?.bots, route, lastRoute, suggested, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
   const nothingWaits = listing && !!attention && attention.counts.top + attention.counts.firstReviews + attention.counts.needs + attention.counts.reviews + attention.counts.merges + attention.counts.unread === 0;
   const groupCount = (g: RowGroup, shownCount: number): number => {
     if (g === 'ready') return readyList?.count ?? shownCount;

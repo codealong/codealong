@@ -204,6 +204,15 @@ describe('snooze', () => {
     expect(reviewSnoozeMenu({ ...pr, state: 'merged' }, NOW, onDone)).toBeUndefined();
   });
 
+  it('snoozes a working bot’s questions past the end of its turn, even on a second snooze', () => {
+    const bot = { id: 'b-watch', slug: 'watch', name: 'Watch', n: 1, current: true, askedAt: NOW - 60_000 };
+    const s = { status: 'working' as const, bot, archived: false, lastActivity: NOW };
+    for (const active of [s, { ...s, background: 'Building', snoozedUntil: NOW + 60_000 }]) {
+      const choice = autoSnooze(active, null, NOW);
+      expect([choice.until, choice.wake]).toEqual([NOW + 3_600_000, undefined]);
+    }
+  });
+
   it('autoSnooze picks across all three tiers and attaches event wakeups', () => {
     const base = { status: 'unread' as const, archived: false, lastActivity: NOW - 5 * 60_000 };
     const openPr = { number: 42, state: 'open' as const, checks: { passed: 3, failed: 0, pending: 0, skipped: 0, failing: [] } };

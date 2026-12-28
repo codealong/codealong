@@ -5375,6 +5375,9 @@ finishes*). For a session, the first of these that holds:
   that needs you or failed, an hour; one at work, until its turn ends; a finished turn you haven't
   seen, three hours (9 the next morning from 5 PM); anything else, 9 the next morning.
 
+A bot's open questions can outlast its turn. Auto Snooze skips the turn-end wakeup for
+them, with the usual one-hour fallback for a session that needs you.
+
 A PR's goes by the PR: checks still running, until they finish (30 minutes at most); checks
 failing, three hours (9 the next morning from 6 PM); a draft, 9 the next morning; ready to merge
 with no review asked of you, an hour; a large one (500 lines or 15 files), three hours (9 the next
