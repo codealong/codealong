@@ -51,7 +51,7 @@ const BOT_RESUME_GRACE_MS = 5_000;
 /** Answering one ask can resume a bot as a copy. The old session can leave the board a push
  *  or two before the new one arrives. Keep the card in place while the bot still has asks,
  *  then follow its current session even if it's working and absent from the queue. */
-function useWaitingSession(board: Board | null, key: string | null, setKey: React.Dispatch<React.SetStateAction<string | null>>) {
+function useWaitingSession(board: Board | null, key: string | null, setKey: React.Dispatch<React.SetStateAction<string | null>>, archived?: Placed) {
   const [last, setLast] = useState<Placed | null>(null);
   const direct = useMemo(() => {
     if (!board || !key) return null;
@@ -89,7 +89,9 @@ function useWaitingSession(board: Board | null, key: string | null, setKey: Reac
     }, successor ? MOVE_FOLLOW_WAIT_MS : BOT_RESUME_GRACE_MS);
     return () => window.clearTimeout(timer);
   }, [holding, key, successor]);
-  return { replying: copy ?? direct ?? (holding ? previous : null), holding };
+  // A card opened from history can still be read after leaving the live board.
+  const fromHistory = archived?.session.key === key ? archived : null;
+  return { replying: copy ?? direct ?? (holding ? previous : fromHistory), holding };
 }
 
 /** The session, PR or due todo the card is of, as the queue takes it (queue.ts `Shown`). */
@@ -210,9 +212,7 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
   const onDesktop = menus.useDesktopPins();
   const { everywhere, there } = useWaitingBoard(engineBoard, board, devices, deviceLanes);
   // The session shown, while it's on the board or another device's.
-  const { replying: live, holding } = useWaitingSession(everywhere, key, setKey);
-  // Read an archived session again without putting it back in the list.
-  const replying = live ?? (navigation?.archived?.session.key === key ? navigation.archived : null);
+  const { replying, holding } = useWaitingSession(everywhere, key, setKey, navigation?.archived);
   // A PR waiting on your review, or one shown from a session's chip, while the board lists it.
   const reviewing = useMemo(() => (board && key && !replying ? (board.prs.find((p) => p.key === key) ?? null) : null), [board, key, replying]);
   // A todo due, by its row's key, while the board has it, with the changes made here shown at
@@ -458,11 +458,13 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
     shown: shownKey,
     now,
     show: (k, keep = false) => {
-      if (!keep && k !== shownKey) navigation?.remember();
+      // A click commits to the card. Arrow keys can pass over many cards on the way.
+      if (!keep) {
+        navigation?.remember();
+        window.setTimeout(focusBox);
+      }
       show(k);
       setQuiet(keep ? k : null);
-      // Once the click has given the list the keyboard, as a press does.
-      if (!keep) window.setTimeout(focusBox);
     },
     focusBox,
     say: report.error,
