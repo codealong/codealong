@@ -725,7 +725,9 @@ const ROOM_ENOUGH: u64 = 100_000_000_000;
 /// What sets one machine ahead of another for a helper.
 #[derive(Clone, Copy)]
 enum By {
-    /// How short of room its disk is for a worktree and its builds (`load::room_level`).
+    /// Whether its disk has too little room for a worktree and its builds (`load::room_level`).
+    NoRoom,
+    /// How short of room its disk is for them.
     Room,
     /// Whether its disk is almost full, when what any session writes may fail.
     Full,
@@ -737,16 +739,18 @@ enum By {
 }
 
 impl By {
-    /// What placement goes by, the first that sets two machines apart settling it. A new worktree
-    /// goes by disk before load: the checkout and its builds take tens of GB, and a disk that fills
-    /// stops them and everything else writing there, where a machine short of CPUs only takes
-    /// longer. So one that's almost full comes last, however idle. A chat writes next to nothing
+    /// What placement goes by, the first that sets two machines apart settling it. A new worktree's
+    /// checkout and builds can take tens of GB, and a disk that fills stops them and everything else
+    /// writing there, where a machine short of CPUs only takes longer: so one that's almost full
+    /// comes last, however idle. One only getting full has room for them yet, and there load comes
+    /// first (2026-12-28: with disk first, every worktree stayed on a machine whose CPUs were 0 to
+    /// 20% idle rather than go to one 70 to 95% idle with 30 GB free). A chat writes next to nothing
     /// and goes by load first; its disk counts before the numbers only when it's almost full.
     /// Levels come before numbers, since they're where a difference starts to be felt.
-    fn order(worktree: bool) -> [By; 4] {
+    fn order(worktree: bool) -> &'static [By] {
         match worktree {
-            true => [By::Room, By::Level, By::Free, By::Idle],
-            false => [By::Level, By::Full, By::Idle, By::Free],
+            true => &[By::NoRoom, By::Level, By::Room, By::Free, By::Idle],
+            false => &[By::Level, By::Full, By::Idle, By::Free],
         }
     }
 
@@ -760,6 +764,7 @@ impl By {
         let level = |m: &Machine| m.load.map_or(LoadLevel::Busy, crate::load::spare_level);
         let free = |m: &Machine| m.disk().map(|d| d.free.min(ROOM_ENOUGH));
         match self {
+            By::NoRoom => room(a) < room(b) && room(b) == LoadLevel::Strained,
             By::Room => room(a) < room(b),
             By::Full => !full(a) && full(b),
             By::Level => level(a) < level(b),
@@ -778,7 +783,7 @@ impl By {
             (None, None) => "CPUs with more to spare".into(),
         };
         match self {
-            By::Room | By::Full | By::Free => match (a.disk(), b.disk()) {
+            By::NoRoom | By::Room | By::Full | By::Free => match (a.disk(), b.disk()) {
                 (Some(x), Some(y)) if x.free > y.free => format!("{} of disk free, against {} {}", gb_words(x.free), gb_words(y.free), b.at()),
                 (_, Some(y)) => format!("{}’s disk is short of room, with {} free", b.name, gb_words(y.free)),
                 (Some(x), None) => format!("{} of disk free, and {} doesn’t say", gb_words(x.free), b.name),
@@ -829,7 +834,7 @@ fn why_picked(order: &[Machine], i: usize, worktree: bool, refused: &[String]) -
         return format!("Picked {}: {} came first and couldn’t start it. {}", m.name, before.join(" and "), refused.join(" "));
     }
     // What settles it between two, when that's in favor of the first.
-    let ahead = |a: &Machine, b: &Machine| By::order(worktree).into_iter().find(|by| by.ahead(a, b) || by.ahead(b, a)).filter(|by| by.ahead(a, b)).map(|by| by.words(a, b));
+    let ahead = |a: &Machine, b: &Machine| By::order(worktree).iter().copied().find(|by| by.ahead(a, b) || by.ahead(b, a)).filter(|by| by.ahead(a, b)).map(|by| by.words(a, b));
     let why = match (behind.first(), behind.iter().find(|o| o.is_here())) {
         (None, _) => "no other machine is ready to take it".into(),
         (Some(_), Some(here)) => ahead(m, here).unwrap_or_else(|| {
@@ -980,8 +985,22 @@ mod tests {
         assert_eq!(why(&from_roomy, true), "Picked this machine: 93 GB of disk free, against 22 GB on Kestrel.");
     }
 
+    /// Seen between two machines: one swamped with room on its disk, which every new worktree stayed
+    /// on, the other idle with its disk only getting full.
     #[test]
-    fn placement_goes_by_disk_first_for_a_worktree_and_load_first_for_a_chat() {
+    fn placement_goes_by_load_before_a_disk_that_is_only_getting_full() {
+        let pair = |here: (u32, u64), there: (u32, u64)| machines(load(here.0, disk(here.1, 995)), vec![worker("Atlas", load(there.0, disk(there.1, 245)))]);
+        assert_eq!(order(&pair((5, 74), (90, 31)), true), ["atlas", ""]);
+        assert_eq!(why(&pair((5, 74), (90, 31)), true), "Picked Atlas: CPUs 90% idle, against 5% here.");
+        assert_eq!(order(&pair((20, 74), (70, 28)), true), ["atlas", ""]);
+        // Almost full, it's passed over however idle.
+        assert_eq!(why(&pair((5, 74), (90, 20)), true), "Picked this machine: 74 GB of disk free, against 20 GB on Atlas.");
+        // As calm as each other, the one with room to spare.
+        assert_eq!(why(&pair((40, 73), (95, 29)), true), "Picked this machine: 73 GB of disk free, against 29 GB on Atlas.");
+    }
+
+    #[test]
+    fn placement_passes_over_an_almost_full_disk_for_a_worktree_and_goes_by_load_first_for_a_chat() {
         // Idle and almost full, against no CPU to spare with room.
         let full = machines(load(90, disk(8, 1000)), vec![worker("Atlas", load(5, disk(400, 1000)))]);
         assert_eq!(order(&full, true), ["atlas", ""]);
