@@ -443,9 +443,6 @@ fn voice_of<'a>(cfg: &'a Config, board: &Board, items: &[Item], project: Option<
 }
 
 pub(super) fn plan(board: &Board, cfg: &Config, with: &str, project: &str) -> Result<Plan> {
-    if !cfg.experimental.queue {
-        bail!("Talking with your queue is part of Queue, an experiment that's off: Settings › Experimental turns it on.");
-    }
     let some = only(project);
     let voice = voice_of(cfg, board, &waiting(board, &elsewhere(), project), some)?;
     Ok(Plan {
@@ -830,7 +827,6 @@ pub(super) fn going(engine: &Handle, id: &str) -> bool {
     let now = util::now_ms();
     let Ok(cfg) = config::current() else { return true };
     let Some((why, line, account, project)) = with_call(id, |c| (c.over(&cfg, now), c.line.clone(), c.plan.account.clone(), of(&c.plan.with).unwrap_or_default().to_string())) else { return false };
-    let why = why.or_else(|| (!cfg.experimental.queue).then(|| Some("Queue was turned off".into())));
     if let Some(why) = why {
         super::end(id, why);
         return false;
@@ -991,7 +987,7 @@ mod tests {
     fn cfg(boundary: &[&str]) -> Config {
         let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut cfg = Config { accounts: vec![account("claude", "claude"), account("codex", "codex")], ..Config::default() };
-        (cfg.experimental.voice, cfg.experimental.queue) = (true, true);
+        cfg.experimental.voice = true;
         if !boundary.is_empty() {
             cfg.boundaries = vec![BoundaryCfg { name: "work".into(), accounts: boundary.iter().map(|a| a.to_string()).collect(), require_commercial: false, ..Default::default() }];
         }
@@ -1009,8 +1005,8 @@ mod tests {
         assert_eq!(named("queue").unwrap(), ("Your queue".into(), "codex".into()));
         assert_eq!(named("queue:Northwind").unwrap().0, "Northwind’s queue");
         let mut off = cfg(&[]);
-        off.experimental.queue = false;
-        assert!(plan(&board(), &off, "queue", "").unwrap_err().to_string().contains("Settings › Experimental"));
+        off.experimental.voice = false;
+        assert!(super::super::can_call(&off, super::super::By::Device).unwrap_err().to_string().contains("Voice is turned off"));
     }
 
     #[test]

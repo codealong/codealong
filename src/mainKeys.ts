@@ -294,7 +294,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
     else say(at ? `${at.lane.callsign} is on another device: a terminal opens only on this machine.` : 'Nothing selected has a folder to open a terminal in.');
     return;
   }
-  // ⌃- goes back to the session you were looking at before and ⌃⇧- forward again, from any
+  // ⌃- goes back to what you were looking at before and ⌃⇧- forward again, from any
   // view and any field. From a session's box the cursor goes on to the next one's.
   if (historyChord(e)) {
     e.preventDefault();

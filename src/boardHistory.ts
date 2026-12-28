@@ -1,13 +1,12 @@
-// Back/forward history stops across both sessions and Boards (history.ts, App.tsx): computes the
+// Back/forward history stops across the main window’s views (history.ts, App.tsx): computes the
 // current stop, checks whether a stored stop is still reachable, formats the title-bar tooltips,
-// and navigates back or forward to either a session or a board (restoring its project, layout and
-// selected session).
+// and restores the selected item in its original view.
 
 import type { BoardDoc } from './boards/model';
 import { refId } from './canvas/model';
 import type { SelectionBatch } from './canvas/selection';
 import { middleTruncate } from './format';
-import { boardHistoryStop, parseHistoryStop, type HistoryBoardLayout } from './history';
+import { boardHistoryStop, parseHistoryStop, type HistoryBoardLayout, type PageStop } from './history';
 import type { Placed } from './lanes';
 import type { View } from './mainViews';
 import { ALL_PROJECTS, inProject } from './quick';
@@ -28,6 +27,7 @@ export function currentHistoryStop(
 }
 
 export interface HistoryOkContext {
+  pageTitle?: (stop: PageStop) => string | null;
   boardsOn: boolean;
   boards: readonly BoardDoc[];
   current: string;
@@ -39,6 +39,7 @@ export interface HistoryOkContext {
 /** Whether a stored stop can still be visited (deleted boards and hidden/expired sessions are skipped). */
 export function historyStopOk(raw: string, ctx: HistoryOkContext): boolean {
   const stop = parseHistoryStop(raw);
+  if (stop.kind === 'page') return ctx.pageTitle?.(stop) != null;
   if (stop.kind === 'board') {
     return ctx.boardsOn && ctx.boards.some((b) => b.id === stop.boardId);
   }
@@ -53,10 +54,14 @@ export function historyStopTitle(
   word: string,
   none: string,
   keys: string,
-  ctx: { boards: readonly BoardDoc[]; sessionTitle: (key: string) => string | null },
+  ctx: { boards: readonly BoardDoc[]; pageTitle?: (stop: PageStop) => string | null; sessionTitle: (key: string) => string | null },
 ): string {
   if (!raw) return `${none} (${keys})`;
   const stop = parseHistoryStop(raw);
+  if (stop.kind === 'page') {
+    const title = ctx.pageTitle?.(stop);
+    return `${title ? `${word} to ${title}` : none} (${keys})`;
+  }
   if (stop.kind === 'board') {
     const board = ctx.boards.find((b) => b.id === stop.boardId);
     const name = board ? middleTruncate(board.name, 40) : 'board';
@@ -71,6 +76,7 @@ export function historyStopTitle(
 }
 
 export interface TravelContext {
+  showPage?: (stop: PageStop) => void;
   boards: readonly BoardDoc[];
   current: string;
   activeSessions: readonly SessionItem[];
@@ -110,10 +116,17 @@ export function resolveKanbanNonAgent(
   return saved ?? null;
 }
 
-/** Navigates the main window to a Back/Forward history stop (either a session or a Board). */
+/** Navigates the main window to a Back/Forward history stop. */
 export function travelToStop(raw: string | null, box: boolean, ctx: TravelContext): void {
   if (!raw) return;
   const stop = parseHistoryStop(raw);
+  if (stop.kind === 'page') {
+    ctx.setPendingKanbanNonAgent(null);
+    ctx.clearDrill();
+    ctx.showPage?.(stop);
+    ctx.sayQueue(null);
+    return;
+  }
   if (stop.kind === 'board') {
     const b = ctx.boards.find((x) => x.id === stop.boardId);
     if (!b) return;
@@ -153,6 +166,7 @@ export function travelToStop(raw: string | null, box: boolean, ctx: TravelContex
   ctx.setPendingKanbanNonAgent(null);
   const home = ctx.homeOf(stop.key);
   if (!home) return;
+  ctx.clearDrill();
   const active = ctx.activeSessions.find((r) => r.session.key === stop.key);
   const row = active ?? ctx.archivedListed.find((r) => r.session.key === stop.key);
   if (row) {

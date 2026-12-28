@@ -36,11 +36,11 @@ describe('the Queue page’s way to its settings', () => {
     expect(onSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('says which end of the queue goes first, to a screen reader as what it is', () => {
-    const said = (b: HTMLButtonElement) => [b.textContent, b.getAttribute('aria-label')];
-    expect(said(mount(fx.board({ queue: queue(false) })).button)).toEqual(['Longest wait first', 'Queue settings: Longest wait first']);
+  it('keeps the order in the gear’s tooltip and accessible name, out of the header text', () => {
+    const said = (b: HTMLButtonElement) => [b.textContent, b.title, b.getAttribute('aria-label')];
+    expect(said(mount(fx.board({ queue: queue(false) })).button)).toEqual(['', 'Queue settings: Longest wait first', 'Queue settings: Longest wait first']);
     act(() => root!.unmount());
-    expect(said(mount(fx.board({ queue: queue(true) })).button)).toEqual(['Most recent first', 'Queue settings: Most recent first']);
+    expect(said(mount(fx.board({ queue: queue(true) })).button)).toEqual(['', 'Queue settings: Most recent first', 'Queue settings: Most recent first']);
   });
 
   // The engine's first board has the default order whatever yours is (engine.rs `starting_board`).

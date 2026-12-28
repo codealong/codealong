@@ -2,13 +2,13 @@
 // Mac: what waits on you in one list, whatever kind it is, under its headings in the queue's order,
 // the first of it shown beside the list, its head level with the list's. A row is on one line until
 // View has it on two. ⌘] goes on through every
-// kind, the row shown the one selected; ↑ ↓ on the list show the row before or after and leave the
+// kind, ⌃- and ⌃⇧- revisit those cards inside Queue, ↑ ↓ on the list show the row before or after and leave the
 // keyboard there, ⏎ goes to its box, and a click on a row puts the cursor there. A suggested reply on
 // a row is sent at a click, without showing the row, and one the engine turns down says so. ⇧⌘E
 // marks the one shown done once, though the window has keys of its own. A PR and a todo show as their
 // cards, the foot's counts lead to their views, ⇧⌘I comes back, ⌘= is
 // the window's, not the card's as well, and another project is gone through from its own first. The
-// head says which end of the queue goes first and opens Settings at Queue, ⏎ on it left to it, and
+// gear shows the order on hover and opens Settings at Queue, ⏎ on it left to it, and
 // the keyboard comes back to it.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
 // @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_WAIT=60000 scripts/preview.sh queue '' scripts/preview/queue-page-check.js
@@ -97,7 +97,7 @@
     .then(function () { return until(function () { return slim(true); }, 3000, 'one line again'); })
     .then(function () {
       check('and back on one', at() === 0 && view().textContent === '', at() + ' ' + view().textContent);
-      check('the head says which end goes first', settings().textContent === 'Longest wait first' && settings().getAttribute('aria-label') === 'Queue settings: Longest wait first', settings().outerHTML);
+      check('the gear leaves the order to its tooltip and Settings', settings().textContent === '' && !!q('svg', settings()) && settings().title === 'Queue settings: Longest wait first' && settings().getAttribute('aria-label') === settings().title, settings().outerHTML);
       settings().focus();
       var enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
       settings().dispatchEvent(enter);
@@ -117,6 +117,16 @@
     })
     .then(function () {
       check('Next goes on to the row after it', title().indexOf(name(rows()[1])) >= 0, title());
+      key(window, { key: '-', code: 'Minus', ctrlKey: !linux, altKey: linux });
+      return on(0);
+    })
+    .then(function () {
+      check('Back shows the previous Queue card', title().indexOf(name(rows()[0])) >= 0, title());
+      key(window, { key: '_', code: 'Minus', shiftKey: true, ctrlKey: !linux, altKey: linux });
+      return on(1);
+    })
+    .then(function () {
+      check('Forward returns to the same row in Queue', title().indexOf(name(rows()[1])) >= 0, title());
       list().focus();
       key(list(), { key: 'ArrowDown' });
       return on(2);
@@ -182,12 +192,30 @@
     })
     .then(function () {
       check('a PR shows as its card', true);
+      step();
+      return until(function () { return name(row()) !== before; }, 5000, 'the next card');
+    })
+    .then(function () {
+      q('.ca-histnav [aria-label="Back"]').click();
+      return until(function () { return !!q('.ca-waiting .ca-prreview-body') && name(row()) === before; }, 5000, 'Back to the PR in Queue');
+    })
+    .then(function () {
+      check('Back returns to the review in Queue', true);
       var i = ofGroup('Due');
       rows()[i].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       return on(i);
     })
     .then(function () {
       check('and a due todo as its', !!q('.ca-waiting .ca-todocard'), q('.ca-waiting').className);
+      step();
+      return until(function () { return at() !== ofGroup('Due'); }, 5000, 'past the due todo');
+    })
+    .then(function () {
+      q('.ca-histnav [aria-label="Back"]').click();
+      return on(ofGroup('Due'));
+    })
+    .then(function () {
+      check('Back returns to the due todo in Queue', !!q('.ca-waiting .ca-todocard'));
       all('.ca-queue-foot button').filter(function (b) { return /todos? ready/.test(b.textContent); })[0].click();
       return until(function () { return !q('.ca-queue') && !!q('.ca-board[aria-label="Todo"]'); }, 5000, 'Todo');
     })

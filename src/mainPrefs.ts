@@ -65,8 +65,6 @@ const BOARD_LAYOUT_KEY = 'codealong.boardLayout';
 const BOARDS_ON_KEY = 'codealong.boardsOn';
 /** Whether dashboards were on (`[experimental] dashboards`) when the window last had the board. */
 const DASHBOARDS_ON_KEY = 'codealong.dashboardsOn';
-/** Whether the Queue page was (`[experimental] queue`). */
-const QUEUE_ON_KEY = 'codealong.queueOn';
 const QUEUE_ROWS_KEY = 'codealong.queueRows';
 const AGE_KEY = 'codealong.age';
 const SESSION_SORT_KEY = 'codealong.sessionSort';
@@ -125,18 +123,17 @@ function useExperiment(key: string, said: boolean | null): boolean {
 }
 
 /** All persisted main-window layout, view, sort, group, and panel-size preferences. */
-export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean; queue?: boolean } | null, resolveProject: (picked: string | null) => string) {
+export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | null, resolveProject: (picked: string | null) => string) {
   // A project window keeps its choice to itself; the main window's is remembered.
   const [project, setProject] = useStored(WINDOW_PROJECT ? null : PROJECT_KEY, asText, WINDOW_PROJECT);
   const [storedView, setView] = useStored<View>(VIEW_KEY, VIEW_STORED, 'sessions');
   // Boards are an experiment, off until Settings › Experimental turns them on: till then the
   // Board view isn't among the views, its keys go nowhere, and one remembered from when they were
-  // on shows Sessions. Dashboards and the Queue page likewise.
+  // on shows Sessions. Dashboards likewise.
   const boardsOn = useExperiment(BOARDS_ON_KEY, said ? !!said.boards : null);
   const dashboardsOn = useExperiment(DASHBOARDS_ON_KEY, said ? !!said.dashboards : null);
-  const queueOn = useExperiment(QUEUE_ON_KEY, said ? !!said.queue : null);
   const scope = resolveProject(project);
-  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, queue: queueOn, team: !!scope && scope !== 'Elsewhere' });
+  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn, team: !!scope && scope !== 'Elsewhere' });
   const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
   // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
   const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');

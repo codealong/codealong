@@ -48,9 +48,8 @@ describe('the sidebar’s views', () => {
     expect(viewsFor({ boards: true, dashboards: true, team: false }).at(-1)?.id).toBe('dashboards');
   });
 
-  it('has no Queue, nor a Board view, while those are off', () => {
-    expect(sideViewsOf(viewsFor({ boards: false, dashboards: false }), 'kanban', counts).map((v) => v.id)).toEqual(['sessions', 'prs', 'todo', 'schedules']);
-    expect(viewsFor({ boards: false, dashboards: false, queue: true })[0].id).toBe('queue');
+  it('keeps Queue first with every experiment off', () => {
+    expect(sideViewsOf(viewsFor({ boards: false, dashboards: false }), 'kanban', counts).map((v) => v.id)).toEqual(['queue', 'sessions', 'prs', 'todo', 'schedules']);
   });
 
   it('counts no PRs while GitHub’s are on their way and none is listed, and badges the ones that want your review', () => {

@@ -1,9 +1,9 @@
-// The main window's Queue page (`[experimental] queue`): everything that waits on you as one list,
+// The main window's Queue page: everything that waits on you as one list,
 // beside the one you're on. What waits is Sessions', PRs' and Todo's apart; here it's in the order
 // every window works through it (`[queue]`), each row saying what it wants of you, on one line or two
 // (Rows, in View), and a reply another session suggested a click away. The one shown is a card, as in
 // the waiting window, and goes on to the next as it's dealt with (WaitingWork.tsx, whose list this
-// is). Its head says that order and opens Settings › Queue, where it's changed (`QueueSettings`). Talk
+// is). The gear opens Settings › Queue to change the order. Talk
 // goes through it out loud (queueTalk.ts), the page and the talk on one row. With nothing waiting it
 // lists the sessions at work. What's listed and counted is queueView.ts's.
 
@@ -31,12 +31,13 @@ import { Resizer } from './Resizer';
 import { Place, ProjectTile } from './RowEnd';
 import { Reading } from './Tip';
 import { TodoGlyph } from './TodoBits';
-import { WaitingWork, type WaitingList } from './WaitingWork';
+import { WaitingWork, type QueueNavigation, type WaitingList } from './WaitingWork';
 
 /** How much each row says: two lines, or one, as the other lists have it. */
 const QUEUE_ROWS = rowsOptions('each with where it is, and under it what it wants of you', 'each with what it wants of you while there’s room, and its project at the end');
 
 interface QueuePageProps {
+  navigation?: QueueNavigation;
   engineBoard: Board | null;
   board: Board | null;
   devices: DevicesView | null;
@@ -54,11 +55,12 @@ interface QueuePageProps {
   onResize: (width: number | null) => void;
 }
 
-export function QueuePage({ engineBoard, board, devices, deviceLanes, project, loading, lines, onLines, reveal, setView, onSettings, onResize }: QueuePageProps) {
+export function QueuePage({ navigation, engineBoard, board, devices, deviceLanes, project, loading, lines, onLines, reveal, setView, onSettings, onResize }: QueuePageProps) {
   return (
     <WaitingWork
       // Another project's is another queue, gone through from its first.
       key={project}
+      navigation={navigation}
       engineBoard={engineBoard}
       board={board}
       devices={devices}
@@ -68,7 +70,7 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
       read={!loading}
       lookedKey={null}
       ownWindow={false}
-      showMain={reveal}
+      showMain={(r) => { navigation?.remember(); reveal(r); }}
       list={(q) => (
         <>
           <QueueList q={q} project={project} loading={loading} lines={lines} onLines={onLines} setView={setView} onSettings={onSettings} />
@@ -82,16 +84,10 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
 
 const domIdOf = (key: string) => `ca-queue-${key}`;
 
-/** The queue's settings, from the page they're about: which end of it goes first, and a click to
- *  Settings › Queue, the one place that changes that and what's in it. The gear alone while
- *  the board is read: the one the engine starts with has the default order, not yours. */
+/** Keep the order in Settings and the gear's tooltip. The starting board doesn't know it yet. */
 function QueueSettings({ queue, onOpen }: { queue: Board['queue'] | null; onOpen: () => void }) {
-  const order = queue && waitOrder(queue.newest_first).label;
-  return (
-    <Button variant="ghost" size="sm" icon="settings" className="ca-queue-settings" aria-label={order ? `Queue settings: ${order}` : 'Queue settings'} title="What’s in your queue and in what order, here, in the notch and everywhere else it shows: opens Settings › Queue" onClick={onOpen}>
-      {order}
-    </Button>
-  );
+  const label = queue ? `Queue settings: ${waitOrder(queue.newest_first).label}` : 'Queue settings';
+  return <Button variant="ghost" size="sm" icon="settings" className="ca-queue-settings" aria-label={label} title={label} onClick={onOpen} />;
 }
 
 interface QueueListProps extends Pick<QueuePageProps, 'project' | 'loading' | 'lines' | 'onLines' | 'setView' | 'onSettings'> {

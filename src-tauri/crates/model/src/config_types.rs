@@ -1087,11 +1087,6 @@ pub struct ExperimentalCfg {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub dashboards: bool,
-    /// The Queue page: everything that waits on you as one list in the main window, beside the one
-    /// you're on (ui/QueuePage.tsx). `[queue]` has its order.
-    #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub queue: bool,
     /// `glass` from 0.22.0, when glass was an experiment: accepted, folded into `[appearance] glass`
     /// as the file has it (`from_text`), and never written back.
     #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]

@@ -47,6 +47,8 @@ export interface WaitingQueueOptions<T, H = undefined> extends Omit<QueueView<T>
   /** Shows a row's session in place of the one shown. `how` is whatever the window's own caller
    *  said about the step (the main window: whether the next one's box takes the cursor). */
   show: (row: T, how?: H) => void;
+  /** Remember a card dealt with or explicitly passed over, even on a quick reply or Next. */
+  onAdvance?: () => void;
   /** Goes back or forward through the sessions looked at here, and says whether it went. Without
    *  it ⌃- and ⌃⇧- are the window's own (`QueueView.travels`). */
   travel?: (dir: 'back' | 'forward') => boolean;
@@ -143,6 +145,7 @@ export function useWaitingQueue<T, H = undefined>(options: WaitingQueueOptions<T
    *  saying on it how the last one went. */
   const take = useCallback((step: Step<T>, how?: H): Went => {
     const { options: o } = now.current;
+    if (step.words || step.passed) o.onAdvance?.();
     handled.current = step.handled;
     if (step.to !== undefined) {
       passed.current = step.passed ?? new Map();

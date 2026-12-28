@@ -5,8 +5,9 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { readDraft, sideDraft, writeDraft } from './drafts';
+import { pageHistoryStop } from './history';
 import { showSides } from './side';
-import { board as makeBoard, bot as makeBot, devicesView, lane as makeLane, pr as makePr, prItem as makePrItem, session as makeSession } from './testing/fixtures';
+import { board as makeBoard, bot as makeBot, devicesView, lane as makeLane, pr as makePr, prItem as makePrItem, session as makeSession, todo as makeTodo } from './testing/fixtures';
 import type { ShortcutKeys } from './types';
 import type { AppCommands, CommandName, ServerCommands } from './wire/commands';
 
@@ -713,7 +714,6 @@ describe('Queue', () => {
       generatedAt: now,
       rev: nextRev(),
       loading,
-      experimental: { boards: false, voice: false, queue: true },
       lanes: [hosted, other].map(({ lane, session }) =>
         makeLane({ id: `/r/${lane}`, path: `/r/${lane}`, project: lane, repo: lane.toLowerCase(), callsign: lane.toLowerCase(), sessions: [session], targets: session.hosted ? [{ id: session.openTarget, icon: 'terminal', label: 'Show in main window', detail: null, kbd: null, disabled: false, group: 'session' }] : [] }),
       ),
@@ -721,10 +721,107 @@ describe('Queue', () => {
     });
   const open = (project: string) => {
     window.localStorage.setItem('codealong.view', 'queue');
-    window.localStorage.setItem('codealong.queueOn', '1');
     window.localStorage.setItem('codealong.project', project);
   };
   const button = (c: HTMLElement, text: string) => [...c.querySelectorAll<HTMLButtonElement>('.ca-waiting button')].find((b) => b.textContent?.includes(text));
+
+  const selected = (c: HTMLElement) => c.querySelector('.ca-queue .ca-queuerow.is-selected')?.textContent;
+  const arrow = (c: HTMLElement, name: string) => c.querySelector<HTMLButtonElement>(`.ca-histnav [aria-label="${name}"]`)!;
+  const key = async (chord: string) => {
+    await act(async () => { press(chord); });
+    await settle();
+  };
+
+  it('goes back and forward through Queue from its box even after a quick Next', async () => {
+    open('All projects');
+    window.localStorage.setItem('codealong.sessionHistory', JSON.stringify({ keys: [hosted.session.key], at: 0 }));
+    stubEngine(boardOf(false));
+    await withApp(async (c) => {
+      const first = selected(c);
+      expect(first).toContain('waits');
+      await key('Cmd+]');
+      const next = selected(c);
+      expect(next).toContain('waits');
+      expect(next).not.toBe(first);
+      expect(arrow(c, 'Back').title).toContain('· Queue');
+      act(() => c.querySelector<HTMLTextAreaElement>('.ca-waiting textarea')!.focus());
+      await key('Ctrl+-');
+      expect(selected(c)).toBe(first);
+      await key('Ctrl+Shift+-');
+      expect(selected(c)).toBe(next);
+      await act(async () => arrow(c, 'Back').click());
+      expect(selected(c)).toBe(first);
+      await act(async () => arrow(c, 'Forward').click());
+      expect(selected(c)).toBe(next);
+    });
+  });
+
+  it('remembers the previous card when you click another row right away', async () => {
+    open('All projects');
+    stubEngine(boardOf(false));
+    await withApp(async (c) => {
+      const first = selected(c);
+      await act(async () => { c.querySelector('.ca-queuerow:not(.is-selected)')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+      expect(selected(c)).not.toBe(first);
+      await key('Ctrl+-');
+      expect(selected(c)).toBe(first);
+    });
+  });
+
+  it('keeps the project you were in across Queue, PRs and Todo and skips a removed card', async () => {
+    open('Atlas');
+    const pr = makePrItem({ project: 'Northwind', repoSlug: 'northwind/app' });
+    const todo = makeTodo({ project: 'Northwind', title: 'Review the launch' });
+    const keys = [
+      pageHistoryStop('queue', 'Northwind', null, hosted.session.key),
+      pageHistoryStop('prs', 'All projects', pr.key),
+      pageHistoryStop('todo', 'All projects', `todo:${todo.id}`),
+      pageHistoryStop('queue', 'Atlas', 'todo:gone'),
+    ];
+    window.localStorage.setItem('codealong.sessionHistory', JSON.stringify({ keys, at: keys.length - 1 }));
+    stubEngine({ ...boardOf(false), prs: [pr], todos: [todo] });
+    engine.answer('pr_detail', { bodyHtml: '', mergeable: 'MERGEABLE', commits: 1, reviews: [], requested: [], comments: [], files: [], moreFiles: false });
+    const project = () => window.localStorage.getItem('codealong.project');
+    await withApp(async (c) => {
+      expect(selected(c)).toContain('other waits');
+      await key('Ctrl+-');
+      expect(c.querySelector('.ca-todoinsp-title')).not.toBeNull();
+      expect(project()).toBe('All projects');
+      await key('Ctrl+-');
+      expect(c.querySelector('.ca-prpanel')).not.toBeNull();
+      await key('Ctrl+-');
+      expect(project()).toBe('Northwind');
+      expect(selected(c)).toContain('hosted waits');
+      await key('Ctrl+Shift+-');
+      expect(c.querySelector('.ca-prpanel')).not.toBeNull();
+      expect(project()).toBe('All projects');
+      await key('Ctrl+Shift+-');
+      expect(c.querySelector('.ca-todoinsp-title')).not.toBeNull();
+      await key('Ctrl+Shift+-');
+      expect(project()).toBe('Atlas');
+      expect(selected(c)).toContain('other waits');
+    });
+  });
+
+  it('reopens the last card in Queue after Mark as done takes it off the live board', async () => {
+    open('Atlas');
+    const initial = boardOf(false);
+    const archived = { lane: { ...initial.lanes[1], sessions: [] }, session: { ...other.session, archived: true } };
+    stubEngine(initial);
+    engine.answer('session_done', { done: true, message: 'Archived.', at: now + 1 });
+    engine.answer('archived_sessions', { items: [archived], total: 1, nextCursor: null });
+    await withApp(async (c) => {
+      expect(selected(c)).toContain('other waits');
+      await key('Shift+Cmd+E');
+      expect(engine.sent('session_done')).toMatchObject([{ key: other.session.key }]);
+      await pushBoard({ ...initial, rev: nextRev(), generatedAt: now + 2, lanes: [initial.lanes[0], archived.lane], archivedRev: 1, archivedCounts: { Atlas: 1 } });
+      expect(c.querySelector('.ca-waiting-empty')).not.toBeNull();
+      expect(arrow(c, 'Back').title).toContain('other waits · Queue');
+      await key('Ctrl+-');
+      expect(c.querySelector('.ca-waiting')?.textContent).toContain('other waits');
+      expect(c.querySelector('.ca-queue .ca-queuerow')).toBeNull();
+    });
+  });
 
   it('shows a session Codealong runs in Sessions, where it lives, from its card', async () => {
     open('Northwind');
@@ -738,6 +835,10 @@ describe('Queue', () => {
       expect(c.querySelector('.ca-queue')).toBeNull();
       expect(engine.sent('session_page').map((a) => a.key)).toContain(hosted.session.key);
       expect(engine.sent('open_target')).toEqual([]);
+      await key('Ctrl+-');
+      expect(selected(c)).toContain('hosted waits');
+      await key('Ctrl+Shift+-');
+      expect(c.querySelector('.ca-sessinsp')?.getAttribute('data-shows-session')).toBe(hosted.session.key);
     });
   });
 

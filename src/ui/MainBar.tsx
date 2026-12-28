@@ -1,5 +1,5 @@
 // The main window's title bar (App.tsx; its styles are App.css's): the sidebar's toggle, back and
-// forward through the sessions you looked at, and the project switcher at its start; the box that
+// forward through the places you visited, and the project switcher at its start; the box that
 // opens the quick panel in the middle; and at its end the sessions hearing now, Meetings, where
 // the agents bar shows, New session, General chat and Improve Codealong. It keeps nothing itself:
 // what each control does is the window's.
@@ -79,12 +79,12 @@ export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar,
         >
           <Icon name="layout-sidebar" size={16} />
         </button>
-        <div className="ca-histnav" role="group" aria-label="Sessions you looked at">
+        <div className="ca-histnav" role="group" aria-label="Navigation history">
           <button
             type="button"
             aria-label="Back"
             aria-disabled={!history.back}
-            title={historyTitle(history.back, 'Back', 'Back to the session you looked at before', menus.chordSigns(QUEUE_CHORDS.historyBack[0]))}
+            title={historyTitle(history.back, 'Back', 'Back to where you were', menus.chordSigns(QUEUE_CHORDS.historyBack[0]))}
             onClick={() => onTravel('back')}
           >
             <Icon name="chevron-left" size={16} />

@@ -76,8 +76,7 @@ export function useMainSidebar(d: MainSidebarDeps) {
   const { view, views, setView, lastLayout, age, setAge, setSessionGroup } = prefs;
   const { current, projects, openCardCount, shownSessionCount, openTodoCount, openPrCount, githubPrs, requestedCount, counts, labelById, facetOptions, kanbanFacetOptions } = lists;
   const shownBoard = boards.board;
-  const queueOn = views.some((v) => v.id === 'queue');
-  const waiting = useMemo(() => (queueOn && waitingBoard ? windowRows(waitingBoard, current).length : 0), [queueOn, waitingBoard, current]);
+  const waiting = useMemo(() => (waitingBoard ? windowRows(waitingBoard, current).length : 0), [waitingBoard, current]);
 
   const toggleBay = (f: Filter) => {
     setBayFilter((fs) => (fs.includes(f) ? fs.filter((x) => x !== f) : [...fs, f]));
