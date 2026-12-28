@@ -440,7 +440,8 @@ pub enum Ending {
 /// way, and nothing is done. A terminal that shows other running sessions too stays open (one
 /// OpenCode terminal can show several), and an app's session stays open in the app, which has
 /// no way for another program to close it. One that holds a worktree its harness made for it
-/// exits its own way when it can (`exits_its_own_way`), so that worktree doesn't outlive it.
+/// exits its own way when it can (`exits_its_own_way`), so that worktree doesn't outlive it,
+/// unless it's one you reuse (`holds_a_reusable`).
 #[cfg(test)]
 pub fn ending(board: &Board, s: &Session, stop: bool) -> Result<Ending, String> {
     ending_in(board, &crate::archived::ArchivedIndex::default(), s, stop)
@@ -531,8 +532,9 @@ fn ending_for_in(
         {
             Some(o) => Ending::Nothing(Some(format!("Its terminal stays open: it shows “{}” too.", o.title))),
             // Not while another session works in that worktree (a helper of its, kept as yours
-            // as it's marked done): its harness's exit removes a clean one from under it.
-            None if exits_its_own_way(s) && !shares_its_worktree(board, archived, s) => Ending::Exit(pid),
+            // as it's marked done): its harness's exit removes a clean one from under it. Nor
+            // from a reusable one, which stays.
+            None if exits_its_own_way(s) && !shares_its_worktree(board, archived, s) && !holds_a_reusable(board, s) => Ending::Exit(pid),
             None => Ending::Terminal(pid),
         },
         Runs::NoTab => Ending::Nothing(Some("It has no terminal Codealong can close.".into())),
@@ -561,6 +563,14 @@ fn shares_its_worktree(board: &Board, archived: &crate::archived::ArchivedIndex,
             && (holds_lane(l) || in_own(&o.cwd) || o.own_worktree.as_deref().is_some_and(&in_own))
     };
     board.lanes.iter().any(|l| l.sessions.iter().any(|o| holds(l, o))) || archived.iter().any(|(l, o)| holds(l, o))
+}
+
+/// Whether the worktree its harness made for `s` is one you reuse for new work (`Lane::reuse`),
+/// which is never removed: Codealong's own check keeps it (cleanup.rs), but its harness's exit
+/// doesn't know of the mark and would take a clean one. Hung up on instead, it stays, as it does
+/// where Mark as done keeps one a while (`actions::done`).
+fn holds_a_reusable(board: &Board, s: &Session) -> bool {
+    crate::cleanup::own_lane(&board.lanes, s).is_some_and(|l| l.reuse.is_some())
 }
 
 /// Whether being done with `s` types its harness's exit command rather than hanging it up: it
@@ -1316,6 +1326,28 @@ mod tests {
         assert_eq!(ending(&worktree(vec![waits]), &own, false), Ok(Ending::Terminal(1)));
         // Where it's listed doesn't matter: only who runs in the worktree it holds.
         assert_eq!(ending(&board(vec![own.clone(), helper]), &own, false), Ok(Ending::Exit(1)));
+    }
+
+    /// A reusable worktree is never removed (cleanup.rs), and the harness's own exit, which takes
+    /// a clean one with it, knows nothing of the mark: so a session holding one hangs up.
+    #[test]
+    fn done_hangs_up_a_session_whose_own_worktree_is_reusable() {
+        let own = Session { own_worktree: Some("/work/.claude/worktrees/brave-otter".into()), ..session("own", 1, Status::Idle, 0) };
+        let free = Some(crate::model::Reuse::Free);
+        let holding = |reusable: bool, listed: Vec<Session>, there: Vec<Session>| Board {
+            lanes: vec![
+                // The main checkout is reusable by itself, which says nothing of the worktree.
+                Lane { reuse: free, ..crate::fixtures::lane("/work", listed) },
+                Lane { reuse: free.filter(|_| reusable), ..crate::fixtures::lane("/work/.claude/worktrees/brave-otter", there) },
+            ],
+            ..Board::default()
+        };
+        assert_eq!(ending(&holding(true, vec![], vec![own.clone()]), &own, false), Ok(Ending::Terminal(1)));
+        // Listed where it worked last, it holds the worktree all the same.
+        assert_eq!(ending(&holding(true, vec![own.clone()], vec![]), &own, false), Ok(Ending::Terminal(1)));
+        // One that isn't reusable goes with its session as before.
+        assert_eq!(ending(&holding(false, vec![], vec![own.clone()]), &own, false), Ok(Ending::Exit(1)));
+        assert_eq!(ending(&holding(false, vec![own.clone()], vec![]), &own, false), Ok(Ending::Exit(1)));
     }
 
     #[test]
