@@ -359,6 +359,10 @@ mod tests {
         }
         let body: serde_json::Value = serde_json::from_str(&push.body).unwrap();
         assert_eq!((&body["aps"]["alert"]["body"], &body["aps"]["category"]), (&json!(general(false)), &json!("asks")));
+        // A Loud session's stop says that, which the phone shows by its kind where it hides the words.
+        let stop = Sent { about: About { stopped: true, ..sent(&n, None).about }, ..sent(&n, None) }.push(&phone("iPhone").at, "t").unwrap();
+        let stop: serde_json::Value = serde_json::from_str(&stop.body).unwrap();
+        assert_eq!((&stop["aps"]["alert"]["body"], &stop["aps"]["category"]), (&json!("A Loud session stopped."), &json!("stopped")));
         // An ordinary one: it rings as any app's does, and goes by your Focus.
         assert_eq!((&body["aps"]["sound"], &body["aps"]["interruption-level"], &body["aps"]["mutable-content"]), (&json!("default"), &json!("active"), &json!(1)));
         assert_eq!(body["mac"], "0123456789");

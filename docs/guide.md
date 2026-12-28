@@ -5634,7 +5634,8 @@ come as one. When one can't be sent, a notice says why. Pages always go through 
 `[paging]` names, whichever way these go.
 
 A **Loud** session tells your phone each time it stops, by the same rules: its turn ended, with the
-last of its reply, a call to allow, or an error, as well as its questions. Its helpers don't.
+last of its reply, a call to allow, an error, or a turn found stuck (told as it's found so), as well
+as its questions. Its helpers don't.
 
 **Through Codealong for iPhone**
 
