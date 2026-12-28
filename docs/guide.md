@@ -9050,7 +9050,9 @@ bot has and what it waits for, as one that was compacted is again.
   something about it (`bot say`), or ask the bot that has it to hand it over. The bot's face is on
   the PR: at the end of its row in PRs, and in the PR's panel on the chip a dashboard's bot has
   (`bot:security`), a click on which shows the bot. Resting on either says how it came to have the PR.
-  A PR that's no bot's has neither. `codealong pr show <pr>` says it too. A helper you've made your own is yours, so what it works on is no bot's.
+  A PR that's no bot's has neither. `codealong pr show <pr>` says it too, and the iPhone app shows it on
+  the PR's row and page, from a Mac of 0.66 or later. A helper you've made your own is yours, so what it
+  works on is no bot's.
 - **It's the bot's word, not yours.** The brief goes as Codealong's message, quoted as the other
   bot's, and says no go-ahead of yours came with it. With `--yours` the bot sends what you wrote it
   along too: Codealong checks that you wrote it, whole, in the last two days, and quotes it as yours

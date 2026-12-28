@@ -428,6 +428,7 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             auto_review: p.auto_review.as_ref().filter(|r| r.machine.is_none()).map(auto_review_card),
             shared_review: Some(p.shared_review.clone()),
             turn: p.turn.clone(),
+            bot: board.pr_bots.get(&p.key).cloned(),
         })
         .collect()
 }
@@ -1861,6 +1862,19 @@ mod tests {
         replica.prs[0].helper_parents.clear();
         replica.prs[0].helper_parent_lanes.clear();
         assert_eq!(pr_sessions_for_windows("a1b2c3d4e5", &replica), [at("claude:claude:s1", "/a"), at("claude:claude:v", "/b")]);
+    }
+
+    #[test]
+    fn a_pr_goes_out_with_the_bot_it_is_with() {
+        let bot = codealong_peer::bots::PrBot { id: "b-2".into(), slug: "ops".into(), name: "Ops".into(), hand_over: Some("ho-1".into()), from: Some("Lead".into()), ..Default::default() };
+        let prs: Vec<_> = [1, 2].into_iter().map(|n| crate::model::PrItem { key: format!("o/r#{n}"), ..pr(n, crate::model::PrState::Open, false, None) }).collect();
+        let b = Board { generated_at: 10, prs, pr_bots: BTreeMap::from([("o/r#1".to_string(), bot.clone())]), ..board(vec![]) };
+        let cards = pr_cards(&b);
+        assert_eq!(cards.iter().map(|c| c.bot.as_ref()).collect::<Vec<_>>(), [Some(&bot), None]);
+        // One that's no bot's says nothing of it, as a machine from before does, and reads as that.
+        let said = serde_json::to_value(&cards).unwrap();
+        assert_eq!((&said[0]["bot"]["handOver"], said[1].get("bot")), (&serde_json::json!("ho-1"), None));
+        assert_eq!(serde_json::from_value::<Vec<PrCard>>(said).unwrap(), cards);
     }
 
     #[test]

@@ -167,8 +167,9 @@ pub struct FeedMsg {
 /// `Session::waiting_helpers`; 49: `pr::Claim::written`, 50: helper delegation and bot worktrees;
 /// 52: `Session::done`; 53: `pr::PrCard::helper_parents`; 54: `Session::done_after` and
 /// `Session::done_after_kept`; 55: `Session::host_app`; 56: `Session::accept_all`; 58:
-/// `Session::paged` and `Session::urgent`; 59: `Session::loud`; 60: `SessionBot::heard`.
-pub const READS: u32 = 60;
+/// `Session::paged` and `Session::urgent`; 59: `Session::loud`; 60: `SessionBot::heard`;
+/// 61: `pr::PrCard::bot`.
+pub const READS: u32 = 61;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk
 /// so a device that's asleep still shows as it was when last seen.
@@ -461,6 +462,7 @@ mod tests {
             auto_review: None,
             shared_review: None,
             turn: None,
+            bot: None,
         };
         let mut replica = Replica::default();
         replica.apply(FeedMsg { rev: 1, full: true, prs: Some(vec![card(1), card(2)]), ..Default::default() });
@@ -617,6 +619,7 @@ mod tests {
             auto_review: None,
             shared_review: None,
             turn: None,
+            bot: None,
         };
         let mut replica = Replica::default();
         replica.apply(FeedMsg { rev: 1, full: true, device: Some(plain.clone()), prs: Some(vec![card(1), card(2)]), ..Default::default() });
