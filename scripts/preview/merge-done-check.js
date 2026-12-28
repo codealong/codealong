@@ -38,7 +38,7 @@
 
   // A session on this Mac that runs in a terminal, and a PR to make it the primary of.
   var board = get('./board.json');
-  // In the notch, one the floating bar's feed has, for its pill.
+  // In the notch, one the floating bar's feed has, to be on its line.
   var notched = !!(window.__BAR_MODE__ && window.__BAR_MODE__.mode === 'notch');
   var feed = notched ? get('./bar-feed.json') : null;
   var fed = {};
@@ -173,7 +173,7 @@
   };
 
   // In the notch only the strip is checked: the rest is the same
-  // card's as the peek's. Its one pill is the session's, so the notch is as narrow as it gets.
+  // card's as the peek's. Only the session is on its line, so the notch is as narrow as it gets.
   if (notched) {
     (async function () {
       try {
@@ -182,11 +182,14 @@
         var item = Object.assign({}, fed[key], { group: 'unread', status: 'unread', asks: false, snoozedUntil: null, hidden: false });
         window.__emit('bar-feed', Object.assign({}, feed, { showKeys: !window.__PREVIEW_KEYS_HELD__, loading: false, items: [item], recent: [], snoozed: [], reviews: [], due: [], todos: [] }));
         shape.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        var pill = await until(function () { return q('.ca-notch-body .ca-line [data-key="' + key + '"]'); }, 10000, 'no pill for “' + picked.title + '” in the notch');
+        // As this feed has it, in Your turn: the ring the board's own feed drew it as, in another
+        // kind, goes from the page as this one comes, and a click on that one does nothing.
+        var ring = function () { return q('.ca-notch-body .ca-line-bead.is-unread[data-key="' + key + '"]'); };
+        await until(ring, 10000, 'nothing for “' + picked.title + '” on the notch’s line');
         // Once it's open, as the pointer would find it.
         await wait(500);
-        pill.click();
-        await until(function () { return q('.ca-notch.is-session.is-open .ca-notch-session'); }, 5000, 'a click on its pill didn’t open the notch on “' + picked.title + '”');
+        ring().click();
+        await until(function () { return q('.ca-notch.is-session.is-open .ca-notch-session'); }, 5000, 'a click on it didn’t open the notch on “' + picked.title + '”');
         var button = await until(function () { return all('.ca-notch-session .ca-hotkeys .ca-hotkey').filter(function (b) { return b.textContent.indexOf('Merge and done') === 0; })[0]; }, 10000, 'no Merge and done on the notch’s strip');
         await headSweep(button.closest('.ca-panelhead'));
       } catch (e) {
