@@ -782,13 +782,15 @@ fn propose_limit_moves(q: &mut Queue, board: &Board, now: i64) -> bool {
         return false;
     }
     let Ok(cfg) = crate::config::current() else { return false };
-    propose_limit_moves_with(q, board, &cfg, now)
+    propose_limit_moves_with(q, board, &cfg, &crate::origins::current(), now)
 }
 
-/// `propose_limit_moves`, with the settings. Not one being moved now: Move took its question out
-/// of `q`, and its card would come back to be clicked again while the move goes.
-fn propose_limit_moves_with(q: &mut Queue, board: &Board, cfg: &Config, now: i64) -> bool {
-    let proposed = crate::bots::switch::proposals(board, cfg, now, |k| q.has(k) || crate::placemove::moving(k), |k| q.declined_at(k), qualifies_on(board, now));
+/// `propose_limit_moves`, with the settings and the moves noted. Not one being moved now, nor one
+/// whose copy hasn't shown yet: Move took its question out of `q`, and its card would come back to
+/// be clicked again while the move goes.
+fn propose_limit_moves_with(q: &mut Queue, board: &Board, cfg: &Config, origins: &crate::origins::Store, now: i64) -> bool {
+    let asked = |k: &str| q.has(k) || crate::placemove::moving(k) || origins.moving_out(k, now).is_some();
+    let proposed = crate::bots::switch::proposals(board, cfg, now, asked, |k| q.declined_at(k), qualifies_on(board, now));
     let any = !proposed.is_empty();
     for req in proposed {
         q.hold_for_confirm(req, now);
@@ -1209,15 +1211,21 @@ mod tests {
         s.limit = Some(SessionLimit { resets_at: Some(NOW + 5 * 3_600_000), at: NOW - 60_000, ..Default::default() });
         let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), account: "ops".into(), ..Default::default() };
         let board = Board { bots: vec![crate::bots::Item { bot, session: Some(key.into()), ..Default::default() }], ..board_with(vec![s]) };
+        let none = crate::origins::Store::default();
         let mut q = Queue::default();
-        assert!(propose_limit_moves_with(&mut q, &board, &cfg, NOW));
+        assert!(propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW));
         let id = q.confirming_for(key).unwrap().0.id;
         q.take(key, &id).unwrap();
         let moving = crate::placemove::claim(key).unwrap();
-        assert!(!propose_limit_moves_with(&mut q, &board, &cfg, NOW) && !q.has(key));
-        // It didn't go: it's asked again.
+        assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW) && !q.has(key));
         drop(moving);
-        assert!(propose_limit_moves_with(&mut q, &board, &cfg, NOW) && q.has(key));
+        // Made, its copy still to show itself (Codex, in a terminal).
+        let start = crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: NOW, helper: false, report: false, opens: Some("# Handoff".into()), terminal: true };
+        let handover = crate::origins::PendingHandover { keep: false, was_pinned: false, seen_through: None };
+        let waits = crate::origins::Store { pending: vec![start], handovers: [(NOW, handover)].into(), ..Default::default() };
+        assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &waits, NOW + 5 * 60_000) && !q.has(key));
+        // It didn't go: it's asked again.
+        assert!(propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW) && q.has(key));
     }
 
     #[test]

@@ -302,10 +302,11 @@ fn read_turns(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: &
 }
 
 /// Whether Codealong had `t` carry on what stopped the turn before it (a usage limit its session
-/// moved away from or waited out, a lost connection, a turn cut off): it goes on with that turn,
-/// so where that one was yours, this one's last words are your reply.
+/// moved away from or waited out, a lost connection, a turn cut off), in a word or, where its
+/// session moved to another harness, in a handoff's packet: it goes on with that turn, so where
+/// that one was yours, this one's last words are your reply.
 fn carries_on(t: &Turn) -> bool {
-    t.prompts.iter().any(|p| p.kind == "codealong" && p.glance.as_ref().map_or_else(|| crate::glance::of(&p.text).about, |g| g.about) == crate::glance::About::CarryOn)
+    t.prompts.iter().any(|p| crate::handoff::carries_on(&p.text) || p.kind == "codealong" && p.glance.as_ref().map_or_else(|| crate::glance::of(&p.text).about, |g| g.about) == crate::glance::About::CarryOn)
 }
 
 /// What turn `t` said along the way once it had taken the first of what you sent (`taken`, oldest

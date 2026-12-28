@@ -1348,6 +1348,19 @@ impl Store {
         self.legacy_moved_to(key, &exists)
     }
 
+    /// The account a move of session `key` still waits to show its copy under (`pending_handoff`):
+    /// a copy that names itself only once it has started (Codex). In a terminal that can be long
+    /// after, its harness stopped on a screen of its own, and it's waited for as long as its start
+    /// is: its line under the session offers to stop it, and one whose process ended is let go
+    /// (starting.rs). Nothing says when any other start was given up on (the Claude app's, which
+    /// waits for your Return), so one counts for its first moments only.
+    pub fn moving_out(&self, key: &str, now: i64) -> Option<&str> {
+        self.waiting()
+            .filter(|p| p.from == key && self.handovers.get(&p.at).is_some_and(|h| !h.keep))
+            .find(|p| p.in_terminal(now) || now - p.at < LAUNCHING_TIMEOUT_MS)
+            .map(|p| p.account.as_str())
+    }
+
     /// The session `key` moved to (start.rs `move_to`, handoff.rs): checked against explicit
     /// ordered `chains` first (surviving expired intermediate hops and move-backs without cycles),
     /// then falling back to legacy `sessions` fork-move entries.

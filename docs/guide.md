@@ -654,7 +654,9 @@ that window stays open on it and shows the copy once it's listed, rather than cl
 the copy's terminal forward. A session moving offers no second move in the window it's moved
 from, so a double-click doesn't make two copies; a second move asked for elsewhere meanwhile (Move
 on its limit and on a bot's question whether to move, another window, your phone) is turned down,
-saying it's moving already, and a bot's question isn't asked again while it moves. Once moved it
+saying it's moving already, and a bot's question isn't asked again while it moves. A copy whose
+agent waits in its terminal on a screen of its own (Codex's hooks review, say) is still on its way:
+answer that, or mark the start as done to move the session elsewhere. Once moved it
 offers none anywhere, whichever window or command moved it and across relaunches, while its copy is
 on the board. Its panel's box is
 the copy's: a line above it says *Moved to* the copy's account, with a chip that shows the copy, and
