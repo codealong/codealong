@@ -29,6 +29,8 @@ command's help).
 - Remove only what they named, and say what goes with it: a bot's schedules (`bot remove
   --with-schedules`), a schedule's runs and notes. To stop something for now, pause it.
 - Keys, tokens and passwords never go in instructions, `config.toml` or a reply.
+- Files you make on the way (instructions, a copy of `config.toml`) go in your scratch folder, never in
+  a repo you happen to be in: they have your user's accounts, paths and business in them.
 
 ## What to make
 
@@ -87,11 +89,12 @@ a memory.
    of the bot; the rest is in its instructions. If the schedule can't be made, the bot is still
    there with nothing to wake it: fix that, or remove the bot.
 5. **Run it once**, unless they said to wait or its run would reach other people: `codealong
-   schedule run "Morning brief"`, the way it will run from then on. `codealong schedule show
-   "Morning brief"` has the run within a minute, with its `outcome` and why (`said`) if it didn't go.
-   What the bot writes comes in its own conversation, so don't wait for it to finish. Where its work
-   changes a lot of what's your user's (archiving mail, moving files), have its instructions say that
-   the first pass changes nothing: it says what it would do, and goes on once they've agreed.
+   schedule run "Morning brief"`, the way it will run from then on. The schedule only says it was
+   sent; within a minute or two `codealong bot show morning-brief` has the `session` it started, or in
+   `runs` why it couldn't. What the bot writes comes in its own conversation, so don't wait for it to
+   finish. Where its work changes a lot of what's your user's (archiving mail, moving files), have its
+   instructions say that the first pass changes nothing: it says what it would do, and goes on once
+   they've agreed.
 
 ## A schedule
 
@@ -109,15 +112,19 @@ codealong schedule add "Tidy scratch" --at "daily 7:00" --command "sh ~/bin/tidy
 - Try a watch's command yourself first. Each new line it prints is one thing that happened, and its
   first look only notes what's there, so it says nothing until something changes. `--value` is for a
   command whose whole output is one value.
-- Try it with `codealong schedule run "<name>"`, as for a bot.
+- Try it with `codealong schedule run "<name>"`, and look at the run in `schedule show`, with its
+  `outcome` and why (`said`) if it didn't go. For `--watch` and `--on` that tries nothing but the
+  prompt, with nothing found to go on, so leave it: `schedule show` has how a watch's own look went
+  (`check`).
 
 ## Changing a bot or a schedule
 
 - Read it first: `bot show` or `schedule show`, which have its instructions and its latest runs.
 - To say why it did something, or didn't, start from the run: when it went, or why it didn't (`said`).
-  One that woke a bot says only that it was sent. What came of it is in the `session` the run names,
-  even one the bot has moved on from: `codealong session transcript <key>`. Where the bot's account
-  is in a boundary yours is outside of, ask your user before you read that, or its notes.
+  One that woke a bot says only that it was sent. What came of it is in the session the bot had then:
+  `bot show` has its session now and the ones before it (`past`, each with its `from` and `to`), and
+  `codealong session transcript <key>` what one did. Where the bot's account is in a boundary yours is
+  outside of, ask your user before you read that, or its notes.
 - `bot edit` and `schedule edit` change only what you give them and keep the id, the runs and the
   notes. Never remove one and make it again to change it. For instructions, write the `prompt` that
   `show` prints to a file, change that, and give it back with `--prompt-file`.
@@ -136,7 +143,7 @@ the annotated `config.toml` in Codealong's README
 rather than guess it.
 
 1. `codealong config show --table` prints the file, and `codealong status` has its path (`config`).
-   Keep a copy in your own folder, so you can put it back. What they ask for may be set already.
+   Keep a copy in your scratch folder, so you can put it back. What they ask for may be set already.
 2. Change just the lines for what was asked, in the file as it is now: Codealong and other sessions
    write to it too. Mind the table: `quick_panel` is a key in `[shortcuts]` and a switch in
    `[decisions]`. Keep its comments and order.
