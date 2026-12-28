@@ -1913,6 +1913,41 @@ mod tests {
         assert!(on_disk == reference_text(), "skills/codealong/references/reference.md is out of date: run scripts/skill-reference.sh");
     }
 
+    /// The guides an agent follows (`skills/codealong/`) show commands to run as they are: each one
+    /// in a block of its own is a command this binary has, with options it takes.
+    #[test]
+    fn the_commands_the_skill_shows_are_ones_it_takes() {
+        // A line in words as a shell has them, for what the guides write: spaces and quotes.
+        fn words(line: &str) -> Vec<String> {
+            let (mut out, mut word, mut quote) = (vec![], String::new(), None);
+            for c in line.chars() {
+                match (quote, c) {
+                    (Some(q), _) if c == q => quote = None,
+                    (None, '"' | '\'') => quote = Some(c),
+                    (None, ' ') if word.is_empty() => {}
+                    (None, ' ') => out.push(std::mem::take(&mut word)),
+                    _ => word.push(c),
+                }
+            }
+            out.extend(Some(word).filter(|w| !w.is_empty()));
+            out
+        }
+        let skill = crate::fixtures::manifest_dir().join("../../../skills/codealong");
+        let mut shown = 0;
+        for file in ["SKILL.md", "references/setup.md"] {
+            let text = std::fs::read_to_string(skill.join(file)).unwrap();
+            for block in text.split("```bash\n").skip(1).filter_map(|b| b.split("```").next()) {
+                for line in block.lines().map(str::trim).filter(|l| l.starts_with("codealong ")) {
+                    shown += 1;
+                    if let Err(e) = Cli::try_parse_from(words(line)) {
+                        panic!("{file} shows a command that isn't one: {line}\n{e}");
+                    }
+                }
+            }
+        }
+        assert!(shown > 0, "no command found in the skill's guides");
+    }
+
     #[test]
     fn tables_line_up() {
         let text = table_text(&["A", "BB"], vec![vec!["x".into(), "y".into()], vec!["long".into(), "z".into()]]);
