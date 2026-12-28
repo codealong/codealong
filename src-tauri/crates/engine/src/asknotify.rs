@@ -145,10 +145,21 @@ struct Asks {
     /// When each question (`Ask::id`) was last told, while a question from before it could still be
     /// told (`LATE_MS`). None until phone-asks.json is read.
     told: Option<HashMap<String, i64>>,
+    /// When each session that's stuck was first seen so (`see_stuck`).
+    stuck: HashMap<String, i64>,
     wake: WakeTimer,
 }
 
 impl Asks {
+    /// Notes which sessions are stuck, whether you hear of them or not: nothing else says when one
+    /// was found to be, long after it went quiet (board/overlays.rs `TURN_STALL_MS`), and that's when
+    /// a Loud one stopped as far as you're concerned. One stuck at the first look isn't news.
+    fn see_stuck(&mut self, board: &Board, now: i64) {
+        let found = if self.told.is_none() { 0 } else { now };
+        let stuck = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.stalled_since.is_some());
+        self.stuck = stuck.map(|s| (s.key.clone(), self.stuck.get(&s.key).copied().unwrap_or(found))).collect();
+    }
+
     /// The questions to tell your phone at `now`, noted as told; `kept` is what was told before
     /// this server started. A question told is one asked before it was told, whatever a later board
     /// says of when that was: a harness's record and its hook time the same question a moment apart.
@@ -157,9 +168,15 @@ impl Asks {
         if board.loading {
             return Vec::new();
         }
+        self.see_stuck(board, now);
         let told = self.told.get_or_insert_with(kept);
         let (mut due, mut next) = (Vec::new(), None::<i64>);
-        for a in asking(cfg, board, now).into_iter().filter(|a| now - a.since <= LATE_MS && told.get(&a.id).is_none_or(|t| a.since > *t)) {
+        let stuck = &self.stuck;
+        let asks = asking(cfg, board, now).into_iter().map(|a| match stuck.get(&a.key) {
+            Some(&since) if a.stopped => Ask { since, ..a },
+            _ => a,
+        });
+        for a in asks.filter(|a| now - a.since <= LATE_MS && told.get(&a.id).is_none_or(|t| a.since > *t)) {
             let at = a.since + WAIT_MS;
             if now < at {
                 next = Some(next.map_or(at, |n| n.min(at)));
@@ -449,6 +466,32 @@ mod tests {
         // Its question is told as any session's is.
         let asked = Session { loud: loud(Status::Needs, NOW, "").loud, ..asks(KEY, NOW) };
         assert!(matches!(&asking(&Config::default(), &board(vec![asked]), NOW)[..], [a] if !a.stopped && a.question == "Shall I land it?"));
+    }
+
+    #[test]
+    fn a_loud_session_found_stuck_is_told_as_it_is_found() {
+        // Its turn began and went quiet hours before anything says so.
+        let quiet = NOW - 2 * 3_600_000;
+        let works = loud(Status::Working, quiet, "`npm test`");
+        let stuck = Session { stalled_since: Some(quiet), ..loud(Status::Needs, quiet, &crate::board::stalled_excerpt(quiet, None)) };
+        let mut a = Asks::default();
+        assert!(due(&mut a, &board(vec![works.clone()]), NOW - 1_000).is_empty());
+        assert!(due(&mut a, &board(vec![stuck.clone()]), NOW).is_empty());
+        let told = a.due(&Config::default(), &board(vec![stuck.clone()]), NOW + WAIT_MS, HashMap::new);
+        assert!(matches!(&told[..], [a] if a.stopped && a.question.starts_with("No activity for 2h")), "{told:?}");
+        // Looked at since its turn began, it hasn't been since it was found so.
+        assert_eq!(unseen(told, |_| Some(NOW - 60_000)).len(), 1);
+        // Told once, a snooze that ended or not, until it goes on and gets stuck again.
+        assert!(due(&mut a, &board(vec![Session { snoozed_until: Some(NOW + 60_000), ..stuck.clone() }]), NOW + 40_000).is_empty());
+        assert!(due(&mut a, &board(vec![stuck.clone()]), NOW + 80_000).is_empty());
+        assert!(due(&mut a, &board(vec![works]), NOW + 90_000).is_empty());
+        assert!(due(&mut a, &board(vec![stuck.clone()]), NOW + 100_000).is_empty());
+        assert_eq!(due(&mut a, &board(vec![stuck.clone()]), NOW + 100_000 + WAIT_MS), [KEY]);
+        // Stuck already as the server starts, or before you made it Loud, isn't news.
+        assert!(due(&mut Asks::default(), &board(vec![stuck.clone()]), NOW + WAIT_MS).is_empty());
+        let mut a = Asks { told: Some(HashMap::new()), ..Asks::default() };
+        assert!(due(&mut a, &board(vec![Session { loud: None, ..stuck.clone() }]), NOW).is_empty());
+        assert!(due(&mut a, &board(vec![stuck]), NOW + LATE_MS + 1).is_empty());
     }
 
     #[test]
