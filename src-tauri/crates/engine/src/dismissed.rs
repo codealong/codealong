@@ -97,12 +97,12 @@ fn leaving_on(board: &Board, s: &Session, what: What, from: &From) -> Option<Lea
 }
 
 impl Leaving {
-    /// Notes it in the ledger: the session was archived. A failure is said and nothing more: the
-    /// session is done with either way.
+    /// Notes it in the ledger, as of now: the session was archived. Whoever archived it doesn't
+    /// wait for the row (`ledger::note`), and a failure is said and nothing more: the session is
+    /// done with either way.
     pub fn note(&self) {
-        if let Err(e) = crate::ledger::with_db(|db| put(db, self, now_ms())) {
-            eprintln!("Couldn't note how {} stood in the ledger: {e:#}", self.key);
-        }
+        let (leaving, at) = (self.clone(), now_ms());
+        crate::ledger::note(format!("Couldn't note how {} stood in the ledger", self.key), move |db| put(db, &leaving, at));
     }
 
     /// What a window says as you mark an unfinished session done: how it stood, or nothing for
@@ -121,18 +121,20 @@ fn put(db: &Connection, l: &Leaving, at: i64) -> Result<()> {
     Ok(())
 }
 
-/// A session taken out of the archive: its latest dismissal is undone.
+/// A session taken out of the archive: its latest dismissal is undone. Noted after it, as the
+/// ledger's notes go in in order (`ledger::note`), so one still to be written is found.
 pub fn undone(key: &str) {
-    if !crate::config::current().is_ok_and(|c| c.experimental.analytics) {
-        return;
+    if crate::config::current().is_ok_and(|c| c.experimental.analytics) {
+        note_undone(key);
     }
-    let done = crate::ledger::with_db(|db| {
-        db.execute("UPDATE dismissals SET undone = ?2 WHERE id = (SELECT id FROM dismissals WHERE session = ?1 AND undone IS NULL ORDER BY at DESC LIMIT 1)", params![key, now_ms()])?;
+}
+
+fn note_undone(key: &str) {
+    let (session, at) = (key.to_string(), now_ms());
+    crate::ledger::note(format!("Couldn't note in the ledger that {key} came out of the archive"), move |db| {
+        db.execute("UPDATE dismissals SET undone = ?2 WHERE id = (SELECT id FROM dismissals WHERE session = ?1 AND undone IS NULL ORDER BY at DESC LIMIT 1)", params![session, at])?;
         Ok(())
     });
-    if let Err(e) = done {
-        eprintln!("Couldn't note in the ledger that {key} came out of the archive: {e:#}");
-    }
 }
 
 /* ---- Reports ---- */
@@ -363,6 +365,20 @@ mod tests {
             assert!(!Standing::said(word).is_empty());
         }
         assert!(Standing::unfinished("asks") && !Standing::unfinished("unknown") && !Standing::unfinished("looks-finished"));
+    }
+
+    /// Archived while the ledger's reader held its write lock, a session's archive waited ten
+    /// seconds on it and then wasn't noted at all (2026-11, 2026-12-27).
+    #[test]
+    fn a_session_left_and_taken_back_while_the_ledger_is_held_is_noted_as_of_then() {
+        let key = "claude:claude:left-while-held";
+        let l = Leaving { key: key.into(), title: "Fix the parser".into(), account: "claude".into(), folder: "/work/app".into(), what: What::Archive, by: "you", by_key: None, standing: "asks", why: String::new(), unread: false };
+        let (db, then) = crate::ledger::while_held(|| {
+            l.note();
+            note_undone(key);
+        });
+        let (at, undone): (i64, i64) = db.query_row("SELECT at, undone FROM dismissals WHERE session = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!(then.contains(&at) && then.contains(&undone), "{at}, {undone}: {then:?}");
     }
 
     #[test]

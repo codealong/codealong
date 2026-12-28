@@ -804,18 +804,20 @@ pub fn part_in(db: &Connection, cfg: &crate::config::Config, days: u32, account:
 
 /// A call you allowed or denied from Codealong, or a suggested reply you sent as written
 /// (`answer`: `allow`, `always`, `deny`, `suggested`), for `Marks`. Nothing is noted while
-/// analytics are off.
+/// analytics are off. You wait for the answer to go through, not for this (`ledger::note`).
 pub fn note_answer(session: &str, answer: &str, what: &str) {
-    if !crate::config::current().is_ok_and(|c| c.experimental.analytics) {
-        return;
+    if crate::config::current().is_ok_and(|c| c.experimental.analytics) {
+        keep_answer(session, answer, what);
     }
-    let done = crate::ledger::with_db(|db| {
-        db.execute("INSERT INTO answers (at, session, answer, what) VALUES (?1, ?2, ?3, ?4)", params![now_ms(), session, answer, crate::util::one_line(what, 200)])?;
+}
+
+fn keep_answer(session: &str, answer: &str, what: &str) {
+    let failing = format!("Couldn't note an answer to {session} in the ledger");
+    let (at, session, answer, what) = (now_ms(), session.to_string(), answer.to_string(), crate::util::one_line(what, 200));
+    crate::ledger::note(failing, move |db| {
+        db.execute("INSERT INTO answers (at, session, answer, what) VALUES (?1, ?2, ?3, ?4)", params![at, session, answer, what])?;
         Ok(())
     });
-    if let Err(e) = done {
-        eprintln!("Couldn't note an answer to {session} in the ledger: {e:#}");
-    }
 }
 
 #[cfg(test)]
@@ -832,6 +834,17 @@ mod tests {
 
     fn db() -> Connection {
         crate::ledger::in_memory()
+    }
+
+    /// Allowed while the ledger's reader held its write lock, a call's answer waited ten seconds
+    /// on it and then wasn't counted (2026-12-27).
+    #[test]
+    fn an_answer_given_while_the_ledger_is_held_is_kept_as_of_then() {
+        let key = "claude:claude:answered-while-held";
+        let (db, then) = crate::ledger::while_held(|| keep_answer(key, "allow", ""));
+        let (at, answer): (i64, String) = db.query_row("SELECT at, answer FROM answers WHERE session = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!(then.contains(&at), "{at}: {then:?}");
+        assert_eq!(answer, "allow");
     }
 
     #[test]
