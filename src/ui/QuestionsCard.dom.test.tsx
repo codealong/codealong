@@ -42,7 +42,7 @@ function drag(by: number) {
 
 const questions = (ask: string, folded = false) => (
   <QuestionsCard owner="claude:claude:checkout" card={ask} folded={folded}>
-    <div className="ca-question-body" style={{ flexShrink: 1, minHeight: '54px' }} />
+    <div className="ca-question-body" />
   </QuestionsCard>
 );
 

@@ -4,7 +4,8 @@
 // first what the message waiting under the conversation had, then the header's lines, never the
 // title over them; a menu of the header's still shows whole; another ask and a minimized card
 // keep the height; dragged down, the conversation gets the room and the card's buttons stay in it;
-// a double-click puts it back.
+// a double-click puts it back. A long question without choices, which otherwise keeps all its words,
+// scrolls once the card is dragged, so its answer and buttons stay in the card.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=1440,1000 PREVIEW_INIT=scripts/preview/bot-ask-tall-init.js scripts/preview.sh sessions '' scripts/preview/questions-drag-check.js
 (function () {
   // setPointerCapture needs a real pointer: the stand-in keeps the drag going.
@@ -18,19 +19,34 @@
   var rect = function (el) { return el.getBoundingClientRect(); };
   var grip = function () { return q('.ca-questions-grip', card()); };
   var pointer = function (type, y) { grip().dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: rect(card()).left + 40, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'mouse' })); };
-  var frames = function () { return wait(80); };
+  var dragged = function () { return card().style.getPropertyValue('--card-h'); };
   // Drags the edge up by `by` pixels (down for less than none) and says how far it went.
   var drag = function (by) {
     var from = rect(card()).top;
+    var was = dragged();
     pointer('pointerdown', from + 4);
     pointer('pointermove', from + 4 - by);
-    return frames().then(function () {
+    return until(function () { return dragged() !== was; }, 3000, 'the card to take the height it’s dragged to').then(function () {
       pointer('pointerup', from + 4 - by);
       return from - rect(card()).top;
     });
   };
   var near = function (a, b) { return Math.abs(a - b) <= 2; };
   var foot = function () { return q('.ca-composer-foot', card()); };
+  // Whether what answers it shows whole in the card, which holds still.
+  var answerable = function () {
+    var inside = function (el) { return !!el && rect(el).top >= rect(card()).top && rect(el).bottom <= rect(card()).bottom + 1; };
+    return inside(q('.ca-question-own', card())) && inside(foot()) && card().scrollHeight <= card().clientHeight + 1;
+  };
+  var said = function () { return 'card ' + card().clientHeight + ' of ' + card().scrollHeight + ', question ' + body().clientHeight + ' of ' + body().scrollHeight; };
+  var putBack = function () {
+    grip().dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    return until(function () { return !card().classList.contains('is-dragged'); }, 3000, 'the card to be put back');
+  };
+  var showAsk = function (title) {
+    all('.ca-botask-qrow', card()).filter(function (b) { return title.test(b.textContent); })[0].click();
+    return until(function () { return title.test(q('.ca-botask-title', card()).textContent); }, 3000, 'the ask ' + title);
+  };
   var usual = 0;
   var box = 0;
   var title = 0;
@@ -81,12 +97,10 @@
       return until(function () { return !q('.ca-menu', head()); }, 3000, 'the menu to go');
     })
     .then(function () {
-      var tall = card().style.getPropertyValue('--card-h');
-      q('.ca-botask-qrow', card()).click();
-      return until(function () { return /Sweep decisions/.test(q('.ca-botask-title', card()).textContent); }, 3000, 'another ask').then(function () {
-        check('another of its asks keeps the height it can take', card().style.getPropertyValue('--card-h') === tall, tall + ' → ' + card().style.getPropertyValue('--card-h'));
-        all('.ca-botask-qrow', card()).filter(function (b) { return /Sign-in links/.test(b.textContent); })[0].click();
-        return until(function () { return /Sign-in links/.test(q('.ca-botask-title', card()).textContent); }, 3000, 'the first ask again');
+      var tall = dragged();
+      return showAsk(/Sweep decisions/).then(function () {
+        check('another of its asks keeps the height it can take', dragged() === tall, tall + ' → ' + dragged());
+        return showAsk(/Sign-in links/);
       }).then(function () {
         var was = card().offsetHeight;
         q('.ca-approval-fold', card()).click();
@@ -103,11 +117,35 @@
       check('dragged down, the conversation gets the room', card().offsetHeight < usual || thread().offsetHeight > 28, 'card ' + card().offsetHeight + ' of ' + usual + ', conversation ' + thread().offsetHeight);
       check('the question keeps three lines', body().clientHeight >= 54, body().clientHeight + 'px');
       check('its buttons stay in the card', rect(foot()).bottom <= rect(card()).bottom && card().scrollHeight <= card().clientHeight + 1, card().clientHeight + ' of ' + card().scrollHeight);
-      grip().dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-      return frames();
+      return putBack();
     })
     .then(function () {
-      check('a double-click puts it back', near(card().offsetHeight, usual) && !card().classList.contains('is-dragged'), card().offsetHeight + ' vs ' + usual);
+      check('a double-click puts it back', near(card().offsetHeight, usual), card().offsetHeight + ' vs ' + usual);
+      // One to write your own answer to, longer than the share of the window it's held to.
+      return showAsk(/What should the notice say/);
+    })
+    .then(function () {
+      check('a question without choices is longer than its room', !q('.ca-question-choice', card()) && body().scrollHeight > body().clientHeight + 100, body().clientHeight + ' of ' + body().scrollHeight);
+      return drag(60);
+    })
+    .then(function () {
+      check('dragged up, its answer and buttons stay in the card', answerable(), said());
+      return drag(-120);
+    })
+    .then(function () {
+      check('dragged down, they do too', answerable(), said());
+      return drag(-900);
+    })
+    .then(function () {
+      check('all the way down, they do too, under three lines of it', answerable() && near(body().clientHeight, 54), said());
+      return putBack();
+    })
+    .then(function () { return showAsk(/cookie banner/); })
+    .then(function () {
+      return drag(-900);
+    })
+    .then(function () {
+      check('a short question has no blank room under it', body().scrollHeight >= body().clientHeight && answerable(), said());
     })
     .then(done)
     .catch(stopped);
