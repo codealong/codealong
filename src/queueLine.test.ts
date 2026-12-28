@@ -79,9 +79,11 @@ describe('the line of what waits on you', () => {
 describe('what of the line fits', () => {
   const row = LINE.row;
   const open = LINE.open;
-  const m = (over: Partial<LineMeasures> = {}): LineMeasures => ({ first: 180, words: {}, works: 0, ...over });
+  const m = (over: Partial<LineMeasures> = {}): LineMeasures => ({ first: 180, words: {}, works: 0, lights: over.works ?? 0, ...over });
   const all = (shown: number): LineFit => ({ shown, folded: 0 });
   const of = (...kinds: [LineKind, number][]) => kinds.map(([kind, n]) => ({ kind, n }));
+
+  const fold = (...args: Parameters<typeof fitLine>) => fitLine(...args).fits;
 
   it('measures the line as its styles lay it out', () => {
     expect(lineWidth([], [], row, m())).toBe(0);
@@ -95,24 +97,24 @@ describe('what of the line fits', () => {
   });
 
   it('shows a few of each on the floating bar, the last place counting the rest', () => {
-    expect(fitLine(of(['needs', 4], ['reviews', 3], ['unread', 12]), row, m(), 5000)).toEqual([all(4), all(3), { shown: 2, folded: 10 }]);
-    expect(fitLine(of(['needs', 9], ['top', 5]), row, m(), 5000)).toEqual([{ shown: 3, folded: 6 }, { shown: 3, folded: 2 }]);
+    expect(fold(of(['needs', 4], ['reviews', 3], ['unread', 12]), row, m(), 5000)).toEqual([all(4), all(3), { shown: 2, folded: 10 }]);
+    expect(fold(of(['needs', 9], ['top', 5]), row, m(), 5000)).toEqual([{ shown: 3, folded: 6 }, { shown: 3, folded: 2 }]);
   });
 
   it('shows all there’s room for across the notch, folding the longest kind first, the furthest back of two as long', () => {
     const kinds = of(['needs', 5], ['unread', 9]);
-    expect(fitLine(kinds, open, m({ first: 36 }), 5000)).toEqual([all(5), all(9)]);
+    expect(fold(kinds, open, m({ first: 36 }), 5000)).toEqual([all(5), all(9)]);
     const at = (needs: LineFit, unread: LineFit) => lineWidth(kinds, [needs, unread], open, m({ first: 36 }));
     // Your turn has more, so it folds down to as many as need you, and then before them.
-    expect(fitLine(kinds, open, m({ first: 36 }), at(all(5), { shown: 4, folded: 5 }))).toEqual([all(5), { shown: 4, folded: 5 }]);
-    expect(fitLine(kinds, open, m({ first: 36 }), at(all(5), { shown: 4, folded: 5 }) - 1)).toEqual([all(5), { shown: 3, folded: 6 }]);
-    expect(fitLine(kinds, open, m({ first: 36 }), at(all(5), { shown: 3, folded: 6 }) - 1)).toEqual([{ shown: 3, folded: 2 }, { shown: 3, folded: 6 }]);
+    expect(fold(kinds, open, m({ first: 36 }), at(all(5), { shown: 4, folded: 5 }))).toEqual([all(5), { shown: 4, folded: 5 }]);
+    expect(fold(kinds, open, m({ first: 36 }), at(all(5), { shown: 4, folded: 5 }) - 1)).toEqual([all(5), { shown: 3, folded: 6 }]);
+    expect(fold(kinds, open, m({ first: 36 }), at(all(5), { shown: 3, folded: 6 }) - 1)).toEqual([{ shown: 3, folded: 2 }, { shown: 3, folded: 6 }]);
   });
 
   it('never folds the first of all, and comes down to a count of every other kind', () => {
     const kinds = of(['needs', 9], ['reviews', 1], ['due', 4], ['unread', 30]);
-    expect(fitLine(kinds, open, m({ first: 36 }), 0)).toEqual([{ shown: 1, folded: 8 }, all(1), { shown: 0, folded: 4 }, { shown: 0, folded: 30 }]);
-    expect(fitLine(of(['needs', 1], ['unread', 2]), row, m(), 0)).toEqual([all(1), { shown: 0, folded: 2 }]);
+    expect(fold(kinds, open, m({ first: 36 }), 0)).toEqual([{ shown: 1, folded: 8 }, all(1), { shown: 0, folded: 4 }, { shown: 0, folded: 30 }]);
+    expect(fold(of(['needs', 1], ['unread', 2]), row, m(), 0)).toEqual([all(1), { shown: 0, folded: 2 }]);
   });
 
   it('fits a busy board across the notch and on the floating bar with everything beside it', () => {
@@ -120,11 +122,26 @@ describe('what of the line fits', () => {
     const words = { top: 45, needs: 85, reviews: 65, merges: 70, due: 45, unread: 85 };
     // The open notch's room at its usual width (bar.ts `notchLineRoom`).
     const across = m({ first: 36, words, works: 75 });
-    expect(lineWidth(busy, fitLine(busy, open, across, 661), open, across)).toBeLessThanOrEqual(661);
+    expect(lineWidth(busy, fold(busy, open, across, 661), open, across)).toBeLessThanOrEqual(661);
     // 1,100 for the bar, less its mark, the widest project button, a session hearing and the counts.
     const beside = 5 + 24 + 180 + 180 + 150 + 5 + 8 * 5;
     const floating = m({ works: 60 });
-    expect(lineWidth(busy, fitLine(busy, row, floating, 1100 - beside), row, floating)).toBeLessThanOrEqual(1100 - beside);
+    expect(lineWidth(busy, fold(busy, row, floating, 1100 - beside), row, floating)).toBeLessThanOrEqual(1100 - beside);
+  });
+
+  it('lets the words go where there’s no room for them even folded, rather than run off the notch', () => {
+    const words = { needs: 85, firstReviews: 60, reviews: 65, merges: 70, due: 45, unread: 85 };
+    const kinds = of(['firstReviews', 1], ['needs', 3], ['reviews', 4], ['unread', 9]);
+    const measured = m({ first: 36, words, works: 75, lights: 48 });
+    // Zoomed out to half, the notch is no wider than its buttons need.
+    const { fits, wordless } = fitLine(kinds, open, measured, 321);
+    expect(wordless).toBe(true);
+    expect(lineWidth(kinds, fits, open, { ...measured, words: {}, works: 48 })).toBeLessThanOrEqual(321);
+    // The room they leave goes to what's on the line.
+    expect(fits.some((f) => f.shown > 0 && f.folded > 0)).toBe(true);
+    expect(fitLine(kinds, open, measured, 661).wordless).toBe(false);
+    // The floating bar's line has none to let go.
+    expect(fitLine(kinds, row, m(), 0).wordless).toBe(false);
   });
 });
 

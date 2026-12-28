@@ -192,8 +192,14 @@
   font: var(--type-meta-strong);
   font-variant-numeric: tabular-nums;
 }
-.ca-line.is-naming .ca-line-words {
+.ca-line:is(.is-naming, .is-wordless) .ca-line-words {
   opacity: 0;
+}
+/* Too many kinds for their words side by side: they take no room, but the name of the one pointed
+   at still has their line. */
+.ca-line.is-wordless .ca-line-words {
+  width: 0;
+  overflow: hidden;
 }
 .ca-line-named {
   position: absolute;
@@ -210,7 +216,8 @@
 .ca-line-named.is-back {
   justify-content: flex-end;
 }
-/* A long name is cut short for the room there is; where it is and since when keep theirs. */
+/* A long name is cut short for the room there is, and so is a long place, which takes no more than
+   half of it; how long it's been there keeps its own. */
 .ca-line-named > b {
   min-width: 0;
   overflow: hidden;
@@ -218,7 +225,17 @@
   font: var(--type-meta-strong);
   text-overflow: ellipsis;
 }
-.ca-line-named > span {
+.ca-line-where {
+  display: flex;
+  min-width: 0;
+  max-width: 50%;
+  white-space: pre;
+}
+.ca-line-where > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-line-where > span + span {
   flex: none;
 }
 .ca-line-none {
