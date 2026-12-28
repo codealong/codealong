@@ -54,6 +54,7 @@
     return s ? rows().indexOf(q('.ca-queuerow', s)) : -1;
   };
   var slim = function (on) { return rows().every(function (r) { return r.classList.contains('is-slim') === on; }); };
+  var replyWidth = function () { return Math.round(q('.ca-queuerow-reply').getBoundingClientRect().width); };
   var view = function () { return q('.ca-queue .ca-viewmenu-btn'); };
   /** Picks how much a row says in View, and puts the menu away. */
   var pickRows = function (label) {
@@ -87,6 +88,10 @@
     .then(function () {
       check('View has them on two, what each wants under it and where in words, and says so', rows().every(function (r) { return !!q('.ca-lane-line2 .ca-queuerow-wants', r).textContent; }) && /two lines/.test(view().textContent), view().textContent);
       check('one with no worktree says its project alone', !all('.ca-queuerow').some(function (r) { return /\/$/.test((q('.ca-queuerow-place', r) || {}).textContent || ''); }));
+      var wide = replyWidth();
+      q('.ca-queue').style.width = '460px';
+      check('in a narrow list a suggested reply is cut before the title, on two lines too', wide > 104 && replyWidth() <= 104, wide + ' then ' + replyWidth());
+      q('.ca-queue').style.width = '';
       return pickRows('One line');
     })
     .then(function () { return until(function () { return slim(true); }, 3000, 'one line again'); })
