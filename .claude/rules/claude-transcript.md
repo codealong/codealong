@@ -128,6 +128,10 @@ this Mac's transcripts; read it before changing how a transcript is read (`claud
   Claude Code's own automatic resume is only for a usage limit that lifts (above). A refused
   connection ("Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)") is
   carried on too since 2026-11-11: one here went on when told to try again 5 minutes after.
+  A command or agents the turn left running go on past its end, and the session still counts as
+  working for them: what the turn ended on stands all the same, by `ended_at`, until its next turn
+  begins (`claude/session.rs` `in_a_turn`). Hidden until then, one sat 17 minutes until its
+  command ended and its notification began a turn (2026-12-27).
 - Every other error that ends a turn is written the same way, `isApiErrorMessage` with `error` its
   kind (`server_error` for "529 Overloaded…", "No response from API (waited 10m…)", "The response
   stopped arriving…"; `rate_limit` without a 429 for a model that's unavailable;

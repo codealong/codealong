@@ -48,6 +48,9 @@ impl Mover {
             // A bot's goes only once you say so (bots/switch.rs).
             if s.bot.is_some() { continue; }
             if crate::harness::adapter(s.harness).moves_accounts().is_none() { continue; }
+            // A move ends its process, and with it the command or agents its turn left running: it
+            // goes once they're done, whatever its row says meanwhile.
+            if s.background.is_some() || !s.agents.is_empty() { continue; }
             let Some(limit) = &s.limit else { continue };
             let Some(to) = &limit.move_to else { continue };
             // Cross-provider suggestions stay manual so auto-move never switches providers unattended.
@@ -133,6 +136,13 @@ mod tests {
         let closed = crate::model::Session { live: false, ..limited("claude:claude:b", NOW, Some("claude2")) };
         let archived = crate::model::Session { archived: true, ..limited("claude:claude:c", NOW, Some("claude2")) };
         assert!(mover.due(&board(WhenLimited::Move, vec![old, closed, archived]), NOW).is_empty());
+        // Nor one whose turn left a command running, which a move would end, until it's done.
+        let waits = crate::model::Session { status: crate::model::Status::Working, background: Some("npm run build".into()), ..limited("claude:claude:d", NOW, Some("claude2")) };
+        assert!(mover.due(&board(WhenLimited::Move, vec![waits.clone()]), NOW).is_empty());
+        let shown_stopped = crate::model::Session { status: crate::model::Status::Error, ..waits.clone() };
+        assert!(mover.due(&board(WhenLimited::Move, vec![shown_stopped]), NOW).is_empty());
+        let done = crate::model::Session { status: crate::model::Status::Error, background: None, ..waits };
+        assert_eq!(mover.due(&board(WhenLimited::Move, vec![done]), NOW).len(), 1);
     }
 
     #[test]

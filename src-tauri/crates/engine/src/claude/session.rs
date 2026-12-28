@@ -159,6 +159,14 @@ pub fn listed_after_shells(listed_at: Option<i64>, t: &TranscriptInfo) -> bool {
     listed_at.is_some_and(|at| t.background.shells.iter().all(|b| b.at <= at))
 }
 
+/// Whether a session that counts as `working` is in a turn, not only waiting on the command
+/// (`background`) or the `agents` its last one left running: its turn is over once its registry
+/// entry and its transcript both say so, since one begun since shows in one or the other first.
+fn in_a_turn(working: bool, background: bool, agents: &[String], tr: Option<&TranscriptInfo>) -> bool {
+    let left = background || !agents.is_empty();
+    working && !(left && tr.is_some_and(|t| t.ended_at.is_some()))
+}
+
 /// A Claude Code session from its registry entry (when live) and transcript.
 /// Whether a live registry entry alone proves the session has an active turn or mid-turn wait,
 /// even before any transcript is on disk. Shared by `claude_session` and `Reader::live_unlisted`.
@@ -230,16 +238,19 @@ pub fn claude_session(
             _ => (false, false, false),
         },
     };
+    // What its last turn ended on stands while it only waits on what that turn left running, to be
+    // carried on from (reconnect.rs).
+    let in_turn = in_a_turn(working, background, &agents, tr);
     // A turn the account's limit refused is stopped, not done: what to do about it waits on you.
-    let limit = tr.and_then(|t| t.limit.clone()).filter(|_| !working);
+    let limit = tr.and_then(|t| t.limit.clone()).filter(|_| !in_turn);
     // The same for a turn a lost connection ended; whether Codealong carries it on is the
     // engine's to say (`engine::with_connections`).
-    let connection_lost = tr.and_then(|t| t.connection_lost).filter(|_| !working).map(|at| ConnectionLost { at, continues: false });
+    let connection_lost = tr.and_then(|t| t.connection_lost).filter(|_| !in_turn).map(|at| ConnectionLost { at, continues: false });
     // What went wrong, for a window to show and offer to try again.
-    let api_error = tr.and_then(|t| t.api_error.clone()).filter(|_| !working);
+    let api_error = tr.and_then(|t| t.api_error.clone()).filter(|_| !in_turn);
     // A sign-in turned down, which only a sign-in mends; whether Codealong carries it on once
     // there's one is the engine's to say (`engine::with_sign_ins`).
-    let signed_out = tr.and_then(|t| t.signed_out.clone()).filter(|_| !working).map(|e| SignedOut { at: e.at, said: e.said, continues: false });
+    let signed_out = tr.and_then(|t| t.signed_out.clone()).filter(|_| !in_turn).map(|e| SignedOut { at: e.at, said: e.said, continues: false });
     // Its process went away partway through a turn: its terminal closed, the Mac restarted, it
     // was killed. Read only for terminal sessions (background jobs too), whose turns were checked
     // to end the ways `transcript::turn_step` knows; the Claude app restarts its own sessions.
@@ -386,6 +397,7 @@ pub fn claude_session(
 mod tests {
     use super::*;
     use crate::board::{apply_insight, session_headline, settle_background_insight};
+    use crate::claude::transcript::parse_lines;
     use crate::claude::{Background, BackgroundAgent, Held, ShellEnd};
     use crate::model::{QueuedMessage, SessionInsight, SessionLimit};
 
@@ -567,6 +579,58 @@ mod tests {
         assert_eq!((ended.status, ended.connection_lost), (Status::Unread, Some(ConnectionLost { at: NOW - 10, continues: false })));
         let busy = s("busy");
         assert_eq!((busy.status, busy.connection_lost), (Status::Working, None));
+    }
+
+    /// As it was found (2026-12-27): the network dropped, and a turn that had left a command running
+    /// in the background ended on a refused connection. The session waited on the command, so what
+    /// its turn ended on went unsaid and nothing told it to carry on: it sat still for the 17
+    /// minutes the command had left. A usage limit and a sign-in turned down went unsaid the same
+    /// way, and so did each with agents left running. The lines are as Claude Code writes them, cut
+    /// to the fields that matter here.
+    #[test]
+    fn a_turn_that_stopped_says_so_while_what_it_left_running_goes_on() {
+        use serde_json::json;
+        let at = |s: i64| NOW - 600_000 + s * 1_000;
+        let user = |s: i64, id: &str, r: serde_json::Value| json!({"type": "user", "timestamp": crate::util::iso_utc(at(s)), "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "Running."}]}, "toolUseResult": r}).to_string();
+        let shell = user(1, "t1", json!({"stdout": "", "backgroundTaskId": "bq4n8x2w7"}));
+        let agent = user(1, "t1", json!({"status": "async_launched", "agentId": "a1", "description": "Read the changelog"}));
+        let stop = |fields: serde_json::Value, text: &str| {
+            let mut v = json!({"type": "assistant", "timestamp": crate::util::iso_utc(at(60)), "isApiErrorMessage": true, "message": {"model": "<synthetic>", "stop_reason": "stop_sequence", "content": [{"type": "text", "text": text}]}});
+            v.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            v.to_string()
+        };
+        let lost = stop(json!({"error": "server_error"}), "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)");
+        let limit = stop(json!({"error": "rate_limit", "apiErrorStatus": 429, "quotaLimits": {"rateLimitType": "seven_day", "resetsAt": (NOW + 3_600_000) / 1_000}}), "You've hit your weekly limit");
+        let out = stop(json!({"error": "authentication_failed", "apiErrorStatus": 401}), "OAuth token revoked · Please run /login");
+        let notice = json!({"type": "user", "timestamp": crate::util::iso_utc(at(300)), "origin": {"kind": "task-notification"}, "message": {"content": "<task-notification>\n<task-id>bq4n8x2w7</task-id>\n<status>completed</status>\n</task-notification>"}}).to_string();
+
+        let a = acct("claude");
+        let build = "npm run build";
+        let app = |status: &str| RegistryEntry { entrypoint: Some("sdk-ts".into()), ..reg(status, at(60)) };
+        let row = |r: &RegistryEntry, lines: &[&str]| {
+            let t = parse_lines("", &lines.join("\n"));
+            claude_session(&a, Some(r), Some(&t), 0, NOW, &Quiet { running: Some(build), ..Quiet::default() }).unwrap()
+        };
+        let stops = |s: &Session| (s.connection_lost.as_ref().map(|l| l.at), s.limit.as_ref().map(|l| l.at), s.signed_out.as_ref().map(|o| o.at));
+        // One Codealong or the Claude app runs, whose registry entry says idle; one in a terminal;
+        // and one busy only with the agents its turn left.
+        for (r, left, excerpt) in [(app("idle"), &shell, "Waiting on `npm run build`"), (reg("shell", at(60)), &shell, "Waiting on `npm run build`"), (reg("busy", at(0)), &agent, "Waiting on a background agent · Read the changelog")] {
+            assert_eq!(stops(&row(&r, &[left, &lost])), (Some(at(60)), None, None), "{} {excerpt}", r.status);
+            assert_eq!(stops(&row(&r, &[left, &limit])), (None, Some(at(60)), None), "{} {excerpt}", r.status);
+            assert_eq!(stops(&row(&r, &[left, &out])), (None, None, Some(at(60))), "{} {excerpt}", r.status);
+            // It goes on waiting on them, by its row.
+            let s = row(&r, &[left, &lost]);
+            assert_eq!((s.status, s.excerpt.as_deref(), s.waits_in_background()), (Status::Working, Some(excerpt), true));
+            assert_eq!(s.api_error.as_ref().map(|e| e.said.starts_with("Connection refused")), Some(true));
+        }
+        // What it left running ended and began its next turn, which has said nothing yet: it's in
+        // a turn, whichever of its registry entry and its transcript says so first.
+        for r in [app("busy"), app("idle"), reg("busy", at(300)), reg("shell", at(60))] {
+            let other = shell.replace("bq4n8x2w7", "bz1k5t8r3");
+            let s = row(&r, &[&shell, &other, &lost, &notice]);
+            assert_eq!((s.status, stops(&s)), (Status::Working, (None, None, None)), "{}", r.status);
+        }
+        assert_eq!(stops(&row(&app("busy"), &[&shell, &lost])), (None, None, None), "its registry entry first");
     }
 
     #[test]

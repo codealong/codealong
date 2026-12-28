@@ -137,9 +137,9 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   hold) waits for the turn's end, and one that left the queue without an answer is a notice
   (`Trouble::HeldQueue`). What waited goes in even when the held turn ended on an error, where a
   turn ending on one otherwise sends nothing that waited: `settleOrDefer` holds every outcome,
-  the busy registry hides the transcript's API error or usage limit from the session while the
-  agents run (claude/session.rs `!working`), and a refusal or the token limit the records don't
-  keep.
+  and while the records say so of an API error or a usage limit, a refusal or the token limit
+  they don't keep. A session stopped so is told to carry on into the held turn too (reconnect.rs,
+  `acp/steer.rs` `taking_turn`).
 - `session/cancel` always ends in Claude Code's interrupt (`cancelTurns`, `query.interrupt()`),
   which kills the agents and workflows running in the background too unless the query declared
   `perTaskStopAffordance` (the SDK's `Options`, "Stop only aborts the turn"): a Stop during a hold
