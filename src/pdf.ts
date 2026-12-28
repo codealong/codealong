@@ -56,24 +56,24 @@ export function stepZoom(current: number, dir: 1 | -1): number {
   return ZOOM_STEPS[0];
 }
 
-/** Backing-store pixel ratio for a page canvas `cssWidth` × `cssHeight`, clamped to `[1, 3]` and
- *  scaled down if needed so `width * height` never exceeds `CANVAS_MAX_PIXELS`. */
+/** Backing-store pixel ratio for a page canvas `cssWidth` × `cssHeight`, clamped to `[1, 3]`
+ *  before scaling down if needed so `width * height` never exceeds `CANVAS_MAX_PIXELS`. */
 export function renderPixelRatio(cssWidth: number, cssHeight: number, dpr: number): number {
   const capped = Math.min(3, Math.max(1, Number.isFinite(dpr) ? dpr : 1));
   const area = cssWidth * cssHeight;
   if (area <= 0) return capped;
   const maxForArea = Math.sqrt(CANVAS_MAX_PIXELS / area);
-  return Math.max(1, Math.min(capped, maxForArea));
+  return Math.min(capped, maxForArea);
 }
 
-/** Whether a PDF link annotation's URL is safe to hand to the OS (`http`, `https` or `mailto`). */
+/** Whether a PDF link annotation's URL is a web link `open_url` accepts (`http` or `https`). */
 export function safePdfUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:' ? parsed.href : null;
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
   } catch {
     return null;
   }
@@ -93,9 +93,12 @@ export function isPdfCancelled(err: unknown): boolean {
   return name === 'RenderingCancelledException' || name === 'AbortException';
 }
 
-/** The 1-based page occupying `targetY` (or nearest to it) in viewport coordinates. */
-export function visiblePage(rects: { page: number; top: number; bottom: number }[], targetY: number): number {
+/** The 1-based page occupying `targetY` (or nearest to it) in viewport coordinates, or the last
+ *  page when `atEnd` is true (scrolled to the end of the stage, where a short final page can sit
+ *  below `targetY`). */
+export function visiblePage(rects: { page: number; top: number; bottom: number }[], targetY: number, atEnd = false): number {
   if (rects.length === 0) return 1;
+  if (atEnd) return rects[rects.length - 1].page;
   let best = rects[0].page;
   let bestDist = Infinity;
   for (const r of rects) {
