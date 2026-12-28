@@ -47,8 +47,8 @@ const LATE_MS: i64 = 10 * 60_000;
 struct Ask {
     /// It stopped, and asks nothing: `question` has how.
     stopped: bool,
-    /// The bot whose session it is, by its id: what it said to you is in its conversation, not in how
-    /// its turn ended (`in_its_words`).
+    /// The bot whose turn ended, by its id: what it said to you is in its conversation, not in how its
+    /// turn ended (`in_its_words`).
     bot: Option<String>,
     /// What it's told once by: the session's key, or a bot's ask's own id.
     id: String,
@@ -102,7 +102,7 @@ fn asking(cfg: &Config, board: &Board, now: i64) -> Vec<Ask> {
         let open = bot.map_or(&[][..], |i| &i.asks);
         let private = keeps_words(cfg, board, s);
         let named = may_name(cfg, board, s);
-        let its = |stopped: bool| Ask { stopped, bot: bot.map(|i| i.bot.id.clone()), id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(bot.filter(|_| stopped).map_or(&s.title, |i| &i.bot.name), 100), question: String::new(), project: project.into(), since: 0 };
+        let its = |stopped: bool| Ask { stopped, bot: bot.filter(|_| s.status == Status::Unread).map(|i| i.bot.id.clone()), id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(bot.filter(|_| stopped).map_or(&s.title, |i| &i.bot.name), 100), question: String::new(), project: project.into(), since: 0 };
         if let Some(i) = bot {
             out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at, ..its(false) }));
         }
@@ -507,6 +507,12 @@ mod tests {
         assert_eq!(in_its_words(stop.clone(), &dir).question, "Notes are up to date.", "said long before");
         append_in(&dir, "b-1", &[said(NOW - 5_000, "The nightly build is red.\nIt's the map tiles.")]).unwrap();
         assert_eq!(in_its_words(stop, &dir).question, "The nightly build is red.", "its first line");
+        // What it waits on you for, or what stopped it, isn't what it said on its way there.
+        for (status, says) in [(Status::Needs, "Waits on you to allow a call: Bash · `make deploy`"), (Status::Error, "Stopped with an error: Bash · `make deploy`")] {
+            b.lanes[0].sessions[0] = Session { bot: b.lanes[0].sessions[0].bot.clone(), ..loud(status, NOW, "Bash · `make deploy`") };
+            let stop = asking(&Config::default(), &b, NOW).remove(0);
+            assert_eq!((in_its_words(stop.clone(), &dir).question.as_str(), stop.title.as_str()), (says, "Night"));
+        }
     }
 
     #[test]

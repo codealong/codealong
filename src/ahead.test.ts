@@ -290,7 +290,12 @@ describe('lanesAhead', () => {
     const quiet = change({ kind: 'quiet', keys: ['b'], quiet: true }, { doneAt: NOW });
     expect(lanesAhead(lanes, [quiet])[0].sessions[0].bot?.heard).toBe('quiet');
     expect(settled(quiet, boardView(NOW, [lanes]), NOW)).not.toBeNull();
-    expect(settled(quiet, boardView(NOW, [[lane([session('b', 'idle', { quiet: true, bot: { ...night, heard: 'quiet' } })])]]), NOW)).toBeNull();
+    const quieted = [lane([session('b', 'idle', { quiet: true, bot: { ...night, heard: 'quiet' } })])];
+    expect(settled(quiet, boardView(NOW, [quieted]), NOW)).toBeNull();
+    // Made Loud, it's Quiet no more, and neither once that's taken off.
+    const loud = lanesAhead(quieted, [change({ kind: 'loud', keys: ['b'], loud: true })]);
+    expect([loud[0].sessions[0].bot?.heard, !!loud[0].sessions[0].loud]).toEqual(['loud', true]);
+    expect(lanesAhead(loud, [change({ kind: 'loud', keys: ['b'], loud: false })])[0].sessions[0].bot?.heard).toBeUndefined();
   });
 
   it('takes a page sent mid-turn up as you see it or answer it, its turn going on', () => {

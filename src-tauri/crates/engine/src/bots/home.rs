@@ -94,11 +94,12 @@ enum Action {
 /// a bot's settings came after moves and wake schedules (actions.rs `Request::knows`).
 pub(crate) fn knows(params: &serde_json::Value) -> (&'static str, &'static str) {
     if let Some(settings) = params["action"].get("Settings") {
-        if settings["takes"].as_str().is_some_and(|t| !t.trim().is_empty()) {
-            return (codealong_peer::proto::BOT_TAKES, "to save what this bot takes in the quick panel.");
-        }
+        // The later of the two first: a machine that knows it knows what a bot takes.
         if settings["heard"].as_str().is_some_and(|h| h != "normal") {
             return (codealong_peer::proto::HEARD, "to make this bot Quiet or Loud from here.");
+        }
+        if settings["takes"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+            return (codealong_peer::proto::BOT_TAKES, "to save what this bot takes in the quick panel.");
         }
         return (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here.");
     }
@@ -501,6 +502,15 @@ fn keeps_takes(takes: &str, supports_takes: bool, device: &str, why: &str) -> Re
     Ok(())
 }
 
+/// Whether a machine (`device`, which says what `knows` answers for) keeps every setting of `bot`
+/// it moves there: one from before a setting would drop it, and the bot here goes once it's moved.
+fn keeps_settings(bot: &super::Bot, knows: impl Fn(&str) -> bool, device: &str) -> Result<()> {
+    use codealong_peer::proto::{BOT_TAKES, HEARD};
+    keeps_takes(&bot.takes, knows(BOT_TAKES), device, "to move this bot: that version would drop what it takes in the quick panel.")?;
+    ensure!(knows(HEARD) || bot.heard == super::Heard::Normal, "Update Codealong on {device} to move this bot: that version would drop that it's {}.", if bot.heard == super::Heard::Loud { "Loud" } else { "Quiet" });
+    Ok(())
+}
+
 pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<Plan> {
     let dir = config::support_dir();
     let board = engine.board();
@@ -511,7 +521,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     ensure!(d.online && d.remote_control, "Connect {} and enable remote control there.", d.name);
     ensure!(peers.knows(&d.short, codealong_peer::proto::BOT_HOME) == Some(true), "Update Codealong on {} to move bots.", d.name);
     keeps_along(&super::voice::read_in(&dir, &item.bot.id), peers.knows(&d.short, codealong_peer::proto::BOT_ALONG) == Some(true), &d.name)?;
-    keeps_takes(&item.bot.takes, peers.knows(&d.short, codealong_peer::proto::BOT_TAKES) == Some(true), &d.name, "to move this bot: that version would drop what it takes in the quick panel.")?;
+    keeps_settings(&item.bot, |what| peers.knows(&d.short, what) == Some(true), &d.name)?;
     let cfg = config::current()?;
     let offer = Offer::source(&dir, &board, item, &cfg)?;
     let mut plan: Plan = ask(peers, &d.short, Action::Check(offer.clone(), choice.clone()))?;
@@ -737,7 +747,7 @@ fn freeze(dir: &Path, engine: &Handle, cfg: &Config, view: &crate::peers::Device
 fn send(dir: &Path, engine: &Handle, peers: &Peers, out: Outgoing) -> Result<()> {
     let view = peers.view();
     let capable = peers.knows(&out.device, codealong_peer::proto::BOT_HOME) == Some(true)
-        && (out.offer.bot.takes.trim().is_empty() || peers.knows(&out.device, codealong_peer::proto::BOT_TAKES) == Some(true));
+        && keeps_settings(&out.offer.bot, |what| peers.knows(&out.device, what) == Some(true), &out.device).is_ok();
     if !out.frozen && !freeze(dir, engine, config::current()?.as_ref(), &view, capable, &out)? { return Ok(()) }
     ensure!(view.me.short == out.from, "This transfer belongs to another machine.");
     let request = |action| -> Result<Receipt> {
@@ -1390,6 +1400,15 @@ mod tests {
         assert_eq!(knows(&with_takes), (codealong_peer::proto::BOT_TAKES, "to save what this bot takes in the quick panel."));
         let loud = ask(Action::Settings { bot: "b-1".into(), save: None, takes: None, heard: Some(crate::bots::Heard::Loud) });
         assert_eq!(knows(&loud).0, codealong_peer::proto::HEARD);
+        // A machine of v0.64.0 knows what a bot takes and nothing of how much you hear of it.
+        let both = ask(Action::Settings { bot: "b-1".into(), save: None, takes: Some("UI polish".into()), heard: Some(crate::bots::Heard::Quiet) });
+        assert_eq!(knows(&both).0, codealong_peer::proto::HEARD);
+        let moves = |heard, takes: &str, known: &[&str]| keeps_settings(&Bot { heard, takes: takes.into(), ..Bot::default() }, |what| known.contains(&what), "Studio").map_err(|e| e.to_string());
+        use codealong_peer::proto::{BOT_TAKES, HEARD};
+        assert_eq!(moves(crate::bots::Heard::Normal, "UI polish", &[BOT_TAKES]), Ok(()));
+        assert_eq!(moves(crate::bots::Heard::Loud, "UI polish", &[BOT_TAKES, HEARD]), Ok(()));
+        assert_eq!(moves(crate::bots::Heard::Loud, "", &[BOT_TAKES]).unwrap_err(), "Update Codealong on Studio to move this bot: that version would drop that it's Loud.");
+        assert!(moves(crate::bots::Heard::Quiet, "", &[BOT_TAKES]).is_err() && moves(crate::bots::Heard::Normal, "UI polish", &[]).is_err());
         // Peers without BOT_TAKES allow empty takes (edits and moves) and refuse non-empty takes.
         assert!(keeps_takes("", false, "Studio", "to move this bot.").is_ok());
         assert!(keeps_takes("   ", false, "Studio", "to save takes.").is_ok());

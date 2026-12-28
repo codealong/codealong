@@ -275,6 +275,8 @@ function placed<T extends AheadOf>(s: T, c: Placing, at: number): T {
  *  and Loud do neither. */
 function sessionPlaced(s: Session, c: Placing, at: number): Session {
   const out = s.archived ? s : placed(s, c, at);
+  // Of a bot's session, it's the bot that's Loud, and Quiet no more.
+  if (out !== s && c.kind === 'loud' && s.bot?.current) return { ...out, bot: { ...s.bot, heard: c.loud ? 'loud' : undefined } };
   if (out === s || c.kind !== 'raise' || !c.raised) return out;
   const back = s.status === 'idle' || s.status === 'stopped';
   return { ...out, snoozedUntil: undefined, ...(back ? { status: 'unread' as const, statusSince: at } : {}) };
