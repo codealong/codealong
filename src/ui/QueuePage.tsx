@@ -84,8 +84,8 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
 const domIdOf = (key: string) => `ca-queue-${key}`;
 
 /** The queue's settings, from the page they're about: which end of it goes first, and a click to
- *  Settings › Queue, the one place that changes that and what's in it. The gear alone until the
- *  board says which. */
+ *  Settings › Queue, the one place that changes that and what's in it. The gear alone while
+ *  the board is read: the one the engine starts with has the default order, not yours. */
 function QueueSettings({ queue, onOpen }: { queue: Board['queue'] | null; onOpen: () => void }) {
   const order = queue && waitOrder(queue.newest_first).label;
   return (
@@ -134,7 +134,7 @@ function QueueList({ q, project, loading, lines, onLines, setView, onSettings }:
     <main className="ca-board ca-queue" aria-label="Queue">
       <ListBar>
         <ListTitle count={waiting}>Queue</ListTitle>
-        <QueueSettings queue={board?.queue} onOpen={onSettings} />
+        <QueueSettings queue={loading ? null : board?.queue} onOpen={onSettings} />
         <ListTools label="How Queue is listed">
           <ViewMenu label="How Queue is listed" settings={[rowsSetting(QUEUE_ROWS, lines, onLines)]} />
         </ListTools>
