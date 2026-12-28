@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { queueFoot, queueListed, queueSections, quickReply } from './queueView';
+import { dueWants, queueFoot, queueListed, queueSections, quickReply } from './queueView';
 import { ALL_PROJECTS } from './quick';
 import type { Board, Lane, PrItem, Session, Todo } from './types';
 
@@ -33,6 +33,12 @@ describe('the Queue page', () => {
       ['Due', ['todo:t-1']],
       ['Your turn', ['done']],
     ]);
+  });
+
+  it('says when a due todo was due with what it wants, which its row’s age has no room for', () => {
+    expect(dueWants('2026-11-01', NOW)).toBe('2 days overdue · nobody is on it');
+    expect(dueWants('2026-11-03', NOW)).toBe('Due today · nobody is on it');
+    expect(dueWants(null, NOW)).toBe('Nobody is on it');
   });
 
   it('lists the sessions at work once nothing waits, and counts none of them as waiting', () => {

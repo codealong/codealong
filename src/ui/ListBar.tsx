@@ -105,6 +105,12 @@ export function rowsSetting(options: RowsOption[], value: RowLines, onPick: (lin
   return viewSetting('Rows', options, value, 'one', onPick, (label) => label);
 }
 
+/** What a View menu has to set, for its button's tooltip while everything is at its default. */
+function viewHas(settings: readonly Pick<ViewSetting, 'label'>[], filters: boolean): string {
+  if (settings.length === 1 && !filters) return settings[0].label.toLowerCase();
+  return settings.length ? (filters ? 'sort, groups, rows and filters' : 'sort, groups and rows') : 'filters';
+}
+
 /** A view's settings behind one round button: how its list is sorted and grouped and how much a row
  *  says, and under them what narrows it (ViewFilters.tsx), which the chips under the head say while
  *  any is on (`FilterChips`). The button names whatever setting isn't at its default, so the list's
@@ -123,7 +129,7 @@ export function ViewMenu({ label, settings, filters }: { label: string; settings
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={['View', ...said].join(' · ')}
-        title={said.length ? `${label}: ${said.join(', ')}` : `${label}: ${settings.length ? (filters ? 'sort, groups, rows and filters' : 'sort, groups and rows') : 'filters'}`}
+        title={`${label}: ${said.length ? said.join(', ') : viewHas(settings, !!filters)}`}
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="adjustments-horizontal" size={17} />
