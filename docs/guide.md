@@ -8352,12 +8352,12 @@ Replace the name with one from `codealong devices`. Both machines need a version
 linked helpers. Automatic placement considers connected machines with remote control enabled
 and tries the best placed first, by how much room its disk has and how busy it is:
 
-- **A new worktree** goes by disk first, since the checkout and its builds can take tens of GB.
-  Machines with room to spare come first, then those whose disk is getting full (50 GB free or
-  less), then those almost full (20 GB or less), however idle they are. A small disk is held to
-  the same GB as a big one, since a build takes as much on either. Among machines alike in that,
-  the calmer one comes first (calm, busy, strained), then the one with more free disk (past
-  100 GB more is no better), then the one whose CPUs are idle more of the time.
+- **A new worktree** passes over a machine whose disk is almost full (20 GB free or less), however
+  idle it is, since the checkout and its builds can take tens of GB. A small disk is held to the
+  same GB as a big one, since a build takes as much on either. Then the calmer machine comes first
+  (calm, busy, strained). Among machines as calm as each other, one with room to spare comes before
+  one whose disk is getting full (50 GB or less), then the one with more free disk (past 100 GB more
+  is no better), then the one whose CPUs are idle more of the time.
 - **A chat** goes by how busy they are first: the calmer machine, then one whose disk isn't almost
   full, then more idle CPU time, then more free disk.
 
