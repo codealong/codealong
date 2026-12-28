@@ -926,14 +926,13 @@ export function App() {
         switcher={<ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={(name) => (leaveBotPage(), pickProject(name))} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} />}
         onQuick={() => newSession({ laneId: startLaneId })}
         onShowListening={(l) => reveal.current({ kind: 'session', laneId: l.laneId, key: l.key })}
-        onListen={() => void showQuick({ listen: true, project: projectNow.current, opener: windowLabel() })}
+        onPanel={(on) => void showQuick({ [on]: true, project: projectNow.current, opener: windowLabel() })}
         onMeetings={() => setMeetingsOpen(true)}
         barPlace={barPlace}
         onBarPlace={pickBarPlace}
         pickedTodos={todoView.pickedRows.length}
         todoSelected={selected?.kind === 'todo'}
         onNew={() => (todoView.pickedRows.length > 0 ? todoView.startForTodos(todoView.pickedRows) : selected?.kind === 'todo' ? todoView.startForTodo(selected) : newSession({ laneId: startLaneId }))}
-        onImprove={() => void showQuick({ improve: true, project: projectNow.current, opener: windowLabel() })}
       />
       <div
         className={cx('ca-win-body', prefs.sideCollapsed && 'is-railed', panelKind === 'pr' && 'is-prs', panelKind === 'todo' && 'is-todo', panelKind === 'schedule' && 'is-schedule', panelKind === 'session' && 'is-session', maxed && 'is-panel-max', view === 'canvas' && 'is-canvas', boardHidden && 'is-panel-hidden', boardless && 'is-boardless', reading && 'is-loading')}
