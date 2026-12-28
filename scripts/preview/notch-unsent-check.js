@@ -8,7 +8,7 @@
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); };
+  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-line [data-key="' + key + '"]'); };
   var title = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title, .ca-notch-session .ca-sessinsp-head h2'); return t ? t.textContent.trim() : ''; };
   var strip = function () { var t = document.querySelector('.ca-notch-session .ca-reply-queue-note'); return t ? t.textContent : ''; };
   var box = function () { return document.querySelector('.ca-notch-session .ca-composer textarea'); };
@@ -69,7 +69,7 @@
       if (items.length < 3) throw new Error('the bar has fewer than three of the board’s sessions');
       window.__emit('bar-feed', feed);
       enter();
-      return until(function () { return is('pills') && pill(items[0].key); }, 3000, 'its pills');
+      return until(function () { return is('line') && pill(items[0].key); }, 3000, 'its pills');
     })
     .then(function () { return wait(500); })
     .then(function () {

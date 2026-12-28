@@ -13,7 +13,7 @@
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); };
+  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-line [data-key="' + key + '"]'); };
   var sessionTitle = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title'); return t ? t.textContent.trim() : ''; };
   var prNumber = function () { var t = document.querySelector('.ca-notch-session .ca-prreview .ca-insp-call'); return t ? t.textContent.trim() : ''; };
   var backLink = function () { return document.querySelector('.ca-notch-session .ca-prreview .ca-panelback'); };
@@ -98,7 +98,7 @@
       if (items.length < 2) throw new Error('the board needs a PR one of its sessions worked on, and another session');
       window.__emit('bar-feed', fd);
       enter();
-      return until(function () { return is('pills') && pill(at.session.key); }, 3000, 'its pills');
+      return until(function () { return is('line') && pill(at.session.key); }, 3000, 'its pills');
     })
     .then(function () { return wait(500); })
     .then(function () {
@@ -128,7 +128,7 @@
     })
     .then(function () {
       check('the link goes back to the session', showsSession(), sessionTitle());
-      check('its pill is marked again', pill(at.session.key).classList.contains('is-peeked'));
+      check('its pill is marked again', pill(at.session.key).classList.contains('is-shown'));
       return wait(300).then(openPr);
     })
     .then(function () { return wait(1300); })

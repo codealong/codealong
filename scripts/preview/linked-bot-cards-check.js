@@ -46,7 +46,7 @@
       window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: [item], recent: [], snoozed: [], reviews: [], due: [], todos: [], devices: [lane.device.short] }));
       q('.ca-notch-shape').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
       // Once the pills show: before that a click on one is the closed notch's too, which puts its card away again.
-      (await until(function () { return q('.ca-notch.is-pills .ca-notch-body .ca-hud-pill[data-key="' + session.key + '"]'); }, 5000, 'its pill')).click();
+      (await until(function () { return q('.ca-notch.is-line .ca-notch-body .ca-line [data-key="' + session.key + '"]'); }, 5000, 'its pill')).click();
     } else if (q('.ca-peek-root')) {
       var there = v.lanes.find(function (l) { return l.id === lane.id; });
       var board = await window.__TAURI_INTERNALS__.invoke('get_board');

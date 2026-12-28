@@ -6,7 +6,7 @@ import * as fx from '../testing/fixtures';
 import type { BarItem, BarReview } from '../types';
 import { useNotchStage } from './NotchSession';
 
-// The notch's keyboard while it shows a session under the bar's pills (`useNotchStage`): what
+// The notch's keyboard while it shows a session under the bar's line (`useNotchStage`): what
 // puts it away, the queue's keys over the bar's own list, and typing going to the box. The
 // card it shows isn't mounted: the stage is the bar's part, and its keys are heard on the page.
 
@@ -25,7 +25,7 @@ interface OnBar {
   docked: boolean;
 }
 
-/** The bar docked in the notch, with these pills and that review on it. The page is the bar's
+/** The bar docked in the notch, with these sessions and that review on it. The page is the bar's
  *  window, as the engine knows it (bar.rs `LABEL`): what it sends the bar reaches this page. */
 function notch(over: Partial<OnBar> = {}) {
   engine.window('bar');
@@ -235,20 +235,5 @@ describe('the notch, while a session shows', () => {
     n.now({ docked: false });
     expect(n.shown).toBeNull();
     expect(engine.sent('notch_keys')).toEqual([{ on: true }, { on: false }]);
-  });
-
-  it('remembers whether a shown PR waited to merge after the feed drops it', () => {
-    const merge: BarReview = fx.barReview({ key: 'northwind/app#14', number: 14, title: 'Ship login', repo: 'app', repoSlug: 'northwind/app', url: 'https://github.com/northwind/app/pull/14', project: 'Northwind', since: 25, merge: true });
-    const n = notch({ reviews: [REVIEW, merge] });
-    act(() => n.stage.current.show(merge.key));
-    expect([n.shown, n.stage.current.kind, n.stage.current.prMerge]).toEqual([merge.key, 'review', true]);
-    // The feed drops the PR before the board's `onGone` fires: `prMerge` still anchors to merges.
-    n.now({ reviews: [REVIEW] });
-    expect([n.shown, n.stage.current.prMerge]).toEqual([merge.key, true]);
-    // Switching to a review or a session clears it.
-    act(() => n.stage.current.show(REVIEW.key));
-    expect([n.shown, n.stage.current.prMerge]).toEqual([REVIEW.key, false]);
-    n.show('atlas');
-    expect(n.stage.current.prMerge).toBe(false);
   });
 });

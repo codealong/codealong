@@ -4,8 +4,8 @@
 // on to the next that waits on you and ⌥⇧↑ back, ⌥↓ steps along the bar, ⌘E marks seen and goes
 // on, ⌃- and ⌃⇧- go back and forward through the ones looked at, one marked done (⇧⌘E) among them; Escape puts it away and gives the keyboard back; a click on its pill again does too; one
 // that lost the keyboard stays while the pointer is on it and goes when it leaves, or at once
-// with the pointer elsewhere; a double-click opens the session where it lives; and a count beside
-// the camera shows its group's first, and a click on the notch itself the current one; the pin in its header keeps it on the desktop; and Rename…
+// with the pointer elsewhere; a double-click opens the session where it lives; and a click on one of the names
+// under the line shows it, and a click on the notch itself the current one; the pin in its header keeps it on the desktop; and Rename…
 // in a pill's menu shows it with its name ready to change. The strip over its header has the
 // common actions with their keys, ⌃⌘W closes its terminal, and its bottom corner drags it to a
 // size it keeps. ⌃⌘1 snoozes it.
@@ -15,7 +15,7 @@
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); };
+  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-line [data-key="' + key + '"]'); };
   var title = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title, .ca-notch-session .ca-sessinsp-head h2'); return t ? t.textContent.trim() : ''; };
   var shows = function (item) { return function () { return is('session') && title().indexOf(item.title.slice(0, 20)) === 0; }; };
   var keysCalls = function () { return calls('notch_keys').map(function (a) { return a.on; }); };
@@ -77,7 +77,7 @@
   // The card shows the session `key` itself, not only its pill marked: going from one to another,
   // the card keeps the one before until the board's answer for the next comes (NotchSession.tsx),
   // and its keys are that one's until then.
-  var showing = function (key) { return is('session') && !!pill(key) && pill(key).classList.contains('is-peeked') && title() === names[key]; };
+  var showing = function (key) { return is('session') && !!pill(key) && pill(key).classList.contains('is-shown') && title() === names[key]; };
 
   say('notch session check: waiting for it');
   var windowAtStart;
@@ -88,7 +88,7 @@
       check('has four sessions to try', items.length === 4, String(items.length));
       window.__emit('bar-feed', f);
       enter();
-      return until(function () { return is('pills') && pill(items[0].key); }, 3000, 'its pills');
+      return until(function () { return is('line') && pill(items[0].key); }, 3000, 'its pills');
     })
     .then(function () { return wait(500); })
     .then(function () {
@@ -110,7 +110,7 @@
       check('a click opens the notch on the session', is('session') && is('open'), title());
       check('takes the keyboard', keysCalls().join() === 'true', keysCalls().join());
       check('the cursor is in its box', document.activeElement && document.activeElement.tagName === 'TEXTAREA');
-      check('its pill is marked', pill(items[0].key).classList.contains('is-peeked') && pill(items[0].key).getAttribute('aria-pressed') === 'true');
+      check('its pill is marked', pill(items[0].key).classList.contains('is-shown') && pill(items[0].key).getAttribute('aria-pressed') === 'true');
       check('never resizes its window', fits().slice(fitsAtStart).every(function (f) { return f === windowAtStart; }), windowAtStart + ' then ' + fits().slice(fitsAtStart).join(' '));
       var s = lastShape();
       var card = document.querySelector('.ca-notch-session').getBoundingClientRect();
@@ -213,7 +213,7 @@
       check('its card goes once it has closed', !document.querySelector('.ca-notch-session .ca-notch-card'));
       check('says its closed shape', lastShape().h === parseFloat(getComputedStyle(notch()).getPropertyValue('--notch-h')), JSON.stringify(lastShape()));
       enter();
-      return until(function () { return is('pills'); }, 2000, 'the pills again');
+      return until(function () { return is('line'); }, 2000, 'the pills again');
     })
     .then(function () {
       pill(items[2].key).click();
@@ -224,7 +224,7 @@
       return until(function () { return !is('session'); }, 2000, 'a click on its pill');
     })
     .then(function () {
-      check('a click on its pill again puts it away, to the pills under the pointer', is('pills'), notch().className);
+      check('a click on its pill again puts it away, to the pills under the pointer', is('line'), notch().className);
       pill(items[0].key).click();
       return until(shows(items[0]), 3000, 'the first again');
     })
@@ -267,7 +267,7 @@
     })
     .then(function () {
       enter();
-      return until(function () { return is('pills'); }, 2000, 'the pills, for a double-click');
+      return until(function () { return is('line'); }, 2000, 'the pills, for a double-click');
     })
     .then(function () {
       var p = pill(items[0].key);
@@ -278,14 +278,21 @@
     .then(function () {
       var opened = calls('open_from_bar').concat(calls('open_target'));
       check('a double-click opens it where it lives, and the notch lets go', opened.length === 1 && !is('session') && keysCalls()[keysCalls().length - 1] === false, JSON.stringify(opened) + ' ' + notch().className);
-      var count = document.querySelector('.ca-notch-side.is-right button.ca-notch-count.is-unread');
-      check('a group’s count is a button', !!count);
-      if (count) count.click();
-      // The second was marked seen, so the third is the first whose turn ended.
-      return until(shows(items[2]), 3000, 'the count’s first');
+      enter();
+      return until(function () { return is('line'); }, 2000, 'the line, for its names');
     })
     .then(function () {
-      check('a count shows its group’s first', true);
+      // Under the line, the first few by name. The second session was marked seen, so the third is
+      // the first whose turn ended.
+      var names = all('.ca-notch-names [data-key]');
+      check('the first on the line are named under it', names.length > 0 && names.length <= 3 && getComputedStyle(names[0]).visibility === 'visible' && names.every(function (n) { return n.getAttribute('aria-label').indexOf(n.querySelector('.ca-line-title').textContent + '. ') === 0; }), names.map(function (n) { return n.textContent; }).join(' | '));
+      var third = names.filter(function (n) { return n.dataset.key === items[2].key; })[0];
+      check('the first whose turn ended among them', !!third);
+      if (third) third.click();
+      return until(shows(items[2]), 3000, 'the session named');
+    })
+    .then(function () {
+      check('a click on a name shows its session, in the names’ place', getComputedStyle(document.querySelector('.ca-notch-names')).visibility === 'hidden' || getComputedStyle(document.querySelector('.ca-notch-names')).opacity !== '1');
       // Looked at for a moment, a session is a stop on the way back.
       return wait(1200);
     })
@@ -316,7 +323,7 @@
     .then(function () {
       // Rename… in a pill's menu opens the notch on the session with its name ready to change.
       enter();
-      return until(function () { return is('pills') && pill(items[0].key); }, 2000, 'the pills, to rename');
+      return until(function () { return is('line') && pill(items[0].key); }, 2000, 'the pills, to rename');
     })
     .then(function () {
       rightClick(pill(items[0].key));
@@ -349,7 +356,7 @@
       // the first that waits since the one shown last runs, and a second puts it away.
       shape().click();
       // By its pill: its name is the new one now.
-      return until(function () { return is('session') && pill(items[0].key) && pill(items[0].key).classList.contains('is-peeked'); }, 3000, 'a click on the notch, the pills showing');
+      return until(function () { return is('session') && pill(items[0].key) && pill(items[0].key).classList.contains('is-shown'); }, 3000, 'a click on the notch, the pills showing');
     })
     .then(function () {
       shape().click();
@@ -402,7 +409,7 @@
     .then(function () {
       // The head's buttons: back to the one looked at before, and away.
       key({ key: 'ArrowDown', altKey: true });
-      return until(function () { return is('session') && pill(items[2].key) && pill(items[2].key).classList.contains('is-peeked'); }, 3000, 'the next along, to go back from');
+      return until(function () { return is('session') && pill(items[2].key) && pill(items[2].key).classList.contains('is-shown'); }, 3000, 'the next along, to go back from');
     })
     .then(function () { return wait(1200); })
     .then(function () {
@@ -422,7 +429,7 @@
       return until(function () { return calls('close_session').length === closes + 1; }, 2000, '⌃⌘W').then(function () {
         var c = calls('close_session');
         check('⌃⌘W closes its terminal', c[c.length - 1].key === items[0].key, JSON.stringify(c[c.length - 1]));
-        return until(function () { return is('session') && pill(items[2].key) && pill(items[2].key).classList.contains('is-peeked'); }, 3000, 'on to the next after closing').then(function () { check('and goes on to the next that waits', true); });
+        return until(function () { return is('session') && pill(items[2].key) && pill(items[2].key).classList.contains('is-shown'); }, 3000, 'on to the next after closing').then(function () { check('and goes on to the next that waits', true); });
       });
     })
     .then(function () { return until(function () { return showing(items[2].key); }, 3000, 'the card for the one gone on to'); })
@@ -437,7 +444,7 @@
       var other = items.filter(function (i) { return i.key !== items[2].key && pill(i.key); })[0];
       if (!other) throw new Error('no other of the check’s sessions left on the bar');
       pill(other.key).click();
-      return until(function () { return pill(other.key).classList.contains('is-peeked'); }, 3000, 'the other pill marked')
+      return until(function () { return pill(other.key).classList.contains('is-shown'); }, 3000, 'the other pill marked')
         .then(function () {
           key({ key: 'w', metaKey: true, ctrlKey: true });
           key({ key: 'e', metaKey: true });
@@ -464,7 +471,7 @@
       // Marked done (⇧⌘E), a session leaves the bar, and is still a stop on the way back: ⌃- from
       // the next one shows it again.
       enter();
-      return until(function () { return is('pills'); }, 2000, 'the pills, to mark one done');
+      return until(function () { return is('line'); }, 2000, 'the pills, to mark one done');
     })
     .then(function () {
       var mine = function (i) { return !!pill(i.key); };
@@ -504,11 +511,11 @@
     .then(function () {
       // ⌃⌘1 snoozes the one shown for the first of its menu's times, and it leaves what waits.
       shape().click();
-      return until(function () { var p = document.querySelector('.ca-hud-pill.is-peeked[data-key]'); return p && showing(p.dataset.key); }, 3000, 'a session, to snooze');
+      return until(function () { var p = document.querySelector('.ca-notch-body .ca-line [data-key].is-shown'); return p && showing(p.dataset.key); }, 3000, 'a session, to snooze');
     })
     .then(function () { return wait(400); })
     .then(function () {
-      var shown = (window.__snoozed = document.querySelector('.ca-hud-pill.is-peeked[data-key]').dataset.key);
+      var shown = (window.__snoozed = document.querySelector('.ca-notch-body .ca-line [data-key].is-shown').dataset.key);
       var before = calls('snooze_sessions').length;
       var at = Date.now();
       key({ key: '1', code: 'Digit1', metaKey: true, ctrlKey: true });
@@ -520,7 +527,7 @@
       });
     })
     .then(function () {
-      var now = document.querySelector('.ca-hud-pill.is-peeked[data-key]');
+      var now = document.querySelector('.ca-notch-body .ca-line [data-key].is-shown');
       check('and the notch goes on from it, or closes with none left', !is('session') || (!!now && now.dataset.key !== window.__snoozed), notch().className);
       escape();
       return wait(300);

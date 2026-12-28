@@ -430,13 +430,14 @@ prompt stays up too, and whichever you answer first counts.
 You can answer from wherever suits you:
 
 - **The notch.** The bar starts docked in your MacBook's notch (an external display gets one
-  drawn for it; drag the notch there to keep it on that display). Closed, it counts everything
-  that waits on you, marked as the most urgent of it; click it and it opens on the agent that has
-  waited longest.
+  drawn for it; drag the notch there to keep it on that display). Closed, what waits on you is a
+  line through the camera: the first few on one side, how many in all and a light for each agent at
+  work on the other. Click it and it opens on the agent that has waited longest.
 - **The floating bar.** Or float the bar, over every app, on every Space, even over full-screen
-  apps, with pills for the agents that need you, have just finished or are working, PRs waiting on
-  your review, your PRs ready to merge, and todos due or ready to start. Hover a pill to read the
-  conversation and reply. It never takes your keyboard until you click.
+  apps, with what waits on you as a line coming toward you, the first of it named: agents that need
+  you or have just finished, PRs waiting on your review, your PRs ready to merge and todos that are
+  due, with a light behind them for each agent at work. Hover an agent to read the conversation and
+  reply. It never takes your keyboard until you click.
 - **The menu bar.** Or keep the bar as an icon in the menu bar, with the count of agents that need
   you beside it and a menu that lists them, says whether Codealong's server is running, restarts
   it, and quits the app with the server or without it.
@@ -455,7 +456,7 @@ sounds, or turn them off, in Settings › Sounds.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/bar-dark.webp" />
-    <img src="docs/images/bar-light.webp" alt="The floating bar: pills for the three sessions that need you, finished work, running agents, a PR to review and three todos ready to start." width="720" />
+    <img src="docs/images/bar-light.webp" alt="The floating bar: a line of what waits on you, the first of three sessions that need you named and the rest behind it, then a PR to review and three finished turns, each a ring with its emoji or icon, four lights for the agents at work, and three todos ready to start." width="480" />
   </picture>
 </p>
 

@@ -1,7 +1,7 @@
 // Opens the bar docked in the notch on a todo that's due, for a screenshot of its card
 // (TodoCard.tsx, NotchTodo.tsx): the sample todo linked to a worktree is said to be due today, the
 // feed lists it as due (barfeed.rs `todo_lists`) and the rest as ready, and the notch opens on it
-// from its pill.
+// from the line.
 //   PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SIZE=1512,860 PREVIEW_INIT=scripts/preview/notch-todo-init.js scripts/preview.sh notch
 //   PREVIEW_SCHEME=dark PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SIZE=1512,860 PREVIEW_INIT=scripts/preview/notch-todo-init.js scripts/preview.sh notch
 (function () {
@@ -43,9 +43,10 @@
       shape.click();
       return;
     }
-    var pill = document.querySelector('.ca-notch-body .ca-hud-pill.is-due');
+    var pill = document.querySelector('.ca-notch-body .ca-line-bead.is-due');
     if (!pill) return;
     clearInterval(t);
-    pill.click();
+    // The click on the notch opened it on the first that waits: another there would put it away.
+    if (!pill.classList.contains('is-shown')) pill.click();
   }, 60);
 })();

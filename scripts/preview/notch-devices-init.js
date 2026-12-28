@@ -18,7 +18,7 @@
   var t = setInterval(function () {
     var shape = document.querySelector('.ca-notch-shape');
     var docked = shape && document.querySelector('.ca-notch-count');
-    if (!docked && !document.querySelector('.ca-hud-pill')) return;
+    if (!docked && !document.querySelector('.ca-hud .ca-line')) return;
     clearInterval(t);
     Promise.all([invoke('bar_feed'), invoke('get_board'), invoke('devices')]).then(function (all) {
       var here = pick(all[1].lanes, 2, function () { return true; });
@@ -29,7 +29,7 @@
       if (!docked) return;
       shape.click();
       var p = setInterval(function () {
-        var pill = document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + there[0].session.key + '"]');
+        var pill = document.querySelector('.ca-notch-body .ca-line [data-key="' + there[0].session.key + '"]');
         if (!pill) return;
         clearInterval(p);
         pill.click();

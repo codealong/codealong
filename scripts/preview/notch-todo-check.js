@@ -59,22 +59,22 @@
       return until(function () { var c = document.querySelector('.ca-notch-count.is-due'); return c && c.textContent.trim() === '1' && c; }, 3000, 'the due count beside the camera');
     })
     .then(function (count) {
-      check('the closed notch counts the todo due, with its calendar, and not the ready one', /1/.test(count.textContent) && !!count.querySelector('.ca-glyph-due') && !document.querySelector('.ca-notch-count.is-ready'), count.outerHTML.slice(0, 160));
+      check('the closed notch counts the todo due, with its calendar, and not the ready one', /1/.test(count.textContent) && count.title === '1 due' && !!document.querySelector('.ca-notch-side.is-left .ca-line-ahead .is-due svg'), count.outerHTML.slice(0, 160));
       enter();
-      return until(function () { return is('pills') && document.querySelector('.ca-notch-body .ca-hud-pill.is-due'); }, 3000, 'its pills');
+      return until(function () { return is('line') && document.querySelector('.ca-notch-body .ca-line-bead.is-due'); }, 3000, 'its line');
     })
     .then(function () { return wait(400); })
     .then(function () {
-      var duePill = document.querySelector('.ca-notch-body .ca-hud-pill.is-due');
-      var readyPill = document.querySelector('.ca-notch-body .ca-hud-pill.is-todos');
-      check('the todos due have their pill, and the ready ones theirs', /1 due/.test(duePill.textContent) && !!readyPill && /1 ready/.test(readyPill.textContent), duePill.textContent + ' / ' + (readyPill && readyPill.textContent));
-      document.querySelector('.ca-notch-count.is-due').click();
+      var words = document.querySelector('.ca-notch-body .ca-line-kind.is-due .ca-line-words').textContent.trim();
+      var readyCount = document.querySelector('.ca-notch-side.is-right .ca-hud-aside.is-ready');
+      check('the todo due is on the line, and the ready one counted beside the camera', words === '1 due' && !!readyCount && readyCount.textContent.trim() === '1', words + ' / ' + (readyCount && readyCount.textContent));
+      document.querySelector('.ca-notch-body .ca-line-bead.is-due').click();
       return until(shows(due), 5000, 'the due todo’s card');
     })
     .then(function () { return wait(800); })
     .then(function () {
-      check('the due count opens the notch on the todo’s card', is('session') && is('open'));
-      check('its pill is marked', document.querySelector('.ca-notch-body .ca-hud-pill.is-due').classList.contains('is-peeked'));
+      check('a click on it opens the notch on the todo’s card', is('session') && is('open'));
+      check('it is marked on the line', document.querySelector('.ca-notch-body .ca-line-bead.is-due').classList.contains('is-shown'));
       var buttons = Array.prototype.slice.call(document.querySelectorAll('.ca-notch-session .ca-hotkeys .ca-hotkey:not(.is-more)'));
       var labels = buttons.map(function (b) { return b.textContent; });
       check('the head has the todo’s actions', actionsIn(q('.ca-notch-session')).map(actionWords).filter(Boolean).join('|') === 'Done|Snooze|Due…|Start|Back|Next', labels.join('|'));

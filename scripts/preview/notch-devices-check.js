@@ -10,7 +10,7 @@
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); };
+  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-line [data-key="' + key + '"]'); };
   var title = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title, .ca-notch-session .ca-sessinsp-head h2'); return t ? t.textContent.trim() : ''; };
   var keep = function () { return document.querySelector('.ca-notch-session button[aria-label="Keep on the desktop"]'); };
   var badge = function () { var b = document.querySelector('.ca-notch-session .ca-devbadge'); return b ? b.textContent.trim() : ''; };
@@ -66,7 +66,7 @@
       next = item(next, 'unread');
       window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: [mine, theirs, next], recent: [], snoozed: [], reviews: [], due: [], todos: [], devices: [theirs.device.short] }));
       enter();
-      return until(function () { return is('pills') && pill(mine.key) && pill(theirs.key); }, 3000, 'its pills');
+      return until(function () { return is('line') && pill(mine.key) && pill(theirs.key); }, 3000, 'its pills');
     })
     .then(function () {
       var dot = pill(theirs.key).querySelector('.ca-labeldot');
@@ -95,7 +95,7 @@
       var m = last('show_main');
       check('a double-click, with nothing to open here, shows it in Codealong', calls('open_from_bar').length === 0 && calls('show_main').length === shows + 1 && !!m && m.reveal.key === theirs.key, JSON.stringify(m));
       enter();
-      return until(function () { return is('pills') && !!pill(mine.key); }, 3000, 'its pills again');
+      return until(function () { return is('line') && !!pill(mine.key); }, 3000, 'its pills again');
     })
     .then(function () {
       pill(mine.key).click();

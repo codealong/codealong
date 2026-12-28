@@ -87,19 +87,19 @@
           check('it snoozes that session for an hour', s && s.keys.join() === pill.dataset.key && Math.abs(s.until - before - 3600000) < 60000, JSON.stringify(s));
           asleep += 1;
           var snoozedPill = document.querySelector('.ca-hud .is-snoozed');
-          check('and it leaves its group for the snoozed pill at once', !document.querySelector('.ca-hud [data-key="' + CSS.escape(pill.dataset.key) + '"]') && snoozedPill.textContent === asleep + ' snoozed', snoozedPill.textContent);
+          check('and it leaves its group for the snoozed pill at once', !document.querySelector('.ca-hud [data-key="' + CSS.escape(pill.dataset.key) + '"]') && snoozedPill.textContent.trim() === String(asleep), snoozedPill.textContent);
           });
         });
       });
     })
     .then(function () {
-      var fold = document.querySelector('.ca-hud .ca-hud-fold.is-unread') || document.querySelector('.ca-hud .ca-hud-fold.is-needs');
-      if (!fold) throw new Error('the bar folded none of its ' + UNREAD + ' pills whose turn it is');
+      var fold = document.querySelector('.ca-hud .ca-line-bead.is-more.is-unread');
+      if (!fold) throw new Error('the line counts none of its ' + UNREAD + ' whose turn it is');
       fold.click();
       return wait(200).then(function () {
         var menu = lastMenu();
         var group = find(menu, 'Snooze these');
-        check('a folded pill snoozes its sessions together', !!group, JSON.stringify(texts(menu)));
+        check('the ones the line counts can be snoozed together', !!group, JSON.stringify(texts(menu)));
         var n = menu.filter(function (i) { return i.text && !i.items && i.text.indexOf('Mark ') !== 0; }).length;
         pick(group.items[0]);
         return wait(100).then(function () {

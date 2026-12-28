@@ -1,5 +1,6 @@
 /* The floating bar: its own window, transparent, sized to the bar plus 12px for its shadow
-   (bar.rs). The HUD, its mark, project button, pills and folds, notes and the hidden measure. */
+   (bar.rs). The HUD, its mark, project button, the counts at its end, the pills of sessions
+   hearing, and notes. The line of what waits on you is QueueLine.css. */
 
 html.is-bar,
 html.is-bar body {
@@ -91,8 +92,6 @@ html.is-bar body {
   box-sizing: border-box;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--neutral-tint);
-  color: var(--ink-2);
   font: var(--type-meta-strong);
   white-space: nowrap;
   cursor: default;
@@ -103,39 +102,12 @@ html.is-bar body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Another device's session: its device's color, as its badge has it (DeviceBadge.css). */
-.ca-hud-pill > .ca-labeldot {
-  width: 6px;
-  height: 6px;
-}
 .ca-hud-pill:hover {
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .ca-hud-pill:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
-}
-.ca-hud-pill.is-needs,
-.ca-hud-pill.is-reviews {
-  background: var(--attn-tint);
-  color: var(--attn);
-}
-/* It paged you, or its work is urgent: as their chips are (RaisedChips.css). */
-.ca-hud-pill.is-paged {
-  box-shadow: inset 0 0 0 1.5px var(--attn-solid);
-}
-.ca-hud-pill.is-paged > .ca-icon,
-.ca-hud-pill.is-urgent > .ca-icon {
-  flex: none;
-  color: var(--attn);
-}
-.ca-hud-pill.is-merges {
-  background: var(--pr-open-tint);
-  color: var(--pr-open);
-}
-.ca-hud-pill.is-error {
-  background: var(--alert-tint);
-  color: var(--alert);
 }
 /* A session that's hearing (ListeningPill): the color of a recording light, with the strip's. */
 .ca-hud-pill.is-hearing {
@@ -146,20 +118,11 @@ html.is-bar body {
   width: 6px;
   height: 6px;
 }
-/* A failed open, in the place of the pill it came from: room for most of the message. */
+/* A failed open: room for most of the message. */
 .ca-hud-pill.is-failed {
   max-width: 380px;
   background: var(--alert-tint);
   color: var(--alert);
-}
-.ca-hud-pill.is-unread {
-  background: var(--unread-tint);
-  color: var(--unread);
-}
-.ca-hud-fold {
-  padding: 0 9px 0 7px;
-  font: var(--type-code-sm);
-  font-variant-numeric: tabular-nums;
 }
 .ca-hud-note {
   appearance: none;
@@ -179,20 +142,7 @@ html.is-bar body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ca-hud-measure {
-  position: fixed;
-  top: -100px;
-  left: 0;
-  display: flex;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-/* A pill whose session's card is being dragged onto the desktop. */
-.ca-hud-pill.is-dragged {
-  opacity: 0.45;
-}
-/* The pill the peek shows, while it's up. */
+/* The session the peek or the notch shows, while it's up. */
 .ca-hud-pill.is-peeked {
   box-shadow: inset 0 0 0 1.5px var(--line-strong);
 }
@@ -201,4 +151,35 @@ html.is-bar body {
   max-width: 380px;
   background: var(--neutral-tint);
   color: var(--ink);
+}
+/* What isn't on the line (snoozed, recent, todos ready to start): each its glyph and how many. */
+.ca-hud-asides {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.ca-hud-aside {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.ca-hud-aside:hover,
+.ca-hud-aside.is-shown {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.ca-hud-aside:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }

@@ -1,5 +1,5 @@
 // A PR as a card of its own, wherever a window works through what waits on you with a PR among
-// the sessions: under the pills of the bar docked in the notch (NotchReview.tsx) and in the
+// the sessions: under the line of the bar docked in the notch (NotchReview.tsx) and in the
 // waiting window (Waiting.tsx). It's the PR panel's details
 // (PrInspector.tsx `PrDetails`) with what's the same in both done once: its head, the panel's too,
 // with what's commonly done to the PR as buttons that say their keys, which work from anywhere in

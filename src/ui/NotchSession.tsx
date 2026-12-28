@@ -1,18 +1,18 @@
-// The session the bar docked in the notch shows under its pills (Notch.tsx): a click on a
-// session's pill opens the notch further, into that session with its header, its conversation and
+// The session the bar docked in the notch shows under its line (Notch.tsx): a click on a
+// session on it opens the notch further, into that session with its header, its conversation and
 // the box that answers it, the card the peek shows under a floating bar (SessionCard.tsx), dark
 // as the notch is. There's no peek beside a docked bar: the notch itself is where a session is
-// read and answered. A click on the notch itself, off its pills and buttons, opens it on the
+// read and answered. A click on the notch itself, off its line and buttons, opens it on the
 // current one: the session it showed last while that still waits on you, else the first that
-// does. A click on the pill again or on the notch, Escape, or a click anywhere else puts it away.
+// does. A click on it again or on the notch, Escape, or a click anywhere else puts it away.
 //
 // It has the keyboard from the click, and works through what waits on you as a session's panel
 // in Sessions does, with the same keys, from the same code (queue.ts, useWaitingQueue.ts): ⌘⏎ in
 // the box sends (or allows the call the session waits on) and goes on to the next that waits on
 // you, ⌘E marks a finished turn seen and goes on, ⌘] or ⌥⇧↓ skips to it and ⌘[ or ⌥⇧↑ goes back,
 // ⌥↑ ⌥↓ step along the bar's sessions, the running ones too, and ⌃- and ⌃⇧- go back and forward
-// through the ones you looked at here (history.ts). The pill
-// of the one shown is marked, and a strip over its header has what's commonly done to it as
+// through the ones you looked at here (history.ts). The
+// one shown is marked on the line, and a strip over its header has what's commonly done to it as
 // buttons that say their keys (SessionPanel.tsx `Hotkeys`) and says how many more wait
 // and how the last one went. Marked seen, snoozed or archived, a session leaves the bar, and the
 // next that waits takes its place; with none left, the end of what waits does (QueueEnd.tsx),
@@ -59,7 +59,7 @@ const LINGER_MS = 360;
 const HISTORY_KEY = 'codealong.sessionHistory:notch';
 /** The end of what waits shows as this key, which no session's or PR's can be. */
 const END = 'end';
-/** What shows under the pills: a session, a review, a todo, or the end of what waits. */
+/** What shows under the line: a session, a review, a todo, or the end of what waits. */
 type ShownKind = NotchRow['kind'] | 'end';
 /** What a key the bar no longer lists is: a todo's is `todo:` and its id (bar.ts `todoRowKey`),
  *  a PR's is `owner/name#12`, a session's has its harness and account in front, with colons. */
@@ -73,14 +73,11 @@ export interface NotchStageState {
    *  `end`, the end of what waits. */
   key: string | null;
   kind: ShownKind;
-  /** Whether the PR shown waits on you to merge it (`BarReview.merge`), captured when shown so
-   *  notices still anchor to the merges pill after the feed drops it. */
-  prMerge: boolean;
   /** It shows; false as it's put away. */
   open: boolean;
   /** It has the keyboard. */
   keys: boolean;
-  /** Asked for with its name ready to change (Rename… in a pill's menu). */
+  /** Asked for with its name ready to change (Rename… in its menu on the line). */
   rename: boolean;
   /** What's left to work through after it, and how the last one went. */
   queue: Queue | undefined;
@@ -103,7 +100,7 @@ export interface NotchStageState {
   /** Back from the PR `key` shown that way to its session, which says `said` on its strip: how
    *  the PR went. Nothing once another shows. */
   returnFrom: (key: string, said?: string) => void;
-  /** Shows it, or puts it away if it's the one showing: a click on its pill. */
+  /** Shows it, or puts it away if it's the one showing: a click on it on the line. */
   toggle: (key: string) => void;
   /** A click on the notch itself: it opens on the current one, or on the end of what waits with
    *  nothing on the bar, or puts the one showing away. */
@@ -132,14 +129,14 @@ export interface NotchStageState {
   unsent: (key: string, said: string) => boolean;
 }
 
-/** What the docked bar shows under its pills: which session, review or todo, what it works
+/** What the docked bar shows under its line: which session, review or todo, what it works
  *  through, and its keys. `items` are the bar's sessions as it shows them, in its order,
  *  `reviews` the PRs waiting on your review and `todos` the todos due and ready to start; `known`
- *  says whether the bar still has a key, in any of its pills; `docked` while the bar is in the
+ *  says whether the bar still has a key, anywhere on it; `docked` while the bar is in the
  *  notch; `order` what waits on you in your order (queue.ts `queueKinds`), each kind the latest first
  *  with `newestFirst`. */
 export function useNotchStage(items: BarItem[], reviews: BarReview[], todos: { due: BarTodo[]; ready: BarTodo[] }, known: (key: string) => boolean, docked: boolean, order: readonly Waits[] = WAITS, newestFirst = false): NotchStageState {
-  const [shown, setShown] = useState<{ key: string; kind: ShownKind; prMerge: boolean; rename: boolean; from: CameFrom | null } | null>(null);
+  const [shown, setShown] = useState<{ key: string; kind: ShownKind; rename: boolean; from: CameFrom | null } | null>(null);
   const [open, setOpen] = useState(false);
   const [keys, setKeys] = useState(false);
   const [endOpens, setEndOpens] = useState(0);
@@ -169,9 +166,9 @@ export function useNotchStage(items: BarItem[], reviews: BarReview[], todos: { d
   const key = open && shown?.kind !== 'end' ? (shown?.key ?? null) : null;
   const history = useSessionHistory(key, (k) => known(k) || fromChips.current.has(k) || (kindOf(k) === 'session' && !goneKeys.current.has(k)), HISTORY_KEY);
 
-  // The way through what waits on you (useWaitingQueue.ts), over the bar's own list: the pills
+  // The way through what waits on you (useWaitingQueue.ts), over the bar's own list: the sessions
   // and reviews that wait, with ⌥↑ ⌥↓ along all of them. One that leaves the bar takes the notch
-  // on to the next whether it waited or not, since it has no pill to stay on. `show` is below:
+  // on to the next whether it waited or not, since it has no place to stay on. `show` is below:
   // the queue calls it only from a key or an answer.
   const row = key ? rows.find((r) => r.key === key) : undefined;
   const queue = useWaitingQueue<NotchRow>({
@@ -180,7 +177,7 @@ export function useNotchStage(items: BarItem[], reviews: BarReview[], todos: { d
     reads: inOrder(ROW_READS, order, newestFirst),
     // One the bar's groups no longer list (it went idle, or it's another project's, come to
     // through ⌃- or from a session it started) is still shown until you leave it. The bar has
-    // no pill to say whether there's anything in it to mark seen, so ⌘E goes on from it. A
+    // nothing to say whether there's anything in it to mark seen, so ⌘E goes on from it. A
     // review has nothing to mark seen either: ⌘E skips it.
     shown: key ? { key, title: row ? ROW_READS.titleOf(row) : 'The last one', since: row ? ROW_READS.sinceOf(row) : undefined, seenable: row?.kind === 'session' && seenable(row.item), skipsOnSeen: row?.kind === 'review' || row?.kind === 'todo', comesBack: (row?.kind ?? kindOf(key)) === 'todo' } : null,
     show: (to) => show(to.key),
@@ -204,7 +201,7 @@ export function useNotchStage(items: BarItem[], reviews: BarReview[], todos: { d
       if (from) fromChips.current.set(key, from);
       else fromChips.current.delete(key);
       const found = rowsNow.current.find((r) => r.key === key);
-      setShown({ key, kind: found?.kind ?? kindOf(key), prMerge: found?.kind === 'review' && !!found.review.merge, rename, from });
+      setShown({ key, kind: found?.kind ?? kindOf(key), rename, from });
       setOpen(true);
       setKeys(true);
       void notchKeys(true);
@@ -223,7 +220,7 @@ export function useNotchStage(items: BarItem[], reviews: BarReview[], todos: { d
     }
     shownNow.current = END;
     fromNow.current = null;
-    setShown({ key: END, kind: 'end', prMerge: false, rename: false, from: null });
+    setShown({ key: END, kind: 'end', rename: false, from: null });
     setOpen(true);
     setKeys(true);
     void notchKeys(true);
@@ -380,7 +377,7 @@ export function useNotchStage(items: BarItem[], reviews: BarReview[], todos: { d
     goneKeys.current.add(key);
   }, []);
 
-  return { key: shown?.key ?? null, kind: shown?.kind ?? 'session', prMerge: shown?.prMerge ?? false, open, keys, rename: shown?.rename ?? false, queue: queue.queue, notice: queue.notice, ended: queue.ended, endOpens, back, from: shown?.from ?? null, show, showPr, returnFrom, toggle, press, workThrough, close, takeKeys, next, left, gone, failed, unsent };
+  return { key: shown?.key ?? null, kind: shown?.kind ?? 'session', open, keys, rename: shown?.rename ?? false, queue: queue.queue, notice: queue.notice, ended: queue.ended, endOpens, back, from: shown?.from ?? null, show, showPr, returnFrom, toggle, press, workThrough, close, takeKeys, next, left, gone, failed, unsent };
 }
 
 interface NotchSessionProps {
@@ -457,7 +454,7 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
   const host = useCardHost({ sessionKey: told?.session.key ?? null, live, apps: told?.apps, terminal: told?.apps.terminal ?? 'Terminal', away: onClose, followPr });
   // The session whose name its own menu asked to change.
   const [renameAsked, setRenameAsked] = useState<string | null>(null);
-  // A name asked for from a pill's menu is asked once.
+  // A name asked for from the line's menu is asked once.
   const [renamed, setRenamed] = useState<string | null>(null);
   const card = useRef<HTMLDivElement>(null);
 
@@ -465,7 +462,7 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
   if (!told || !lane || !session) return null;
   const { report } = host;
 
-  /** Renames the session, or leaves its name. Asked for from a pill's menu, that's what the notch
+  /** Renames the session, or leaves its name. Asked for from the line's menu, that's what the notch
    *  opened for, and it closes; from the session's own menu, it's back to the conversation. */
   const rename_ = (name: string | null) => {
     const here = renameAsked === session.key;
@@ -541,7 +538,7 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
           if (sentWorthSaying(sent)) report.info(sent.message);
         }}
         // It didn't go, after the notch went on from it: the strip of the one shown says why, as
-        // the waiting window's does. Where the notch closed on it, the bar says so by its pill.
+        // the waiting window's does. Where the notch closed on it, the bar says so, by its emblem.
         onFailed={(why) => {
           if (!onUnsent(session.key, `Didn’t send to ${session.title}: ${why}`)) report.error(why);
         }}

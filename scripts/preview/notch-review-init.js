@@ -40,9 +40,10 @@
       shape.click();
       return;
     }
-    var pill = document.querySelector('.ca-notch-body .ca-hud-pill.is-reviews');
+    var pill = document.querySelector('.ca-notch-body .ca-line-bead.is-reviews');
     if (!pill) return;
     clearInterval(t);
-    pill.click();
+    // The click on the notch opened it on the first that waits: another there would put it away.
+    if (!pill.classList.contains('is-shown')) pill.click();
   }, 60);
 })();

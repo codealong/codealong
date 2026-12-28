@@ -284,7 +284,7 @@ export function onNotchDragEnd(cb: () => void): () => void {
   return onWindowEvent('notch-drag-end', () => cb());
 }
 
-/** The bar docked in the notch shows a session under its pills and takes the keyboard for it, or
+/** The bar docked in the notch shows a session under its line and takes the keyboard for it, or
  *  has put it away and hands the keyboard back to the app you're in (bar.rs `set_keys`). */
 export async function notchKeys(on: boolean): Promise<void> {
   if (!inTauri) return;
@@ -445,12 +445,12 @@ export function onPeekHidden(cb: () => void): () => void {
   return onWindowEvent('peek-hidden', () => cb());
 }
 
-/** Calls `cb` with what the peek shows whenever that changes; the bar marks the pill with it. */
+/** Calls `cb` with what the peek shows whenever that changes; the bar marks the session with it. */
 export function onPeekShown(cb: (shown: PeekShown) => void): () => void {
   return onWindowEvent('peek', cb);
 }
 
-/** Asks the floating bar to show a note in the place of a session's pill. */
+/** Asks the floating bar to show a note, by the emblem of the session it's about. */
 export async function barNote(note: BarNote): Promise<void> {
   if (!inTauri) return;
   await emitTo('bar', 'bar-note', note);

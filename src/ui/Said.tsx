@@ -1,5 +1,5 @@
 // What the bar shows of voice (said.ts): a key held to talk, and a listening session's cue.
-// Docked in the notch it's a card under the pills, by the camera, where a glance at it in a
+// Docked in the notch it's a card under the line, by the camera, where a glance at it in a
 // meeting looks like looking at the people in it; floating, a line in the bar.
 
 import { useEffect, useRef, useState } from 'react';
@@ -56,7 +56,7 @@ export function Level({ level }: { level: number }) {
   );
 }
 
-/** The card under the notch's pills. */
+/** The card under the notch's line. */
 export function SaidCard({ said, onDismiss }: { said: Said; onDismiss: () => void }) {
   // How long the session has listened, by the second while the card is up.
   const now = useNow(1000);
@@ -111,7 +111,7 @@ export function SaidLine({ said, onShow }: { said: Said; onShow: (l: BarListenin
       {words && <span className="ca-hud-spoken-text">{words}</span>}
     </>
   );
-  // A cue has the place of the pills, its session's own among them (Bar.tsx `ListeningPill`), for
+  // A cue has the place of the line, its session's own pill too (Bar.tsx `ListeningPill`), for
   // as long as it shows, and a coach's show most of the time: so it's the way to the session
   // meanwhile, as that pill is.
   if (said.kind === 'cue') {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barWidth, currentRow, elsewhereWaits, fitGroups, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchCount, notchDragged, notchOrder, notchPillsRoom, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type Metrics, type NotchRow } from './bar';
+import { closedWing, currentRow, elsewhereWaits, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchDragged, notchLineRoom, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type NotchHolds, type NotchRow } from './bar';
 import { inQueueOrder, leftAfter, placeOf, queueKinds, stepTo, WAITS } from './queue';
 import { ALL_PROJECTS, QUEUE_READS, queueRows } from './quick';
 import * as fx from './testing/fixtures';
@@ -11,121 +11,9 @@ import type { BarItem, BarReview, BarTodo } from './types';
 
 const NOW = 1_790_200_000_000;
 
-describe('fitGroups', () => {
-  const metrics = (needs: number[], unread: number[], working: number[], reviews = 0, extra: Partial<Metrics> = {}): Metrics => ({
-    pills: { needs, unread, working },
-    fold: { needs: 30, unread: 30, working: 30 },
-    mark: 24,
-    project: 0,
-    hearing: [],
-    snoozed: 0,
-    recent: 0,
-    reviews,
-    merges: 0,
-    due: 0,
-    todos: 0,
-    note: 0,
-    gap: 4,
-    divider: 1,
-    padding: 5,
-    ...extra,
-  });
-
-  it('measures the bar as its styles lay it out', () => {
-    // padding 10 + mark 24 + divider 1 + pills 100 + 50, with 3 gaps between 4 children.
-    expect(barWidth(fitGroups(metrics([100, 50], [], []), 10_000), metrics([100, 50], [], []))).toBe(10 + 24 + 1 + 150 + 3 * 4);
-    expect(barWidth([], metrics([], [], []))).toBe(10 + 24);
-    // A session that's hearing has a pill in a section of its own, after the mark.
-    expect(barWidth([], metrics([], [], [], 0, { hearing: [80] }))).toBe(10 + 24 + 1 + 80 + 2 * 4);
-  });
-
-  it('folds nothing when there is room', () => {
-    expect(fitGroups(metrics([100], [100], [100]), 10_000)).toEqual([
-      { group: 'needs', shown: 1, folded: 0 },
-      { group: 'unread', shown: 1, folded: 0 },
-      { group: 'working', shown: 1, folded: 0 },
-    ]);
-  });
-
-  it('folds Working from its last pill back, before touching Your turn', () => {
-    const m = metrics([100], [100, 100], [100, 100, 100]);
-    const full = barWidth(fitGroups(m, 10_000), m);
-    const fits = fitGroups(m, full - 60);
-    expect(fits.find((f) => f.group === 'working')).toEqual({ group: 'working', shown: 2, folded: 1 });
-    expect(fits.find((f) => f.group === 'unread')).toEqual({ group: 'unread', shown: 2, folded: 0 });
-    expect(barWidth(fits, m)).toBeLessThanOrEqual(full - 60);
-  });
-
-  it('then folds Your turn, then Needs you, down to one pill each', () => {
-    const m = metrics([100, 100], [100, 100], [100, 100], 60);
-    const fits = fitGroups(m, 400);
-    expect(fits.map((f) => [f.shown, f.folded])).toEqual([
-      [2, 0],
-      [0, 2],
-      [0, 2],
-    ]);
-    const tight = fitGroups(m, 0);
-    expect(tight.map((f) => [f.shown, f.folded])).toEqual([
-      [0, 2],
-      [0, 2],
-      [0, 2],
-    ]);
-  });
-
-  it('puts the project button beside the mark, and the merges and todos pills beside the reviews', () => {
-    const m = metrics([100], [], [], 60, { project: 70, todos: 50 });
-    // Mark and project button, a divider, the pill, a divider, reviews and todos: 5 pieces and 2
-    // dividers make 7 children with 6 gaps.
-    expect(barWidth(fitGroups(m, 10_000), m)).toBe(10 + 24 + 70 + 1 + 100 + 1 + 60 + 50 + 6 * 4);
-    const withMerges = metrics([100], [], [], 60, { merges: 55, project: 70, todos: 50 });
-    expect(barWidth(fitGroups(withMerges, 10_000), withMerges)).toBe(10 + 24 + 70 + 1 + 100 + 1 + 60 + 55 + 50 + 7 * 4);
-    const todosOnly = metrics([], [], [], 0, { todos: 50 });
-    expect(barWidth(fitGroups(todosOnly, 10_000), todosOnly)).toBe(10 + 24 + 1 + 50 + 2 * 4);
-  });
-
-  it('keeps empty groups off the bar', () => {
-    expect(barWidth(fitGroups(metrics([], [80], []), 10_000), metrics([], [80], []))).toBe(10 + 24 + 1 + 80 + 2 * 4);
-  });
-
-  it('counts a note at the end, folding pills to make room for it rather than outgrowing the room', () => {
-    expect(barWidth([], metrics([], [], [], 0, { note: 120 }))).toBe(10 + 24 + 1 + 120 + 2 * 4);
-    const m = metrics([100], [100, 100], [100]);
-    const room = barWidth(fitGroups(m, 10_000), m);
-    const noted = { ...m, note: 150 };
-    const fits = fitGroups(noted, room);
-    expect(fits.map((f) => [f.shown, f.folded])).toEqual([
-      [1, 0],
-      [0, 2],
-      [0, 1],
-    ]);
-    expect(barWidth(fits, noted)).toBeLessThanOrEqual(room);
-  });
-
-  it('docked in the notch, counts only the pills, the mark and the project button being beside the camera', () => {
-    // Two pills and a gap; Needs you and Your turn with a divider between.
-    const docked = metrics([100, 50], [], [], 0, { mark: 0, padding: 0 });
-    expect(barWidth(fitGroups(docked, 10_000), docked)).toBe(150 + 4);
-    const two = metrics([100], [80], [], 0, { mark: 0, padding: 0 });
-    expect(barWidth(fitGroups(two, 10_000), two)).toBe(100 + 1 + 80 + 2 * 4);
-    expect(barWidth([], metrics([], [], [], 0, { mark: 0, padding: 0 }))).toBe(0);
-  });
-
-  it('leaves room in the floating bar for at least one Needs you pill beside every summary pill', () => {
-    // Generous widths for a busy board: the project button beside the mark, all six trailing
-    // summary pills (snoozed, recent, reviews, merges, due, ready todos), three fold pills (+88),
-    // and a max-width Needs you pill (180px).
-    const full = metrics([180, 160], [160, 160], [160, 160], 95, {
-      fold: { needs: 55, unread: 55, working: 55 },
-      project: 95,
-      snoozed: 90,
-      recent: 85,
-      merges: 95,
-      due: 65,
-      todos: 75,
-    });
-    const fits = fitGroups(full, floatingRoom(1440));
-    expect(fits.find((f) => f.group === 'needs')?.shown).toBeGreaterThanOrEqual(1);
-    expect(barWidth(fits, full)).toBeLessThanOrEqual(FLOATING_MAX_WIDTH);
+describe('the floating bar’s room', () => {
+  it('is no wider than reads at a glance, and leaves some of a small screen clear', () => {
+    expect(floatingRoom(1440)).toBe(FLOATING_MAX_WIDTH);
     expect(floatingRoom(1200)).toBe(FLOATING_MAX_WIDTH);
     expect(floatingRoom(800)).toBe(800 - FLOATING_SCREEN_ROOM);
   });
@@ -169,53 +57,70 @@ describe('project counts', () => {
 });
 
 describe('the bar docked in the notch', () => {
-  // A 14-inch MacBook Pro's notch and screen, and pills 24 tall.
+  // A 14-inch MacBook Pro's notch and screen, a line 60 tall and three names under it.
   const notch = { width: 185, height: 32 };
   const screen = { w: 1512, h: 982 };
-  const sizes = (side = 60, on = screen, want: { w: number; h: number } | null = null) => notchSizes(notch, 24, side, on, want);
+  const holds: NotchHolds = { lineH: 60, namesH: 92, side: 60 };
+  const sizes = (side = 60, on = screen, want: { w: number; h: number } | null = null) => notchSizes(notch, { ...holds, side }, on, want);
+  // Where the line ends: the names, or a session, start there.
+  const UNDER = 32 + 60 + NOTCH.pad;
 
   it('is the notch with a side on each hand while closed', () => {
     expect(sizes().closed).toEqual({ w: 185 + 2 * NOTCH.wing, h: 32 });
   });
 
-  it('is wider on both hands while closed by what a meeting’s countdown takes, in whole points', () => {
-    const counting = notchSizes(notch, 24, 60, screen, null, 1, 0, 36.4);
-    expect(counting.closed).toEqual({ w: 185 + 2 * (NOTCH.wing + 37), h: 32 });
-    // The pills are never narrower than that.
-    expect(counting.pills.w).toBeGreaterThanOrEqual(counting.closed.w);
+  it('is wider on both hands while closed for the line, in one of two sizes, and stays as wide open', () => {
+    // The first alone, or the mark, has room beside the camera as it is.
+    expect([closedWing(0, 0), closedWing(1, 0)]).toEqual([NOTCH.wing, NOTCH.wing]);
+    // Any more of the line, or lights behind it, and it has all the room it ever takes closed.
+    expect([closedWing(2, 0), closedWing(0, 1), closedWing(1, 3), closedWing(40, 12)]).toEqual([NOTCH.line, NOTCH.line, NOTCH.line, NOTCH.line]);
+    const lined = notchSizes(notch, { ...holds, wing: NOTCH.line }, screen);
+    expect(lined.closed).toEqual({ w: 185 + 2 * NOTCH.line, h: 32 });
+    // Open, it and its window are as they were: what comes and goes moves only the closed shape.
+    expect({ ...lined, closed: null }).toEqual({ ...sizes(), closed: null });
   });
 
-  it('opens one width whatever it shows, the session’s, which the pills fold to fit', () => {
+  it('is wider on both hands while closed by what a meeting’s countdown takes, in whole points', () => {
+    const counting = notchSizes(notch, { ...holds, soon: 36.4 }, screen);
+    expect(counting.closed).toEqual({ w: 185 + 2 * (NOTCH.wing + 37), h: 32 });
+    // The line is never narrower than that.
+    expect(counting.line.w).toBeGreaterThanOrEqual(counting.closed.w);
+  });
+
+  it('opens one width whatever it shows, the session’s, which the line folds to fit', () => {
     // The session's usual 680, as much wider than closed on each side in whole points: 681, the
     // closed 273 and 204 a side.
     const s = sizes();
-    expect(s.pills).toEqual({ w: 681, h: 32 + 24 + NOTCH.pad });
+    expect(s.line).toEqual({ w: 681, h: UNDER + 92 });
     expect(s.session.w).toBe(681);
     expect(s.end.w).toBe(681);
-    expect(notchPillsRoom(s)).toBe(681 - 2 * NOTCH.pad);
-    // A session dragged wider: the pills have its width too, whether it shows or not.
+    expect(notchLineRoom(s)).toBe(681 - 2 * NOTCH.pad);
+    // A session dragged wider: the line has its width too, whether it shows or not.
     const wide = sizes(60, screen, { w: 800, h: 300 });
-    expect(wide.pills.w).toBe(801);
-    expect(notchPillsRoom(wide)).toBe(801 - 2 * NOTCH.pad);
+    expect(wide.line.w).toBe(801);
+    expect(notchLineRoom(wide)).toBe(801 - 2 * NOTCH.pad);
     // Sides beside the camera wider than that: room for each on its hand.
-    expect(sizes(400).pills.w).toBe(185 + 2 * (400 + NOTCH.pad));
-    expect(sizes(400).session.w).toBe(sizes(400).pills.w);
+    expect(sizes(400).line.w).toBe(185 + 2 * (400 + NOTCH.pad));
+    expect(sizes(400).session.w).toBe(sizes(400).line.w);
   });
 
-  it('shows a session under the pills, as tall as a session reads', () => {
+  it('shows a session under the line in the names’ place, as tall as a session reads', () => {
     const s = sizes();
-    expect(s.session.h).toBe(s.pills.h + NOTCH.session.height);
+    expect(s.under).toBe(UNDER);
+    expect(s.session.h).toBe(UNDER + NOTCH.session.height);
+    // However many names there were, so the window keeps its size as they come and go.
+    expect({ ...notchSizes(notch, { ...holds, namesH: 0 }, screen), line: null }).toEqual({ ...s, line: null });
   });
 
   it('opens a session no taller than the screen has room for, and never too short to read', () => {
     expect(sizes(60, { w: 1512, h: 500 }).session.h).toBe(500 - NOTCH.session.clear);
-    expect(sizes(60, { w: 1512, h: 200 }).session.h).toBe(66 + NOTCH.session.least);
+    expect(sizes(60, { w: 1512, h: 200 }).session.h).toBe(UNDER + NOTCH.session.least);
   });
 
   it('takes the size you drag the session to, within what there’s room for', () => {
-    expect(sizes(60, screen, { w: 800, h: 700 }).session).toEqual({ w: 801, h: 66 + 700 });
+    expect(sizes(60, screen, { w: 800, h: 700 }).session).toEqual({ w: 801, h: UNDER + 700 });
     // No narrower than a session reads, no shorter than one reads.
-    expect(sizes(60, screen, { w: 100, h: 50 }).session).toEqual({ w: 681, h: 66 + NOTCH.session.least });
+    expect(sizes(60, screen, { w: 100, h: 50 }).session).toEqual({ w: 681, h: UNDER + NOTCH.session.least });
     // No bigger than the biggest it gets, which leaves some of the screen clear.
     const far = sizes(60, screen, { w: 5000, h: 5000 });
     expect(far.session).toEqual(far.full);
@@ -225,22 +130,22 @@ describe('the bar docked in the notch', () => {
   });
 
   it('opens a zoomed session as much bigger, within the screen, and leaves a dragged one as it was', () => {
-    const zoomed = notchSizes(notch, 24, 60, screen, null, 1.25);
-    // 850 across, widened to whole points a side; 650 under the pills.
-    expect(zoomed.session).toEqual({ w: 851, h: 66 + 650 });
-    // The pills open as wide.
-    expect(zoomed.pills.w).toBe(851);
+    const zoomed = notchSizes(notch, holds, screen, null, 1.25);
+    // 850 across, widened to whole points a side; 650 under the line.
+    expect(zoomed.session).toEqual({ w: 851, h: UNDER + 650 });
+    // The line opens as wide.
+    expect(zoomed.line.w).toBe(851);
     // The window stays as it was, so the zoom resizes only the shape inside it.
     expect(zoomed.full).toEqual(sizes().full);
     expect(zoomed.window).toEqual(sizes().window);
     // Past the most it gets, it grows to the zoomed usual size, within what the screen leaves clear.
-    const big = notchSizes(notch, 24, 60, screen, null, 2);
+    const big = notchSizes(notch, holds, screen, null, 2);
     expect(big.session.w).toBe(1361);
     expect(big.full.w).toBe(1361);
-    expect(notchSizes(notch, 24, 60, { w: 1200, h: 982 }, null, 2).session.w).toBe(1105);
-    expect(notchSizes(notch, 24, 60, { w: 1512, h: 700 }, null, 2).session.h).toBe(700 - NOTCH.session.clear);
+    expect(notchSizes(notch, holds, { w: 1200, h: 982 }, null, 2).session.w).toBe(1105);
+    expect(notchSizes(notch, holds, { w: 1512, h: 700 }, null, 2).session.h).toBe(700 - NOTCH.session.clear);
     // A size you dragged it to stays, if it's no narrower than the zoomed usual width.
-    expect(notchSizes(notch, 24, 60, screen, { w: 900, h: 500 }, 1.25).session).toEqual({ w: 901, h: 66 + 500 });
+    expect(notchSizes(notch, holds, screen, { w: 900, h: 500 }, 1.25).session).toEqual({ w: 901, h: UNDER + 500 });
   });
 
   it('pulls a corner out as far on the other side, the notch staying centered', () => {
@@ -260,7 +165,7 @@ describe('the bar docked in the notch', () => {
     expect(a.window).toEqual({ w: a.full.w + 2 * Math.max(NOTCH.ear.open, NOTCH.shadow.side), h: a.full.h + NOTCH.shadow.bottom });
   });
 
-  it('shows each state through the clip: the notch, a little wider under the pointer, the pills, the session', () => {
+  it('shows each state through the clip: the notch, a little wider under the pointer, the line, the session', () => {
     const s = sizes();
     const closed = notchClip(s, 'closed');
     expect(s.full.w - 2 * closed.side).toBe(s.closed.w);
@@ -268,11 +173,11 @@ describe('the bar docked in the notch', () => {
     expect(s.full.h - closed.bottom).toBe(s.closed.h);
     expect(closed.radius).toBe(NOTCH.radius.closed);
     expect(s.full.w - 2 * notchClip(s, 'hover').side).toBe(s.closed.w + 2 * NOTCH.hover);
-    const pills = notchClip(s, 'pills');
-    expect(s.full.w - 2 * pills.side).toBe(s.pills.w);
-    expect(Number.isInteger(pills.side)).toBe(true);
-    expect(s.full.h - pills.bottom).toBe(s.pills.h);
-    expect(pills.radius).toBe(NOTCH.radius.open);
+    const line = notchClip(s, 'line');
+    expect(s.full.w - 2 * line.side).toBe(s.line.w);
+    expect(Number.isInteger(line.side)).toBe(true);
+    expect(s.full.h - line.bottom).toBe(s.line.h);
+    expect(line.radius).toBe(NOTCH.radius.open);
     const session = notchClip(s, 'session');
     expect(s.full.w - 2 * session.side).toBe(s.session.w);
     expect(Number.isInteger(session.side)).toBe(true);
@@ -280,41 +185,21 @@ describe('the bar docked in the notch', () => {
     expect(session.radius).toBe(NOTCH.radius.session);
   });
 
-  it('shows the end of what waits under the pills as tall as it needs', () => {
-    const s = notchSizes(notch, 24, 60, screen, null, 1, 150.4);
-    expect(s.end).toEqual({ w: 681, h: s.pills.h + 151 });
+  it('shows the end of what waits under the line as tall as it needs', () => {
+    const s = notchSizes(notch, { ...holds, endH: 150.4 }, screen, null);
+    expect(s.end).toEqual({ w: 681, h: UNDER + 151 });
     // As tall as it needs with the session dragged shorter than it, its tip and Next tip included;
     // never past the most the layout has.
-    const short = notchSizes(notch, 24, 60, screen, { w: 300, h: 100 }, 1, 300);
-    expect(short.session.h).toBe(66 + NOTCH.session.least);
-    expect(short.end.h).toBe(66 + 300);
-    const tallest = notchSizes(notch, 24, 60, screen, { w: 300, h: 100 }, 1, 5000);
+    const short = notchSizes(notch, { ...holds, endH: 300 }, screen, { w: 300, h: 100 });
+    expect(short.session.h).toBe(UNDER + NOTCH.session.least);
+    expect(short.end.h).toBe(UNDER + 300);
+    const tallest = notchSizes(notch, { ...holds, endH: 5000 }, screen, { w: 300, h: 100 });
     expect(tallest.end.h).toBe(tallest.full.h);
     const end = notchClip(s, 'end');
     expect(s.full.w - 2 * end.side).toBe(s.end.w);
     expect(Number.isInteger(end.side)).toBe(true);
     expect(s.full.h - end.bottom).toBe(s.end.h);
     expect(end.radius).toBe(NOTCH.radius.session);
-  });
-
-  it('counts everything that waits beside the camera, as the most urgent kind among it', () => {
-    expect(notchCount({ needs: 2, reviews: 3, merges: 1, due: 0, unread: 1, working: 5 })).toEqual({ kind: 'needs', n: 7 });
-    expect(notchCount({ needs: 5, reviews: 0, merges: 0, due: 0, unread: 16, working: 4 })).toEqual({ kind: 'needs', n: 21 });
-    expect(notchCount({ needs: 0, reviews: 3, merges: 2, due: 0, unread: 1, working: 5 })).toEqual({ kind: 'reviews', n: 6 });
-    expect(notchCount({ needs: 0, reviews: 0, merges: 2, due: 0, unread: 1, working: 5 })).toEqual({ kind: 'merges', n: 3 });
-    expect(notchCount({ needs: 0, reviews: 0, merges: 0, due: 0, unread: 1, working: 5 })).toEqual({ kind: 'unread', n: 1 });
-    expect(notchCount({ needs: 0, reviews: 0, merges: 0, due: 0, unread: 0, working: 5 })).toEqual({ kind: 'working', n: 5 });
-    expect(notchCount({ needs: 0, reviews: 0, merges: 0, due: 0, unread: 0, working: 0 })).toBeNull();
-    // Todos due count with the rest, after reviews and merges and ahead of the turns that ended.
-    expect(notchCount({ needs: 0, reviews: 0, merges: 0, due: 2, unread: 1, working: 5 })).toEqual({ kind: 'due', n: 3 });
-    expect(notchCount({ needs: 1, reviews: 0, merges: 0, due: 2, unread: 0, working: 0 })).toEqual({ kind: 'needs', n: 3 });
-    // In your order (`[queue] order`): the first kind there is that has any is drawn, and kinds left out aren't counted.
-    const dueFirst = queueKinds(['due', 'needs', 'unread', 'ready']);
-    expect(notchOrder(dueFirst)).toEqual(['due', 'needs', 'unread', 'working']);
-    expect(notchCount({ needs: 1, reviews: 0, merges: 0, due: 2, unread: 4, working: 0 }, dueFirst)).toEqual({ kind: 'due', n: 7 });
-    expect(notchCount({ needs: 1, reviews: 0, merges: 0, due: 0, unread: 4, working: 3 }, queueKinds(['unread', 'needs']))).toEqual({ kind: 'unread', n: 5 });
-    expect(notchCount({ needs: 0, reviews: 3, merges: 2, due: 0, unread: 0, working: 0 }, queueKinds(['needs', 'merges', 'reviews', 'unread']))).toEqual({ kind: 'merges', n: 5 });
-    expect(notchCount({ needs: 0, reviews: 0, merges: 2, due: 0, unread: 1, working: 0 }, queueKinds(['needs', 'reviews', 'unread']))).toEqual({ kind: 'unread', n: 1 });
   });
 });
 

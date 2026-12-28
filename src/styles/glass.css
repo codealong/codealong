@@ -238,7 +238,7 @@
 .is-glass .ca-win-bar-end .ca-hearing-now:focus-visible {
   box-shadow: var(--shadow-focus);
 }
-/* Floating bar pills over live glass: status tones stay translucent so macOS's glass carries
+/* The floating bar's line and pills over live glass: status tones stay translucent so macOS's glass carries
    through the capsule rather than sitting behind opaque pastel stickers, and the bar itself draws
    only a light tint and hairline rim over macOS's glass (bar.rs `fit_glass`). */
 .is-glass .ca-hud {

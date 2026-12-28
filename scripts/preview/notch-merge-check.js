@@ -1,18 +1,19 @@
-// Checks a PR of yours ready to merge in the bar docked in the notch (Bar.tsx `PrsPill`,
-// Notch.tsx, NotchReview.tsx): it has its own green merges pill (`N to merge`, `.is-merges`)
-// beside the amber reviews pill (`N to review`, `.is-reviews`) and its own count beside the
-// camera (`.ca-notch-count.is-merges`). Clicking the merges count opens the PR's card under the
-// pills, marking only the merges pill; ⌘[ steps back to the review PR (marking only the reviews
-// pill) and ⌘] steps forward to the merge PR; clicking the single-PR merges pill toggles it
-// closed and open; and ⌃⌘1 snoozes it and goes on, taking the merges pill off.
+// Checks a PR of yours ready to merge on the line of the bar docked in the notch (QueueLine.tsx,
+// Notch.tsx, NotchReview.tsx): it's a green ring of a kind of its own (`1 to merge`, `.is-merges`)
+// behind the amber one waiting on your review (`1 review`, `.is-reviews`). Clicking it opens the
+// PR's card under the line, marking only it; ⌘[ steps back to the review PR (marking only that)
+// and ⌘] steps forward to the merge PR; clicking it again puts its card away, and once more opens
+// it; and ⌃⌘1 snoozes it and goes on, taking it off the line.
 // @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-merge-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var reviewsPill = function () { return document.querySelector('.ca-notch-body .ca-hud-pill.is-reviews'); };
-  var mergesPill = function () { return document.querySelector('.ca-notch-body .ca-hud-pill.is-merges'); };
+  var ring = function (kind) { return document.querySelector('.ca-notch-body .ca-line-bead.is-' + kind); };
+  var reviewsRing = function () { return ring('reviews'); };
+  var mergesRing = function () { return ring('merges'); };
+  var words = function (kind) { var w = document.querySelector('.ca-notch-body .ca-line-kind.is-' + kind + ' .ca-line-words'); return w ? w.textContent.trim() : ''; };
   var sessionTitle = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title'); return t ? t.textContent.trim() : ''; };
   var prNumber = function () { var t = document.querySelector('.ca-notch-session .ca-prreview .ca-insp-call'); return t ? t.textContent.trim() : ''; };
   var showsSession = function (item) { return function () { return is('session') && sessionTitle().indexOf(item.title.slice(0, 20)) === 0; }; };
@@ -73,47 +74,46 @@
       if (items.length < 1 || prs.length < 2) throw new Error('the board needs 1 session and 2 PRs');
       window.__emit('bar-feed', feed);
       enter();
-      return until(function () { return is('pills') && reviewsPill() && mergesPill(); }, 3000, 'both pills');
+      return until(function () { return is('line') && reviewsRing() && mergesRing(); }, 3000, 'both on the line');
     })
     .then(function () { return wait(400); })
     .then(function () {
-      check('the reviews pill says 1 to review', /1 to review/.test(reviewsPill().textContent), reviewsPill().textContent);
-      check('the merges pill says 1 to merge', /1 to merge/.test(mergesPill().textContent), mergesPill().textContent);
-      var count = document.querySelector('.ca-notch-count.is-merges');
-      check('the merges count beside the camera is a button with its merge glyph', !!count && count.tagName === 'BUTTON' && !!count.querySelector('.ca-glyph-merge') && count.textContent.trim() === '1', count && count.outerHTML.slice(0, 160));
-      count.click();
+      check('the review is counted under its ring', words('reviews') === '1 review', words('reviews'));
+      check('and the PR to merge under its own', words('merges') === '1 to merge', words('merges'));
+      check('its ring says which PR it is', (mergesRing().getAttribute('aria-label') || '').indexOf('#' + mergePr.number + ' ') === 0, mergesRing().getAttribute('aria-label'));
+      mergesRing().click();
       return until(showsPr(mergePr), 4000, 'the merge PR');
     })
     .then(function () { return wait(500); })
     .then(function () {
-      check('clicking the merges count opens the merge PR card', is('session') && is('open'), prNumber());
-      check('only the merges pill is marked', mergesPill().classList.contains('is-peeked') && !reviewsPill().classList.contains('is-peeked'));
+      check('clicking it opens the merge PR card', is('session') && is('open'), prNumber());
+      check('only it is marked on the line', mergesRing().classList.contains('is-shown') && !reviewsRing().classList.contains('is-shown'));
       check('its merge box is shown', !!document.querySelector('.ca-notch-session .ca-prreview .ca-merge-main > .ca-btn'));
-      // ⌘[ steps back to the review PR, switching the marked pill from merges to reviews.
+      // ⌘[ steps back to the review PR, which is marked in its place.
       key({ key: '[', code: 'BracketLeft', metaKey: true });
       return until(showsPr(reviewPr), 3000, '⌘[ back to the review PR');
     })
     .then(function () {
-      check('⌘[ goes back to the review PR, marking only the reviews pill', reviewsPill().classList.contains('is-peeked') && !mergesPill().classList.contains('is-peeked'));
+      check('⌘[ goes back to the review PR, marking only that', reviewsRing().classList.contains('is-shown') && !mergesRing().classList.contains('is-shown'));
       key({ key: ']', code: 'BracketRight', metaKey: true });
       return until(showsPr(mergePr), 3000, '⌘] forward to the merge PR');
     })
     .then(function () {
-      check('⌘] goes on to the merge PR, marking only the merges pill', mergesPill().classList.contains('is-peeked') && !reviewsPill().classList.contains('is-peeked'));
-      // A single PR on the merges pill: clicking the pill toggles its card off and back on.
-      mergesPill().click();
+      check('⌘] goes on to the merge PR, marking only that', mergesRing().classList.contains('is-shown') && !reviewsRing().classList.contains('is-shown'));
+      // Clicking the one shown puts its card away, and again brings it back.
+      mergesRing().click();
       return until(function () { return !is('session'); }, 3000, 'toggled closed');
     })
     .then(function () { return wait(300); })
     .then(function () {
-      check('clicking the single-PR merges pill puts the card away', !is('session'));
-      mergesPill().click();
-      return until(showsPr(mergePr), 3000, 'reopened from merges pill');
+      check('clicking the one shown puts the card away', !is('session'));
+      mergesRing().click();
+      return until(showsPr(mergePr), 3000, 'reopened from the line');
     })
     .then(function () { return wait(300); })
     .then(function () {
-      check('clicking the merges pill opens the merge PR again', showsPr(mergePr)());
-      // ⌃⌘1 snoozes the merge PR, taking the merges pill off and advancing to the session.
+      check('clicking it again opens the merge PR again', showsPr(mergePr)());
+      // ⌃⌘1 snoozes the merge PR, taking it off the line and advancing to the session.
       var before = calls('snooze_reviews').length;
       key({ key: '1', code: 'Digit1', metaKey: true, ctrlKey: true });
       return until(function () { return calls('snooze_reviews').length === before + 1; }, 2000, '⌃⌘1').then(function () {
@@ -124,7 +124,7 @@
     })
     .then(function () { return wait(300); })
     .then(function () {
-      check('and the merges pill leaves while the reviews pill stays', !mergesPill() && !!reviewsPill());
+      check('and it leaves the line while the review stays', !mergesRing() && !!reviewsRing());
       escape();
       return until(function () { return !is('session'); }, 3000, 'Escape');
     })

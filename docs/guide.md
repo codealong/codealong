@@ -467,8 +467,8 @@ or archived keeps the one it had, and a run nobody is at (`claude -p`, `codex ex
 helper shows the emblem of the session it works for. What a session is given stays for its life,
 however its title changes; changing the prompt changes only the sessions drawn after. A schedule
 that starts sessions has an emblem of its own, and its sessions show that instead (see *Schedules*). The emblem
-shows wherever the session's title does: its rows, its header, the floating bar's and the notch's
-pills, cards on the canvas and the desktop, the list of what waits on you, and the quick panel's
+shows wherever the session's title does: its rows, its header, the floating bar's
+and the notch's line, cards on the canvas and the desktop, the list of what waits on you, and the quick panel's
 rows and Jev's suggestions to send to it there, with what it is as its tooltip. Emblems are kept in `emblems.json`, the pictures with the kept images, and your other
 devices show the ones each Mac gave its sessions. So do your teammates, for the sessions whose
 titles you share with them (*What others can see*).
@@ -495,7 +495,7 @@ none of these, the command says what the session shows.
 #### Rename
 
 Rename a session with ⌃⌘R (`r` elsewhere) or its right-click menu, here or wherever a session has
-one (the floating bar's pills and cards on the desktop change the name in place, and the quick
+one (the floating bar and cards on the desktop change the name in place, and the quick
 panel's rows in the waiting window). Double-click its name over its conversation, in its panel or
 any card, to change it in place: ⏎ renames it, Esc keeps the old name. The name goes where its
 harness keeps names, so the harness shows it too: a Claude Code session's transcript, which
@@ -1022,7 +1022,7 @@ that waits, as ⌘⏎ in the session's own box sends and goes on. A finished tur
 you something, is marked seen, and the answer brings it back as Your turn. One that needs you for
 something marking it seen doesn't settle (a call to allow, a question it asked, a message it holds)
 is *set aside* instead: it's listed with what's working, drawn waiting, labelled *On the side* and
-saying what you asked there, out of Needs you, the floating bar's pills, the notch, the waiting
+saying what you asked there, out of Needs you, the floating bar, the notch, the waiting
 window and the mark. Once the side conversation is done (answered, closed though its copy answers
 on, or its copy gone) it needs you again as it did, where it waited, with the answer above its box
 when you come to it, and the bar plays its Needs you sound. A finished turn is marked seen as of
@@ -2672,7 +2672,7 @@ review asked for or not. Snooze review / Snooze (in the menu, or Snooze at the p
 ⇧⌘H auto-snoozes from its state, or ⌃⌘1 to ⌃⌘7 for a fixed time)
 puts a PR waiting on your review or on you to merge off until its picked time or event (CI finishing
 or new review activity), or until a day and time you pick: it leaves Review requested or Ready to merge,
-the bar's pill, the mark and the sidebar's count, and waits under Snoozed with when it's
+the bar, the mark and the sidebar's count, and waits under Snoozed with when it's
 back, the soonest first, until its time or Wake now. PRs picked together open on GitHub one after
 another (⌘O), pin (`p`) and copy their links and branch names; the open ones that aren't yours are
 approved one after another with one toast, and the ones waiting on your review or merge are snoozed together.
@@ -2836,7 +2836,7 @@ worktree has anything GitHub doesn't, and lists the agents that worked on the PR
 that made the worktree from another folder, with each one's title and what it's doing. Resting the
 pointer on one of those sessions, here or in a todo's panel (or a review's Session link), shows it
 in the peek beside the panel, level with it (under it when the panel takes the whole window), as
-resting on a pill of the floating bar does: its
+resting on a session on the floating bar does: its
 conversation, on the words a search found the PR by when it did, and a box to answer it. The PR or
 todo stays in the panel and selected in the list, and the peek goes once the pointer has left it
 and the session's line; click in it to answer, and ⏎ sends and puts it away, as do Escape and a
@@ -2921,8 +2921,8 @@ of one repo are named once, and the worktree its group's heading names isn't nam
 A due date keeps your order as it is, and when it comes due (`[queue] due_within` days before, 0
 on the day by default; Settings › Queue) an unassigned todo comes to wait on you: from
 then until a session is assigned or it's done, it's among what waits on you
-in the notch, Waiting on you, the floating bar (`due` pill) and Todo/Kanban's Next, the most overdue
-first (*In the notch*), its count beside the camera with the rest.
+in the notch, Waiting on you, the floating bar and Todo/Kanban's Next, the most overdue
+first (*In the notch*), counted beside the camera with the rest.
 Only todos with no session assigned wait in the queue (whether due or ready to start): once a
 session is started on or linked to one, the todo leaves the queue; unlinking its sessions brings an
 open due one back (and resetting its status to To do brings a ready one back). Snoozed from there,
@@ -3747,7 +3747,7 @@ Zoom out and Actual size. It goes in steps from 50% to 200%, is saved in config.
 zoom`), and every board window follows it. On a canvas the keys zoom the canvas, unless
 you're typing in it. The session or PR shown in the notch, the peek, a kept session and the waiting
 window draws at the same zoom, and the keys work there too; the notch and the peek open as much
-bigger, while the notch's shape and the bar's pills stay at actual size.
+bigger, while the notch's shape and the bar stay at actual size.
 
 ### Keyboard shortcuts beside what they do
 
@@ -3777,7 +3777,7 @@ bar-placement capsule, the search pill and the quick panel's footer chips sit on
 platters, as macOS 26's toolbars have them; the usage bar's chips
 and buttons stay flat, with a see-through tint on hover; and secondary text and usage meters are a see-through black or white rather
 than a gray, so they keep their contrast over any wallpaper. The quick panel's bar, along its foot, shows the glass too,
-while the rest of the panel keeps its ground. The floating bar's pill sits on macOS's glass too,
+while the rest of the panel keeps its ground. The floating bar sits on macOS's glass too,
 under a light tint. Docked in the notch, the bar stays black, so it still reads as part of the
 screen, and the other windows that float are as they were.
 A window in full screen has no glass, as there's nothing behind it to show but black: it looks as it
@@ -5048,15 +5048,15 @@ in that order: drag one by its row or its grip, or press ⌃⌘↑ ⌃⌘↓ on 
 yours (`order`). A box takes a kind out of what waits on you: PRs waiting on your review taken out
 aren't on the bar or in the notch, nor counted beside the camera or in the mark's color, nor in the
 waiting window, and your own PRs ready to merge work the same way independently; todos that are due taken out are among the
-ready ones when they're ready to start; and the todos ready to start taken out leave the notch's
-ready pill and the end of the queue. The sessions that need you and those whose turn ended are
+ready ones when they're ready to start; and the todos ready to start taken out leave the bar's
+count of them and the end of the queue. The sessions that need you and those whose turn ended are
 always in it, since they're what the bar is for, though they can be moved; and the todos ready to
 start always come last, after the ones you skipped have come round again, since they're there to
 pick up once nothing else waits. A kind put back goes where it comes by default. Todos come due
 picks how long before its due date an unassigned todo joins what waits on you, from on the day to a
 week before (`due_within`, in days, up to 30); an overdue one waits until a session is assigned, or
-it's done or snoozed. Beside the camera, the closed notch draws the first kind in your order that
-has any.
+it's done or snoozed. The bar's line, and the closed notch's front of
+it, have the kinds in your order.
 A repo that puts its reviews first (Automation) still has its PRs waiting on your review go ahead of all of these, and a
 session moved to the top, that paged you, on urgent work or Loud comes before everything (*What goes
 ahead of the rest*). config.toml writes it as:
@@ -5097,7 +5097,8 @@ merge box in its header: merged from there, it leaves and the window goes on (se
 comment on it leaves it waiting. Snooze (⌃⌘1 to ⌃⌘7, the PR's menu, a few picked together, or
 `codealong pr snooze`) puts one aside until its time, as it does a review, under Snoozed in PRs;
 it's back then if it still waits. They're never first for a repo that puts its reviews first. The
-mark counts them while `merges` is in the queue, as it does reviews while `reviews` is. On the floating bar and in the notch they have a pill of their own beside the reviews pill (*1 to merge*, *2 to merge*, with the reviews pill saying *2 to review*), and a count of their own beside the camera; the menu bar item's menu and the quick panel list them under Ready to merge, apart from Review requested.
+mark counts them while `merges` is in the queue, as it does reviews while `reviews` is. On the floating bar and in the notch they're green on the line, a kind of their own behind the
+reviews, counted under it in the open notch (*2 reviews*, *1 to merge*); the menu bar item's menu and the quick panel list them under Ready to merge, apart from Review requested.
 
 A kind config.toml names that isn't one, one named twice, the sessions' two left out or the ready
 todos put before another are said as an error in config.toml, and the rest is gone by as written:
@@ -5317,20 +5318,30 @@ yours, and stays.
 
 ### Floating bar
 
-A small bar on top of every window, on every Space and over full-screen apps, with a pill for each
-agent that needs you, whose turn just ended, or that's running, pills for PRs waiting on your review
-and your own PRs ready to merge (each menu lists its PRs with repo and status; a click opens the
-waiting window on the PR's card), and pills for unassigned todos that are due or ready to start. The project button beside the mark shows one
+A small bar on top of every window, on every Space and over full-screen apps, with what waits on you
+as a line coming toward you, as the iPhone's lock screen draws it: the one the queue goes to first
+nearest, largest and named, and the rest behind it by kind, in the order the queue has them (*What
+waits on you, and in what order*), after any that go ahead of the rest. A session is its emblem (or
+its title's first letter) in a ring the color of what it waits as: amber when it needs you, red when
+it failed, blue when its turn ended. A PR waiting on your review is an amber ring, one of yours ready
+to merge a green one, and an unassigned todo that's due a gray one, each with its icon. A bell on a
+ring says the session paged you, the urgent mark that its work can't wait, and a dot that it's on
+another device, in that device's color. What there's no room for is counted at the end of its kind
+(*+7*), a click on which lists it. Behind them, where the line fades, is a light for each agent
+that's running, a hollow one when it only waits on a command it left in the background; more than
+five are drawn close together, and a click lists them. After the line are how many sessions you
+snoozed (the moon), how many others were started in the last day (the clock) and how many unassigned
+todos are ready to start (the list), each a click away. The project button beside the mark shows one
 project or all of them; a badge on it counts what needs you in the others. Rest the pointer on a
-session's pill and its peek opens under the bar: the session's conversation, as its panel shows it,
+session, a light too, and its peek opens under the bar: the session's conversation, as its panel shows it,
 and a box to answer it. (A click on a session in a card on the desktop opens it too, by the
 card, and resting on one in a PR's or todo's panel in Codealong opens it beside the panel.) The peek never takes the keyboard by itself, so passing over the bar can't
 take what you're typing elsewhere; click in it to type, and ⏎ sends where the session runs and puts
 it away (Escape does too, keeping what you wrote with the session). A session waiting on you to
 allow a tool call shows it with Allow and Deny above the box; its ⋯ button, or a right-click in it,
 has the session's menu, as everywhere else. Until you click in it, the peek follows the pointer from
-pill to pill and closes once the pointer leaves it; pills that shift under a still pointer as
-sessions change groups don't move it. Once you've clicked in it, it stays on its session whatever
+session to session and closes once the pointer leaves it; one that slides under a still pointer as
+the line shifts doesn't move it. Once you've clicked in it, it stays on its session whatever
 the bar does, until you send, press Escape or click somewhere else. Its header has the ways to open
 the session, Main window (its icon alone in the peek, where there's less room), which brings
 Codealong's window forward on the session, the check that marks it seen, the pin and ⋯, and the notch's
@@ -5344,19 +5355,20 @@ it too, at that size, when you let go, and so does dragging it by its header, wh
 kept session is dragged by its header and sized by the same edges; sending leaves it open; its × (or
 ⌘W) takes it off the desktop; and it comes back at launch where it was left. Its Main window
 button (Open in main window in its menu) brings Codealong's main window forward on the session while
-leaving the kept window open. A pill whose session is
-kept brings that window up in place of a peek. Click a pill to show its session in Codealong,
+leaving the kept window open. Resting on a session
+that's kept brings that window up in place of a peek. Click a session to show it in Codealong,
 selected in Sessions, and double-click it to open the session where it lives; drag it off the bar
 (floating or in the notch) to pin its card to the desktop where you let go; right-click it for the
-session's menu, with Reply here to answer it in the peek and Rename… to rename it there. The todos
-pills, one for the todos due and one for those ready to start, open the quick panel ready to start a
-session for a todo (their menus pick which); docked in the notch, they open the todo's card instead
-(*In the notch*).
+session's menu, with Reply here to answer it in the peek and Rename… to rename it there. A click on a PR
+opens the waiting window on its card, and on a todo the quick panel ready to start a session for it
+(a right-click on either lists all of its kind); docked in the notch, each opens its card there
+instead (*In the notch*). What goes wrong, or what a send did that you should know, is said at the
+end of the bar for a few seconds, by the emblem of the session it's about.
 
 #### Snooze
 
-**Snooze** (a session's menu on the bar or in Codealong, the peek's ⋯ menu, or a folded pill's menu
-for all of its sessions): **⇧⌘H** (or ⌃⌘8, as before it), a click on Snooze in the head of a
+**Snooze** (a session's menu on the bar or in Codealong, the peek's ⋯ menu, or the menu of
+the ones the line only counts, for all of them): **⇧⌘H** (or ⌃⌘8, as before it), a click on Snooze in the head of a
 session's or a PR's panel or card, or the first line of its Snooze menu (**Auto · …**) is Auto Snooze: it
 snoozes for as long as what the session or PR waits on is likely to take, and wakes it early when
 that happens. The button's tooltip says which, and the menu's line too (*Auto · Until CI
@@ -5395,7 +5407,7 @@ omitted or `auto`, or taking a span (`30m`, `2h`), a time (`5pm`: the next one),
 `fri`, `2026-11-03`: at 9) or a day and a time (`fri 2pm`, `fri 15:00 utc` for UTC's clock);
 `--wake` wakes it. A
 snoozed session leaves Needs you and Your turn (on the bar, in the quick panel and the waiting
-window), and the mark stops counting it; the snoozed pill
+window), and the mark stops counting it; the moon at the end of the bar
 lists it with when it's back, to show it in Codealong, open it or wake it early. When the time comes
 it's back as it is then, and one with nothing new (its turn already seen, or its process gone) comes
 back as Your turn, so a snooze always brings its session back. A running session stays in Working
@@ -5470,7 +5482,7 @@ session loud <session>` (`--off` takes it off), which is turned down in any sess
 A session's own agent can say that the turn it's taking needs nothing from you, with `codealong
 session seen me --note "<what it came to>"` as the turn's last step: a loop's tick or a check that
 found nothing new, a watch with nothing to report. Once that turn ends it's idle rather than Your
-turn, so it's in no queue, on no pill and off the mark, as a quiet session's is, but for that turn
+turn, so it's in no queue, off the bar and the mark, as a quiet session's is, but for that turn
 alone. Its row has a Seen by agent chip, whose tooltip has the agent's note, and its header says
 seen by its agent, until you look at it. It holds only for the turn it was run in, and only if
 that turn ends as Your turn: a reply Jev reads as asking you something, a call to allow, a
@@ -5750,16 +5762,17 @@ once; once a turn of its starts; and once a turn ends that ended after they were
 question ends one without Codealong seeing it work). Suggesting again replaces them. A
 session on another device keeps them on its Mac.
 
-#### Queues, pills and the mark
+#### Queues, the line and the mark
 
 Needs you, Your turn and Working are queues, the longest first, so a new one joins the end instead
 of pushing an old one down, and the notch works through them first come, first served (or Needs you and
 Your turn the most recent first, with Settings › Queue: *What waits on you, and in what order*); only a
 session moved to the top, one that paged you, one on urgent work and a Loud one go ahead (*What goes ahead of the
 rest*), and in Your turn the finished ones, which are
-only yours to read, come after the rest (see [Finished sessions](#finished-sessions)). Pills that
-don't fit fold into one per group that lists them, and a session picked from that list, or from the
-recent pill's, shows in Codealong's window. The mark brings Codealong forward; drag the bar by it or
+only yours to read, come after the rest (see [Finished sessions](#finished-sessions)). On the line
+the kinds go one behind another; when it runs out of room, the kind with the most gives way first,
+down to a count of it, but the first of all always shows. A session picked from what a count lists,
+or from the recent ones, shows in Codealong's window. The mark brings Codealong forward; drag the bar by it or
 by its gaps. Its node, the part that carries the status color, moves as things happen: it breathes
 while agents work, beats as a turn ends (twice as something starts to need you), sends its color
 once round the C as a new session starts working, and lets a dot go as you send a session a message
@@ -5770,29 +5783,33 @@ you (*Sounds*).
 #### In the notch
 
 **In the notch**, where the bar starts on a Mac, it docks at the top of the screen: one black
-shape with the notch, dark whatever the theme, showing the mark on the camera's left and, on its
-right, how many things wait on you: every active kind in `[queue] order` except ready todos added up
-(by default Needs you, PRs waiting on your review, your PRs ready to merge, due todos and Your
-turn), which is what ⌥⌘. goes through, with the glyph of the first of those kinds that has any (a
-new one that needs you pulses). With nothing waiting, it
-counts what's working. Your other Macs' sessions are among them while those Macs are
-connected, each pill with its Mac's color (*Your other devices*). Rest the pointer on it for a moment, or click it, and it opens down
-into the bar's pills, with the project and every count beside the camera; it closes a moment after
+shape with the notch, dark whatever the theme, with the line of what waits on you (*Floating bar*)
+running through the camera: the first three on its left, and on its right how many wait in all, in
+the first one's color, and a light for each agent at work. The count is every active kind in `[queue]
+order` except ready todos added up (by default Needs you, PRs waiting on your review, your PRs ready
+to merge, due todos and Your turn), which is what ⌥⌘. goes through (it pulses for a new one that
+needs you). With nothing waiting, the mark is on the left and the count is of what's working; the
+mark stays there too while a session listens, its center red. Your other Macs' sessions are among
+them while those Macs are connected, each with its Mac's color (*Your other devices*). Rest the
+pointer on it for a moment, or click it, and it opens down into the whole line, how many there are
+of each kind under it and then the first three by name, with what each asks of you, or with nothing
+waiting what's running; point at one on the line and its name, place and age take the counts' place.
+The mark and the project are beside the camera, with how many sessions are snoozed and recent and
+how many todos are ready to start. It closes a moment after
 the pointer leaves, and stays open while one of its menus is up. Open, it's one width whatever it
-shows, a session's (its usual width, or the one you dragged it to): the pills fold into a count to
-fit it, a note such as how a review went included, rather than widening it as they come and go. The pin at the end of its right
+shows, a session's (its usual width, or the one you dragged it to): the line folds to
+fit it, and a note such as how a review went goes under the line, rather than widening it as they come and go. The pin at the end of its right
 side, or Keep the notch open in its right-click menu, keeps it open until you unpin it, across
 launches. The button beside the pin pops out into the *Waiting on you* window, on the session, PR or
 todo the notch shows (which it puts away); with nothing shown, the window opens where it was, or on the
-first that waits, to work through what waits there instead. There's no peek beside a docked bar: click a session's pill and the notch opens further,
-into that session under the pills, its header, its conversation and the box that answers it, dark as
+first that waits, to work through what waits there instead. There's no peek beside a docked bar: click a session on the line, or its name under it, and the
+notch opens further, into that session in the names' place, its header, its conversation and the box that answers it, dark as
 the notch is; ⌥⌘. from any app opens it on the session that waits on you, and with nothing waiting,
-though some run, on the end of what waits: a short card under the pills that says nothing waits on
+though some run, on the end of what waits: a short card under the line that says nothing waits on
 you, with a tip under it (*Tips*), rather than the *Waiting on you* window. A click on the notch itself opens it on the one you
 looked at last, running or not, and on that card only with nothing on the bar (or tucks a meeting
-offer away while one is showing). The reviews pill opens it
-the same way on a PR waiting on your review (the one PR; a menu picks among several, and the count
-beside the camera opens the first): the PR's card, with its details and a box at its foot that
+offer away while one is showing). A PR waiting on your review opens it
+the same way: the PR's card, with its details and a box at its foot that
 reviews it. It has the keyboard from the click, with the cursor in the box, and works through what
 waits on you as a session's panel in Sessions does, with the same keys: ⌘⏎ sends (or allows what the
 session waits on) and goes on to the next that waits on you, ⌘E marks a finished turn seen and goes
@@ -5800,7 +5817,7 @@ on (from one that runs it goes on all the same), ⌘] or ⌥⇧↓ skips to the 
 back, ⌥↑ ⌥↓ step along the bar's sessions, the running ones too, and ⌃- and ⌃⇧- go back and forward
 through the ones you looked at there. The card's head is its panel's (*The head of the panel*): the
 session's name, and beside it how the last one went (a message that didn't go after ⌘⏎ went on says
-why there, or on its session's pill once the notch has closed), then what's commonly done to it, each
+why there, or under the line, by its session's emblem, once the notch has closed), then what's commonly done to it, each
 an icon that says its key, ⋯ with its menu, Back (⌃-), Next (⌘]) with how many wait after this one,
 and × (esc). The PRs waiting on your review,
 your PRs ready to merge and due todos are in that same list, in `[queue] order` (Settings › Queue),
@@ -5808,7 +5825,7 @@ so the keys go from one to the next. On a review ⌘⏎ approves, with what's in
 text; the head has Snooze (⌃⌘1 to ⌃⌘7), Review with (⌃⌘R starts one on the reviewer Settings names,
 else Auto's; the button picks) and GitHub (⌃⌘G); Request changes is a button in the box, with no
 key, and needs text too. Any of those settles GitHub's request to you, so the PR leaves what waits on you and the next
-takes its place at once, in every window (the notch's count, the bar's pill, the mark), the review
+takes its place at once, in every window (the notch's count, the bar, the mark), the review
 going to GitHub behind it; one GitHub refuses comes back round with what you wrote, and the head
 says why. What you wrote stays with the PR until it goes, so
 skipping and coming back loses nothing. ⌘E on a review skips it, as there's nothing to mark seen.
@@ -5823,11 +5840,11 @@ window. One the queue goes on to later, as a review, leads back nowhere, however
 Todos wait on you there too, while no session is assigned to them. An unassigned one due within
 `[queue] due_within` days (today or before by default), and not done, comes after your PRs ready to
 merge and before the turns that ended by default,
-the most overdue first, and counts beside the camera with a calendar; once nothing else waits, the
+the most overdue first, with a calendar on the line; once nothing else waits, the
 queue goes on to the unassigned todos ready to start, in your order, which don't count, since there
 are nearly always some. Settings › Queue changes that order
-and what's in it (*What waits on you, and in what order*). The 1 due and 4 ready pills open the
-first of each (a menu picks among them in the floating bar, where they open the quick panel
+and what's in it (*What waits on you, and in what order*). A click on one that's due opens it, and
+on how many are ready, beside the camera, the first of those (the floating bar opens the quick panel
 instead). A todo's card has the todo as its panel in Todo shows it, its changes saved as you go, and
 at its foot a box that starts a session on it in the worktree it's linked to, on the account its
 agent menu picks (Auto as the quick panel has it), told the todo and what you write after it: ⌘⏎
@@ -5836,7 +5853,7 @@ of what waits on you until then, its due date as it was), Due… (another day de
 the card goes on, and one still due comes round again) and Next, with how many wait on you after it,
 the ready todos apart. One linked
 to no worktree has nowhere to start from there: Start opens the quick panel on it, which asks where.
-The pill of the one shown is marked. Marked seen, snoozed, closed or archived, a session leaves what
+The one shown is ringed on the line. Marked seen, snoozed, closed or archived, a session leaves what
 waits on you and the next takes its place. With none left, the end of what waits does (when you
 answer, allow, press ⌘⏎, or ⌘-click Send on the last one too): it says nothing else waits on you
 and how the last one went, and keeps the keyboard
@@ -5844,15 +5861,14 @@ until you put it away as you would a session (Escape, ⌥⌘., a click elsewhere
 on you while it's up takes its place by itself. Drag the session's
 bottom corners or its bottom edge to size it: the notch stays centered, so a corner pulled out
 widens it as much on the other side, it keeps the size across launches, and a double-click on a
-corner gives it its usual size back. Escape, a click on its pill again or a click anywhere else puts
+corner gives it its usual size back. Escape, a click on it on the line again or a click anywhere else puts
 the session away and the app you were in has the keyboard back; if another app takes the keyboard
-while the pointer is still on it, it stays until the pointer leaves. A count beside the camera shows
-its group's first session, a session picked from a folded pill's menu or the recent ones shows there
-too, a double-click on a pill still opens the session where it lives, and the pin in the session's
+while the pointer is still on it, it stays until the pointer leaves. A session picked from the ones
+the line counts or the recent ones shows there too, a double-click on one still opens it where it lives, and the pin in the session's
 header keeps it on the desktop in a window of its own, where it was. A screen without a notch (an
 external display) gets one drawn at the top center of its menu bar. Drag the notch itself to put
 it on another screen: closed, from anywhere on it; open, from the black around the camera, since
-its pills, buttons and session keep their own drags and clicks. It closes and slides along the top
+its line, buttons and session keep their own drags and clicks. It closes and slides along the top
 of whichever screen the pointer is on, and docks there when you let go. It stays on that screen
 across launches; while the screen isn't connected the notch is where it would be by itself (on the
 MacBook's own screen, else the one with the menu bar) and goes back once it is. Dragged back to the
@@ -5886,7 +5902,7 @@ minutes of the app opening or at the next launch.
 ### Pin to desktop
 
 *A session's, worktree's, todo's, PR's or bot's right-click menu, in any view or on the canvas; or
-drag it out of its window: a row (or a worktree's heading) out of the Sessions, PRs or Todo list, a bot out of the sidebar, a result out of the quick panel, a session's pill off the bar*
+drag it out of its window: a row (or a worktree's heading) out of the Sessions, PRs or Todo list, a bot out of the sidebar, a result out of the quick panel, a session off the bar*
 
 Puts its card, the one a board's canvas shows, on the desktop, floating over every window, on every
 Space and over full-screen apps as the floating bar does. A dragged card follows the pointer from
@@ -5896,7 +5912,7 @@ its sessions that are running or waiting on you, a todo's its sessions, and a PR
 worked on it and are running or waiting on you; a click on a PR's card, or on a worktree's PR chip,
 shows the PR in Codealong, and a double-click opens it on GitHub. Drag a card where you want it; it stays there across
 launches. Click a session (its card, a session line, or a todo's card) to open its peek beside the
-card, as the bar's pills do, with the keyboard in its box; click again to put it away. Double-click
+card, as resting on it on the bar does, with the keyboard in its box; click again to put it away. Double-click
 to open what it shows where it lives (a todo without a session starts one in the quick panel).
 Right-click it, or a session line in it, for that session's (Rename… renames it in its peek),
 worktree's or todo's menu, where Remove from desktop takes the card off; the menu in Codealong also
@@ -5905,7 +5921,7 @@ offers that once it's pinned.
 A bot pinned to the desktop is its face alone, the picture or emoji it wears with no tile behind
 it, and where it stands at its lower right corner, the most urgent of it and its helpers, as in
 the sidebar. Pin to desktop on a bot's session, or dragging it out of a list or the quick panel,
-pins the bot, so its card follows it from session to session (its pill dragged off the bar pins the
+pins the bot, so its card follows it from session to session (it dragged off the bar pins the
 session, as does a session of a bot on another of your Macs, which is pinned as itself). While it asks you something (*Bots*), its open asks pop up in a bubble over its face, or
 under it where there's no room above, with its choices to answer with a click, Dismiss, and Write…,
 which opens its session's peek for an answer in your own words (words written there are answered
@@ -5930,10 +5946,10 @@ and, once you pick one, a sound when a pull request asks for your review. With m
 which may not be on the screen you're looking at. Each can be one of macOS's sounds, one you put in
 ~/Library/Sounds, or None; the button beside it plays it, and Volume sets how loud they all are, as
 a percent of the Mac's own. Codealong shows no Notification Center banners: the mark's beat and the
-notch's count already show what came (*Queues, pills and the mark*), and the sound is for when you
+notch's count already show what came (*Queues, the line and the mark*), and the sound is for when you
 aren't looking at them.
 
-The sounds follow the bar's pills, whether the bar is up or not, so a snoozed session, the end of a
+The sounds follow the bar, whether the bar is up or not, so a snoozed session, the end of a
 quieted one's turn, a helper that doesn't need you and a worktree kept out of sight make none. A
 session on another of your Macs that's connected is on the bar too (*Your other devices*), so it
 sounds here as well as there, wherever you are. To stay out of the way:
@@ -6005,7 +6021,7 @@ What's heard shows as it goes. In the quick panel, when that's where it's going:
 in its box as they're heard, selected, since they change until the key comes up, when what you
 said is typed in their place (one Undo takes it out); until then the box holds only what it
 held, so nothing is looked for on words that aren't settled. And on the bar: docked in the
-notch, a card opens under the pills with the words as they're heard and to whom, then where
+notch, a card opens under the line with the words as they're heard and to whom, then where
 they went; floating, a line in the bar. With the bar in the menu bar, or off, there's no bar to
 show it, and the window the words are for says it instead, in a line at its foot. In a
 Codealong window it never takes the keyboard from what you're in; from another app the quick
@@ -6222,7 +6238,7 @@ now goes to it next, with a line once you've said something that waits; *Your tu
 with its question, to answer out loud or by typing; or, at a prompt (a command to allow, a
 question it holds its turn for), that it's answered by hand and your words wait until it is, so a
 word misheard never allows a command. A coach's latest answer, or a call's requests as they're filed, opens
-under the notch's pills for a few seconds, beside your camera, without taking the keyboard; a
+under the notch's line for a few seconds, beside your camera, without taking the keyboard; a
 click puts it away.
 
 What's being heard is never out of sight, and the session hearing it is a click away. For as long
@@ -6230,8 +6246,8 @@ as any session is hearing, Codealong's mark in the bar has a red center that bea
 in the notch or floating, as a recording light does; point at it and it says which session
 listens, and what's wrong when something is. The session has a pill of its own on the bar, the
 first, with the same light, whatever project the bar shows: a click shows the session, under the
-notch's pills or, from the floating bar, in Codealong's window (as does a click on its cue there,
-which has the pills' place while it shows). It's that pill's alone while it
+notch's line or, from the floating bar, in Codealong's window (as does a click on its cue there,
+which has the line's place while it shows). It's that pill's alone while it
 listens (its turns come and go every few seconds, so it isn't among the working sessions or the
 recent ones), but when it needs you; the menu bar item's menu lists it first, under Listening, and
 so does Sessions in the main window, above Pinned (a pinned one is there while it hears, and back
@@ -6312,8 +6328,8 @@ says what one would start, hearing nothing.
 **Meetings.** With *Offer to take a meeting's notes as it starts* on (Settings › Experimental;
 `[voice] meetings`), Codealong reads your calendar and, a minute before a meeting starts (or as
 it starts, or up to ten minutes before: *A meeting is offered*, `meeting_lead`), asks whether to
-take its notes: a card under the notch's pills, a line ahead of the floating bar's
-pills, and a line in the main window beside its notices, with the meeting's name, when it starts
+take its notes: a card under the notch's line, a line ahead of the floating bar's
+own, and a line in the main window beside its notices, with the meeting's name, when it starts
 and who else is in it. A sound comes with it (*Sounds*, `[sounds] meeting`), since the notch may
 be on another screen than the one you're looking at. The offer
 stays until ten minutes into the meeting, or its end. Docked in the notch, its Close button (or a
@@ -6322,7 +6338,7 @@ in the main window and your meetings, and the next meeting opens the notch again
 
 Before that, from five minutes before it starts (*A countdown shows*, `meeting_countdown`: never,
 or up to an hour before), the minutes to go show quietly: beside the notch's camera, ahead of
-its counts, the closed notch a little wider for them; as a pill with the meeting's name in the
+its count, the closed notch a little wider for them; as a pill with the meeting's name in the
 floating bar; and beside the calendar on the main window's Meetings button. There's no sound and
 nothing opens by itself. A click on the countdown offers the meeting then: under the notch it
 goes again when the pointer leaves, and in the floating bar it stays as the offer would. Your
@@ -8225,7 +8241,7 @@ device's color in Settings › Devices); other devices' worktrees go into this d
 their repos, whatever those devices call them, even where a checkout still has a renamed repo's old
 name; work on a device that's away stays, faded, as it was when last seen; Devices in a view's View
 menu narrow it to the ones you pick. What waits on you on a device that's connected waits here
-too: its sessions are on the floating bar and in the notch, each pill with the device's color
+too: its sessions are on the floating bar and in the notch, each with the device's color
 after its title, in Waiting on you, and on the mark, and they sound as this Mac's do (*Sounds*);
 one shown in the notch, the peek or Waiting on you says the device in its header. A device that's
 away leaves them until it's back. Settings › Devices' *Show their sessions in the bar and the

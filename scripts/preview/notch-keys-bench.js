@@ -86,7 +86,7 @@
       // The notch opens as the pointer comes over it.
       document.querySelector('.ca-notch-shape').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
       return until(function () {
-        return document.querySelectorAll('.ca-notch-body .ca-hud-pill[data-key]').length > 0;
+        return document.querySelectorAll('.ca-notch-body .ca-line [data-key]').length > 0;
       }, 10000);
     })
     .then(function () {
@@ -94,7 +94,7 @@
       return wait(500);
     })
     .then(function () {
-      var pills = Array.prototype.slice.call(document.querySelectorAll('.ca-notch-body .ca-hud-pill[data-key]'));
+      var pills = Array.prototype.slice.call(document.querySelectorAll('.ca-notch-body .ca-line [data-key]'));
       var pill = pills.filter(function (p) {
         return p.dataset.key === wanted;
       })[0];

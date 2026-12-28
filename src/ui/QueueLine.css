@@ -1,0 +1,417 @@
+/* What waits on you as a line coming toward you (QueueLine.tsx), on the floating bar and in the
+   notch: rings on a track that takes the color of each kind in turn, the first nearest and largest,
+   and what's working as lights where it fades. */
+
+.ca-line,
+.ca-notch-top {
+  --line-needs: var(--attn-solid);
+  --line-error: var(--alert-solid);
+  --line-reviews: var(--attn-solid);
+  --line-merges: var(--pr-open-solid);
+  --line-due: var(--ink-2);
+  --line-unread: var(--unread-solid);
+  --line-working: var(--ink-3);
+}
+.ca-line {
+  position: relative;
+  display: flex;
+  gap: var(--line-gap);
+}
+.ca-line.is-row {
+  flex: none;
+  align-items: center;
+}
+.ca-line.is-open {
+  align-self: stretch;
+}
+
+/* What each kind is colored: its ring and stretch of the line, the fill of the ring, and what's
+   drawn or written in it. */
+.is-needs:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+  --bead: var(--line-needs);
+  --bead-tint: var(--attn-tint);
+  --line-ink: var(--attn);
+}
+.is-error:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+  --bead: var(--line-error);
+  --bead-tint: var(--alert-tint);
+  --line-ink: var(--alert);
+}
+.is-reviews:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+  --bead: var(--line-reviews);
+  --bead-tint: var(--attn-tint);
+  --line-ink: var(--attn);
+}
+.is-merges:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+  --bead: var(--line-merges);
+  --bead-tint: var(--pr-open-tint);
+  --line-ink: var(--pr-open);
+}
+.is-due:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+  --bead: var(--line-due);
+  --bead-tint: var(--neutral-tint);
+  --line-ink: var(--ink);
+}
+.is-unread:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+  --bead: var(--line-unread);
+  --bead-tint: var(--unread-tint);
+  --line-ink: var(--unread);
+}
+
+.ca-line-kind {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+/* The rings, and the line between them, which runs on from the last to the next kind. It's drawn
+   between them rather than behind, so a ring lets through what the bar does (glass.css). */
+.ca-line-beads {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--line-space);
+  height: var(--line-first);
+}
+.ca-line-beads::after {
+  content: '';
+  flex: 1 0 var(--line-gap);
+  height: 2px;
+  margin-right: calc(-1 * var(--line-gap));
+  margin-left: calc(-1 * var(--line-space));
+  background: linear-gradient(90deg, var(--bead), var(--behind));
+}
+.ca-line-kind:last-child > .ca-line-beads::after {
+  display: none;
+}
+.ca-line-beads > .ca-line-bead + .ca-line-bead::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 1px);
+  /* From the ring's own outside edge to the last one's. */
+  right: calc(100% + 1.5px);
+  width: var(--line-space);
+  height: 2px;
+  background: var(--bead);
+}
+.ca-line-bead {
+  appearance: none;
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--bead);
+  border-radius: var(--radius-pill);
+  background: var(--bead-tint);
+  color: var(--line-ink);
+  font: var(--type-meta-strong);
+  cursor: default;
+  transition: transform var(--dur-fast) ease-out;
+}
+.ca-line-bead.is-first {
+  box-shadow: 0 0 9px color-mix(in srgb, var(--bead) 62%, transparent);
+}
+.ca-line-bead.is-more {
+  padding: 0 4px;
+  font: var(--type-code-sm);
+}
+.ca-line-bead:hover:not(.is-named) {
+  transform: scale(1.12);
+}
+/* The one the peek shows, or the notch under the line. */
+.ca-line-bead.is-shown {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1.5px;
+}
+.ca-line-bead:focus-visible,
+.ca-line-light:focus-visible,
+.ca-line-close:focus-visible,
+.ca-line-row:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+/* One whose session's card is being dragged onto the desktop. */
+.is-dragged:is(.ca-line-bead, .ca-line-light, .ca-line-row) {
+  opacity: 0.45;
+}
+/* Named, on the floating bar: the ring opens into a pill with its title. */
+.ca-line-bead.is-named {
+  gap: 6px;
+  max-width: 180px;
+  padding: 0 10px 0 5px;
+}
+.ca-line-bead.is-named:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--bead),
+    0 0 9px color-mix(in srgb, var(--bead) 62%, transparent);
+}
+.ca-line-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* It paged you, or its work is urgent: why it's ahead, on its shoulder. */
+.ca-line-why {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  border-radius: var(--radius-pill);
+  background: var(--line-ground, var(--surface-raised));
+  color: var(--attn);
+}
+/* Another device's session: its device's color, as its badge has it (DeviceBadge.css). */
+.ca-line-bead > .ca-labeldot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  outline: 1.5px solid var(--line-ground, var(--surface-raised));
+}
+.ca-line-bead.is-named > .ca-labeldot {
+  position: static;
+  outline: none;
+}
+
+/* How many of each there are, under them, and in their place the name of the one under the
+   pointer. */
+.ca-line-words {
+  align-self: flex-start;
+  color: var(--ink-2);
+  font: var(--type-meta);
+  white-space: nowrap;
+  transition: opacity var(--dur-fast) ease-out;
+}
+.ca-line-words > b {
+  color: var(--line-ink, var(--ink));
+  font: var(--type-meta-strong);
+  font-variant-numeric: tabular-nums;
+}
+.ca-line.is-naming .ca-line-words {
+  opacity: 0;
+}
+.ca-line-named {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ca-line-named > b {
+  color: var(--ink);
+  font: var(--type-meta-strong);
+}
+.ca-line-none {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  height: var(--line-first);
+  color: var(--ink-3);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+/* What's working, as lights further back, on the line where it fades out. */
+.ca-line-works > .ca-line-beads::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--bead), transparent);
+}
+.ca-line-works {
+  --bead: var(--line-working);
+}
+/* With nothing working, the line fades out in the last kind's color. */
+.ca-line-works.is-tail {
+  --bead: var(--behind);
+}
+.ca-line.is-open > .ca-line-works {
+  flex: 1 0 auto;
+}
+.ca-line-works-in {
+  position: relative;
+  display: inline-flex;
+}
+.ca-line-light {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  width: 12px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  cursor: default;
+}
+.ca-line.is-open .ca-line-light {
+  width: 16px;
+}
+.ca-line-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  transition: transform var(--dur-fast) ease-out;
+}
+/* One whose turn is over, waiting on a command it left running: a ring, its light out. */
+.ca-line-light.is-waiting .ca-line-dot {
+  border: 1.5px solid var(--ink);
+  background: var(--line-ground, var(--surface-raised));
+}
+.ca-line-light:is(:hover, .is-shown) .ca-line-dot {
+  transform: scale(1.6);
+}
+.ca-line-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin: 0;
+  padding: 0 3px 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: default;
+}
+.ca-line-close:is(:hover, .is-shown) {
+  background: var(--surface-hover);
+}
+.ca-line-dots {
+  display: inline-grid;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  gap: 2px;
+}
+/* What's left over at the back stands evenly about the line: one on it, two either side. */
+.ca-line-dots:not(.is-alone) > .ca-line-dot:last-child:nth-child(3n + 1) {
+  grid-row: 2;
+}
+.ca-line-dots:not(.is-alone) > .ca-line-dot:last-child:nth-child(3n + 2) {
+  grid-row: 3;
+}
+.ca-line-dots.is-alone {
+  grid-template-rows: auto;
+  gap: 3px;
+}
+
+/* The first few by name, under the line in the open notch. */
+.ca-line-row {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  margin: 0;
+  padding: 0 10px 0 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  text-align: left;
+  cursor: default;
+}
+.ca-line-row:first-child {
+  margin-top: var(--space-2);
+}
+.ca-line-row:hover {
+  background: var(--surface-hover);
+}
+.ca-line-row > .ca-line-title {
+  flex: 0 1 auto;
+}
+.ca-line-row-face {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  color: var(--ink-2);
+}
+.ca-line-says {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-line-age {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Closed in the notch: the front of the line on the camera's left, running on behind it, and the
+   lights after the count on its right. The first is drawn last, over the one behind it. */
+.ca-line-ahead {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  padding-right: 6px;
+}
+.ca-line-ahead::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 0;
+  left: 8px;
+  height: 2px;
+  background: var(--bead);
+}
+.ca-line-ahead > .ca-line-bead + .ca-line-bead {
+  margin-right: -4px;
+}
+/* A screen without a camera shows the line cross where one would be. */
+.ca-notch-cam.is-crossed {
+  background: linear-gradient(90deg, var(--bead), var(--ink-3)) center / 100% 2px no-repeat;
+  transition: opacity 0.2s ease-out var(--dur-fast);
+}
+.ca-notch.is-open .ca-notch-cam.is-crossed {
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease-out;
+}
+.ca-line-wing {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding-left: 4px;
+}
+.ca-line-wing::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 1px);
+  right: -6px;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--ink-3), transparent);
+}
+.ca-line-wing > .ca-line-dots {
+  position: relative;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ca-line-bead,
+  .ca-line-dot {
+    transition: none;
+  }
+}

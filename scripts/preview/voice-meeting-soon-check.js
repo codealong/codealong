@@ -38,7 +38,7 @@
     var shape = last('notch_shape');
     var notch = q('.ca-notch');
     var wide = shape.w;
-    check('closed, the minutes to go are beside the camera, ahead of the counts', countdown().textContent.trim() === '4m' && countdown().parentElement.classList.contains('ca-notch-soon') && countdown().parentElement === q('.ca-notch-side.is-right .ca-notch-side-in').firstElementChild, countdown().textContent);
+    check('closed, the minutes to go are beside the camera, ahead of the count', countdown().textContent.trim() === '4m' && countdown().parentElement.classList.contains('ca-notch-soon') && countdown().parentElement === q('.ca-notch-side.is-right .ca-notch-side-in').firstElementChild, countdown().textContent);
     check('with nothing open under the notch', !notch.classList.contains('is-open') && !q('.ca-notch-session .ca-meeting'), notch.className);
     // The closed shape is the notch and its sides, as much wider on both hands as the countdown
     // takes, so its minutes and the first count both show inside it.
@@ -93,7 +93,7 @@
 
   var floating = function () {
     check('the bar counts down to it as a pill with its name', q('.ca-meeting-title', countdown()).textContent === 'Design review' && q('.ca-meeting-when', countdown()).textContent === 'in 4 min', countdown().textContent);
-    check('ahead of the other pills, and with no offer yet', countdown() === q('.ca-hud > .ca-meeting-soon, .ca-hud > .ca-hud-pill, .ca-hud > .ca-meeting') && !offer());
+    check('ahead of the line, and with no offer yet', countdown() === q('.ca-hud > .ca-meeting-soon, .ca-hud > .ca-hud-pill, .ca-hud > .ca-line, .ca-hud > .ca-meeting') && !offer());
     countdown().click();
     return until(function () { return offer(); }, 3000, 'its offer in the bar').then(function () {
       check('a click on it turns it into the offer’s line', !countdown() && q('.ca-meeting-title', offer()).textContent === 'Design review' && !!button('Take notes') && !!button('Not this one'));

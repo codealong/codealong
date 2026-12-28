@@ -25,8 +25,8 @@ export type Passed = ReadonlyMap<string, { since: number; at: number }>;
  *  another (`[queue] order`, `queueKinds`): a session that needs you, a PR waiting on your
  *  review, a PR of yours waiting on you to merge it (`PrItem.waitsToMerge`), a todo due
  *  (barfeed.rs `todo_lists`), a turn that ended, and last a todo ready to
- *  start, which the queue reaches once nothing else waits. The notch counts them in that order
- *  too (bar.ts `notchOrder`). A review whose repo puts reviews first goes ahead of them all
+ *  start, which the queue reaches once nothing else waits. The bar's line has them in that order
+ *  too (queueLine.ts `lineGroups`). A review whose repo puts reviews first goes ahead of them all
  *  (`Place.first`). config.rs `QUEUE_KINDS` has them too. */
 export const WAITS = ['needs', 'reviews', 'merges', 'due', 'unread', 'ready'] as const;
 export type Waits = (typeof WAITS)[number];
@@ -81,13 +81,6 @@ export const WAIT_ORDER = [
 
 /** The one `[queue] newest_first` picks: the longest wait first without it. */
 export const waitOrder = (newestFirst: boolean | undefined) => WAIT_ORDER[newestFirst ? 1 : 0];
-
-/** The kinds that say something waits on you, which the closed notch counts, in your order: all
- *  but the todos ready to start, of which there are nearly always some, so the count would never
- *  clear. */
-export function countedKinds(order: readonly Waits[]): Waits[] {
-  return order.filter((w) => w !== 'ready');
-}
 
 /** What a session waits on you as, by its status: a finished turn is Your turn, and the rest that
  *  wait (a call to allow, a question, an error) need you. */

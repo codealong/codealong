@@ -80,11 +80,12 @@
       check('the floating bar lets the glass through', alpha(bg(hud)) < 0.5, bg(hud));
       var barSee = ['--surface-hover', '--surface-selected', '--line', '--line-strong', '--neutral-tint', '--ink-2', '--ink-3'].filter(function (t) { return !(alpha(token(hud, t)) < 1); });
       check('the floating bar draws its hovers, lines, neutral pills and muted ink see-through', barSee.length === 0, barSee.map(function (t) { return t + ' ' + token(hud, t); }).join(', '));
-      var pills = all('.ca-hud .ca-hud-pill');
-      if (pills.length) {
-        var opaquePills = pills.filter(function (p) { var a = alpha(bg(p)); return !(a > 0 && a < 1); });
-        check('floating bar pills stay translucent over live glass', opaquePills.length === 0, opaquePills.map(function (p) { return p.className + ' ' + bg(p); }).join(', '));
-      } else note('no pills on the floating bar to inspect');
+      // The neutral ones (a todo due) are the bar's own glass tint, as light as that is.
+      var rings = all('.ca-hud .ca-line-bead');
+      if (rings.length) {
+        var opaqueRings = rings.filter(function (p) { var a = alpha(bg(p)); return !(a > 0 && a < 1); });
+        check('the rings on the floating bar’s line stay translucent over live glass', opaqueRings.length === 0, opaqueRings.map(function (p) { return p.className + ' ' + bg(p); }).join(', '));
+      } else note('nothing on the floating bar’s line to inspect');
       var barBlurred = all('body *').filter(function (el) { var cs = getComputedStyle(el); return (cs.backdropFilter || cs.webkitBackdropFilter || 'none') !== 'none'; });
       check('nothing on the floating bar draws a blur of its own over the glass', barBlurred.length === 0, barBlurred.slice(0, 3).map(function (el) { return el.className; }).join(', '));
       return;

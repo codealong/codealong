@@ -90,12 +90,12 @@
         .catch(function () { return hearingMark(); });
     })
     .then(function (mark) {
-      check('while a session listens the mark’s center is red, closed too', !!mark && !is('end') && !is('pills') && mark.getBoundingClientRect().width > 0 && centerOf(mark) === redOf(mark), mark ? centerOf(mark) + ' / ' + redOf(mark) : 'no mark says it hears');
+      check('while a session listens the mark’s center is red, closed too', !!mark && !is('end') && !is('line') && mark.getBoundingClientRect().width > 0 && centerOf(mark) === redOf(mark), mark ? centerOf(mark) + ' / ' + redOf(mark) : 'no mark says it hears');
       var title = mark.closest('.ca-hud-mark').getAttribute('title') || '';
       check('and it says which session', title.indexOf('Renewal call is listening') === 0, title);
       // Open, it has a pill of its own, first: a click shows its session under the pills.
       window.__emit('notch-pointer', true);
-      return until(function () { return is('pills') && hearingPill(); }, 3000, 'the pill of the session that hears');
+      return until(function () { return is('line') && hearingPill(); }, 3000, 'the pill of the session that hears');
     })
     .then(function (pill) {
       var first = q('.ca-notch .ca-hud-pill');
@@ -111,7 +111,7 @@
     .then(function () {
       check('and a click on it again puts the session away', !is('session'));
       window.__emit('notch-pointer', false);
-      return until(function () { return !is('pills'); }, 3000, 'the notch to close');
+      return until(function () { return !is('line'); }, 3000, 'the notch to close');
     })
     .then(function () {
       // The session shown took the keyboard, as one does; what follows shouldn't.

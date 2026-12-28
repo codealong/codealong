@@ -1,8 +1,10 @@
-// Checks the bar docked in the notch (Notch.tsx): closed it counts all that waits on you, as the
-// most urgent kind, which open shows kind by kind, and tells Codealong its shape; pointing at it
+// Checks the bar docked in the notch (Notch.tsx) and its line (QueueLine.tsx): closed it has the
+// first few that wait on the camera's left and counts them all on its right, which open the line
+// counts kind by kind, and tells Codealong its shape; pointing at it
 // grows it a little at once and opens it after a moment, the clip only ever growing and the
-// window never resized; open, it keeps one width, a note folding pills and what still overflows
-// wrapping onto another line rather than widening it; leaving closes it after a moment; a click
+// window never resized; open, the line fits inside it, counting what there's no room for, and
+// names the one under the pointer; it keeps one width, a note or sessions hearing going onto
+// lines of their own rather than widening it; leaving closes it after a moment; a click
 // opens it at once, on the current session; a peek up elsewhere (a card's on the desktop) doesn't hold it open, since a docked bar
 // has none of its own; and Codealong's own word of the pointer (`notch-pointer`) works as the
 // page's events do. The session it shows under its pills has notch-session-check.js.
@@ -24,10 +26,11 @@
   };
   var enter = function () { shape().dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); };
   var leave = function () { shape().dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })); };
-  var closedW = 185 + 2 * 44;
-  // Each count beside the camera: its kind and its number.
+  // With more than one thing waiting, or any at work, closed it has room for the line.
+  var closedW = 185 + 2 * 74;
+  // What it counts closed, and each kind under the line open.
   var counts = function () {
-    return all('.ca-notch-count').map(function (c) { return { kind: /is-(needs|reviews|merges|due|unread|working)/.exec(c.className)[1], n: Number(c.textContent) }; });
+    return all('.ca-notch-body .ca-line-kind:not(.is-tail)').map(function (c) { return { kind: c.classList.contains('ca-line-works') ? 'working' : /is-(needs|error|reviews|merges|due|unread)/.exec(c.className)[1], n: Number(c.querySelector('.ca-line-words b').textContent), drawn: Array.prototype.reduce.call(c.querySelectorAll('.ca-line-bead'), function (sum, b) { return sum + (b.classList.contains('is-more') ? Number(b.textContent.replace('+', '')) : 1); }, 0) }; });
   };
   var shut;
 
@@ -41,8 +44,16 @@
       fitsAtStart = fits().length;
       var s = lastShape();
       check('says its closed shape', s.w === closedW && s.h === 32 && s.y === 0, JSON.stringify(s));
-      check('shows a count', !!document.querySelector('.ca-notch-side.is-right .ca-notch-count'));
-      shut = counts()[0];
+      var count = document.querySelector('.ca-notch-side.is-right .ca-notch-count');
+      check('shows a count', !!count);
+      shut = { kind: /is-(needs|error|reviews|merges|due|unread|working)/.exec(count.className)[1], n: Number(count.textContent) };
+      // The front of the line and the lights are inside the closed shape, clear of the camera.
+      var ahead = all('.ca-notch-side.is-left .ca-line-ahead .ca-line-bead').map(function (b) { return b.getBoundingClientRect(); });
+      var cam = document.querySelector('.ca-notch-cam').getBoundingClientRect();
+      check('has the first three that wait beside the camera, inside its shape', ahead.length === 3 && ahead.every(function (r) { return r.left >= s.x && r.right <= cam.left && r.top >= 0 && r.bottom <= s.h; }), JSON.stringify(ahead.map(function (r) { return [Math.round(r.left), Math.round(r.right)]; })) + ' in ' + s.x + ' to ' + cam.left);
+      var lights = all('.ca-notch-side.is-right .ca-line-dot').map(function (d) { return d.getBoundingClientRect(); });
+      check('and lights for what works after the count, inside it too', lights.length > 0 && lights.every(function (r) { return r.left > count.getBoundingClientRect().right && r.right <= s.x + s.w; }), lights.length + ' lights');
+      check('the mark gives its place to the line', getComputedStyle(document.querySelector('.ca-notch-side.is-left .ca-hud-mark')).opacity === '0');
       check('dark', document.documentElement.dataset.theme === 'dark');
       enter();
       return wait(100);
@@ -75,17 +86,53 @@
           check('the corner reaches under the shape, in step with it throughout', least >= 2.5 && most - least < 0.5, 'overlap ' + least.toFixed(2) + ' to ' + most.toFixed(2));
           check('the shadow shows open', getComputedStyle(document.querySelector('.ca-notch-shadow')).opacity === '1');
           check('says its open shape', lastShape().w > closedW && lastShape().h > 32, JSON.stringify(lastShape()));
-          check('pills below', notch().querySelectorAll('.ca-notch-body .ca-hud-pill').length > 0);
+          check('the line below', all('.ca-notch-body .ca-line-bead').length > 0);
+          check('and the mark back beside the camera', getComputedStyle(document.querySelector('.ca-notch-side.is-left .ca-hud-mark')).opacity === '1' && getComputedStyle(document.querySelector('.ca-notch-shut')).opacity === '0');
           // Closed, the count was all of what each kind open counts that waits on you, or what's
           // working with nothing waiting, as the first kind open.
           var open = counts();
           var waits = open.filter(function (c) { return c.kind !== 'working'; }).reduce(function (sum, c) { return sum + c.n; }, 0);
-          check('closed it counted all that waits, as its most urgent kind', shut.kind === open[0].kind && shut.n === (waits || open[0].n), JSON.stringify(shut) + ' closed, ' + JSON.stringify(open) + ' open');
+          check('closed it counted all that waits, colored as the first', shut.kind === /is-(needs|error|reviews|merges|due|unread)/.exec(document.querySelector('.ca-notch-body .ca-line-bead').className)[1] && shut.n === waits, JSON.stringify(shut) + ' closed, ' + JSON.stringify(open) + ' open');
+          check('each kind counts what it draws and what it hasn’t room for', open.every(function (c) { return c.kind === 'working' || c.n === c.drawn; }), JSON.stringify(open));
         });
     })
     .then(function () {
-      // Open, it's one width whatever the pills are: a note on the bar (how a review went, say)
-      // folds pills to make room rather than widening it, and the pills fit inside it.
+      // Pointed at, one is named under the line in place of the counts, inside it: the first, and
+      // the last on it, whose name runs back from its end.
+      var line = document.querySelector('.ca-notch-body .ca-line');
+      var beads = all('.ca-notch-body .ca-line [data-key]');
+      // The pointer going from one element to another, as React hears it: from the one it leaves.
+      var body = document.querySelector('.ca-notch-body');
+      var goes = function (from, to) { from.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: to })); };
+      var named = function (el) {
+        goes(body, el);
+        return until(function () { return document.querySelector('.ca-line-named'); }, 2000, 'the name of the one pointed at')
+          .then(function () { return wait(200); })
+          .then(function () {
+            var name = document.querySelector('.ca-line-named');
+            var r = name.getBoundingClientRect();
+            var l = line.getBoundingClientRect();
+            var title = name.querySelector('b').textContent;
+            check('the one pointed at is named under the line, in place of the counts', title.length > 0 && el.getAttribute('aria-label').indexOf(title) === 0 && all('.ca-line-words', line).every(function (w) { return getComputedStyle(w).opacity === '0'; }), title);
+            check('all of its name inside it', r.left >= l.left - 0.5 && r.right <= l.right + 0.5, Math.round(r.left) + ' to ' + Math.round(r.right) + ' in ' + Math.round(l.left) + ' to ' + Math.round(l.right));
+            goes(el, body);
+            return until(function () { return !document.querySelector('.ca-line-named'); }, 2000, 'its name to go');
+          });
+      };
+      // The one under the pointer is drawn larger, which mustn't fold another off a full line.
+      var drawn = function () { return all('.ca-notch-body .ca-line-bead').map(function (b) { return b.dataset.key || b.textContent; }).join(' '); };
+      var was = drawn();
+      beads[0].style.transform = 'scale(3)';
+      return named(beads[0])
+        .then(function () {
+          check('and the line keeps what it had, however large that one is drawn', drawn() === was, was + ' then ' + drawn());
+          beads[0].style.transform = '';
+          return named(beads[beads.length - 1]);
+        });
+    })
+    .then(function () {
+      // Open, it's one width whatever shows: a note on the bar (how a review went, say)
+      // goes under the line rather than widening it.
       var openW = lastShape().w;
       var shown = function () {
         var left = notch().getBoundingClientRect().left + inset();
@@ -93,7 +140,13 @@
         return { fits: body.left >= left - 0.5 && body.right <= left + openW + 0.5, says: Math.round(body.left) + ' to ' + Math.round(body.right) + ' in ' + Math.round(left) + ' to ' + Math.round(left + openW) };
       };
       var before = shown();
-      check('its pills fit inside it', before.fits, before.says);
+      check('its line has the width it has', before.fits, before.says);
+      // Nothing on the line runs past the end of it, or under another's words.
+      var end = document.querySelector('.ca-notch-body .ca-line').getBoundingClientRect().right;
+      var past = all('.ca-notch-body .ca-line-bead, .ca-notch-body .ca-line-light, .ca-notch-body .ca-line-words').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
+      check('and all of the line fits in it', past.length === 0, past.map(function (el) { return el.textContent; }).join(', '));
+      var said = all('.ca-notch-body .ca-line-words').map(function (w) { return w.getBoundingClientRect(); });
+      check('no kind’s words run into the next’s', said.every(function (r, i) { return i === 0 || r.left >= said[i - 1].right; }), JSON.stringify(said.map(function (r) { return [Math.round(r.left), Math.round(r.right)]; })));
       var note = function () { return document.querySelector('.ca-notch-body .ca-hud-pill.is-info'); };
       window.__emit('bar-note', { key: 'not-on-the-bar', message: 'Approved #1477, and a good deal more said about how it went.', tone: 'info' });
       return until(note, 2000, 'the note on the bar')
@@ -101,7 +154,7 @@
         .then(function () {
           check('a note on the bar leaves its width as it was', lastShape().w === openW, openW + ' then ' + JSON.stringify(lastShape()));
           var after = shown();
-          check('the pills fit inside it with the note among them', after.fits, after.says);
+          check('and what’s in it still fits with the note among it', after.fits, after.says);
           note().click();
           return until(function () { return !note(); }, 2000, 'the note gone');
         })
@@ -111,8 +164,7 @@
         });
     })
     .then(function () {
-      // More than fits with every group folded (five sessions hearing, whose pills never fold):
-      // they go onto another line, the shape taller and no wider, none of them cut off.
+      // Sessions hearing have pills of their own, which never fold: they go onto lines over the line, the shape taller and no wider, none of them cut off.
       var openW = lastShape().w;
       var feed;
       return fetch('./bar-feed.json')
@@ -130,11 +182,11 @@
           var s = lastShape();
           var box = notch().getBoundingClientRect();
           var left = box.left + inset();
-          var out = all('.ca-notch-body .ca-hud-pill').filter(function (p) {
+          var out = all('.ca-notch-body .ca-hud-pill, .ca-notch-body .ca-line-bead').filter(function (p) {
             var r = p.getBoundingClientRect();
             return r.left < left - 0.5 || r.right > left + s.w + 0.5 || r.bottom > box.top + s.h + 0.5;
           });
-          check('pills that don’t fit go onto another line, no wider', s.w === openW && all('.ca-notch-body .ca-hud-pill.is-hearing').length === 5, openW + ' then ' + JSON.stringify(s));
+          check('the pills of sessions hearing go onto lines of their own, no wider', s.w === openW && all('.ca-notch-body .ca-hud-pill.is-hearing').length === 5, openW + ' then ' + JSON.stringify(s));
           check('none of them cut off', out.length === 0, out.length + ' outside: ' + out.map(function (p) { return p.textContent; }).join(', '));
           window.__emit('bar-feed', feed);
           return until(function () { return all('.ca-notch-body .ca-hud-pill.is-hearing').length === 0; }, 3000, 'the sessions hearing gone');
@@ -160,7 +212,7 @@
     .then(function () {
       check('a click opens it at once', isOpen());
       // On the current session, when the bar has any (notch-session-check.js has the rest).
-      check('on a session when there is one', !document.querySelector('.ca-notch-body .ca-hud-pill[data-key]') || notch().classList.contains('is-session'));
+      check('on a session when there is one', !document.querySelector('.ca-notch-body .ca-line [data-key]') || notch().classList.contains('is-session'));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
       return until(function () { return !isOpen(); }, 2000).then(function () { check('Escape closes it', true); });
     })

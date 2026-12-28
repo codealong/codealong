@@ -1,4 +1,4 @@
-// A todo that waits on you, as a card: in the notch under its pills (NotchTodo.tsx), where the
+// A todo that waits on you, as a card: in the notch under its line (NotchTodo.tsx), where the
 // queue reaches the todos due today or before and, once nothing else waits, the ones ready to
 // start (bar.ts `notchRows`). It's the todo as the main window's panel shows it (TodoPanel.tsx),
 // under the head a todo has wherever it shows (TodoStrip.tsx): Start (⌘⏎), Done (⇧⌘E), Snooze (⌃⌘1

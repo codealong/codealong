@@ -39,7 +39,7 @@
   var shows = 0;
 
   say('voice bar check: waiting for pills');
-  until(function () { return feed && q('.ca-hud > [data-key]'); }, 20000, 'the bar’s pills')
+  until(function () { return feed && q('.ca-hud [data-key]'); }, 20000, 'the bar’s pills')
     .then(function () { return wait(300); })
     .then(function () {
       check('with nothing hearing, no pill says so, nor the mark', !pill() && !mark());
@@ -49,7 +49,7 @@
     .then(function () {
       var first = q('.ca-hud > .ca-hud-pill');
       check('a session that hears has a pill of its own, the first', pill() === first && first.textContent.trim() === 'Renewal call' && !!first.querySelector('.ca-live-dot'), first ? first.textContent : 'no pill');
-      check('beside the sessions that wait on you', document.querySelectorAll('.ca-hud > [data-key]').length === 3, String(document.querySelectorAll('.ca-hud > [data-key]').length));
+      check('beside the sessions that wait on you', document.querySelectorAll('.ca-hud [data-key]').length === 3, String(document.querySelectorAll('.ca-hud [data-key]').length));
       check('and the mark says one is hearing', (q('.ca-hud .ca-hud-mark').getAttribute('title') || '').indexOf('Renewal call is listening') === 0, q('.ca-hud .ca-hud-mark').getAttribute('title'));
       var hud = q('.ca-hud').getBoundingClientRect();
       check('all of it on the bar', pill().getBoundingClientRect().right <= hud.right && hud.width <= window.innerWidth + 1, JSON.stringify([Math.round(hud.width), window.innerWidth]));
@@ -64,7 +64,7 @@
       return until(cue, 3000, 'the cue');
     })
     .then(function () {
-      check('a cue takes the pills’ place', !pill() && !q('.ca-hud > [data-key]') && cue().textContent.indexOf('Renewal call') === 0 && cue().textContent.indexOf('Ask when they renew.') > 0, cue().textContent);
+      check('a cue takes the pills’ place', !pill() && !q('.ca-hud [data-key]') && cue().textContent.indexOf('Renewal call') === 0 && cue().textContent.indexOf('Ask when they renew.') > 0, cue().textContent);
       shows = calls('show_main').length;
       cue().click();
       return until(function () { return calls('show_main').length > shows; }, 2000, 'a click on the cue to show the session');
@@ -72,7 +72,7 @@
     .then(function () {
       check('and a click on it shows the session too', isIt(shown(shows)), JSON.stringify(shown(shows)));
       hears([]);
-      return until(function () { return !pill() && !cue() && !mark() && q('.ca-hud > [data-key]'); }, 3000, 'the pill and the light to go');
+      return until(function () { return !pill() && !cue() && !mark() && q('.ca-hud [data-key]'); }, 3000, 'the pill and the light to go');
     })
     .then(function () {
       check('when nothing hears, the pill and the mark’s light go', true);
