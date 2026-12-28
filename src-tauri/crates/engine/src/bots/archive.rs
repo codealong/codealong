@@ -5,9 +5,10 @@
 //! - As the bot asks (`resolve`), Codealong checks every listed session against the live board: it
 //!   exists on this machine, is not already archived, is neither a bot nor an orchestrator, passes
 //!   `agentdone::may_archive_from_command` (idle/stopped, nothing running, no unfinished helpers),
-//!   and is readable by the calling bot across boundaries. Each entry's title and `last_activity`
-//!   come from the board (never the bot's claim), and the choice's description becomes Codealong's
-//!   words for what it does (`described`), which older devices show in place of the card.
+//!   and is readable by the calling bot across boundaries. Each entry's title, `last_activity` and
+//!   whether a worktree may go with it (`may_take_its_worktree`) come from the board (never the
+//!   bot's claim), and the choice's description becomes Codealong's words for what it does
+//!   (`described`), which older devices show in place of the card.
 //! - At your click (`pick_in`; calls.rs `bot_archive`, guarded by `app_only`), Codealong re-checks
 //!   each selected session on the live board: still listed, still idle, still safe to archive, and
 //!   no new activity since the bot asked (`s.last_activity <= item.at`). Eligible ones are archived
@@ -82,7 +83,7 @@ pub fn wanted(label: &str, v: &Value) -> Result<AskArchive, String> {
         if reason.chars().count() > REASON_LONGEST {
             return Err(format!("Each archive reason is at most {REASON_LONGEST} characters."));
         }
-        sessions.push(AskArchiveSession { key, title: String::new(), reason, at: 0 });
+        sessions.push(AskArchiveSession { key, reason, ..Default::default() });
     }
     if sessions.is_empty() {
         return Err("An archive choice needs at least one session in `sessions`.".into());
@@ -156,21 +157,44 @@ pub fn resolve(a: &AskArchive, board: &Board, cfg: &crate::config::Config, by: O
             return Err(format!("“{}” {why}: leave it out.", s.title));
         }
         crate::agentdone::may_archive_from_command(board, by, s)?;
-        resolved.push(AskArchiveSession { key: s.key.clone(), title: s.title.clone(), reason: item.reason.clone(), at: s.last_activity });
+        resolved.push(AskArchiveSession { key: s.key.clone(), title: s.title.clone(), reason: item.reason.clone(), at: s.last_activity, worktree: may_take_its_worktree(board, s) });
     }
     Ok(AskArchive { option: a.option.clone(), sessions: resolved })
+}
+
+/// Whether archiving `s` may remove a worktree with it (`actions::clean_up_archived`): only the one
+/// made for it (`Session::own_worktree`), and not one you reuse for new work. A main checkout, a
+/// folder in no repo and a worktree made by hand are never a session's own.
+fn may_take_its_worktree(board: &Board, s: &crate::model::Session) -> bool {
+    s.own_worktree.is_some() && !crate::idle::holds_a_reusable(board, s)
 }
 
 /// Codealong's own words for what picking the archive choice does, replacing the bot's description
 /// so older devices show what it actually does.
 pub fn described(a: &AskArchive) -> String {
-    match a.sessions.as_slice() {
-        [one] => format!("Codealong archives “{}” (and removes its clean worktree), picked in Codealong on the bot's machine.", one.title),
+    let what = match a.sessions.as_slice() {
+        [one] => format!("“{}”", one.title),
         many => {
             let shown: Vec<String> = many.iter().take(3).map(|s| format!("“{}”", s.title)).collect();
             let tail = if many.len() > 3 { format!(", and {} more", many.len() - 3) } else { String::new() };
-            format!("Codealong archives {} sessions ({}{tail}) and removes their clean worktrees, picked in Codealong on the bot's machine.", many.len(), shown.join(", "))
+            format!("{} sessions ({}{tail})", many.len(), shown.join(", "))
         }
+    };
+    let worktrees = worktrees_said(&a.sessions).map(|w| format!(" {w}")).unwrap_or_default();
+    format!("Codealong archives {what}, picked in Codealong on the bot's machine.{worktrees}")
+}
+
+/// What `described` says of the worktrees that may go with `sessions`, and of which sessions it's
+/// true; nothing where none may. The card in the app says the same (src/botArchive.ts
+/// `worktreesSaid`).
+fn worktrees_said(sessions: &[AskArchiveSession]) -> Option<String> {
+    let theirs: Vec<&AskArchiveSession> = sessions.iter().filter(|s| s.worktree).collect();
+    match theirs.as_slice() {
+        [] => None,
+        [_] if sessions.len() == 1 => Some("Its worktree is removed only if nothing in it would be lost.".into()),
+        [one] => Some(format!("The worktree of “{}” is removed only if nothing in it would be lost.", one.title)),
+        all if all.len() == sessions.len() => Some("Each one's worktree is removed only if nothing in it would be lost.".into()),
+        some => Some(format!("{} of them have a worktree made for them, each removed only if nothing in it would be lost.", some.len())),
     }
 }
 

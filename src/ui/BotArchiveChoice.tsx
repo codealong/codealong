@@ -63,7 +63,7 @@ export function BotArchiveChoice({ archive, busy, archiving, note, done, compact
   const there = elsewhere && !stale ? 'Its machine archives them: pick it in Codealong there.' : null;
   const said = note?.text ?? stale ?? there;
   const multi = sessions.length > 1;
-  const terms = archiveTerms(eligible.length || sessions.length);
+  const terms = archiveTerms(eligible.length > 0 ? eligible : sessions);
   const btnLabel = archiving ? 'Archiving…' : archiveButton(selected.length, eligible.length);
   const tag = sessions.length === 1 ? 'Archives a session' : `Archives ${sessions.length} sessions`;
 

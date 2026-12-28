@@ -569,7 +569,7 @@ fn shares_its_worktree(board: &Board, archived: &crate::archived::ArchivedIndex,
 /// which is never removed: Codealong's own check keeps it (cleanup.rs), but its harness's exit
 /// doesn't know of the mark and would take a clean one. Hung up on instead, it stays, as it does
 /// where Mark as done keeps one a while (`actions::done`).
-fn holds_a_reusable(board: &Board, s: &Session) -> bool {
+pub(crate) fn holds_a_reusable(board: &Board, s: &Session) -> bool {
     crate::cleanup::own_lane(&board.lanes, s).is_some_and(|l| l.reuse.is_some())
 }
 

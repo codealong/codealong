@@ -3,6 +3,21 @@ import { allStaleNote, archiveButton, archiveSessionState, archiveTerms, pickedA
 import type { AskArchive } from './types';
 
 describe('bot archive ask words and live status checks', () => {
+  it('says a worktree may go only of the sessions it is true of', () => {
+    const inMain = { key: 'claude:claude:main', title: 'Main' };
+    const otter = { key: 'claude:claude:otter', title: 'Otter', worktree: true };
+    const kestrel = { key: 'claude:claude:kestrel', title: 'Kestrel', worktree: true };
+    const stay = 'Conversations stay on disk to unarchive.';
+    const one = 'At your click, Codealong archives this session if still idle and unchanged.';
+    const several = 'At your click, Codealong archives checked sessions if still idle and unchanged.';
+    expect(archiveTerms([inMain])).toBe(`${one} ${stay}`);
+    expect(archiveTerms([otter])).toBe(`${one} Its worktree is removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([inMain, inMain])).toBe(`${several} ${stay}`);
+    expect(archiveTerms([inMain, otter])).toBe(`${several} The worktree of “Otter” is removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([inMain, otter, kestrel])).toBe(`${several} 2 of them have a worktree made for them, each removed only if nothing in it would be lost. ${stay}`);
+    expect(archiveTerms([otter, kestrel])).toBe(`${several} Each one’s worktree is removed only if nothing in it would be lost. ${stay}`);
+  });
+
   it('detects when an offered session is no longer idle and unchanged', () => {
     const item = { at: 1000 };
     const idle = { archived: false, status: 'idle' as const, lastActivity: 1000, stalledSince: null };
@@ -30,9 +45,6 @@ describe('bot archive ask words and live status checks', () => {
     expect(allStaleNote(['Archived already', 'Archived already'])).toBe('All of these sessions have been archived already.');
     expect(allStaleNote(['Active since it asked'])).toBe('Active since it asked: nothing left to archive.');
     expect(allStaleNote(['Archived already', 'Working now'])).toBe('None of these sessions are still idle and unchanged.');
-
-    expect(archiveTerms(1)).toContain('this session');
-    expect(archiveTerms(2)).toContain('checked sessions');
 
     const a: AskArchive = { option: 'Archive ready sessions', sessions: [{ key: 'claude:claude:s1', title: 'Cleanup', at: 1000 }] };
     expect(pickedArchive(a, ['Archive ready sessions'])).toBe(true);

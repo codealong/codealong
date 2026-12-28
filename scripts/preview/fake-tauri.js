@@ -992,7 +992,7 @@ function withBots(out, opts) {
       option: 'Archive ready sessions',
       sessions: [
         { key: s1.key, title: s1.title, reason: 'Old navigation removed and merged 3d ago.', at: stale ? s1.lastActivity - min : s1.lastActivity },
-        { key: s2.key, title: s2.title, reason: 'Stopped 20d ago with no unsaved edits.', at: stale ? s2.lastActivity - min : s2.lastActivity },
+        { key: s2.key, title: s2.title, reason: 'Stopped 20d ago with no unsaved edits.', at: stale ? s2.lastActivity - min : s2.lastActivity, worktree: true },
       ],
     };
     var archiveAsk = {
@@ -1008,7 +1008,7 @@ function withBots(out, opts) {
         {
           question: archiveQ,
           options: [
-            { label: 'Archive ready sessions', description: 'Codealong archives 2 sessions (“' + s1.title + '”, “' + s2.title + '”) and removes their clean worktrees, picked in Codealong on the bot’s machine.' },
+            { label: 'Archive ready sessions', description: 'Codealong archives 2 sessions (“' + s1.title + '”, “' + s2.title + '”), picked in Codealong on the bot’s machine. The worktree of “' + s2.title + '” is removed only if nothing in it would be lost.' },
             { label: 'Keep open', description: 'Leave them in Idle for now.' },
           ],
           multiSelect: false,

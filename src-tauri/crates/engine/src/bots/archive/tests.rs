@@ -2,7 +2,7 @@ use super::*;
 use crate::bots::{apply_op_in, Bot, Op};
 use crate::config::{AccountCfg, BoundaryCfg, Config};
 use crate::fixtures::{lane, scratch, session};
-use crate::model::{Session, SessionBot, Status};
+use crate::model::{Lane, Origin, Reuse, Session, SessionBot, Status};
 use serde_json::json;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -79,6 +79,39 @@ fn resolve_populates_titles_and_rejects_active_bot_remote_or_boundary_veiled_ses
     assert!(resolve(&ask(&["claude:claude:queued"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err().contains("queued"));
     let err = resolve(&ask(&["claude:work:secret"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err();
     assert!(err.contains("boundary") && !err.contains("Corp secret"), "{err}");
+}
+
+/// What the choice says of a worktree, asked of a board with each kind of folder a session can be
+/// in: only one made for the session, and not reused, may go with it.
+#[test]
+fn says_a_worktree_may_go_only_of_the_sessions_it_is_true_of() {
+    let made = |key: &str, title: &str, path: &str| Session { own_worktree: Some(path.into()), cwd: path.into(), ..idle_session(key, title, NOW - 60_000) };
+    let linked = |path: &str, sessions: Vec<Session>| Lane { origin: Origin::Script, ..lane(path, sessions) };
+    let board = Board {
+        lanes: vec![
+            Lane { reuse: Some(Reuse::Free), ..lane("/r/app", vec![session("claude:claude:bot"), idle_session("claude:claude:main", "In the main checkout", NOW - 60_000)]) },
+            Lane { origin: Origin::Folder, ..lane("/notes", vec![idle_session("claude:claude:notes", "In no repo", NOW - 60_000)]) },
+            linked("/r/app-by-hand", vec![idle_session("claude:claude:hand", "Made by hand", NOW - 60_000)]),
+            linked("/r/app/.codealong/worktrees/calm-otter", vec![made("claude:claude:otter", "Calm otter", "/r/app/.codealong/worktrees/calm-otter")]),
+            linked("/r/app/.claude/worktrees/kestrel", vec![made("claude:claude:kestrel", "Kestrel", "/r/app/.claude/worktrees/kestrel")]),
+            Lane { reuse: Some(Reuse::Free), ..linked("/r/app/.claude/worktrees/reused", vec![made("claude:claude:reused", "Reused", "/r/app/.claude/worktrees/reused")]) },
+        ],
+        ..Board::default()
+    };
+    let said = |keys: &[&str]| {
+        let a = AskArchive { option: "Archive".into(), sessions: keys.iter().map(|k| AskArchiveSession { key: format!("claude:claude:{k}"), ..Default::default() }).collect() };
+        described(&resolve(&a, &board, &Config::default(), None, NOW).unwrap())
+    };
+    for (key, title) in [("main", "In the main checkout"), ("notes", "In no repo"), ("hand", "Made by hand"), ("reused", "Reused")] {
+        assert_eq!(said(&[key]), format!("Codealong archives “{title}”, picked in Codealong on the bot's machine."));
+    }
+    assert_eq!(said(&["otter"]), "Codealong archives “Calm otter”, picked in Codealong on the bot's machine. Its worktree is removed only if nothing in it would be lost.");
+    assert_eq!(said(&["kestrel"]), "Codealong archives “Kestrel”, picked in Codealong on the bot's machine. Its worktree is removed only if nothing in it would be lost.");
+    // Several: none, one of them, some and all.
+    assert_eq!(said(&["main", "reused"]), "Codealong archives 2 sessions (“In the main checkout”, “Reused”), picked in Codealong on the bot's machine.");
+    assert!(said(&["main", "otter"]).ends_with("machine. The worktree of “Calm otter” is removed only if nothing in it would be lost."), "{}", said(&["main", "otter"]));
+    assert!(said(&["main", "otter", "hand", "kestrel"]).ends_with(", and 1 more), picked in Codealong on the bot's machine. 2 of them have a worktree made for them, each removed only if nothing in it would be lost."), "{}", said(&["main", "otter", "hand", "kestrel"]));
+    assert!(said(&["otter", "kestrel"]).ends_with("machine. Each one's worktree is removed only if nothing in it would be lost."), "{}", said(&["otter", "kestrel"]));
 }
 
 #[test]
