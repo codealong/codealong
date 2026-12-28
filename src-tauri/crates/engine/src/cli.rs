@@ -1115,7 +1115,10 @@ pub fn main(args: &[String]) -> i32 {
         return account_check(group.as_deref(), boundary.as_deref(), json);
     }
     let mut client = Client::new(cli.verbose, starts_server(&cli.cmd), !json);
-    match run(cli.cmd, &mut client, json) {
+    let ran = run(cli.cmd, &mut client, json);
+    // What it noted in the ledger itself, with no server to (usage it read), goes in first.
+    crate::ledger::finish_notes();
+    match ran {
         Ok(()) => 0,
         Err(e) => {
             if json {
