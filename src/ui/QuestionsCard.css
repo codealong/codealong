@@ -1,0 +1,71 @@
+/* The card of questions docked over a message box (QuestionsCard.tsx): its top edge, dragged to
+   make it taller or shorter, and what gives way to it once it has been. How it fits its panel
+   until then is in SessionReply.css and QuestionList.css. */
+
+.ca-questions-card {
+  position: relative;
+}
+/* In the room over the card's first row, with a short bar at its middle to say it drags. */
+.ca-questions-grip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: var(--z-dropline);
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.ca-questions-grip::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--attn) 32%, transparent);
+  transition: background var(--dur-fast) ease-out;
+}
+.ca-questions-grip:hover::after,
+.ca-questions-grip:active::after {
+  background: color-mix(in srgb, var(--attn) 70%, transparent);
+}
+
+/* Dragged, it's as tall as you left it, or as what's in it where that's less: the question isn't
+   held to a share of the window, and a bot's words over it have more room as it grows. */
+.ca-questions-card.is-dragged {
+  box-sizing: border-box;
+  /* The 112px it keeps otherwise (SessionReply.css), with its padding. */
+  min-height: 136px;
+  max-height: var(--card-h);
+}
+.ca-questions-card.is-dragged :is(.ca-question-body, .ca-questions) {
+  max-height: none;
+}
+.ca-questions-card.is-dragged > .ca-botask-context {
+  max-height: max(220px, calc(var(--card-h) * 0.4));
+}
+/* What's over it gives way in turn, each by far the larger share until it has none left: the
+   conversation (SessionThread.css), what waits to be sent, then the header, from its foot, under
+   a head that names what's shown (PanelHead.css) and stays. A header with the title in it (the
+   peek's) stays whole. The room under what waits is its margin here, so that nothing of it shows
+   once it has none. */
+.ca-waitingruns:has(~ .ca-questions-card.is-dragged) {
+  flex-shrink: 100000;
+  min-height: 0;
+  margin-bottom: var(--space-2);
+  padding-bottom: 0;
+}
+.ca-panelhead ~ .ca-sessinsp-head:has(~ .ca-questions-card.is-dragged) {
+  flex-shrink: 1000;
+  min-height: 0;
+}
+/* Cut short, it fades out over its last line, as the conversation does over the message box: whole,
+   there's only its padding there (10px). Down to that padding, the mask has no height and none of
+   its first line shows. With a menu of its own open, which hangs out of it, it's not cut. */
+.ca-panelhead ~ .ca-sessinsp-head:has(~ .ca-questions-card.is-dragged):not(:has(.ca-menu, .ca-picker)) {
+  overflow: hidden;
+  -webkit-mask: linear-gradient(to top, transparent, #000 10px) bottom / 100% calc((100% - 10px) * 99) no-repeat;
+  mask: linear-gradient(to top, transparent, #000 10px) bottom / 100% calc((100% - 10px) * 99) no-repeat;
+}

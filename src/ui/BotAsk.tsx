@@ -19,6 +19,7 @@ import { readAnswers, readDraft, writeDraft } from '../drafts';
 import { absolute, ago, agoPhrase, count } from '../format';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed } from '../platform';
+import { setCardHeight } from '../questionsBox';
 import { errorText } from '../report';
 import { plainOf } from '../threadFind';
 import type { Answers, BotAsk as Asked, BotItem, Question, Session } from '../types';
@@ -30,7 +31,12 @@ import { BotWords } from './BotWords';
 import { Button, Chip, cx, Icon } from './primitives';
 import { BotMergeChoice, type MergeNote } from './BotMergeChoice';
 import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
+import { QuestionsCard } from './QuestionsCard';
 import { takesReply } from './replyWays';
+
+/** The tray is one card however many asks it goes through (`QuestionsCard`): it stays as tall as you
+ *  dragged it until none is left. */
+const TRAY = 'asks';
 
 /** Visible queued rows before collapsing the rest under "+N more asks". */
 const QUEUE_CAP = 3;
@@ -310,6 +316,12 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
     if (still.length !== closedKeys.length) setClosedKeys(still);
   }, [bot?.asks, closedKeys]);
 
+  // Its last ask settled, the next one's card comes at its usual height.
+  const settled = !!bot && !bot.asks?.length;
+  useEffect(() => {
+    if (settled) setCardHeight(botId, TRAY, null);
+  }, [settled, botId]);
+
   if (!bot || !open.length) return null;
 
   const active = open.find((a) => askKeyOf(a) === ui.selected) ?? open[0];
@@ -327,7 +339,7 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
   return (
     // What it names (a bot, a session, a file, a picture) is on its Mac, which may be another of yours.
     <BotWords bot={bot} session={active.session} at={active.at}>
-      <div className={cx('ca-composer is-approval is-questions ca-botask-tray', ui.folded && 'is-folded', compact && 'is-compact')} role="group" aria-label={`${bot.name} asks you`}>
+      <QuestionsCard owner={bot.id} card={TRAY} folded={ui.folded} grows={!choicesOnly} className={cx('ca-botask-tray', compact && 'is-compact')} role="group" aria-label={`${bot.name} asks you`}>
         <ActiveAskBody
           key={activeKey}
           bot={bot}
@@ -372,7 +384,7 @@ export function BotAskOver({ bot, session, now = 0, compact = false, keys = fals
             )}
           </div>
         )}
-      </div>
+      </QuestionsCard>
     </BotWords>
   );
 }

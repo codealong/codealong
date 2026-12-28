@@ -22,6 +22,7 @@ import { HeldMessages, useHeldMessages } from './HeldMessages';
 import { Markdown, MarkdownLine } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
 import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
+import { QuestionsCard } from './QuestionsCard';
 import { RunContext } from './RunButton';
 import { boundedSet } from './replyWays';
 import { SessionLink } from './SessionLink';
@@ -377,7 +378,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   // Questions that can only be answered where it runs still show here, to read before you go.
   if (pending?.cannot && pending.questions?.length) {
     return (
-      <div className={cx('ca-composer is-approval is-questions is-elsewhere', folded && 'is-folded')}>
+      <QuestionsCard owner={s.key} card={pending.id} folded={folded} className="is-elsewhere">
         {folded ? (
           <FoldedQuestions question={pending.questions[0].question} more={pending.questions.length - 1} held={heldList.length} onFold={fold} />
         ) : (
@@ -394,7 +395,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
             <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={pending.cannot} note={note} onOpen={onOpen} />
           </>
         )}
-      </div>
+      </QuestionsCard>
     );
   }
   // A held message or a call that can only be answered where it runs still shows here, to read
@@ -879,13 +880,13 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
   const q = questions[at];
   if (folded)
     return (
-      <div className="ca-composer is-approval is-questions is-folded">
+      <QuestionsCard owner={session.key} card={call} folded>
         <FoldedQuestions question={q.question} more={questions.length - 1} held={held.length} onFold={onFold} />
-      </div>
+      </QuestionsCard>
     );
   // The foot is its buttons, and what's happening or went wrong: what Decline does is on it.
   return (
-    <div className="ca-composer is-approval is-questions">
+    <QuestionsCard owner={session.key} card={call}>
       {form?.says && <Plan session={form.session} text={form.says} runnable />}
       {/* A question's words are Markdown: the files they name are on the session's device. */}
       <ImagesFrom.Provider value={shortOf(session.key)}>
@@ -926,6 +927,6 @@ function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, 
           </Button>
         )}
       </div>
-    </div>
+    </QuestionsCard>
   );
 }
