@@ -62,7 +62,7 @@ fn send_close(ag: &Agent, id: &str) -> Result<()> {
     let already_gone = match &closed {
         Ok(_) => true,
         Err(_) if ag.client.is_closed() => true,
-        Err(e) => e.to_string().to_ascii_lowercase().contains("session not found"),
+        Err(e) => super::lost::not_held(e) || e.to_string().to_ascii_lowercase().contains("session not found"),
     };
     if already_gone { Ok(()) } else { closed.map(|_| ()) }
 }

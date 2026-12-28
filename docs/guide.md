@@ -867,8 +867,10 @@ message picks it up again in a new process of its agent, says it was cut off, an
 cut ended may read as one you rejected, which you didn't. A session that last did something more
 than an hour before is left for you, since Codealong was gone a while. Each cut is told once; a
 session cut off again straight after a few times running (its agent dies as it's picked up) is
-left for you, with a notice. An automatic review is carried on by its round instead (*Automatic
-reviews*).
+left for you, with a notice. A Claude Code session Codealong runs has a process of its own: one
+that ends partway through a turn (killed, crashed) is carried on the same way, and one that ends
+between turns is picked up again by your next message, or by a model or mode you pick for it. An
+automatic review is carried on by its round instead (*Automatic reviews*).
 `codealong session wait` on such a session (a Codex helper, say) waits through the restart and
 the carrying on, rather than coming back with the cut. `[sessions] continue_after_restart = false`
 (Settings › Automation) turns that off.

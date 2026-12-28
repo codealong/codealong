@@ -594,6 +594,13 @@ impl crate::harness::Acp for ClaudeCode {
     fn said_going_in(&self) -> Option<&'static str> {
         Some(transcript::CANCELLED_TO_GO_IN)
     }
+
+    /// claude-agent-acp runs a `claude` for each session, and fails the turn of one that ended
+    /// with "Internal error: The Claude Agent process exited unexpectedly. Please start a new
+    /// session." (0.114.0, `dist/v1/acp-agent.js` `processDied`).
+    fn session_ended(&self, error: &Value) -> bool {
+        error.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("process exited unexpectedly"))
+    }
 }
 
 

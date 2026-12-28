@@ -272,6 +272,23 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   switches uniformly across all hosted ACP adapters (`Hosted::pending_model`, `pending_effort`) so
   they apply right after the running turn ends and before any queued prompt starts. See
   `.claude/rules/antigravity.md`.
+- claude-agent-acp runs a `claude` for each session, and one can end with the adapter going on
+  (0.114.0, `dist/v1/acp-agent.js` `processDied`; its log says "Session <id>: Claude Agent process
+  died: Claude Code process exited with code 143"). The turn it was taking fails with `-32603`
+  "Internal error: The Claude Agent process exited unexpectedly. Please start a new session.", and
+  the adapter forgets the session: every request about it after gets `-32002` "Resource not found"
+  with `data.sessionId` (`RequestError.sessionNotFound`), until `session/resume` starts it another
+  `claude`, conversation and all. No session need be new. One that ends between turns the adapter
+  tells no client but AIR of, so the next request is the first Codealong hears of it
+  (`acp/lost.rs`, `Acp::session_ended`). A stream that ends without the process (`query stream
+  error` in the log, never seen here) leaves a session every prompt to which fails with "The Claude
+  Agent session has ended", and which a `session/resume` with the same folder and options hands
+  back as it is: it would need a `session/close` first.
+- What ended them all at once (2026-12-28: the 22 Claude Code sessions four adapters held, all but the
+  one whose agent did it) was an agent's `pkill -f "xcodebuild …" -u $(id -u)`: BSD's `pkill` reads
+  no options after the first pattern, so `-u` and `501` were patterns too, and with `-f` they're in
+  most command lines (`/tmp/claude-501/…`). Options go first: `pkill -u "$(id -u)" -f …`, tried
+  with `pgrep` before.
 - The adapter processes, one per account and children of Codealong's server (serve.rs), their stderr logs and
   `hosted.json`: `acp.rs` (header, `agent`, `log_path`, `remembered_path`). An adapter goes by
   what `initialize` told it Codealong takes and the managed package version it was launched on
