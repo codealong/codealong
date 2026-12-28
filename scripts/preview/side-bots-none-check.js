@@ -13,7 +13,7 @@
     })
     .then(function (page) {
       check('New bot makes one', /New bot/.test(page.textContent), page.textContent.slice(0, 120));
-      check('its name has the keyboard', document.activeElement === q('.ca-botdlg-name', page));
+      check('what it should do has the keyboard', document.activeElement === q('textarea[aria-label="What it should take care of"]', page));
       // Its lede stays short, and says a session can make one for you instead.
       var lede = page.querySelector('.ca-dialog-lede');
       check('its lede says a session can make one', lede && /start a session and ask it to make/.test(lede.textContent), lede && lede.textContent);

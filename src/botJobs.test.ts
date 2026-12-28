@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { accountsWith, BY_HAND, FIRST_RUN, freeBotName, JOBS, jobOf, makeOp, needSays, ruleOf } from './botJobs';
+import * as fx from './testing/fixtures';
+import type { Mcp } from './types';
+import { newBot } from './ui/BotDialog';
+
+const mail = JOBS.find((j) => j.id === 'inbox')!.needs!;
+const read = (account: string, ...names: string[]): Mcp => ({ account, servers: names.map((name) => ({ name, from: 'connector' })), asOf: fx.NOW });
+
+describe('a new bot’s times', () => {
+  // Each is held to be one a schedule takes by the engine's bots/make.rs `the_times_new_bot_writes_are_read`.
+  it('are written as a schedule’s are', () => {
+    const at = (often: typeof BY_HAND.often, over = {}) => ruleOf({ ...BY_HAND, often, ...over });
+    expect(at('weekdays')).toBe('weekdays 9:00');
+    expect(at('daily', { at: '18:30' })).toBe('daily 18:30');
+    expect(at('weekly', { day: 'fri', at: '16:00' })).toBe('fri 16:00');
+    expect(at('monthly')).toBe('monthly 1 9:00');
+    expect(at('hourly')).toBe('every 1h');
+    expect(at('other', { rule: ' mon,thu 10:30 ' })).toBe('mon,thu 10:30');
+  });
+
+  it('are none for a bot only you wake', () => {
+    expect(ruleOf(BY_HAND)).toBeNull();
+  });
+});
+
+describe('making one', () => {
+  const bot = { ...newBot(''), name: 'Morning brief', prompt: 'Tell me what changed.' };
+
+  it('makes the schedule that wakes it and sends its first run with it', () => {
+    const op = makeOp(bot, { ...BY_HAND, often: 'weekdays' }, true);
+    expect(op).toMatchObject({ op: 'make', bot: { name: 'Morning brief' }, wakes: [{ name: 'Morning brief', rule: 'weekdays 9:00' }], first: FIRST_RUN });
+    // What a schedule starts says nothing to you unless it's told to, which you wouldn't know to ask.
+    expect(op.op === 'make' && op.wakes[0].prompt).toContain('`say` tool');
+  });
+
+  it('wakes it with nothing, and sends it nothing, where you chose that', () => {
+    expect(makeOp(bot, BY_HAND, false)).toMatchObject({ wakes: [], first: '' });
+  });
+
+  it('never has it ask before it changes anything, or do more than its account may', () => {
+    expect(makeOp(bot, BY_HAND, false)).toMatchObject({ bot: { may: { wake: false } } });
+    expect('asksFirst' in bot).toBe(false);
+  });
+});
+
+describe('the jobs to start from', () => {
+  it('are known by their words until you change them', () => {
+    for (const j of JOBS.filter((x) => !x.watches)) expect(jobOf(`${j.prompt}\n`)).toBe(j);
+    expect(jobOf('Give me a brief')).toBeUndefined();
+    expect(jobOf('')).toBeUndefined();
+  });
+
+  it('say what they do without a word of Codealong’s own', () => {
+    for (const j of JOBS) expect(j.prompt).not.toMatch(/standing prompt|worktree|harness|codealong [a-z]+ /);
+  });
+
+  it('are named so that a second one can be made', () => {
+    const bots = [fx.bot({ name: 'Morning brief' }), fx.bot({ name: 'morning brief 2' })];
+    expect(freeBotName('Morning brief', bots)).toBe('Morning brief 3');
+    expect(freeBotName('Weekly report', bots)).toBe('Weekly report');
+  });
+});
+
+describe('what a job reads', () => {
+  const accounts = [{ name: 'atlas' }, { name: 'kestrel' }];
+
+  it('is found on the accounts with a connector for it, whatever it’s called', () => {
+    const mcp = [read('atlas', 'Figma', 'Google Calendar'), read('kestrel', 'Microsoft 365'), read('gone', 'Gmail')];
+    expect(accountsWith(mail, mcp, accounts)).toEqual([{ account: 'kestrel', server: 'Microsoft 365' }]);
+  });
+
+  it('is said for the account the bot starts on', () => {
+    const mcp = [read('atlas', 'Figma'), read('kestrel', 'claude.ai Gmail')];
+    expect(needSays(mail, mcp, accounts, 'kestrel')).toEqual({ ok: true, text: 'claude.ai Gmail, on kestrel' });
+    expect(needSays(mail, mcp, accounts, 'atlas')).toMatchObject({ ok: false, text: expect.stringContaining('connected on kestrel') });
+    expect(needSays(mail, [read('atlas', 'Figma')], accounts, '')).toMatchObject({ ok: false, text: expect.stringContaining('None of your accounts') });
+  });
+
+  it('isn’t said to be missing before anything was read', () => {
+    expect(needSays(mail, undefined, accounts, '')).toBeNull();
+    expect(needSays(mail, [{ ...read('atlas'), asOf: null }], accounts, '')).toBeNull();
+  });
+});

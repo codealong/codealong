@@ -28,6 +28,7 @@ pub mod archive;
 pub mod cross;
 pub mod handover;
 pub mod home;
+pub mod make;
 pub mod merge;
 pub mod owner;
 mod transfer;
@@ -101,6 +102,14 @@ pub fn id_of_stand_in(key: &str) -> Option<&str> {
 /// The bots, as written.
 pub fn path() -> PathBuf {
     support_dir().join("bots.json")
+}
+
+/// Where the sessions of a bot in no project start, among Codealong's chats (`chats`): the same
+/// folder for each, where any other chat has a new one (start.rs `chat_folder_in`). A harness keeps
+/// what you let a session do from then on ("don't ask again") by its folder, so in a new one the
+/// bot's next session would ask you all of it again.
+pub(crate) fn chat_folder_in(chats: &std::path::Path, id: &str) -> PathBuf {
+    chats.join(format!("bot-{}", id.trim_start_matches("b-")))
 }
 
 /// A bot's own folder: its notes, and what it keeps between sessions (runbooks, state files,
@@ -304,6 +313,14 @@ pub enum Op {
     Save { bot: Bot },
     /// Makes a new bot of a session of yours, which goes on as the bot's first (`adopt_in`).
     Adopt { bot: Bot, session: String },
+    /// Makes a new bot with the schedules that wake it and what it's sent first, all or none
+    /// (make.rs): New bot's page.
+    Make {
+        bot: Bot,
+        wakes: Vec<make::Wake>,
+        /// Sent as soon as it's made, as yours; empty for nothing.
+        first: String,
+    },
     /// Removes a bot: its session is marked done once its turn is over (`Runs::leaving`), and its
     /// notes are kept in its folder. The schedules that wake it go with it when `with_schedules` says so (Bot settings' Delete
     /// bot…, `bot remove --with-schedules`); else it isn't removed while any does.
@@ -415,7 +432,7 @@ pub enum Op {
 #[cfg_attr(feature = "ts-bindings", ts(rename = "BotOpResult"))]
 #[serde(untagged)]
 pub enum OpResult {
-    /// `Op::Save`, `Op::Adopt` and `Op::Pause`.
+    /// `Op::Save`, `Op::Adopt`, `Op::Make` and `Op::Pause`.
     Bot(Bot),
     /// `Op::Remove`.
     Removed { removed: String },
@@ -880,6 +897,7 @@ pub(crate) fn apply_locked(support: &std::path::Path, op: Op, by: Option<&str>, 
     let out = match op {
         Op::Save { bot } => OpResult::Bot(save_in(support, bot, by, cfg, now)?),
         Op::Adopt { bot, session } => OpResult::Bot(adopt_in(support, bot, &session, by, board, cfg, now)?),
+        Op::Make { bot, wakes, first } => OpResult::Bot(make::make_in(support, bot, wakes, &first, by, board, cfg, now)?),
         Op::Remove { id, with_schedules, shown } => {
             let bot = found(&load_in(support)?, &id)?;
             let file = schedules::load_in(support)?;

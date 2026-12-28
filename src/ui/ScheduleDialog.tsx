@@ -9,12 +9,13 @@
 // what's saved (schedules/mod.rs `check`) and says why it can't be.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { scheduleOp, scheduleTimes } from '../api';
+import { scheduleOp } from '../api';
 import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
 import { asksRunsOn, fireCommand, preferOptions, scheduleLanes, scheduleSessions, sessionFolder } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Board, BotItem, DevicesView, Schedule, ScheduleEvent, ScheduleRunsOn, ScheduleTimes, ScheduleWhen, StartPlace } from '../types';
+import type { Board, BotItem, DevicesView, Schedule, ScheduleEvent, ScheduleRunsOn, ScheduleWhen, StartPlace } from '../types';
+import { nextTime, useRuleTimes } from '../useRuleTimes';
 import { AgentPromptBox } from './AgentPromptBox';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
@@ -497,24 +498,7 @@ function SpareFields({ when, setWhen }: { when: Extract<ScheduleWhen, { kind: 's
 
 /** Show upcoming times only for a clock the window can actually preview. */
 function TimeFields({ when, setWhen, runsOn, linked }: { when: Extract<ScheduleWhen, { kind: 'time' }>; setWhen: (w: ScheduleWhen) => void; runsOn: ScheduleRunsOn; linked: boolean }) {
-  const [times, setTimes] = useState<ScheduleTimes | null>(null);
-  // A time is read back as it's written: in words and its next few times, or why it can't be.
-  const rule = linked ? null : when.rule;
-  useEffect(() => {
-    if (rule === null) return;
-    let live = true;
-    const t = setTimeout(() => {
-      scheduleTimes(rule).then(
-        (r) => live && setTimes(r),
-        // The preview is a help, not the check: saving says what's wrong.
-        () => live && setTimes(null),
-      );
-    }, 200);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [rule]);
+  const times = useRuleTimes(linked ? null : when.rule);
 
   return (
     <div className="ca-field">
@@ -529,7 +513,7 @@ function TimeFields({ when, setWhen, runsOn, linked }: { when: Extract<ScheduleW
       <small className={times?.problem ? 'ca-form-error' : undefined}>
         {linked ? 'Times use the home machine’s clock.' : times?.problem ??
           (times && times.next.length > 0
-            ? `${times.words}. Next: ${times.next.map((t) => new Date(t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })).join(', ')}.`
+            ? `${times.words}. Next: ${times.next.map(nextTime).join(', ')}.`
             : `Weekdays 9:00, mon,thu 10:30, daily 6pm, every 2h, every 30m weekdays 09:00-18:00, monthly 1 9:00, once 2026-10-21 15:00, or cron 0 9 * * 1-5. On ${runsOn.kind === 'this' ? 'this machine’s clock' : 'each machine’s own clock'}.`)}
       </small>
     </div>

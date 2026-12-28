@@ -2100,7 +2100,11 @@ repo: string, number: number, merged: boolean, queued: boolean,
  */
 commit: string | null, };
 
-export type BotOp = { "op": "save", bot: Bot, } | { "op": "adopt", bot: Bot, session: string, } | { "op": "remove", id: string, with_schedules?: boolean, 
+export type BotOp = { "op": "save", bot: Bot, } | { "op": "adopt", bot: Bot, session: string, } | { "op": "make", bot: Bot, wakes: Array<BotWake>, 
+/**
+ * Sent as soon as it's made, as yours; empty for nothing.
+ */
+first: string, } | { "op": "remove", id: string, with_schedules?: boolean, 
 /**
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.
@@ -2130,6 +2134,16 @@ export type BotStatusLine = { line: string, at: number,
 session: string, };
 
 export type BotTeam = { project: string, room: string, you: string, };
+
+export type BotWake = { 
+/**
+ * What Schedules calls it: with a number after it where there's one of that name.
+ */
+name: string, 
+/**
+ * Its time, as a schedule's is written (rule.rs): `weekdays 9:00`.
+ */
+rule: string, prompt: string, };
 
 export type BoundaryCfg = { name: string, 
 /**

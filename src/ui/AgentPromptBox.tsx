@@ -6,9 +6,10 @@
 //
 // The box shows what the agent is told: the instructions you wrote, else the default ones, which
 // are saved as no text at all, so a later default goes on applying. What's written is kept as the
-// box loses the keyboard; the agent as it's picked.
+// box loses the keyboard, or as it's written where the page around the box goes by it (`live`, New
+// bot's); the agent as it's picked.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AUTO, isAuto } from '../start';
 import type { Lane, RoutingGroup, StartAccount, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
@@ -44,24 +45,30 @@ export interface AgentPromptBoxProps {
   /** What going back to the default instructions says. */
   defaultLabel?: string;
   disabled?: boolean;
+  /** `onPrompt` hears what's written as it's written. */
+  live?: boolean;
+  /** The box itself, for a page that gives it the keyboard. */
+  boxRef?: RefObject<HTMLTextAreaElement | null>;
   onAgent: (account: string, model: string, effort: string) => void;
   onPrompt: (prompt: string) => void;
 }
 
-export function AgentPromptBox({ accounts, groups = [], autoGroup, lanes = [], usage, now, account, model, effort, prompt, defaultPrompt, label, hint, autoTitle, autoSays, defaultLabel = 'Use the default instructions', disabled, onAgent, onPrompt }: AgentPromptBoxProps) {
+export function AgentPromptBox({ accounts, groups = [], autoGroup, lanes = [], usage, now, account, model, effort, prompt, defaultPrompt, label, hint, autoTitle, autoSays, defaultLabel = 'Use the default instructions', disabled, live, boxRef, onAgent, onPrompt }: AgentPromptBoxProps) {
   const group = useMemo(() => (autoGroup ? (groups.find((g) => g.name === autoGroup) ?? null) : null), [autoGroup, groups]);
   const auto = useMemo(() => ({ title: autoTitle, says: autoSays, groups, group, lanes }), [autoTitle, autoSays, groups, group, lanes]);
 
-  const shown = prompt.trim() || defaultPrompt;
+  const shown = prompt.trim() ? prompt : defaultPrompt;
   const [draft, setDraft] = useState(shown);
   // What's saved, or gone back to the default, shows; what's being written stays until it's kept.
-  useEffect(() => setDraft(shown), [shown]);
-  const keep = () => {
-    const written = draft.trim();
+  // Kept as it's written, what shows has the spaces that are only on their way to a word.
+  useEffect(() => setDraft((d) => (d.trim() === shown.trim() ? d : shown)), [shown]);
+  const keep = (text = draft) => {
+    const written = text.trim();
     const next = written === defaultPrompt.trim() || written === '' ? '' : written;
     if (next !== prompt.trim()) onPrompt(next);
   };
-  const box = useRef<HTMLTextAreaElement>(null);
+  const own = useRef<HTMLTextAreaElement>(null);
+  const box = boxRef ?? own;
   return (
     <div className="ca-agentbox">
       <div
@@ -72,7 +79,7 @@ export function AgentPromptBox({ accounts, groups = [], autoGroup, lanes = [], u
           box.current?.focus();
         }}
       >
-        <BoxText ref={box} value={draft} lines={12} hint={hint} aria-label={label} disabled={disabled} spellCheck={false} onChange={(e) => setDraft(e.target.value)} onBlur={keep} />
+        <BoxText ref={box} value={draft} lines={12} hint={hint} aria-label={label} disabled={disabled} spellCheck={false} onChange={(e) => { setDraft(e.target.value); if (live) keep(e.target.value); }} onBlur={() => keep()} />
         <div className="ca-composer-tools">
           {/* With no default (a schedule's), there's nothing to go back to. */}
           {prompt.trim() && defaultPrompt.trim() && (

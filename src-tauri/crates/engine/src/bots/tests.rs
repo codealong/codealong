@@ -39,6 +39,13 @@ fn a_name_makes_a_slug_of_lowercase_letters_digits_and_dashes() {
 }
 
 #[test]
+fn a_bot_in_no_project_has_one_folder_for_all_its_sessions() {
+    let chats = std::path::Path::new("/c/chats");
+    assert_eq!(chat_folder_in(chats, "b-12ab"), chats.join("bot-12ab"));
+    assert_ne!(chat_folder_in(chats, "b-12ab"), chat_folder_in(chats, "b-34cd"));
+}
+
+#[test]
 fn a_bot_is_found_by_its_id_its_slug_written_either_way_or_its_name() {
     let file = File { bots: vec![Bot { name: "Security obligations".into(), ..bot("b-1", "security") }, bot("b-2", "release")] };
     for name in ["b-1", "security", "bot:security", "SECURITY", "security obligations", " Security Obligations ", "codealong://bot/security", "codealong://bot/b-1", "Codealong://Bot/bot:security/?x=1"] {

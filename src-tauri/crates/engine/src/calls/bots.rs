@@ -123,7 +123,7 @@ pub(super) fn bot_op(c: &Ctx, mut op: crate::bots::Op, face: Option<crate::emble
     if let Some(result) = put_away_there(c, &op) {
         return result;
     }
-    if let (crate::bots::Op::Save { bot } | crate::bots::Op::Adopt { bot, .. }, Some(face)) = (&mut op, face) {
+    if let (crate::bots::Op::Save { bot } | crate::bots::Op::Adopt { bot, .. } | crate::bots::Op::Make { bot, .. }, Some(face)) = (&mut op, face) {
         // Only a bot that will save wears it.
         if let Some(why) = crate::bots::wont_save(bot, &cfg) {
             return Err(why);

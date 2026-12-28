@@ -16,7 +16,7 @@
   var watchSelect = function () { return q('select[aria-label="What it keeps watch over"]', dialog()); };
   var options = function () { return all('option', watchSelect()).map(function (o) { return { id: o.value, label: o.textContent }; }); };
   var buttonOf = function (text) { return all('button', dialog()).filter(function (b) { return b.textContent.trim() === text; })[0]; };
-  var saves = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'save'; }).map(function (o) { return o.bot; }); };
+  var saves = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'save' || o.op === 'make'; }).map(function (o) { return o.bot; }); };
   var watches = function () { return sent('schedule_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'orchestrate'; }); };
   var pick = function (value) {
     var sel = watchSelect();
@@ -28,7 +28,8 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
   };
   var shows = function () { var e = q('.ca-botdlg-face .ca-emblem', dialog()); return e ? e.textContent : ''; };
-  var prompt = function () { return q('textarea[aria-label="Its standing prompt"]', dialog()); };
+  // A new bot's box asks what it should do; one there is has its standing prompt.
+  var prompt = function () { return q('textarea[aria-label="Its standing prompt"], textarea[aria-label="What it should take care of"]', dialog()); };
   var project;
   say('bot watch check: waiting for Sessions');
   until(function () { return q('.ca-orchestrators [id$="::bot:b-rel"]'); }, 20000, 'Release captain’s row')
