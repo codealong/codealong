@@ -12,8 +12,8 @@
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); };
-  var reviewsPill = function () { return document.querySelector('.ca-notch-body .ca-hud-pill.is-reviews'); };
+  var pill = function (key) { return document.querySelector('.ca-notch-body .ca-line [data-key="' + key + '"]'); };
+  var reviewRing = function (n) { return document.querySelectorAll('.ca-notch-body .ca-line-bead.is-reviews')[n]; };
   var sessionTitle = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title'); return t ? t.textContent.trim() : ''; };
   var prTitle = function () { var t = document.querySelector('.ca-notch-session .ca-prreview .ca-prinsp-title'); return t ? t.textContent.trim() : ''; };
   var prNumber = function () { var t = document.querySelector('.ca-notch-session .ca-prreview .ca-insp-call'); return t ? t.textContent.trim() : ''; };
@@ -77,16 +77,13 @@
       if (items.length < 2 || prs.length < 2) throw new Error('the board needs two sessions and two PRs (' + items.length + ' and ' + prs.length + ')');
       window.__emit('bar-feed', fd);
       enter();
-      return until(function () { return is('pills') && reviewsPill(); }, 3000, 'its pills');
+      return until(function () { return is('line') && reviewRing(1); }, 3000, 'its line');
     })
     .then(function () { return wait(500); })
     .then(function () {
-      check('the reviews pill counts both', /2 to review/.test(reviewsPill().textContent), reviewsPill().textContent);
-      // Two reviews: the pill drops a menu to pick one. The stub answers no menu, so the count
-      // beside the camera is the way in: it opens the first review.
-      var count = document.querySelector('.ca-notch-count.is-reviews');
-      check('the reviews count beside the camera is a button', !!count && count.tagName === 'BUTTON');
-      count.click();
+      var words = document.querySelector('.ca-notch-body .ca-line-kind.is-reviews .ca-line-words').textContent.trim();
+      check('the line has both reviews, and counts them', words === '2 reviews' && !reviewRing(2), words);
+      reviewRing(0).click();
       return until(showsReview(prs[0]), 4000, 'the first review');
     })
     .then(function () { return wait(700); })
@@ -94,7 +91,7 @@
       check('a click opens the notch on the PR’s card', is('session') && is('open') && prTitle() === prs[0].title, prTitle());
       check('takes the keyboard', keysCalls().join() === 'true', keysCalls().join());
       check('the cursor is in its box', document.activeElement && document.activeElement.tagName === 'TEXTAREA' && !!document.activeElement.closest('.ca-prreview-box'));
-      check('the reviews pill is marked', reviewsPill().classList.contains('is-peeked'));
+      check('it is marked on the line, and the other review isn’t', reviewRing(0).classList.contains('is-shown') && !reviewRing(1).classList.contains('is-shown'));
       check('Next says how many wait after this one, the sessions among them', nextSays() === String(items.length + prs.length - 1), nextSays());
       var labels = Array.prototype.map.call(document.querySelectorAll('.ca-notch-session .ca-hotkeys .ca-hotkey:not(.is-more):not(.is-split-more)'), function (b) { return b.textContent; });
       check('the head has the PR’s actions with their keys, back, next and ×', /^Snooze · [^|]+⇧⌘H\|Review with⌃⌘R\|GitHub⌃⌘G\|Back⌃-\|Next\d*⌘\]\|$/.test(labels.join('|')), labels.join('|'));
@@ -109,7 +106,7 @@
     })
     .then(function () {
       check('and from the last review to the session whose turn ended', true);
-      check('its pill is marked and the reviews pill isn’t', pill(items[1].key).classList.contains('is-peeked') && !reviewsPill().classList.contains('is-peeked'));
+      check('which is marked on the line, and no review is', pill(items[1].key).classList.contains('is-shown') && !reviewRing(0).classList.contains('is-shown') && !reviewRing(1).classList.contains('is-shown'));
       key({ key: 'ArrowUp', altKey: true, shiftKey: true });
       return until(showsReview(prs[1]), 3000, '⌥⇧↑ back to the review');
     })

@@ -182,7 +182,7 @@
         var item = Object.assign({}, fed[key], { group: 'unread', status: 'unread', asks: false, snoozedUntil: null, hidden: false });
         window.__emit('bar-feed', Object.assign({}, feed, { showKeys: !window.__PREVIEW_KEYS_HELD__, loading: false, items: [item], recent: [], snoozed: [], reviews: [], due: [], todos: [] }));
         shape.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        var pill = await until(function () { return q('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); }, 10000, 'no pill for “' + picked.title + '” in the notch');
+        var pill = await until(function () { return q('.ca-notch-body .ca-line [data-key="' + key + '"]'); }, 10000, 'no pill for “' + picked.title + '” in the notch');
         // Once it's open, as the pointer would find it.
         await wait(500);
         pill.click();

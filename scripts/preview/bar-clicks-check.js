@@ -1,8 +1,8 @@
-// Checks what clicks on the floating bar do (Bar.tsx): a click on a session's pill shows the
+// Checks what clicks on the floating bar do (Bar.tsx): a click on a session on its line shows the
 // session in Codealong's window once it's clear no second click follows, a double-click opens it
-// where it lives without showing it in Codealong first, and a session picked from a folded pill's
-// menu or the recent pill's shows in Codealong too. The same pills and menus serve the bar in the
-// notch. The engine folds pills only on a busy day, and lists recent sessions only after a day of
+// where it lives without showing it in Codealong first, and a session picked from the menu of
+// the ones the line counts or of the recent ones shows in Codealong too. The same line and menus serve the bar in the
+// notch. The line counts some only on a busy day, and lists recent sessions only after a day of
 // work, so the bar shows sessions of the check's own in place of the feed's: one that needs you,
 // enough whose turn it is to fold, and three recent ones. Clicks and menu picks ask nothing of the
 // engine that reads the board, so the sessions need be on no board.
@@ -10,14 +10,16 @@
 (function () {
   var UNREAD = 12;
   var RECENT = 3;
+  // More at work than have a light of their own (queueLine.ts `LIGHTS_ALONE`).
+  var WORKING = 7;
   var now = Date.now();
-  // Titles long enough that a pill is as wide as one gets, so the bar folds.
   var made = function (n, group) {
     var key = 'claude:claude:bar-clicks-check-' + n;
     return { key: key, group: group, status: group === 'recent' ? 'idle' : group, asks: false, title: 'Bar clicks session ' + (n + 1) + ', with a title as long as they get', account: 'claude', laneId: '/tmp/bar-clicks-check', callsign: 'bar-clicks-check', project: '', hidden: false, detail: null, since: now - (n + 1) * 60e3, openTarget: 's|' + key + '|focus', target: null, snoozedUntil: null, stoppable: false };
   };
   var items = [made(0, 'needs')];
   for (var n = 1; n <= UNREAD; n++) items.push(made(n, 'unread'));
+  for (var w = 0; w < WORKING; w++) items.push(made(1 + UNREAD + RECENT + w, 'working'));
   var recent = [];
   for (var r = 0; r < RECENT; r++) recent.push(made(1 + UNREAD + r, 'recent'));
   var all = items.concat(recent);
@@ -33,7 +35,7 @@
 
   var tryMenu = function (name, selector, group) {
     var pill = document.querySelector(selector);
-    check(name + ': the bar has the pill', !!pill);
+    check(name + ': the bar has it', !!pill);
     if (!pill) return Promise.resolve();
     var opens = calls('open_from_bar').length;
     var shows = calls('show_main').length;
@@ -86,9 +88,9 @@
   until(function () { return document.querySelector('.ca-hud [data-key]'); }, 20000)
     .then(function () { return wait(300); })
     .then(clickPill)
-    // Not the copies drawn out of sight to measure them, which carry data-fold and data-recent.
-    .then(function () { return tryMenu('a folded pill’s menu', '.ca-hud .ca-hud-fold:not([data-fold])', 'unread'); })
-    .then(function () { return tryMenu('the recent pill’s menu', '.ca-hud .is-recent:not([data-recent])', 'recent'); })
+    .then(function () { return tryMenu('the menu of the ones counted', '.ca-hud .ca-line-bead.is-more.is-unread', 'unread'); })
+    .then(function () { return tryMenu('the recent count’s menu', '.ca-hud .ca-hud-aside.is-recent', 'recent'); })
+    .then(function () { return tryMenu('the lights’ menu', '.ca-hud .ca-line-close', 'working'); })
     .then(done)
     .catch(stopped);
 })();

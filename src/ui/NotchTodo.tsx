@@ -1,12 +1,12 @@
-// A todo that waits on you, under the pills of the bar docked in the notch (Notch.tsx), in the
-// place a session takes (NotchSession.tsx): a click on the due or ready pill, or on the due count
-// beside the camera, opens the notch into the todo's card (TodoCard.tsx), dark as the notch is. It
+// A todo that waits on you, under the line of the bar docked in the notch (Notch.tsx), in the
+// place a session takes (NotchSession.tsx): a click on the todo on the line, or on how many are
+// ready beside the camera, opens the notch into the todo's card (TodoCard.tsx), dark as the notch is. It
 // works through what waits on you with the same keys as a session there, from the same code
 // (queue.ts, useWaitingQueue.ts), the todos among the sessions and reviews in the bar's order
 // (bar.ts `notchRows`): ⇧⌘E marks it done and goes on, ⌃⌘1 to ⌃⌘7 snooze it and go on, ⌘⏎
 // starts a session on it and goes on, ⌘] skips. The card follows the board while it's up, for the
 // todo and what's around it, with the changes made here shown at once (todos.ts `useTodoStore`):
-// the pill carries only its id and title.
+// the bar has only its id and title.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { showContextMenu } from '../contextMenu';
@@ -57,7 +57,7 @@ export function NotchTodo({ todoKey, now, queue, notice, onBack, keys, onKeys, o
   const needBoard = useCallback(() => following.current?.read(), []);
 
   const apps = board?.apps;
-  const host = useCardHost({ sessionKey: null, anchor: 'due', live: { board, needBoard, there: undefined }, apps, terminal: apps?.terminal ?? 'Terminal', away: onClose });
+  const host = useCardHost({ sessionKey: null, by: todoKey, live: { board, needBoard, there: undefined }, apps, terminal: apps?.terminal ?? 'Terminal', away: onClose });
   const icons = useEditorIcons(apps);
   const onDesktop = menus.useDesktopPins();
   const { report } = host;

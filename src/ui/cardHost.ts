@@ -1,6 +1,6 @@
 // What's the same around a session's card in the windows that aren't the board's: the floating
 // bar's peek and a session kept on the desktop (Peek.tsx), and the session the bar docked in the
-// notch shows under its pills (NotchSession.tsx). Each shows one session as a card
+// notch shows under its line (NotchSession.tsx). Each shows one session as a card
 // (SessionCard.tsx) and is told only which, so both go by these: the session as the board has it
 // now, while the card is up (`useLiveSession`), or as your other devices say for one of theirs (the
 // bar lists those too, barfeed.rs), and what a click on something around it does,
@@ -252,7 +252,7 @@ export function useLivePr(key: string | null, shown: boolean): LivePr {
 }
 
 export interface CardHost {
-  /** What comes of an open or a menu's action is said on the bar, by the pill of the session
+  /** What comes of an open or a menu's action is said on the bar, by the emblem of the session
    *  shown, since the card may be gone by then. */
   report: Report;
   /** Opens one of a worktree's targets where it lives (open.ts), putting the card away. */
@@ -269,12 +269,11 @@ export interface CardHost {
  *  the PR links in the conversation (PrLink.tsx): a click on one shows the PR as a click on its
  *  chip does (`followPr`, in the window's own place for it), a PR's card shows its sessions in
  *  the main window, and their menus are their own; and for the links to a session or a todo
- *  (SessionLink.tsx), which show in the main window too. What goes wrong is said on the bar, by
- *  the pill, or in the window the card opened `beside` as a toast. */
-export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, away, followPr }: { sessionKey: string | null; /** The pill the bar says things by, where the card isn't a session's (the reviews pill). */ anchor?: string; /** The board window the peek opened beside, by its label (PeekOpen `beside`). */ beside?: string | null; live: Pick<LiveSession, 'board' | 'needBoard' | 'there'> & { device?: DeviceView | null }; apps: Board['apps'] | undefined; terminal: string; away: () => void; followPr?: (pr: PrItem, tab: PrTab | null) => void }): CardHost {
+ *  (SessionLink.tsx), which show in the main window too. What goes wrong is said on the bar,
+ *  or in the window the card opened `beside` as a toast. */
+export function useCardHost({ sessionKey, by = sessionKey, beside, live, apps, terminal, away, followPr }: { sessionKey: string | null; /** What the bar says things of, where the card isn't a session's: its PR or todo. */ by?: string | null; /** The board window the peek opened beside, by its label (PeekOpen `beside`). */ beside?: string | null; live: Pick<LiveSession, 'board' | 'needBoard' | 'there'> & { device?: DeviceView | null }; apps: Board['apps'] | undefined; terminal: string; away: () => void; followPr?: (pr: PrItem, tab: PrTab | null) => void }): CardHost {
   const onDesktop = menus.useDesktopPins();
   const icons = useEditorIcons(apps);
-  const by = anchor ?? sessionKey;
   const say = (message: string, tone: 'error' | 'info') => {
     if (beside) void windowToast(beside, { text: message, wrong: tone === 'error' });
     else if (by) void barNote({ key: by, message, tone });

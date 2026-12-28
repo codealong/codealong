@@ -93,7 +93,7 @@ export const TIPS: readonly Tip[] = [
   // Not `snooze-suggested`, which told of ⌃⌘8's snooze until a later time a reply named: whoever saw
   // that sees this as new.
   { id: 'auto-snooze', places: [...SESSION_KEYS, 'pr'], says: says`${key(CHORDS.snooze)} snoozes a session or PR by what it waits on: until its checks finish, its turn ends or its limit lifts, else for a time that suits.` },
-  { id: 'bar-peek', places: ['board', 'session', 'working'], says: says`Click a session's pill in the notch, or rest the pointer on one in the floating bar, to read and answer it without leaving your app.` },
+  { id: 'bar-peek', places: ['board', 'session', 'working'], says: says`Click a session on the notch's line, or rest the pointer on one in the floating bar, to read and answer it without leaving your app.` },
   { id: 'history', places: SESSION_KEYS, says: says`${key(QUEUE_CHORDS.historyBack[0])} goes back to the session you looked at before, and ${key(QUEUE_CHORDS.historyForward[0])} forward again.` },
   { id: 'terminal', places: ['board', 'session'], says: says`${key(CHORDS.terminal)} opens a terminal in the folder of what's shown, as VS Code does: for a session, in a drawer under its box by default.` },
   { id: 'queue-next', places: [...SESSION_KEYS, 'working'], says: says`${key(QUEUE_CHORDS.next[0])} skips to what waits on you next, and ${key(QUEUE_CHORDS.back[0])} goes back.` },

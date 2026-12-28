@@ -1,7 +1,7 @@
 // What the bar says of voice (ui/Said.tsx): a key held to talk, as it's heard and where it went
 // (src-tauri/src/dictation.rs `Talk`), and a listening session's latest cue (listen.rs
 // `Glance::cue`), the thing a coach wants you to see now. One shows at a time, under the notch's
-// pills or in the floating bar, for as long as it's of use and no longer: the notch is over
+// line or in the floating bar, for as long as it's of use and no longer: the notch is over
 // whatever you're doing.
 
 import { cuesYou } from './listening';

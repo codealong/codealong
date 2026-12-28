@@ -1,6 +1,5 @@
-// A PR waiting on your review, under the pills of the bar docked in the notch (Notch.tsx), in the
-// place a session takes (NotchSession.tsx): a click on the reviews pill, or on the review's count
-// beside the camera, opens the notch into the PR's card (PrCard.tsx), dark as the notch is, with
+// A PR waiting on your review, under the line of the bar docked in the notch (Notch.tsx), in the
+// place a session takes (NotchSession.tsx): a click on the PR on the line opens the notch into the PR's card (PrCard.tsx), dark as the notch is, with
 // its head, its details and the box that reviews it. It works through what waits
 // on you with the same keys as a session there, from the same code (queue.ts, useWaitingQueue.ts),
 // the reviews among the sessions in the bar's order (bar.ts `notchRows`): ⌘⏎ approves it and goes
@@ -12,7 +11,7 @@
 // the session's conversation (`from`): its card leads back to the session, and the notch goes back
 // there once the PR has left (PrCard.tsx).
 //
-// The card reads its PR from the board while it's up (cardHost.ts `useLivePr`): the pill carries
+// The card reads its PR from the board while it's up (cardHost.ts `useLivePr`): the bar has
 // only the PR's key and title.
 
 import { useEffect, useRef } from 'react';
@@ -30,8 +29,6 @@ import type { Notice, Queue } from './SessionPanel';
 interface NotchReviewProps {
   /** The PR to show, by its key. */
   prKey: string;
-  /** Which pill on the bar notices for this card anchor to (`reviews` or `merges`). */
-  anchor?: 'reviews' | 'merges';
   now: number;
   queue: Queue | undefined;
   notice: Notice | null;
@@ -57,7 +54,7 @@ interface NotchReviewProps {
   zoom?: number;
 }
 
-export function NotchReview({ prKey, anchor = 'reviews', now, queue, notice, onBack, keys, onKeys, onShow, from, onReturn, onClose, onLeft, onFailed, onGone, zoom }: NotchReviewProps) {
+export function NotchReview({ prKey, now, queue, notice, onBack, keys, onKeys, onShow, from, onReturn, onClose, onLeft, onFailed, onGone, zoom }: NotchReviewProps) {
   const live = useLivePr(prKey, true);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -67,7 +64,7 @@ export function NotchReview({ prKey, anchor = 'reviews', now, queue, notice, onB
 
   const apps = live.apps ?? undefined;
   const terminal = apps?.terminal ?? 'Terminal';
-  const host = useCardHost({ sessionKey: null, anchor, live, apps, terminal, away: onClose });
+  const host = useCardHost({ sessionKey: null, by: prKey, live, apps, terminal, away: onClose });
   const icons = useEditorIcons(apps);
   const onDesktop = menus.useDesktopPins();
   const { report } = host;

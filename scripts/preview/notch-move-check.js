@@ -66,10 +66,10 @@
     })
     .then(function () {
       check('docked with the pointer still on it, it opens as it would under the pointer', true);
-      var pill = notch().querySelector('.ca-notch-body .ca-hud-pill');
+      var pill = notch().querySelector('.ca-notch-body .ca-line-bead[data-key]');
       var before = calls('drag_to_desktop').length;
       press(pill, [430, 460]);
-      check('open, a pill keeps its drag', drags() === 1 && calls('drag_to_desktop').length === before + 1, drags() + ' notch drags, ' + (calls('drag_to_desktop').length - before) + ' pill drags');
+      check('open, a session on the line keeps its drag', drags() === 1 && calls('drag_to_desktop').length === before + 1, drags() + ' notch drags, ' + (calls('drag_to_desktop').length - before) + ' session drags');
       window.__emit('desktop-drag-end', { kept: false });
       var mark = notch().querySelector('.ca-hud-mark');
       press(mark, [430, 460]);

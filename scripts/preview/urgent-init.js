@@ -47,13 +47,13 @@
   var tries = 0;
   var opened = false;
   var t = setInterval(function () {
-    // The main window's row, the notch's pill, or in the waiting window, Next until it's there.
+    // The main window's row, the session on the notch's line, or in the waiting window, Next until it's there.
     var shape = document.querySelector('.ca-notch-shape');
     var row = document.querySelector('[id$="::' + show + '"]');
-    var pill = document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + show + '"]');
+    var pill = document.querySelector('.ca-notch-body .ca-line [data-key="' + show + '"]');
     if (title().indexOf(wanted) === 0 || tries > 100) return clearInterval(t);
     if (row) row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    else if (pill) pill.click();
+    else if (pill) { if (!pill.classList.contains('is-shown')) pill.click(); }
     else if (shape && !opened && document.querySelector('.ca-notch-count')) { opened = true; shape.click(); }
     else if (title()) { tries += 1; window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', metaKey: true, bubbles: true })); }
   }, 150);

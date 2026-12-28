@@ -1,5 +1,5 @@
 /* What the bar shows of voice (Said.tsx): a key held to talk and a listening session's cue, as a
-   card under the notch's pills and as a line in the floating bar. That a session is hearing is
+   card under the notch's line and as a line in the floating bar. That a session is hearing is
    the bar's own mark, its center red (MarkLive.css). */
 
 .ca-spoken {

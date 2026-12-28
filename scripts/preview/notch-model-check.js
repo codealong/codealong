@@ -33,7 +33,7 @@
 
   var notch = function () { return q('.ca-notch'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };
-  var pill = function (key) { return q('.ca-notch-body .ca-hud-pill[data-key="' + key + '"]'); };
+  var pill = function (key) { return q('.ca-notch-body .ca-line [data-key="' + key + '"]'); };
   var card = function () { return q('.ca-notch-session'); };
   var inside = function (el) { var a = el.getBoundingClientRect(); var b = card().getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1; };
 
@@ -42,7 +42,7 @@
     .then(function () {
       window.__emit('bar-feed', feed);
       q('.ca-notch-shape').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-      return until(function () { return is('pills') && pill(resting.key); }, 5000, 'its pills');
+      return until(function () { return is('line') && pill(resting.key); }, 5000, 'its pills');
     })
     .then(function () {
       pill(resting.key).click();

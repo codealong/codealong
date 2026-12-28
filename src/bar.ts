@@ -1,15 +1,12 @@
-// How the floating bar lays out what it shows (the engine picks and orders it: barfeed.rs):
-// when the pills don't all fit, the least urgent group folds its last pills into one that lists
-// them: Working first, then Your turn, then Needs you. Also what its project menu counts.
+// What the floating bar and the notch count and go through (the engine picks and orders it:
+// barfeed.rs), and the notch's shape. How they draw it, as a line, is queueLine.ts.
 
 import { withTimes } from './format';
 import { ALL_PROJECTS, inProject } from './quick';
-import { countedKinds, inOrder, inQueueOrder, statusWaits, todoRowKey, WAITS, type Reads, type Waits } from './queue';
+import { inOrder, inQueueOrder, statusWaits, todoRowKey, WAITS, type Reads, type Waits } from './queue';
 import type { BarGroup, BarItem, BarReview, BarTodo } from './types';
 
 export type Group = BarGroup;
-/** Bar order, most urgent first. */
-export const GROUPS: Group[] = ['needs', 'unread', 'working'];
 /** How long a click on the bar, a desktop pin or a PR's chip waits for a second one: one click
  *  stays in Codealong, two open the session where it lives or the PR on GitHub, without the first
  *  click's doing showing first. */
@@ -17,86 +14,15 @@ export const CLICK_WAIT_MS = 250;
 /** Where the project picked in the bar's menu is kept: the peek reads it too, to say a session's
  *  project as the bar would (ui/ProjectSaid.tsx). */
 export const BAR_PROJECT_KEY = 'codealong.bar.project';
-/** The widest the floating bar gets before its pills fold, and the room it leaves at the screen's
- *  sides. Wide enough for at least one Needs you pill beside the project button and every summary
- *  pill (snoozed, recent, reviews, merges, due, ready). */
+/** The widest the floating bar gets before its line folds, and the room it leaves at the screen's
+ *  sides. */
 export const FLOATING_MAX_WIDTH = 1100;
 export const FLOATING_SCREEN_ROOM = 48;
 
-/** The room the floating bar fits its pills into on a screen `availWidth` points wide. */
+/** The room the floating bar has on a screen `availWidth` points wide, which its line folds to
+ *  fit. */
 export function floatingRoom(availWidth: number): number {
   return Math.min(FLOATING_MAX_WIDTH, availWidth - FLOATING_SCREEN_ROOM);
-}
-
-/** The order groups fold in when the bar runs out of room. */
-const FOLD_ORDER: Group[] = ['working', 'unread', 'needs'];
-
-/** A group on the bar: its first `shown` pills, then one pill holding the other `folded`. */
-export interface GroupFit {
-  group: Group;
-  shown: number;
-  folded: number;
-}
-
-/** Sizes that decide how much fits, in CSS pixels, as the bar's styles lay it out. */
-export interface Metrics {
-  /** Each pill's own width, by group, in bar order. */
-  pills: Record<Group, number[]>;
-  /** A pill holding folded ones, per group. */
-  fold: Record<Group, number>;
-  /** The bar's mark, and the project menu's button beside it (0 for one that isn't among the
-   *  pills: docked in the notch, both are beside the camera). */
-  mark: number;
-  project: number;
-  /** The pills of the sessions that are hearing, each its own width, first after those. */
-  hearing: number[];
-  /** The snoozed, recent, reviews, merges, due and todos pills at the end, side by side (0 for one
-   *  that isn't there). */
-  snoozed: number;
-  recent: number;
-  reviews: number;
-  merges: number;
-  due: number;
-  todos: number;
-  /** A note on the bar (a failed open, what a review did), 0 while there's none. It's counted in
-   *  a section of its own at the end, the most it takes, whether it shows there or in the place
-   *  of the pill it came from. */
-  note: number;
-  /** Space between neighbors, a divider's own width, and the bar's padding on each side. */
-  gap: number;
-  divider: number;
-  padding: number;
-}
-
-/** The bar's width with the groups laid out as `fits` say. Sections sit apart by dividers. */
-export function barWidth(fits: GroupFit[], m: Metrics): number {
-  const sections: number[][] = [[m.mark, m.project].filter((w) => w > 0), m.hearing];
-  for (const f of fits) sections.push([...m.pills[f.group].slice(0, f.shown), ...(f.folded > 0 ? [m.fold[f.group]] : [])]);
-  sections.push([m.snoozed, m.recent, m.reviews, m.merges, m.due, m.todos].filter((w) => w > 0), m.note > 0 ? [m.note] : []);
-  const shown = sections.filter((s) => s.length > 0);
-  if (!shown.length) return 2 * m.padding;
-  const pieces = shown.flat();
-  const dividers = shown.length - 1;
-  const children = pieces.length + dividers;
-  return 2 * m.padding + pieces.reduce((a, b) => a + b, 0) + dividers * m.divider + (children - 1) * m.gap;
-}
-
-/**
- * Folds pills until the bar fits in `room`: Working's from its last pill back, then Your turn's,
- * then Needs you's. A group with every pill folded shows just the one pill with its count.
- */
-export function fitGroups(m: Metrics, room: number): GroupFit[] {
-  const fits = GROUPS.map((group) => ({ group, shown: m.pills[group].length, folded: 0 }));
-  for (const group of FOLD_ORDER) {
-    const f = fits.find((x) => x.group === group)!;
-    const n = m.pills[group].length;
-    while (barWidth(fits, m) > room && f.shown > 0) {
-      f.shown -= 1;
-      f.folded = n - f.shown;
-    }
-    if (barWidth(fits, m) <= room) break;
-  }
-  return fits;
 }
 
 /** Text with its backtick code spans and time tokens made plain, for tooltips and menus. */
@@ -137,16 +63,18 @@ export function elsewhereWaits(waits: Record<string, WaitCounts>, projects: stri
 
 // ---- The bar docked in the notch (Notch.tsx) ----
 
-/** The docked bar's measures, in points: each side beside the camera while it's closed, and how
+/** The docked bar's measures, in points: each side beside the camera while it's closed, `wing` for
+ *  the mark or one thing that waits and `line` for the line running through the camera, and how
  *  much wider it grows while the pointer is on it; the concave corners where it meets the menu
- *  bar and its bottom corners, closed, with the pills showing and with a session under them; the
- *  padding around the pills; the session under them, `width` by `height` until you drag it to a
+ *  bar and its bottom corners, closed, open on the line and with a session under it; the
+ *  padding around the line; the session under them, `width` by `height` until you drag it to a
  *  size of your own, never narrower than `width` or shorter than `least`, nor wider than `widest`
  *  or taller than `tallest`, and leaving `clear` of the screen beside and under it; and the room
  *  the window keeps beside and under the shape for its shadow (app.css `--shadow-notch` reaches
  *  16 beside it and 30 under it). */
 export const NOTCH = {
   wing: 44,
+  line: 74,
   hover: 4,
   ear: { closed: 6, open: 14 },
   radius: { closed: 12, open: 22, session: 26 },
@@ -161,15 +89,18 @@ export interface Size {
 }
 
 /** What the docked bar shows: the notch alone; the notch a little wider, with the pointer just
- *  on it; the bar's pills under it, while the pointer stays or it's pinned; a session under the
- *  pills, to read and answer; or the end of what waits under them (QueueEnd.tsx). */
-export type NotchState = 'closed' | 'hover' | 'pills' | 'session' | 'end';
+ *  on it; the line of what waits under it with the first few by name, while the pointer stays or
+ *  it's pinned; a session under the line in the names' place, to read and answer; or the end of
+ *  what waits there (QueueEnd.tsx). */
+export type NotchState = 'closed' | 'hover' | 'line' | 'session' | 'end';
 
 export interface NotchSizes {
   closed: Size;
-  pills: Size;
+  line: Size;
+  /** How far down the line ends, where the names start, and a session in their place. */
+  under: number;
   session: Size;
-  /** With the end of what waits under the pills: as tall as it needs, whatever size you dragged
+  /** With the end of what waits under the line: as tall as it needs, whatever size you dragged
    *  the session to. */
   end: Size;
   /** The biggest the shape can get, a session dragged as far as it goes: what everything is laid
@@ -178,13 +109,35 @@ export interface NotchSizes {
   window: Size;
 }
 
+/** How wide each side beside the camera is closed, with `waiting` things that wait on you and
+ *  `works` sessions at work: room for the line once there's more of it than the first, in one of
+ *  two sizes, so what comes and goes doesn't keep nudging it. */
+export function closedWing(waiting: number, works: number): number {
+  return waiting > 1 || works > 0 ? NOTCH.line : NOTCH.wing;
+}
+
+/** What's in the docked bar, measured by the page, which its shape goes by. */
+export interface NotchHolds {
+  /** How tall the line is, and the names under it. */
+  lineH: number;
+  namesH?: number;
+  /** How wide the sides beside the camera are open. */
+  side: number;
+  /** How wide each is closed (`closedWing`), and the countdown to a meeting beside the camera
+   *  (Meeting.tsx `MeetingSoon`), which each is as much wider for: the shape stays centered. */
+  wing?: number;
+  soon?: number;
+  /** How tall the end of what waits is, at its width. */
+  endH?: number;
+}
+
 /** The docked bar's shape in each state, and its window. Open, it's one width whatever it shows
- *  (the pills, a session under them, the end of what waits): the session's, at the width you
- *  dragged it to (`want`: its width, and its height under the pills) or its usual one, within
+ *  (the line, a session under it, the end of what waits): the session's, at the width you
+ *  dragged it to (`want`: its width, and its height under the line) or its usual one, within
  *  what the screen has room for, and never narrower than the sides beside the camera need. The
- *  pills fold to fit it (Bar.tsx) rather than widen it: a shape that grew and shrank with each
- *  pill that came and went, a note's included, moved what you were reading (asked 2026-11-13).
- *  `pillsH` is how tall the pills are; a session under them is as much taller as it is.
+ *  line folds to fit it (queueLine.ts) rather than widen it: a shape that grew and shrank with each
+ *  thing that came and went, a note included, moved what you were reading (asked 2026-11-13).
+ *  Under the line are the first few by name, and a session in their place, as much taller as it is.
  *  Everything is laid out once in the biggest it can get (`full`) and shown through a clip
  *  (`notchClip`). The window is that big too, with room for the corners and the shadow, so it
  *  keeps its size whatever shows, a session being dragged bigger included, and never cuts the
@@ -192,47 +145,47 @@ export interface NotchSizes {
  *  size is as much bigger, within the screen; a size you dragged it to stays as you left it. The
  *  most it can get grows only for a usual size past it, so most zooms leave the window as it
  *  was: a window resized by the engine lands a moment after the page has laid out for it, and
- *  the shape jumped across in between. `endH` is how tall the end of what waits is at its width:
- *  it's as tall as that, a session dragged shorter or not, within the most the layout has.
- *  `soon` is how much wider each side is closed, for the countdown to a meeting beside the
- *  camera (Meeting.tsx `MeetingSoon`): the shape stays centered on it. */
-export function notchSizes(notch: { width: number; height: number }, pillsH: number, side: number, screen: Size, want?: Size | null, zoom = 1, endH = 0, soon = 0): NotchSizes {
-  const closed = { w: notch.width + 2 * (NOTCH.wing + Math.ceil(soon)), h: notch.height };
+ *  the shape jumped across in between. The end of what waits is as tall as it needs, a session
+ *  dragged shorter or not, within the most the layout has. */
+export function notchSizes(notch: { width: number; height: number }, holds: NotchHolds, screen: Size, want?: Size | null, zoom = 1): NotchSizes {
+  const { lineH, namesH = 0, side, wing = NOTCH.wing, soon = 0, endH = 0 } = holds;
+  const closed = { w: notch.width + 2 * (wing + Math.ceil(soon)), h: notch.height };
   // As much wider than closed on each side, in whole points: the clip's edges then fall on whole
   // points, where they're sharp.
   const widened = (w: number) => closed.w + 2 * Math.ceil(Math.max(0, w - closed.w) / 2);
-  const top = Math.ceil(notch.height + pillsH + NOTCH.pad);
+  const under = Math.ceil(notch.height + lineH + NOTCH.pad);
   const across = screen.w - NOTCH.session.clear;
-  const roomDown = Math.floor(screen.h - top - NOTCH.session.clear);
+  const roomDown = Math.floor(screen.h - under - NOTCH.session.clear);
   const usual = { w: Math.min(Math.round(NOTCH.session.width * zoom), across), h: Math.min(Math.round(NOTCH.session.height * zoom), roomDown) };
   const narrowest = Math.max(widened(usual.w), widened(notch.width + 2 * (side + NOTCH.pad)));
   const widest = Math.max(narrowest, widened(Math.min(NOTCH.session.widest, across)));
   const w = Math.min(widest, Math.max(narrowest, widened(want?.w ?? usual.w)));
   const tallest = Math.max(NOTCH.session.least, usual.h, Math.min(NOTCH.session.tallest, roomDown));
   const tall = Math.min(tallest, Math.max(NOTCH.session.least, Math.round(want?.h ?? usual.h)));
-  const full = { w: widest, h: top + tallest };
+  const full = { w: widest, h: under + tallest };
   const margin = Math.max(NOTCH.ear.open, NOTCH.shadow.side);
   return {
     closed,
-    pills: { w, h: top },
-    session: { w, h: top + tall },
-    end: { w, h: Math.min(full.h, top + Math.ceil(endH)) },
+    line: { w, h: Math.min(full.h, under + Math.ceil(namesH)) },
+    under,
+    session: { w, h: under + tall },
+    end: { w, h: Math.min(full.h, under + Math.ceil(endH)) },
     full,
     window: { w: full.w + 2 * margin, h: full.h + NOTCH.shadow.bottom },
   };
 }
 
-/** The room the pills have across the open notch, which the bar folds them to fit. */
-export function notchPillsRoom(s: Pick<NotchSizes, 'pills'>): number {
-  return s.pills.w - 2 * NOTCH.pad;
+/** The room the line has across the open notch, which it folds to fit. */
+export function notchLineRoom(s: Pick<NotchSizes, 'line'>): number {
+  return s.line.w - 2 * NOTCH.pad;
 }
 
 /** How much of the layout shows: its insets from the sides and the bottom, and the radius of its
  *  bottom corners. Closed it's the notch and its sides, a little wider under the pointer. */
-export function notchClip(s: Pick<NotchSizes, 'closed' | 'pills' | 'session' | 'end' | 'full'>, state: NotchState): { side: number; bottom: number; radius: number } {
+export function notchClip(s: Pick<NotchSizes, 'closed' | 'line' | 'session' | 'end' | 'full'>, state: NotchState): { side: number; bottom: number; radius: number } {
   if (state === 'session') return { side: (s.full.w - s.session.w) / 2, bottom: s.full.h - s.session.h, radius: NOTCH.radius.session };
   if (state === 'end') return { side: (s.full.w - s.end.w) / 2, bottom: s.full.h - s.end.h, radius: NOTCH.radius.session };
-  if (state === 'pills') return { side: (s.full.w - s.pills.w) / 2, bottom: s.full.h - s.pills.h, radius: NOTCH.radius.open };
+  if (state === 'line') return { side: (s.full.w - s.line.w) / 2, bottom: s.full.h - s.line.h, radius: NOTCH.radius.open };
   const side = Math.max(0, (s.full.w - s.closed.w) / 2 - (state === 'hover' ? NOTCH.hover : 0));
   return { side, bottom: s.full.h - s.closed.h, radius: NOTCH.radius.closed };
 }
@@ -241,7 +194,7 @@ export function notchClip(s: Pick<NotchSizes, 'closed' | 'pills' | 'session' | '
 export type NotchEdge = 'left' | 'right' | 'bottom';
 
 /** The size a session in the notch is dragged to, from the size it had (`from`: its width, and
- *  its height under the pills) by the pointer's move since the press. The notch stays centered,
+ *  its height under the line) by the pointer's move since the press. The notch stays centered,
  *  so a corner pulled out widens it as much on the other side. `notchSizes` keeps it within
  *  what there's room for. */
 export function notchDragged(from: Size, edge: NotchEdge, dx: number, dy: number): Size {
@@ -249,31 +202,9 @@ export function notchDragged(from: Size, edge: NotchEdge, dx: number, dy: number
   return { w: from.w + 2 * out, h: from.h + dy };
 }
 
-/** What the notch counts beside the camera: the bar's groups, the PRs waiting on your review, the
- *  PRs of yours ready to merge, and the todos due. */
-export type NotchKind = Group | 'reviews' | 'merges' | 'due';
-/** What the notch counts, in the order the queue works through what waits (queue.ts
- *  `countedKinds`: your order, without the todos ready to start), then what runs. */
-export function notchOrder(order: readonly Waits[] = WAITS): NotchKind[] {
-  return [...(countedKinds(order) as NotchKind[]), 'working'];
-}
-
-/** What the closed notch shows beside the camera: everything that waits on you (the sessions that
- *  need you, the PRs waiting on your review, the PRs ready to merge, the todos due and Your turn,
- *  which the queue works through), drawn as the first kind among it in the queue's order
- *  (`notchOrder`); with nothing waiting, what's working; none when nothing runs either. The first
- *  kind's count alone read as all there was: 5 need you, with 16 more Your turn unsaid (asked
- *  2026-11-11). Open, each kind shows its own count. */
-export function notchCount(counts: Record<NotchKind, number>, order: readonly Waits[] = WAITS): { kind: NotchKind; n: number } | null {
-  const kinds = notchOrder(order);
-  const kind = kinds.find((k) => counts[k] > 0);
-  if (!kind) return null;
-  return { kind, n: kind === 'working' ? counts.working : kinds.reduce((sum, k) => sum + (k === 'working' ? 0 : counts[k]), 0) };
-}
-
 // ---- What the notch works through (NotchSession.tsx, NotchReview.tsx) ----
 
-/** A row of what the notch shows under its pills: a session on the bar, a PR that waits on your
+/** A row of what the bar goes through, and the notch shows under its line: a session on the bar, a PR that waits on your
  *  review or merge, or a todo due or ready to start (`waits`). Keyed by the session's key, the
  *  PR's (`owner/name#12`) or the todo's id after `todo:`, which never collide. */
 export type NotchRow =
@@ -283,14 +214,14 @@ export type NotchRow =
 
 export { todoRowKey };
 
-/** How the queue (queue.ts) reads the notch's rows: a pill carries its session's key and times
+/** How the queue (queue.ts) reads the notch's rows: the bar's feed has its session's key and times
  *  without the session, a review or merge the PR's. */
 export const ROW_READS: Reads<NotchRow> = {
   keyOf: (r) => r.key,
   sinceOf: (r) => (r.kind === 'session' ? r.item.since : r.kind === 'review' ? r.review.since : (r.todo.since ?? 0)),
   waitsOf: (r) => (r.kind === 'session' ? statusWaits(r.item.status) : r.kind === 'review' ? (r.review.merge ? 'merges' : 'reviews') : r.waits),
   raisedOf: (r) => (r.kind === 'session' ? r.item.raised : undefined),
-  // While it's still Your turn: a pill a window set working ahead of the engine keeps the rest.
+  // While it's still Your turn: one a window set working ahead of the engine keeps the rest.
   finishedOf: (r) => r.kind === 'session' && r.item.status === 'unread' && !!r.item.finished,
   firstOf: (r) => r.kind === 'review' && !r.review.merge && !!r.review.first,
   // Ready todos go in your order; due ones by their day, the most overdue first, then in yours.

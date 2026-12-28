@@ -42,7 +42,7 @@ html.is-desktop body {
 .ca-desk-session:hover {
   background: var(--surface-hover);
 }
-/* The session the peek shows, as the bar marks its pill. */
+/* The session the peek shows, as the bar marks it on its line. */
 .ca-desk-card.is-peeked .ca-cv-card.is-desk {
   border-color: var(--unread-solid);
 }

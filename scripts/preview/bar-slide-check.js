@@ -1,5 +1,5 @@
-// Checks that only a pointer that moved points at a pill on the floating bar (Bar.tsx): when the
-// pills shift as sessions change groups, the one that slides under a still pointer doesn't open
+// Checks that only a pointer that moved points at a session on the floating bar (Bar.tsx): when the
+// line shifts as sessions come and go, the one that slides under a still pointer doesn't open
 // the peek, and a move on it does. The bar shows three sessions of the check's own in place of
 // the feed's, so it has pills to try whatever this Mac's agents are doing.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/bar-slide-check.js
@@ -7,7 +7,7 @@
   // Hovering asks nothing of the engine but the peek, so the sessions need be on no board.
   var made = ['needs', 'unread', 'unread'].map(function (group, n) {
     var key = 'claude:claude:bar-slide-check-' + n;
-    return { key: key, group: group, status: group, asks: false, title: 'Bar slide session ' + (n + 1), account: 'claude', laneId: '/tmp/bar-slide-check', callsign: 'bar-slide-check', project: '', hidden: false, detail: null, since: Date.now() - (n + 1) * 60e3, openTarget: 's|' + key + '|focus', target: null, snoozedUntil: null, stoppable: false };
+    return { key: key, group: group, status: group, asks: false, title: 'Bar slide session ' + (n + 1), account: 'claude', laneId: '/tmp/bar-slide-check', callsign: 'bar-slide-check', project: '', hidden: false, detail: null, since: Date.now() - (9 - n) * 60e3, openTarget: 's|' + key + '|focus', target: null, snoozedUntil: null, stoppable: false };
   });
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {

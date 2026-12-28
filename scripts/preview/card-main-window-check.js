@@ -7,7 +7,7 @@
 (function () {
   var peek = window.__CODEALONG_PEEK__ === true;
   // The board's and your other devices' alike: the notch reads its session from either
-  // (session_at), whichever the first pill is.
+  // (session_at), whichever the first is.
   var real = window.__TAURI_INTERNALS__.invoke;
   var unhosted = function (lanes) {
     lanes.forEach(function (l) {
@@ -32,14 +32,15 @@
 
   say('card main window check: waiting for a session');
   var opened = false;
-  // The notch opens on a click, and then on its first pill's session; the peek opens by itself.
+  // The notch opens on a click, and then on the first session on its line; the peek opens by itself.
   until(function () {
     if (!peek && !opened && q('.ca-notch-shape') && q('.ca-notch-count')) {
       opened = true;
       q('.ca-notch-shape').click();
     }
-    var pill = !peek && q('.ca-notch-body .ca-hud-pill[data-key]');
-    if (pill && !head()) pill.click();
+    var pill = !peek && q('.ca-notch-body .ca-line [data-key]');
+    // The click on the notch may have opened it on that one already: another would put it away.
+    if (pill && !head() && !q('.ca-notch.is-session')) pill.click();
     return !!head();
   }, 20000, 'a session in the card')
     .then(function () { return wait(500); })

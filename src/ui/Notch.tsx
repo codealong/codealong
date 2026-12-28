@@ -1,22 +1,24 @@
 // The bar docked in the notch (bar.rs): one black shape with the hardware notch at the top of the
 // screen, always dark whatever the theme. It shows one of three things. Closed, it's the notch
-// with a side on each hand: the mark on the left, and on the right how many things wait on you
-// (the sessions that need you, the PRs that wait on your review and the turns that ended), drawn
-// as the most urgent of them, else how many are running (bar.ts `notchCount`). Pointing at it for
-// a moment, or clicking it, opens it down into the bar's pills, with the project and each kind's
-// own count beside the camera; it closes a moment after the pointer leaves, unless a menu is up
-// or its pin keeps it open. Beside the pin, open, a button pops what it shows out into the waiting
-// window (waiting.rs), to work through what waits there instead. Open, it's one width whatever it
-// shows, the session's: the pills fold to fit it (Bar.tsx), so it never widens or narrows as they
-// come and go. And a click opens it further, into a session under the pills, to read and answer (NotchSession.tsx): a click on a session's pill
-// into that one, a click on the notch itself into the current one, and a second click on either
-// puts it away; with nothing to show, the end of what waits (QueueEnd.tsx) opens under the pills
-// instead, as tall as it needs, as it does once you're through the last one. There's no peek
-// beside a docked bar. The session's bottom corners and bottom edge
+// with a side on each hand, and the line of what waits on you (QueueLine.tsx) running through the
+// camera: the first few on the left, in the mark's place, and on the right how many wait in all,
+// colored as the first is, and a light for each session that's running; with nothing waiting, the
+// mark, and how many run (queueLine.ts `lineCount`). Pointing at it for a moment, or clicking it, opens
+// it down into the whole line, with the first few by name under it, the mark and the project on
+// the camera's left, and on its right how many are snoozed, recent or ready to start; it closes a
+// moment after the pointer leaves, unless a menu is up or its pin keeps it open. Beside the pin,
+// open, a button pops what it shows out into the waiting window (waiting.rs), to work through what
+// waits there instead. Open, it's one width whatever it shows, the session's: the line folds to
+// fit it (queueLine.ts), so it never widens or narrows as things come and go. And a click opens it
+// further, into a session under the line in the names' place, to read and answer
+// (NotchSession.tsx): a click on a session into that one, a click on the notch itself into the
+// current one, and a second click on either puts it away; with nothing to show, the end of what
+// waits (QueueEnd.tsx) opens there instead, as tall as it needs, as it does once you're through
+// the last one. There's no peek beside a docked bar. The session's bottom corners and bottom edge
 // drag it to a size of your own, which it keeps (a double-click on one gives it its usual size
-// back); the notch stays centered, so a corner pulled out widens it as much on the other side. A session has the keyboard, and stays up whatever the
-// pointer does until it's put away; one that lost the keyboard to another app stays while the
-// pointer is on it.
+// back); the notch stays centered, so a corner pulled out widens it as much on the other side. A
+// session has the keyboard, and stays up whatever the pointer does until it's put away; one that
+// lost the keyboard to another app stays while the pointer is on it.
 //
 // Everything is laid out once, at the biggest a session can be dragged to, and shown through a clip, so
 // each state animates the clip and the corners alone: nothing inside moves or lays out again, and
@@ -25,19 +27,20 @@
 // pointer and says when it comes onto the shape and leaves it (`notch-pointer`).
 //
 // Pressed where a click is the notch's own and moved, the notch goes to another screen: closed,
-// that's anywhere on it; open, it's the black around the camera, since the pills, the buttons and
-// the session keep their presses (a pill drags its card onto the desktop). It closes as it goes and
+// that's anywhere on it; open, it's the black around the camera, since the line, the buttons and
+// the session keep their presses (a session on the line drags its card onto the desktop). It closes as it goes and
 // Codealong takes it along the top of whichever screen the pointer is on, docking it there when
 // it's let go (bar.rs `drag`).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { fitBar, notchDrag, notchShape, onNotchDragEnd, onNotchPointer, type Notch } from '../api';
-import { NOTCH, notchClip, notchCount, notchOrder, notchDragged, notchPillsRoom, notchSizes, type Group, type NotchEdge, type NotchKind, type NotchState, type Size } from '../bar';
+import { closedWing, NOTCH, notchClip, notchDragged, notchLineRoom, notchSizes, type NotchEdge, type NotchHolds, type NotchState, type Size } from '../bar';
 import type { Moment } from '../mark';
+import { lineCount, lineTone, type LineGroup } from '../queueLine';
 import type { LogoStatus } from '../types';
-import type { Waits } from '../queue';
 import { MarkLive } from './MarkLive';
-import { cx, Icon, StatusGlyph, WaitsGlyph } from './primitives';
+import { cx, Icon } from './primitives';
+import { LineAhead, LineWing } from './QueueLine';
 import { readStored, writeStored, type Codec } from '../stored';
 import { zoomFactor } from '../zoom';
 
@@ -45,13 +48,15 @@ import { zoomFactor } from '../zoom';
  *  closes. */
 const OPEN_AFTER_MS = 250;
 const CLOSE_AFTER_MS = 400;
-/** Where the size you dragged the session to is kept: its width, and its height under the pills. */
+/** Where the size you dragged the session to is kept: its width, and its height under the line. */
 const SIZE_KEY = 'codealong.notch.size';
 /** How far an edge moves with the button down before it sizes the session rather than clicks. */
 const SIZE_AFTER = 3;
 /** How far the notch itself moves with the button down before it goes to another screen rather
- *  than clicks: as far as a pill does before it comes off the bar (Bar.tsx). */
+ *  than clicks: as far as a session does before it comes off the bar (Bar.tsx). */
 const MOVE_AFTER = 6;
+/** How many of the line show beside the camera while the notch is closed. */
+const LINE_AHEAD = 3;
 /** What has clicks of its own once the notch is open: a click elsewhere on it is the notch's. */
 const OWN_CLICKS = 'button, a, input, textarea, [role="button"], .ca-notch-session';
 /** What has clicks of its own closed too: the countdown to a meeting, a click on which offers it.
@@ -69,45 +74,27 @@ const SIZE_STORED: Codec<Size | null> = {
   format: (size) => (size ? JSON.stringify(size) : null),
 };
 
-const WORD: Record<Group, string> = { needs: 'need you', unread: 'your turn', working: 'working' };
-/** How many of a kind there are, in words. */
-const countWords = (kind: NotchKind, n: number) =>
-  kind === 'reviews'
-    ? n === 1
-      ? '1 PR waits on your review'
-      : `${n} PRs wait on your review`
-    : kind === 'merges'
-      ? n === 1
-        ? '1 PR is ready to merge'
-        : `${n} PRs are ready to merge`
-      : kind === 'due'
-        ? n === 1
-          ? '1 todo is due'
-          : `${n} todos are due`
-        : `${n} ${WORD[kind]}`;
-
 export interface NotchShellProps {
   notch: Notch;
   logoStatus: LogoStatus;
   /** What the mark plays as something happens (mark.ts). */
   moment: Moment | null;
-  /** How many sessions are in each of the bar's groups, and how many open PRs wait on your
-   *  review. */
-  counts: Record<NotchKind, number>;
-  /** What waits on you in your order (queue.ts `queueKinds`), which the counts go in. */
-  order?: readonly Waits[];
+  /** What waits on you, as the line has it, and how many sessions are at work. */
+  groups: LineGroup[];
+  works: number;
+  /** The counts of what isn't on the line, beside the camera while it's open. */
+  asides: ReactNode;
+  /** The first few by name, under the line while it's open with nothing else there. */
+  names: ReactNode;
   /** The screen, which a session fits. */
   screen: Size;
-  /** Says the room the pills have across the open notch, as it changes (a session dragged
-   *  wider): the bar folds them to fit it. */
-  onPillsRoom: (room: number) => void;
   /** The zoom, in percent: the session shown draws at it, and opens as much bigger (zoom.ts). */
   zoom?: number;
   /** The project button, beside the mark while it's open. */
   project: ReactNode;
-  /** Keeps it open: a menu is up, or a pill is being dragged off it. */
+  /** Keeps it open: a menu is up, or a session is being dragged off it. */
   held: boolean;
-  /** The session shown under the pills, while there is one and for a moment after, as it's put
+  /** The session shown under the line, while there is one and for a moment after, as it's put
    *  away; `sessionOpen` while it shows, and `sessionKeys` while it has the keyboard. With
    *  `sessionEnd` it's the end of what waits, which opens only as tall as it needs, and has
    *  nothing to size. */
@@ -118,10 +105,7 @@ export interface NotchShellProps {
   /** The pointer has been off a session without the keyboard for a moment, or the keyboard went
    *  with the pointer elsewhere: time to put it away. */
   onSessionLeft: () => void;
-  /** A click on a group's count, open: its first session shows. */
-  /** A click on a count beside the camera, open: its group's first session, or the first review. */
-  onCount: (kind: NotchKind) => void;
-  /** A click on the notch itself, off its pills and buttons: the current session shows, or the
+  /** A click on the notch itself, off its line and buttons: the current session shows, or the
    *  one showing is put away. Closed, a click anywhere on it is one. */
   onPress: () => void;
   /** The notch itself is being dragged to another screen: the session under it is put away. */
@@ -138,14 +122,14 @@ export interface NotchShellProps {
    *  is red for as long, closed too, and its tooltip says this. */
   hearing?: string | null;
   /** The countdown to a meeting about to be offered (Meeting.tsx `MeetingSoon`), while there's
-   *  one: next to the camera, ahead of the counts, closed too, the shape as much wider. */
+   *  one: next to the camera, ahead of the count, closed too, the shape as much wider. */
   soon?: ReactNode;
-  /** The bar's pills, shown below while it's open. */
+  /** The line, and what's said beside it, shown below while it's open. */
   children: ReactNode;
 }
 
-export function NotchShell({ notch, logoStatus, moment, counts, order, screen, onPillsRoom, zoom, project, held, session, sessionOpen, sessionEnd, sessionKeys, onSessionLeft, onCount, onPress, onMove, keepOpen, onKeepOpen, onPopOut, onMark, onMenu, hearing, soon, children }: NotchShellProps) {
-  // The pills show, under the pointer or pinned; a session shows under them.
+export function NotchShell({ notch, logoStatus, moment, groups, works, asides, names, screen, zoom, project, held, session, sessionOpen, sessionEnd, sessionKeys, onSessionLeft, onPress, onMove, keepOpen, onKeepOpen, onPopOut, onMark, onMenu, hearing, soon, children }: NotchShellProps) {
+  // The line shows, under the pointer or pinned; a session shows under it.
   const [open, setOpen] = useState(keepOpen);
   // The pointer is on the shape.
   const [on, setOn] = useState(false);
@@ -165,7 +149,8 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
   const left = useRef<HTMLDivElement>(null);
   const right = useRef<HTMLDivElement>(null);
   const soonBox = useRef<HTMLSpanElement>(null);
-  const [natural, setNatural] = useState<{ body: Size; side: number; soon: number }>({ body: { w: 0, h: 0 }, side: 0, soon: 0 });
+  const namesBox = useRef<HTMLDivElement>(null);
+  const [natural, setNatural] = useState({ lineH: 0, namesH: 0, side: 0, soon: 0 });
   // The end of what waits, and how tall it is at its width.
   const endBox = useRef<HTMLDivElement>(null);
   const [endH, setEndH] = useState(0);
@@ -176,7 +161,7 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
     window.addEventListener('resize', resized);
     return () => window.removeEventListener('resize', resized);
   }, []);
-  // The size you dragged the session to, if you have: its width, and its height under the pills.
+  // The size you dragged the session to, if you have: its width, and its height under the line.
   const [want, setWant] = useState<Size | null>(() => readStored(SIZE_KEY, SIZE_STORED, null));
   // An edge is being dragged: the shape follows the pointer, with no easing to catch up.
   const [sizing, setSizing] = useState(false);
@@ -198,27 +183,29 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
       cancelAnimationFrame(second);
     };
   }, [zooming, zoom]);
-  const sizes = notchSizes(notch, natural.body.h, natural.side, screen, want, zoomFactor(zoom), endH, natural.soon);
-  const state: NotchState = moving ? 'closed' : sessionOpen ? (sessionEnd ? 'end' : 'session') : open ? 'pills' : on ? 'hover' : 'closed';
+  const waiting = groups.reduce((n, g) => n + g.rows.length, 0);
+  const holds: NotchHolds = { ...natural, wing: closedWing(waiting, works), endH };
+  const sizes = notchSizes(notch, holds, screen, want, zoomFactor(zoom));
+  const state: NotchState = moving ? 'closed' : sessionOpen ? (sessionEnd ? 'end' : 'session') : open ? 'line' : on ? 'hover' : 'closed';
   const clip = notchClip(sizes, state);
   // Something shows under the notch.
-  const below = state === 'pills' || state === 'session' || state === 'end';
+  const below = state === 'line' || state === 'session' || state === 'end';
 
   // What opens below, and what the sides hold open, measured at their own size; and the
   // countdown to a meeting with the gap after it, which the closed shape is as much wider for.
   useLayoutEffect(() => {
     const measure = () => {
-      const b = body.current?.getBoundingClientRect();
+      const tall = (el: HTMLElement | null) => Math.ceil(el?.getBoundingClientRect().height ?? 0);
       const side = Math.max(left.current?.scrollWidth ?? 0, right.current?.scrollWidth ?? 0);
       const counting = soonBox.current;
       const gap = counting?.parentElement ? parseFloat(getComputedStyle(counting.parentElement).columnGap) || 0 : 0;
       const soonW = counting ? Math.ceil(counting.getBoundingClientRect().width + gap) : 0;
-      const next = { body: { w: Math.ceil(b?.width ?? 0), h: Math.ceil(b?.height ?? 0) }, side: Math.ceil(side), soon: soonW };
-      setNatural((was) => (was.body.w === next.body.w && was.body.h === next.body.h && was.side === next.side && was.soon === next.soon ? was : next));
+      const next = { lineH: tall(body.current), namesH: tall(namesBox.current), side: Math.ceil(side), soon: soonW };
+      setNatural((was) => (was.lineH === next.lineH && was.namesH === next.namesH && was.side === next.side && was.soon === next.soon ? was : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
-    for (const el of [body.current, left.current, right.current]) if (el) observer.observe(el);
+    for (const el of [body.current, namesBox.current, left.current, right.current]) if (el) observer.observe(el);
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
@@ -232,9 +219,9 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
     return () => observer.disconnect();
   }, [sessionEnd]);
 
-  // The pills fit the shape, which doesn't follow them.
-  const pillsRoom = notchPillsRoom(sizes);
-  useLayoutEffect(() => onPillsRoom(pillsRoom), [pillsRoom, onPillsRoom]);
+  // The line fits the shape, which doesn't follow it.
+  const lineRoom = notchLineRoom(sizes);
+  const across = { left: Math.round((sizes.full.w - lineRoom) / 2), width: lineRoom };
 
   // The window keeps one size; the shape it shows, where the window takes clicks, changes.
   const reported = useRef('');
@@ -301,9 +288,9 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
     } else if (!holding && open && !onNow.current) leaveSoon();
   }, [holding, keepOpen, open, leaveSoon]);
 
-  // A session shows under the pills, so they show with it. Put away with the pointer elsewhere,
-  // the whole shape goes back into the notch in one move, unless the pin keeps the pills. Before
-  // the page is drawn, so it never shows the pills alone on its way.
+  // A session shows under the line, so the line shows with it. Put away with the pointer elsewhere,
+  // the whole shape goes back into the notch in one move, unless the pin keeps the line. Before
+  // the page is drawn, so it never shows the line alone on its way.
   const wasSession = useRef(sessionOpen);
   useLayoutEffect(() => {
     if (sessionOpen) {
@@ -339,7 +326,7 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const pressNotch = (e: ReactPointerEvent<HTMLDivElement>) => {
     const target = e.target instanceof Element ? e.target : null;
-    const grabbed = e.button === 0 && target && !target.closest(OWN_CLICKS_CLOSED) && !(open && target.closest(`${OWN_CLICKS}, .ca-notch-body`));
+    const grabbed = e.button === 0 && target && !target.closest(OWN_CLICKS_CLOSED) && !(open && target.closest(`${OWN_CLICKS}, .ca-notch-body, .ca-notch-names`));
     press.current = grabbed ? { x: e.screenX, y: e.screenY, moved: false } : null;
     if (!grabbed) return;
     // The notch keeps the pointer while it's pressed: a press near its edge that moves off it
@@ -374,7 +361,7 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
   // An edge of the session being dragged: where the pointer went down and the size it had then.
   const drag = useRef<{ edge: NotchEdge; x: number; y: number; from: Size; to: Size; moved: boolean; frame: number } | null>(null);
   const sizeNow = useRef<Size>({ w: 0, h: 0 });
-  sizeNow.current = { w: sizes.session.w, h: sizes.session.h - sizes.pills.h };
+  sizeNow.current = { w: sizes.session.w, h: sizes.session.h - sizes.under };
   const startSize = (edge: NotchEdge) => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -409,8 +396,8 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
     if (!d?.moved) return;
     cancelAnimationFrame(d.frame);
     setSizing(false);
-    const s = notchSizes(notch, natural.body.h, natural.side, screen, d.to, zoomFactor(zoom), endH);
-    const kept = { w: s.session.w, h: s.session.h - s.pills.h };
+    const s = notchSizes(notch, holds, screen, d.to, zoomFactor(zoom));
+    const kept = { w: s.session.w, h: s.session.h - s.under };
     setWant(kept);
     writeStored(SIZE_KEY, SIZE_STORED, kept);
   };
@@ -423,10 +410,10 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
     <div className={`ca-notch-grip is-${edge}`} aria-hidden="true" onPointerDown={startSize(edge)} onPointerMove={moveSize} onPointerUp={endSize} onPointerCancel={endSize} onDoubleClick={resetSize} />
   );
 
-  const shown = notchOrder(order).filter((k) => counts[k] > 0);
-  // Closed, the first count is everything that waits, and its words say each kind it adds up.
-  const lead = notchCount(counts, order);
-  const leadWords = shown.filter((k) => k !== 'working' || lead?.kind === 'working').map((k) => countWords(k, counts[k])).join(', ');
+  const first = groups[0]?.rows[0];
+  // While a session hears, the mark keeps its place, closed too: its center is red for as long.
+  const ahead = first && !hearing ? groups.flatMap((g) => g.rows) : [];
+  const last = ahead[Math.min(ahead.length, LINE_AHEAD) - 1];
   // The corners move and grow by their place and size, as the clip does, not by a transform:
   // WebKit runs a transform's animation apart from the page's, and the corners fell out of step
   // with the shape. Each reaches 3 points under the shape's edge: where two antialiased edges
@@ -477,13 +464,21 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
         <div className="ca-notch-top">
           <div className="ca-notch-side is-left">
             <div ref={left} className="ca-notch-side-in">
-              <button type="button" className="ca-hud-mark" title={hearing ? `${hearing}\nShow Codealong` : 'Show Codealong'} tabIndex={open ? 0 : -1} onClick={(e) => (open ? onMark() : e.preventDefault())}>
-                <MarkLive size={16} status={logoStatus} moment={moment} hearing={!!hearing} />
-              </button>
-              {project && <span className="ca-notch-extra">{project}</span>}
+              {ahead.length > 0 && (
+                <span className="ca-notch-shut">
+                  <LineAhead rows={ahead.slice(0, LINE_AHEAD)} />
+                </span>
+              )}
+              <span className="ca-notch-tools">
+                <button type="button" className={cx('ca-hud-mark', ahead.length > 0 && 'ca-notch-extra')} title={hearing ? `${hearing}\nShow Codealong` : 'Show Codealong'} tabIndex={open ? 0 : -1} onClick={(e) => (open ? onMark() : e.preventDefault())}>
+                  <MarkLive size={16} status={logoStatus} moment={moment} hearing={!!hearing} />
+                </button>
+                {project && <span className="ca-notch-extra">{project}</span>}
+              </span>
             </div>
           </div>
-          <div className="ca-notch-cam" aria-hidden="true" />
+          {/* The line runs behind the camera, which a screen without one shows. */}
+          <div className={cx('ca-notch-cam', last && 'is-crossed', last && `is-${lineTone(last)}`)} aria-hidden="true" />
           <div className="ca-notch-side is-right">
             <div ref={right} className="ca-notch-side-in">
               {soon && (
@@ -491,21 +486,12 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
                   {soon}
                 </span>
               )}
-              {shown.map((k, i) => {
-                const total = i === 0 && !below && lead;
-                return (
-                  <Count
-                    key={i === 0 ? `${k}-${counts[k]}` : k}
-                    kind={k}
-                    n={total ? lead.n : counts[k]}
-                    words={total ? leadWords : countWords(k, counts[k])}
-                    extra={i > 0}
-                    pulse={i === 0 && k === 'needs'}
-                    open={open}
-                    onPick={onCount}
-                  />
-                );
-              })}
+              <span className="ca-notch-shut">
+                <WaitCount groups={groups} works={works} />
+                <LineWing works={works} />
+              </span>
+              <span className="ca-notch-tools">
+                {asides && <span className="ca-notch-extra">{asides}</span>}
               <button
                 type="button"
                 className="ca-notch-button ca-notch-popout ca-notch-extra"
@@ -537,18 +523,21 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
               >
                 <Icon name={keepOpen ? 'pinned' : 'pin'} size={14} />
               </button>
+              </span>
             </div>
           </div>
         </div>
-        {/* No wider than the room the pills have: what still doesn't fit once every group has
-            folded (the pills that don't fold, a note) goes onto another line, the shape as much
-            taller, rather than past its sides. */}
-        <div ref={body} className="ca-notch-body" style={{ left: Math.round((sizes.full.w - natural.body.w) / 2), maxWidth: pillsRoom }} aria-hidden={!open}>
+        {/* As wide as the shape has room for, which the line folds to; what doesn't fold (sessions
+            hearing, a note) goes onto lines of its own, the shape as much taller. */}
+        <div ref={body} className="ca-notch-body" style={across} aria-hidden={!open}>
           {children}
         </div>
-        {/* The session, under the pills: as wide as the shape and as tall as it opens, with the
+        <div ref={namesBox} className="ca-notch-names" style={{ ...across, top: notch.height + natural.lineH }}>
+          {names}
+        </div>
+        {/* The session, under the line: as wide as the shape and as tall as it opens, with the
             edges that size it over its foot; or the end of what waits, at the top. */}
-        <div className="ca-notch-session" style={{ top: sizes.pills.h, left: (sizes.full.w - sizes.session.w) / 2, width: sizes.session.w, height: sizes.session.h - sizes.pills.h }} aria-hidden={!sessionOpen}>
+        <div className="ca-notch-session" style={{ top: sizes.under, left: (sizes.full.w - sizes.session.w) / 2, width: sizes.session.w, height: sizes.session.h - sizes.under }} aria-hidden={!sessionOpen}>
           {sessionEnd ? (
             <div ref={endBox} className="ca-notch-end-box" style={{ width: sizes.end.w }}>
               {session}
@@ -567,28 +556,14 @@ export function NotchShell({ notch, logoStatus, moment, counts, order, screen, o
   );
 }
 
-/** A group's glyph, or the PR icon for reviews asked of you, and how many there are. The first
- *  beside the camera shows closed too, counting all that waits then; the others only open. One
- *  that needs you pulses when it comes, and again when the number changes. Open, a count is a
- *  button: its group's first session, or the first PR waiting on your review, shows under the
- *  pills, the way into working through them. */
-function Count({ kind, n, words, extra, pulse, open, onPick }: { kind: NotchKind; n: number; words: string; extra?: boolean; pulse?: boolean; open: boolean; onPick: (kind: NotchKind) => void }) {
-  const className = cx('ca-notch-count', `is-${kind}`, extra && 'ca-notch-extra', pulse && 'is-pulse');
+/** How much waits on you, beside the camera while the notch is closed (`lineCount`). It pulses when
+ *  something comes to need you, and again when the number of those changes. */
+function WaitCount({ groups, works }: { groups: LineGroup[]; works: number }) {
+  const count = lineCount(groups, works);
+  if (!count) return null;
   return (
-    <button
-      type="button"
-      className={className}
-      title={`${words}${open ? '. Click to show the first.' : ''}`}
-      tabIndex={open ? 0 : -1}
-      onClick={(e) => {
-        // Closed, the click opens the notch, as anywhere on it.
-        if (!open) return;
-        e.stopPropagation();
-        onPick(kind);
-      }}
-    >
-      {kind === 'working' ? <StatusGlyph status="working" title="" /> : <WaitsGlyph waits={kind} />}
-      <span>{n}</span>
-    </button>
+    <span key={count.needs} className={cx('ca-notch-count', `is-${count.tone}`, count.needs > 0 && 'is-pulse')} role="img" aria-label={count.words} title={count.words}>
+      {count.n}
+    </span>
   );
 }

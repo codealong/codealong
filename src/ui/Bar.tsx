@@ -1,24 +1,23 @@
-// The floating bar's page: pills for the sessions that need you, whose turn ended, or that are
-// running, one for the sessions you snoozed, one for the rest of the sessions started in the last
-// day, one for PRs waiting on your review, and one for todos ready to start, in the project
+// The floating bar's page: a line of what waits on you, the first the queue goes to largest and
+// named, and lights for what's running (QueueLine.tsx), then how many sessions you snoozed, how
+// many others were started in the last day and how many todos are ready to start, in the project
 // picked beside the mark or in all of them. The engine keeps the window up and sends it what to
-// show (barfeed.rs); the page sizes the window to itself. Pills that don't fit fold into one per
-// group that lists them. Hovering a session's pill shows it in the peek under the bar (peek.rs,
-// Peek.tsx), its conversation and a box to answer it; clicking the pill shows the session in
+// show (barfeed.rs); the page sizes the window to itself. What of the line doesn't fit is counted
+// at the end of its kind, a click on which lists it. Hovering a session shows it in the peek under
+// the bar (peek.rs, Peek.tsx), its conversation and a box to answer it; clicking it shows it in
 // Codealong and double-clicking opens it where it lives, dragging it off the bar pins its card to
 // the desktop where you let go (desktop.rs), right-clicking shows its menu, and the mark brings
 // Codealong forward. Docked in the
-// notch (bar.rs), the same pills show below the notch when it opens (Notch.tsx), dark, and there's
-// no peek: a click on a session's pill opens the notch further, into that session under the pills
+// notch (bar.rs), the same line shows below the notch when it opens (Notch.tsx), dark, and there's
+// no peek: a click on a session opens the notch further, into that session under the line
 // (NotchSession.tsx), where its conversation is read and answered and the ones that wait on you
-// are worked through in turn. There a session picked from a folded pill's menu or from the recent
-// ones shows the same way, and a count beside the camera shows its group's first. Your other
-// devices' sessions are among the pills (barfeed.rs), each with its device's color.
+// are worked through in turn. There a session picked from a menu of the bar's shows the same way.
+// Your other devices' sessions are on the line too (barfeed.rs), each with its device's color.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { barMode, dragToDesktop, fitBar, getBarFeed, onBarFeed, onDesktopDragEnd, onBarMode, onBarNote, onPeekShown, onWaitingShortcut, PEEK_AFTER_MS, peekHide, peekOpen, sessionAt, setBarMode, setNotchOpen, showMain, showQuick, showWaiting, type BarModeView, type PillRect } from '../api';
-import { BAR_PROJECT_KEY, CLICK_WAIT_MS, elsewhereWaits, fitGroups, floatingRoom, GROUPS, projectWaits, todoRowKey, type Group, type GroupFit } from '../bar';
+import { BAR_PROJECT_KEY, CLICK_WAIT_MS, elsewhereWaits, floatingRoom, notchRows, projectWaits, todoRowKey, type Group, type NotchRow } from '../bar';
 import { showContextMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useEditorIcons, type Apps } from '../editors';
 import { ago } from '../format';
@@ -29,12 +28,14 @@ import { useViewKeys } from '../mainKeys';
 import { barAhead, barView, observe, seenAhead, snoozeAhead, useAhead } from '../ahead';
 import { ALL_PROJECTS, inProject } from '../quick';
 import { snoozedWords, snoozeMenu } from '../snooze';
-import type { BarFeed, BarItem, BarListening, BarRecent, BarReview, BarSnoozed, BarTodo, MeetingOffer, PeekShown } from '../types';
+import type { BarFeed, BarItem, BarListening, BarRecent, BarReview, BarSnoozed, BarTodo, Emblem, MeetingOffer, PeekShown } from '../types';
 import { queueKinds } from '../queue';
-import { below, FoldPill, GROUP_WORD, ListeningPill, NotePill, ProjectButton, PrsPill, RecentPill, reviewLabel, SessionPill, SnoozedPill, todoLabel, TodosPill } from './BarPills';
+import { lineGroups, type LineKind } from '../queueLine';
+import { below, ListeningPill, NotePill, ProjectButton, ReadyCount, RecentCount, reviewLabel, SnoozedCount, todoLabel } from './BarPills';
 import { MarkLive } from './MarkLive';
 import { applyTheme } from './ThemeSwitch';
 import { NotchShell } from './Notch';
+import { LineNames, QueueLine, type LineActs, type RowActs } from './QueueLine';
 import { NotchReview } from './NotchReview';
 import { NotchTodo } from './NotchTodo';
 import { NotchSession, useNotchStage } from './NotchSession';
@@ -55,49 +56,41 @@ import { useGlass } from '../glass';
 
 /** Room around the bar for its shadow: the window is this much bigger on every side. */
 const MARGIN = 12;
-/** Sizes from app.css (.ca-hud) that decide what fits. */
-const GAP = 4;
-const DIVIDER = 1;
-const PADDING = 5;
-const MARK = 24;
-/** A folded pill is measured holding this, so a real count never outgrows it. */
-const FOLD_SAMPLE = '+88';
-/** How long the pointer rests on another pill before the peek moves to it once it's up; before
+/** How long the pointer rests on another session before the peek moves to it once it's up; before
  *  it's up, `PEEK_AFTER_MS`. */
 const PEEK_SWITCH_MS = 90;
-/** How far a session's pill moves with the button down before it's dragged off the bar rather
+/** How far a session on the line moves with the button down before it's dragged off the bar rather
  *  than clicked. */
 const DRAG_AFTER = 6;
 
 export function Bar() {
   const [engineFeed, setFeed] = useState<BarFeed | null>(null);
-  // Changes made in any window that the engine hasn't shown yet (ahead.ts): a pill marked seen in
-  // the peek goes at once.
+  // Changes made in any window that the engine hasn't shown yet (ahead.ts): a session marked seen
+  // in the peek goes at once.
   const ahead = useAhead();
   const feed = useMemo(() => (engineFeed ? barAhead(engineFeed, ahead) : null), [engineFeed, ahead]);
   useEffect(() => {
     if (engineFeed) observe(barView(engineFeed));
   }, [engineFeed]);
-  const [fits, setFits] = useState<GroupFit[] | null>(null);
-  // A failed open, or a note from the peek, shown on the pill it came from (a session's key, or
-  // `fold:<group>` for a folded pill's menu) while the rest of the bar stays as it was.
-  const [failed, setFailed] = useState<{ anchor: string; message: string; tone?: 'error' | 'info' } | null>(null);
+  // A failed open, or a note from the peek, shown at the end of the bar for a while, by the emblem
+  // of the session it's about (`about`, its key) when it's about one.
+  const [failed, setFailed] = useState<{ about?: string; message: string; tone?: 'error' | 'info' } | null>(null);
   // The session the peek shows, and whether it has the keyboard.
   const [peeked, setPeeked] = useState<PeekShown>({ key: null, engaged: false });
   const peekedNow = useRef(peeked);
   peekedNow.current = peeked;
   const hoverTimer = useRef<number | null>(null);
-  // A click on a pill waiting to see whether it's the first of two.
+  // A click on a session waiting to see whether it's the first of two.
   const clickTimer = useRef<number | null>(null);
-  // Where the button went down on a session's pill, and whether it has been dragged off the bar
+  // Where the button went down on a session, and whether it has been dragged off the bar
   // since: then the click it ends in isn't one.
   const press = useRef<{ key: string; x: number; y: number; dragged: boolean } | null>(null);
   // The session whose card is being dragged onto the desktop (desktop.rs `drag_out`).
   const [dragging, setDragging] = useState<string | null>(null);
   useEffect(() => onDesktopDragEnd(() => setDragging(null)), []);
-  // What's pinned to the desktop, for the pill menu's Pin to desktop.
+  // What's pinned to the desktop, for the session menu's Pin to desktop.
   const onDesktop = menus.useDesktopPins();
-  // The editors, once a pill's menu has fetched them, for their icons in the next one.
+  // The editors, once a session's menu has fetched them, for their icons in the next one.
   const [apps, setApps] = useState<Apps | undefined>(undefined);
   const icons = useEditorIcons(apps);
   useEffect(() => () => {
@@ -107,9 +100,6 @@ export function Bar() {
   const hoverFor = useRef<string | null>(null);
   // Where the pointer last moved on the bar, in screen points.
   const pointerAt = useRef<{ x: number; y: number } | null>(null);
-  // Fonts load after the first layout; pills are measured again once they have: how many
-  // times some have come.
-  const [fontsLoaded, setFontsLoaded] = useState(0);
   const [project, setProject] = useState(() => readStored(BAR_PROJECT_KEY, asText, ALL_PROJECTS));
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   // How many of the bar's menus are up: docked in the notch, it stays open under them.
@@ -135,7 +125,6 @@ export function Bar() {
   };
   const now = useNow(30_000);
   const hud = useRef<HTMLDivElement>(null);
-  const measure = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   // The engine sends the bar a small feed, and only when it changes, rather than the board.
@@ -153,20 +142,9 @@ export function Bar() {
     return stop;
   }, []);
 
-  // Each time, not once: `fonts.ready` resolves at once on a page with nothing loading yet,
-  // and a face the pills need starts loading only as they're first drawn. Pills fitted in
-  // between are measured in the fallback's widths, wider, and one that fits stayed folded until
-  // the feed next changed.
-  useEffect(() => {
-    const loaded = () => setFontsLoaded((n) => n + 1);
-    void document.fonts.ready.then(loaded);
-    document.fonts.addEventListener('loadingdone', loaded);
-    return () => document.fonts.removeEventListener('loadingdone', loaded);
-  }, []);
-
   useEffect(() => {
     const offShown = onPeekShown(setPeeked);
-    const offNote = onBarNote((n) => setFailed({ anchor: n.key, message: n.message, tone: n.tone }));
+    const offNote = onBarNote((n) => setFailed({ about: n.key, message: n.message, tone: n.tone }));
     return () => {
       offShown();
       offNote();
@@ -214,8 +192,6 @@ export function Bar() {
   const recent = useMemo(() => (feed?.recent ?? []).filter((i) => inProject(i, current)), [feed, current]);
   const snoozed = useMemo(() => (feed?.snoozed ?? []).filter((i) => inProject(i, current)), [feed, current]);
   const prs = useMemo(() => (feed?.reviews ?? []).filter((r) => current === ALL_PROJECTS || r.project === current), [feed, current]);
-  const reviews = useMemo(() => prs.filter((r) => !r.merge), [prs]);
-  const merges = useMemo(() => prs.filter((r) => !!r.merge), [prs]);
   const todos = useMemo(() => (feed?.todos ?? []).filter((t) => current === ALL_PROJECTS || t.project === current), [feed, current]);
   const due = useMemo(() => (feed?.due ?? []).filter((t) => current === ALL_PROJECTS || t.project === current), [feed, current]);
   const todoLists = useMemo(() => ({ due, ready: todos }), [due, todos]);
@@ -223,18 +199,15 @@ export function Bar() {
   const order = queueKinds(feed?.queueOrder);
   const waits = useMemo(() => projectWaits(allItems, projects), [allItems, projects]);
   const others = useMemo(() => elsewhereWaits(waits, projects, current), [waits, projects, current]);
-  const byGroup = useMemo(() => {
-    const out: Record<Group, BarItem[]> = { needs: [], unread: [], working: [] };
-    for (const i of items) out[i.group].push(i);
-    return out;
-  }, [items]);
+  const works = useMemo(() => items.filter((i) => i.group === 'working'), [items]);
+  const groups = useMemo(() => lineGroups(notchRows(items, prs, { due, ready: [] }, order, !!feed?.queueNewest)), [items, prs, due, order, feed?.queueNewest]);
 
-  // Docked in the notch, the session shown under the pills (NotchSession.tsx), in place of the
+  // Docked in the notch, the session shown under the line (NotchSession.tsx), in place of the
   // peek: which one, what it works through, and its keys.
   const listenings = useMemo(() => feed?.listenings ?? [], [feed]);
   const onBar = useMemo(() => new Set([...allItems, ...(feed?.recent ?? []), ...(feed?.snoozed ?? []), ...listenings].map((i) => i.key)), [allItems, feed, listenings]);
   const stage = useNotchStage(items, prs, todoLists, (key) => onBar.has(key) || prs.some((r) => r.key === key) || [...due, ...todos].some((t) => todoRowKey(t.id) === key), notch !== null, order, !!feed?.queueNewest);
-  // A key held to talk, or a listening session's cue (said.ts): under the pills while nothing
+  // A key held to talk, or a listening session's cue (said.ts): under the line while nothing
   // else is there, without the keyboard, which stays with whatever you're in.
   const { said, dismiss: dismissSaid } = useSaid(feed?.listenings);
   const saying = stage.open ? null : said;
@@ -275,55 +248,12 @@ export function Bar() {
       }),
     [pressNow, dockedNow],
   );
-  // The session the peek shows, or the notch: its pill is marked.
+  // The session the peek shows, or the notch: it's marked on the line.
   const shownKey = notch ? (stage.open && stage.kind !== 'end' ? stage.key : null) : peeked.key;
 
-  // The room the pills have docked in the notch, as it says (NotchShell `onPillsRoom`): the open
-  // notch's width, which they fold to fit rather than widen.
-  const notchRoom = useRef<number | null>(null);
-  // Every pill measured at full size, then folded until the bar fits: the screen floating, the
-  // notch docked. Docked, the mark and the project button are beside the camera, not among the
-  // pills, which have no padding of their own there.
-  const fit = useLatest(() => {
-    const el = measure.current;
-    const room = notch ? notchRoom.current : floatingRoom(window.screen.availWidth);
-    if (!el || room === null) return;
-    const width = (sel: string) => el.querySelector<HTMLElement>(sel)?.getBoundingClientRect().width ?? 0;
-    const pills: Record<Group, number[]> = { needs: [], unread: [], working: [] };
-    el.querySelectorAll<HTMLElement>('[data-pill]').forEach((p) => pills[p.dataset.pill as Group].push(p.getBoundingClientRect().width));
-    const fold = { needs: width('[data-fold="needs"]'), unread: width('[data-fold="unread"]'), working: width('[data-fold="working"]') };
-    const hearing = Array.from(el.querySelectorAll<HTMLElement>('[data-listening]'), (p) => p.getBoundingClientRect().width);
-    const next = fitGroups(
-      {
-        pills,
-        fold,
-        mark: notch ? 0 : MARK,
-        project: picking && !notch ? width('[data-project]') : 0,
-        hearing,
-        snoozed: snoozed.length ? width('[data-snoozed]') : 0,
-        recent: recent.length ? width('[data-recent]') : 0,
-        reviews: reviews.length ? width('[data-reviews]') : 0,
-        merges: merges.length ? width('[data-merges]') : 0,
-        due: due.length ? width('[data-due]') : 0,
-        todos: todos.length ? width('[data-todos]') : 0,
-        note: width('[data-note]'),
-        gap: GAP,
-        divider: DIVIDER,
-        padding: notch ? 0 : PADDING,
-      },
-      room,
-    );
-    // The same fit keeps the bar as it is: a session dragged wider asks again every frame.
-    setFits((was) => (was && was.every((f, i) => f.shown === next[i]?.shown && f.folded === next[i]?.folded) ? was : next));
-  });
-  useLayoutEffect(() => fit.current(), [fit, items, listenings, meeting, soon, notch, snoozed, recent, reviews, merges, due, todos, picking, current, others, failed, fontsLoaded]);
-  const fitNotch = useCallback(
-    (room: number) => {
-      notchRoom.current = room;
-      fit.current();
-    },
-    [fit],
-  );
+  // What the floating bar's line has room for: what's left of the bar's own beside the rest of it.
+  // Across the notch it has the notch's width (Notch.tsx).
+  const lineRoom = useCallback((drawn: number) => floatingRoom(window.screen.availWidth) - ((hud.current?.getBoundingClientRect().width ?? drawn) - drawn), []);
 
   // The window follows the bar's size: after every render, since WebKit holds back resize
   // notifications while the window is hidden, and on resizes renders don't cause (fonts).
@@ -350,19 +280,19 @@ export function Bar() {
     hoverFor.current = null;
   };
 
-  /** Where a pill is in the window, for the peek to open by. */
+  /** Where a session is in the window, for the peek to open by. */
   const rectOf = (el: Element | null): PillRect | null => {
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   };
 
-  /** The pointer came onto a session's pill or moved on it: after a moment the peek shows it,
+  /** The pointer came onto a session or moved on it: after a moment the peek shows it,
    *  sooner when the peek is already up. While you're typing in the peek, it stays on its session.
-   *  Only a pointer that moved points at a pill: when sessions change groups the pills shift, and
+   *  Only a pointer that moved points at one: as sessions come and go the line shifts, and
    *  the one that slides under a still pointer doesn't take the peek. */
   const hover = (i: BarItem, e: PointerEvent<HTMLElement>) => {
-    // A pill pressed is on its way to a click or a drag, not a look. Docked, there's no peek: a
+    // One pressed is on its way to a click or a drag, not a look. Docked, there's no peek: a
     // click shows the session in the notch.
     if (e.buttons & 1 || notch) return;
     const at = pointerAt.current;
@@ -389,14 +319,14 @@ export function Bar() {
     stopHover();
     if (notch) return stage.show(i.key, rename);
     const el = hud.current?.querySelector(`[data-key="${CSS.escape(i.key)}"]`) ?? null;
-    peekOpen(i.key, rectOf(el), true, rename).catch((e: unknown) => setFailed({ anchor: i.key, message: errorText(e) }));
+    peekOpen(i.key, rectOf(el), true, rename).catch((e: unknown) => setFailed({ about: i.key, message: errorText(e) }));
   };
 
   /** Opens a session where it lives (open.ts), or with `target` another of its worktree's
-   *  targets; what goes wrong shows on the pill `anchor`. A session on another device has nothing
+   *  targets. A session on another device has nothing
    *  to open here (its feed has no open target, peerfeed.rs `shareable`): it shows in Codealong,
    *  where its panel reads it from that device. */
-  const open = (i: BarItem | BarRecent | BarSnoozed, anchor = i.key, target = i.openTarget) => {
+  const open = (i: BarItem | BarRecent | BarSnoozed, target = i.openTarget) => {
     stopHover();
     if (!target) {
       reveal(i);
@@ -404,7 +334,7 @@ export function Bar() {
     }
     const w = target === i.openTarget ? { laneId: i.laneId, target, listed: i.target } : { laneId: i.laneId, target };
     openWhere(w, {
-      report: { error: (message) => setFailed({ anchor, message }), info: (message) => setFailed({ anchor, message, tone: 'info' }) },
+      report: { error: (message) => setFailed({ about: i.key, message }), info: (message) => setFailed({ about: i.key, message, tone: 'info' }) },
       from: 'panel',
       before: () => {
         if (peekedNow.current.key) void peekHide();
@@ -421,7 +351,7 @@ export function Bar() {
     stage.close();
   };
 
-  /** Shows the session in Codealong's window: what a click on its pill, or an item in the bar's
+  /** Shows the session in Codealong's window: what a click on it, or on an item in the bar's
    *  menus, does. */
   const reveal = (i: Pick<BarItem, 'laneId' | 'key'>) => {
     away();
@@ -431,14 +361,14 @@ export function Bar() {
   useViewKeys(away);
 
   /** What picking a session from one of the bar's menus does: it shows in Codealong's window, or,
-   *  docked, in the notch, as a click on its pill has it. */
+   *  docked, in the notch, as a click on it on the line has it. */
   const pick = (i: BarItem | BarRecent) => (notch ? stage.show(i.key) : reveal(i));
 
-  /** A click on a session's pill shows it in Codealong, as a click on its row there selects it; a
+  /** A click on a session shows it in Codealong, as a click on its row there selects it; a
    *  double-click opens it where it lives. The first click waits for a second, so a double-click
    *  doesn't bring Codealong forward on its way. Docked, a click shows it in the notch at once,
-   *  as a click on a row shows its panel, and a click on the pill of the one shown puts it away. */
-  const clickPill = (i: BarItem, e: MouseEvent<HTMLButtonElement>) => {
+   *  as a click on a row shows its panel, and a click on the one shown puts it away. */
+  const clickSession = (i: BarItem, e: MouseEvent<HTMLButtonElement>) => {
     if (clickTimer.current != null) window.clearTimeout(clickTimer.current);
     clickTimer.current = null;
     stopHover();
@@ -460,7 +390,7 @@ export function Bar() {
   };
 
   /** A click on the pill of a session that's hearing: docked, it shows in the notch, and a click
-   *  on the pill of the one shown puts it away; floating, it shows in Codealong's window. */
+   *  on that of the one shown puts it away; floating, it shows in Codealong's window. */
   const clickHearing = (l: BarListening) => {
     // Its session is still being started: there's nothing to show yet.
     if (!l.key) return;
@@ -469,13 +399,13 @@ export function Bar() {
     else reveal(l);
   };
 
-  const pressPill = (i: BarItem, e: PointerEvent<HTMLElement>) => {
+  const pressSession = (i: BarItem, e: PointerEvent<HTMLElement>) => {
     press.current = e.button === 0 ? { key: i.key, x: e.screenX, y: e.screenY, dragged: false } : null;
   };
 
-  /** A pill moved far enough with the button down comes off the bar: its session's card follows
+  /** A session moved far enough with the button down comes off the bar: its card follows
    *  the pointer onto the desktop, pinned where you let go, or put back if that's on the bar. */
-  const dragPill = (i: BarItem, e: PointerEvent<HTMLElement>) => {
+  const dragSession = (i: BarItem, e: PointerEvent<HTMLElement>) => {
     const p = press.current;
     if (!p || p.key !== i.key || p.dragged || !(e.buttons & 1) || Math.abs(e.screenX - p.x) + Math.abs(e.screenY - p.y) < DRAG_AFTER) return;
     p.dragged = true;
@@ -487,39 +417,39 @@ export function Bar() {
     setDragging(i.key);
     dragToDesktop({ ref: 'session', key: i.key }).catch((err: unknown) => {
       setDragging(null);
-      setFailed({ anchor: i.key, message: errorText(err) });
+      setFailed({ about: i.key, message: errorText(err) });
     });
   };
 
   /** Snoozing or waking takes the sessions off the bar or puts them back; the peek goes away
-   *  from a session leaving it. What goes wrong shows where the menu came from. */
-  const snoozeDone = (keys: string[], anchor: string) => (act: Promise<void>) => {
+   *  from a session leaving it. */
+  const snoozeDone = (keys: string[]) => (act: Promise<void>) => {
     const p = peekedNow.current.key;
     if (p && keys.includes(p)) void peekHide();
     // Several leave the bar at once: the notch closes rather than go on to one of them.
     if (stage.key && keys.includes(stage.key)) stage.close();
-    act.catch((e: unknown) => setFailed({ anchor, message: errorText(e) }));
+    act.catch(failedOn());
   };
 
-  /** Marks sessions seen: their pills go at once, and come back with why if the engine can't. */
-  const markSeen = (keys: string[], anchor: string) => {
+  /** Marks sessions seen: they go at once, and come back with why if the engine can't. */
+  const markSeen = (keys: string[]) => {
     if (stage.key && keys.includes(stage.key)) stage.close();
-    seenAhead(keys).catch((e: unknown) => setFailed({ anchor, message: errorText(e) }));
+    seenAhead(keys).catch(failedOn());
   };
 
-  /** A pill's menu: the session's, as every window has it (menus.ts). The feed has only what the
-   *  pills show, so the rest of the session is asked of the engine as the menu opens. */
+  /** A session's menu, as every window has it (menus.ts). The feed has only what the
+   *  bar shows, so the rest of the session is asked of the engine as the menu opens. */
   const sessionMenu = (i: BarItem) => {
     const report: Report = {
-      error: (message) => setFailed({ anchor: i.key, message }),
-      info: (message) => setFailed({ anchor: i.key, message, tone: 'info' }),
+      error: (message) => setFailed({ about: i.key, message }),
+      info: (message) => setFailed({ about: i.key, message, tone: 'info' }),
     };
     const spec = sessionAt(i.key).then((at): MenuSpec => {
       if (!at) return [{ label: `${i.title} is no longer on the board`, run: () => {}, enabled: false }];
       setApps(at.apps);
       return menus.sessionMenu(at.lane, at.session, {
         report,
-        open: (_, target) => open(i, i.key, target),
+        open: (_, target) => open(i, target),
         terminal: at.apps.terminal,
         heading: true,
         reveal: () => reveal(i),
@@ -537,23 +467,24 @@ export function Bar() {
     void popup(spec).catch(failedOn(i.key));
   };
 
-  /** Shows what went wrong on the pill it came from. */
-  const failedOn = (anchor: string) => (e: unknown) => setFailed({ anchor, message: errorText(e) });
+  /** Shows what went wrong, with the session it's about when it's about one. */
+  const failedOn = (about?: string) => (e: unknown) => setFailed({ about, message: errorText(e) });
 
-  const foldMenu = (group: Group, folded: BarItem[], e: MouseEvent<HTMLButtonElement>) => {
+  /** What a count of sessions lists: each to pick, and what can be done to them all at once. */
+  const sessionsMenu = (group: Group | 'top', folded: BarItem[], e: MouseEvent<HTMLButtonElement>) => {
     const menu: MenuSpec = folded.map((i) => ({ label: `${i.title} · ${placeOf(i.project, i.callsign)}`, checked: i.key === shownKey || undefined, run: () => pick(i) }));
     const keys = folded.map((i) => i.key);
     if (group !== 'working') menu.push('separator');
-    if (group === 'unread') menu.push({ label: 'Mark these as seen', run: () => markSeen(keys, `fold:${group}`) });
-    if (group !== 'working') menu.push(snoozeMenu(keys, Date.now(), { label: 'Snooze these', onDone: snoozeDone(keys, `fold:${group}`) }));
+    if (group === 'unread') menu.push({ label: 'Mark these as seen', run: () => markSeen(keys) });
+    if (group !== 'working') menu.push(snoozeMenu(keys, Date.now(), { label: 'Snooze these', onDone: snoozeDone(keys) }));
     void popup(menu, below(e));
   };
 
   /** Wakes a snoozed session and opens it: you're taking it up now, so it doesn't come back later.
    *  The engine hears the wake before the open's mark seen, which comes once the session is open. */
   const wakeAndOpen = (i: BarSnoozed) => {
-    snoozeAhead([i.key], null).catch((e: unknown) => setFailed({ anchor: 'snoozed', message: errorText(e) }));
-    open(i, 'snoozed');
+    snoozeAhead([i.key], null).catch(failedOn(i.key));
+    open(i);
   };
 
   const snoozedMenu = (e: MouseEvent<HTMLButtonElement>) => {
@@ -565,13 +496,13 @@ export function Bar() {
         { label: 'Open in main window', run: () => reveal(i) },
         { label: i.target?.label ?? openWords(i.openTarget, i.terminal ?? terminal), run: () => wakeAndOpen(i) },
         'separator',
-        { label: 'Wake now', run: () => snoozeDone([i.key], 'snoozed')(snoozeAhead([i.key], null)) },
-        snoozeMenu([i.key], t, { label: 'Snooze instead', onDone: snoozeDone([i.key], 'snoozed') }),
+        { label: 'Wake now', run: () => snoozeDone([i.key])(snoozeAhead([i.key], null)) },
+        snoozeMenu([i.key], t, { label: 'Snooze instead', onDone: snoozeDone([i.key]) }),
       ],
     }));
     if (snoozed.length > 1) {
       const keys = snoozed.map((i) => i.key);
-      menu.push('separator', { label: 'Wake all', run: () => snoozeDone(keys, 'snoozed')(snoozeAhead(keys, null)) });
+      menu.push('separator', { label: 'Wake all', run: () => snoozeDone(keys)(snoozeAhead(keys, null)) });
     }
     void popup(menu, below(e));
   };
@@ -583,8 +514,8 @@ export function Bar() {
     );
   };
 
-  /** A PR pill (reviews or merges): docked in the notch, the one PR opens under the pills, as a
-   *  session's pill opens its session, and several drop a menu to pick from; floating, it shows
+  /** PRs that wait on you: docked in the notch, the one PR opens under the line, as a
+   *  session does, and several drop a menu to pick from; floating, it shows
    *  the PR in the waiting window. */
   const prsMenu = (list: BarReview[]) => (e: MouseEvent<HTMLButtonElement>) => {
     const to = (p: BarReview) => (notch ? stage.show(p.key) : void showWaiting({ key: p.key }));
@@ -602,7 +533,7 @@ export function Bar() {
   /** Opens the quick panel ready to start a session for a todo: its prompt, in its worktree. */
   const startTodo = (t: BarTodo) => void showQuick({ todo: t.id, project: t.project || null });
 
-  /** A todo picked from its pill: in the notch its card under the pills, to start it from there;
+  /** A todo picked: in the notch its card under the line, to start it from there;
    *  on the floating bar the quick panel, ready to start it. */
   const toTodo = (t: BarTodo) => (notch ? stage.show(todoRowKey(t.id)) : startTodo(t));
 
@@ -617,8 +548,8 @@ export function Bar() {
     );
   };
 
-  /** A click on a todos pill: the only one, or in the notch the first, the way into working
-   *  through them as the queue goes (⌘] on from there); else its menu. */
+  /** A click on todos: the only one, or in the notch the first, the way into working
+   *  through them as the queue goes (⌘] on from there); else their menu. */
   const openTodos = (list: BarTodo[]) => (e: MouseEvent<HTMLButtonElement>) => {
     if (notch) stage.toggle(todoRowKey(list[0].id));
     else if (list.length === 1) startTodo(list[0]);
@@ -641,10 +572,10 @@ export function Bar() {
   };
 
   const barMenu = () => {
-    const unread = byGroup.unread;
+    const unread = items.filter((i) => i.group === 'unread');
     void popup([
       { label: 'Show Codealong', run: () => void showMain() },
-      ...(unread.length ? [{ label: 'Mark all as seen', run: () => markSeen(unread.map((i) => i.key), 'fold:unread') }] : []),
+      ...(unread.length ? [{ label: 'Mark all as seen', run: () => markSeen(unread.map((i) => i.key)) }] : []),
       'separator',
       ...(docked ? [{ label: 'Keep the notch open', checked: keepOpen, run: () => pinOpen(!keepOpen) }] : []),
       docked ? { label: 'Float the bar instead', run: () => void setBarMode('floating') } : { label: 'Put the bar in the notch', run: () => void setBarMode('notch') },
@@ -653,112 +584,70 @@ export function Bar() {
     ]);
   };
 
-  // What the bar shows, in sections with a divider between each. A failed open takes the place
-  // of the pill it came from; one that has since left the bar goes at the end.
-  const sections: ReactNode[][] = [];
-  let failedShown = false;
-  const failedPill = () => {
-    failedShown = true;
-    return <NotePill key="failed" message={failed?.message ?? ''} tone={failed?.tone ?? 'error'} onDismiss={() => setFailed(null)} />;
+  /** What pointing at, clicking and dragging something on the line does. */
+  const sessionActs = (i: BarItem): RowActs => ({
+    onClick: (e) => clickSession(i, e),
+    onContextMenu: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      sessionMenu(i);
+    },
+    onPointerDown: (e) => pressSession(i, e),
+    onPointerEnter: (e) => hover(i, e),
+    onPointerMove: (e) => {
+      dragSession(i, e);
+      hover(i, e);
+    },
+    onPointerLeave: stopHover,
+  });
+  /** A PR or a todo opens on a click; a right-click lists it with the rest of its kind. */
+  const opensActs = (pick: (e: MouseEvent<HTMLButtonElement>) => void, list: (e: MouseEvent<HTMLButtonElement>) => void): RowActs => ({
+    onClick: pick,
+    onContextMenu: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      list(e);
+    },
+  });
+  const lineActs: LineActs = {
+    of: (row: NotchRow) => {
+      if (row.kind === 'session') return sessionActs(row.item);
+      if (row.kind === 'todo') return opensActs(openTodos([row.todo]), todosMenu(due));
+      return opensActs(prsMenu([row.review]), prsMenu(prs.filter((p) => !!p.merge === !!row.review.merge)));
+    },
+    more: (kind: LineKind, folded, e) => {
+      if (kind === 'due') todosMenu(folded.flatMap((r) => (r.kind === 'todo' ? [r.todo] : [])))(e);
+      else if (kind === 'reviews' || kind === 'merges') prsMenu(folded.flatMap((r) => (r.kind === 'review' ? [r.review] : [])))(e);
+      else sessionsMenu(kind, folded.flatMap((r) => (r.kind === 'session' ? [r.item] : [])), e);
+    },
+    works: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      sessionsMenu('working', works, e);
+    },
   };
-  // Until the engine's first scan has finished, its feed has no sessions yet.
-  if (!feed || feed.loading) {
-    sections.push([
-      <span key="note" className="ca-hud-note">
-        Reading sessions…
-      </span>,
-    ]);
-  } else if (items.length === 0 && snoozed.length === 0 && recent.length === 0 && prs.length === 0 && due.length === 0 && todos.length === 0 && listenings.length === 0) {
-    sections.push([
-      <span key="note" className="ca-hud-note">
-        {current === ALL_PROJECTS ? 'No agents running' : `No agents running in ${current}`}
-      </span>,
-    ]);
-  } else {
-    for (const group of GROUPS) {
-      const list = byGroup[group];
-      if (list.length === 0) continue;
-      const f = fits?.find((x) => x.group === group);
-      const shown = list.slice(0, f?.shown ?? list.length);
-      const folded = list.slice(shown.length);
-      sections.push([
-        ...shown.map((i) =>
-          failed?.anchor === i.key ? (
-            failedPill()
-          ) : (
-            <SessionPill key={i.key} item={i} now={now} peeked={shownKey === i.key} told={docked} dragged={dragging === i.key} onOpen={(e) => clickPill(i, e)} onMenu={() => sessionMenu(i)} onHover={(e) => hover(i, e)} onLeave={stopHover} onPress={(e) => pressPill(i, e)} onDrag={(e) => dragPill(i, e)} />
-          ),
-        ),
-        ...(folded.length
-          ? [
-              failed?.anchor === `fold:${group}` ? (
-                failedPill()
-              ) : (
-                <FoldPill
-                  key={`fold-${group}`}
-                  group={group}
-                  label={shown.length ? `+${folded.length}` : String(folded.length)}
-                  title={`${folded.length} ${shown.length ? 'more ' : ''}${GROUP_WORD[group]}:\n${folded.map((i) => i.title).join('\n')}`}
-                  peeked={folded.some((i) => i.key === shownKey)}
-                  onOpen={(e) => foldMenu(group, folded, e)}
-                />
-              ),
-            ]
-          : []),
-      ]);
-    }
-    const last = [
-      ...(snoozed.length ? [failed?.anchor === 'snoozed' ? failedPill() : <SnoozedPill key="snoozed" items={snoozed} now={now} onOpen={snoozedMenu} />] : []),
-      ...(recent.length ? [failed?.anchor === 'recent' ? failedPill() : <RecentPill key="recent" items={recent} now={now} onOpen={recentMenu} />] : []),
-      ...(reviews.length ? [failed?.anchor === 'reviews' ? failedPill() : <PrsPill key="reviews" kind="reviews" prs={reviews} peeked={reviews.some((p) => p.key === shownKey)} onOpen={prsMenu(reviews)} />] : []),
-      ...(merges.length ? [failed?.anchor === 'merges' ? failedPill() : <PrsPill key="merges" kind="merges" prs={merges} peeked={merges.some((p) => p.key === shownKey)} onOpen={prsMenu(merges)} />] : []),
-      ...(due.length ? [failed?.anchor === 'due' ? failedPill() : <TodosPill key="due" todos={due} waits="due" peeked={due.some((t) => todoRowKey(t.id) === shownKey)} onOpen={openTodos(due)} onMenu={todosMenu(due)} />] : []),
-      ...(todos.length ? [<TodosPill key="todos" todos={todos} peeked={todos.some((t) => todoRowKey(t.id) === shownKey)} onOpen={openTodos(todos)} onMenu={todosMenu(todos)} />] : []),
-    ];
-    if (last.length) sections.push(last);
-    // The sessions that are hearing go first, whatever project the bar shows: what's being heard
-    // is never out of sight.
-    if (listenings.length) sections.unshift(listenings.map((l) => <ListeningPill key={`hearing-${l.key}`} listening={l} peeked={shownKey === l.key} onOpen={() => clickHearing(l)} />));
-  }
-  // The meeting on offer goes ahead of everything, floating, among what the bar is fitted to;
-  // docked, it's the card under the pills. So does the countdown to the next, while its offer
-  // isn't showing: docked, it's beside the camera.
-  if (soon && !asked && !notch) sections.unshift([<MeetingSoon key="meeting-soon" meeting={soon} look="pill" onOpen={askSoon} />]);
-  if (meeting && !notch) sections.unshift([<MeetingOffered key="meeting" offer={meeting} look="line" />]);
-  if (failed && !failedShown) sections.push([failedPill()]);
 
-  const measured = (
-    <div ref={measure} className="ca-hud-measure" aria-hidden="true">
-      {/* The meeting's line is as wide as it is, with the hearing sessions' pills: one more
-          piece that's always there, ahead of the pills that fold. */}
-      {meeting && !notch && (
-        <span data-listening="">
-          <MeetingOffered offer={meeting} look="line" />
-        </span>
-      )}
-      {soon && !asked && !notch && (
-        <span data-listening="">
-          <MeetingSoon meeting={soon} look="pill" onOpen={() => {}} />
-        </span>
-      )}
-      {listenings.map((l) => (
-        <ListeningPill key={l.key} listening={l} measure />
-      ))}
-      {items.map((i) => (
-        <SessionPill key={i.key} item={i} now={now} measure />
-      ))}
-      {GROUPS.map((g) => (
-        <FoldPill key={g} group={g} label={FOLD_SAMPLE} measure />
-      ))}
-      {snoozed.length > 0 && <SnoozedPill items={snoozed} now={now} measure />}
-      {recent.length > 0 && <RecentPill items={recent} now={now} measure />}
-      {reviews.length > 0 && <PrsPill kind="reviews" prs={reviews} measure />}
-      {merges.length > 0 && <PrsPill kind="merges" prs={merges} measure />}
-      {due.length > 0 && <TodosPill todos={due} waits="due" measure />}
-      {todos.length > 0 && <TodosPill todos={todos} measure />}
-      {picking && <ProjectButton name={current} others={others} measure />}
-      {failed && <NotePill message={failed.message} tone={failed.tone ?? 'error'} measure />}
-    </div>
+  // The sessions that are hearing go first, whatever project the bar shows: what's being heard
+  // is never out of sight.
+  const hears = listenings.map((l) => <ListeningPill key={`hearing-${l.key}`} listening={l} peeked={shownKey === l.key} onOpen={() => clickHearing(l)} />);
+  const known: { key: string; title: string; emblem?: Emblem }[] = [...allItems, ...(feed?.recent ?? []), ...(feed?.snoozed ?? []), ...(feed?.reviews ?? []), ...[...(feed?.due ?? []), ...(feed?.todos ?? [])].map((t) => ({ key: todoRowKey(t.id), title: t.title }))];
+  const about = failed?.about ? known.find((i) => i.key === failed.about) : undefined;
+  const noted = failed && <NotePill message={failed.message} tone={failed.tone ?? 'error'} of={about} onDismiss={() => setFailed(null)} />;
+  const asides = [snoozed.length, recent.length, todos.length].some((n) => n > 0) && (
+    <span className="ca-hud-asides">
+      {snoozed.length > 0 && <SnoozedCount items={snoozed} now={now} onOpen={snoozedMenu} />}
+      {recent.length > 0 && <RecentCount items={recent} now={now} onOpen={recentMenu} />}
+      {todos.length > 0 && <ReadyCount todos={todos} shown={todos.some((t) => todoRowKey(t.id) === shownKey)} onOpen={openTodos(todos)} onMenu={todosMenu(todos)} />}
+    </span>
+  );
+  // In the line's place, until the engine's first scan has finished (its feed has no sessions
+  // yet), and with nothing on the bar at all.
+  const quiet = groups.length === 0 && works.length === 0;
+  const instead = !feed || feed.loading ? 'Reading sessions…' : quiet && !asides && listenings.length === 0 ? (current === ALL_PROJECTS ? 'No agents running' : `No agents running in ${current}`) : null;
+  const line = instead ? (
+    <span className="ca-hud-note">{instead}</span>
+  ) : (
+    <QueueLine groups={groups} works={works} look={notch ? 'open' : 'row'} roomFor={notch ? undefined : lineRoom} now={now} shownKey={shownKey} draggedKey={dragging} acts={lineActs} />
   );
 
   const projectIcons = useMemo(() => new Map(Object.entries(feed?.projectIcons ?? {})), [feed?.projectIcons]);
@@ -771,10 +660,11 @@ export function Bar() {
           notch={notch}
           logoStatus={logoStatus}
           moment={moment}
-          counts={{ needs: byGroup.needs.length, reviews: reviews.length, merges: merges.length, due: due.length, unread: byGroup.unread.length, working: byGroup.working.length }}
-          order={order}
+          groups={groups}
+          works={works.length}
+          asides={asides}
+          names={instead ? null : <LineNames groups={groups} works={works} now={now} draggedKey={dragging} acts={lineActs} />}
           screen={{ w: window.screen.availWidth, h: window.screen.height }}
-          onPillsRoom={fitNotch}
           zoom={feed?.zoom}
           project={picking ? <ProjectButton name={current} others={others} open={projectMenuOpen} onOpen={projectMenu} /> : null}
           held={projectMenuOpen || menusUp > 0 || dragging !== null}
@@ -782,7 +672,6 @@ export function Bar() {
             stage.key && stage.kind === 'review' ? (
               <NotchReview
                 prKey={stage.key}
-                anchor={stage.prMerge ? 'merges' : 'reviews'}
                 now={now}
                 zoom={feed?.zoom}
                 queue={stage.queue}
@@ -803,7 +692,7 @@ export function Bar() {
                     return;
                   }
                   stage.close();
-                  setFailed({ anchor: stage.prMerge ? 'merges' : 'reviews', message: `${key} no longer waits on you.` });
+                  setFailed({ message: `${key} no longer waits on you.` });
                 }}
               />
             ) : stage.key && stage.kind === 'todo' ? (
@@ -821,7 +710,7 @@ export function Bar() {
                 zoom={feed?.zoom}
                 onGone={(key) => {
                   stage.close();
-                  setFailed({ anchor: 'due', message: `${key.slice('todo:'.length)} is no longer a todo here.` });
+                  setFailed({ message: `${key.slice('todo:'.length)} is no longer a todo here.` });
                 }}
               />
             ) : stage.key && stage.kind === 'end' ? (
@@ -852,7 +741,7 @@ export function Bar() {
                   // An answer from a board still being read, or none, says nothing of it.
                   if (sure && feed && !feed.loading) stage.gone(key);
                   stage.close();
-                  setFailed({ anchor: key, message: 'That session is no longer on the board.' });
+                  setFailed({ message: 'That session is no longer on the board.' });
                 }}
               />
             ) : null
@@ -873,10 +762,6 @@ export function Bar() {
             else stage.press();
           }}
           onMove={stage.close}
-          onCount={(kind) => {
-            const first = kind === 'reviews' ? reviews[0]?.key : kind === 'merges' ? merges[0]?.key : kind === 'due' ? due[0] && todoRowKey(due[0].id) : byGroup[kind][0]?.key;
-            if (first) stage.show(first);
-          }}
           keepOpen={keepOpen}
           onKeepOpen={pinOpen}
           onPopOut={() => {
@@ -885,7 +770,7 @@ export function Bar() {
             // with nothing asked (waiting.rs `open`): where it was, else on the first that waits.
             const key = stage.open && stage.kind !== 'end' ? stage.key : null;
             stage.close();
-            showWaiting(key ? { key } : {}).catch((e: unknown) => setFailed({ anchor: 'waiting', message: errorText(e) }));
+            showWaiting(key ? { key } : {}).catch(failedOn());
           }}
           onMark={() => {
             // The keyboard goes to Codealong's window with it.
@@ -894,13 +779,27 @@ export function Bar() {
           }}
           onMenu={barMenu}
         >
-          {sections.flatMap((section, i) => [...(i > 0 ? [<span key={`divider-${i}`} className="ca-hud-divider" aria-hidden="true" />] : []), ...section])}
+          {hears.length > 0 && <div className="ca-notch-hears">{hears}</div>}
+          {line}
+          {noted}
         </NotchShell>
-        {measured}
         </ProjectIcons.Provider>
       </ProjectShown.Provider>
     );
   }
+
+  // Floating, a divider goes before each of these. The meeting on offer goes ahead of everything,
+  // and the countdown to the next while its offer isn't showing; docked, one is the card under the
+  // line and the other beside the camera.
+  const sections = (
+    [
+      ['meeting', meeting && <MeetingOffered offer={meeting} look="line" />],
+      ['soon', soon && !asked && <MeetingSoon meeting={soon} look="pill" onOpen={askSoon} />],
+      ['hears', hears.length > 0 && hears],
+      ['line', <Fragment key="line">{line}{asides}</Fragment>],
+      ['noted', noted],
+    ] as [string, ReactNode][]
+  ).filter(([, section]) => section);
 
   return (
     <ProjectShown.Provider value={shownProject}>
@@ -913,7 +812,7 @@ export function Bar() {
           e.preventDefault();
           barMenu();
         }}
-        // After the pills' own handlers, which compare with where it was before.
+        // After the line's own handlers, which compare with where it was before.
         onPointerMove={(e) => {
           pointerAt.current = { x: e.screenX, y: e.screenY };
         }}
@@ -944,11 +843,15 @@ export function Bar() {
           <MarkLive size={16} status={logoStatus} moment={moment} hearing={!!hearing} />
         </button>
         {picking && <ProjectButton name={current} others={others} open={projectMenuOpen} onOpen={projectMenu} />}
-        {/* What's said takes the pills' place while it shows: beside them, the bar would outgrow
-            the room the pills were fitted to. */}
-        {said ? <SaidLine said={said} onShow={reveal} /> : sections.flatMap((section, i) => [<span key={`divider-${i}`} className="ca-hud-divider" aria-hidden="true" />, ...section])}
+        {/* What's said takes the line's place while it shows: beside it, the bar would outgrow
+            its room. */}
+        {said ? <SaidLine said={said} onShow={reveal} /> : sections.map(([key, section]) => (
+          <Fragment key={key}>
+            <span className="ca-hud-divider" aria-hidden="true" />
+            {section}
+          </Fragment>
+        ))}
       </div>
-      {measured}
       </ProjectIcons.Provider>
     </ProjectShown.Provider>
   );

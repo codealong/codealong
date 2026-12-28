@@ -47,13 +47,13 @@
     });
     var feed = Object.assign({}, f, { zoom: 125, loading: false, items: items, recent: [], snoozed: [], reviews: [], due: [], todos: [] });
     var notch = function () { return document.querySelector('.ca-notch'); };
-    var pill = function (k) { return document.querySelector('.ca-notch-body .ca-hud-pill[data-key="' + k + '"]'); };
+    var pill = function (k) { return document.querySelector('.ca-notch-body .ca-line [data-key="' + k + '"]'); };
     opened = until(function () { return notch() && calls('notch_shape').length > 0; }, 15000, 'the notch')
       .then(function () {
         if (items.length === 0) throw new Error('no session of this Mac’s on the bar');
         window.__emit('bar-feed', feed);
         document.querySelector('.ca-notch-shape').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        return until(function () { return notch().classList.contains('is-pills') && pill(items[0].key); }, 3000, 'its pills');
+        return until(function () { return notch().classList.contains('is-line') && pill(items[0].key); }, 3000, 'its pills');
       })
       .then(function () { pill(items[0].key).click(); });
   }
