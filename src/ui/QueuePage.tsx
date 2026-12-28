@@ -1,10 +1,11 @@
 // The main window's Queue page (`[experimental] queue`): everything that waits on you as one list,
 // beside the one you're on. What waits is Sessions', PRs' and Todo's apart; here it's in the order
 // every window works through it (`[queue]`), each row saying what it wants of you, on one line or two
-// (Rows, in View), and a reply another session suggested a click away. The one shown is a card, as in the waiting window, and
-// goes on to the next as it's dealt with (WaitingWork.tsx, whose list this is). Talk goes through it
-// out loud (queueTalk.ts), the page and the talk on one row. With nothing waiting it lists the
-// sessions at work. What's listed and counted is queueView.ts's.
+// (Rows, in View), and a reply another session suggested a click away. The one shown is a card, as in
+// the waiting window, and goes on to the next as it's dealt with (WaitingWork.tsx, whose list this
+// is). Its head says that order and opens Settings › Queue, where it's changed (`QueueSettings`). Talk
+// goes through it out loud (queueTalk.ts), the page and the talk on one row. With nothing waiting it
+// lists the sessions at work. What's listed and counted is queueView.ts's.
 
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
 import { openCall, type Reveal } from '../api';
@@ -14,6 +15,7 @@ import { useVoice } from '../listening';
 import type { View } from '../mainViews';
 import { bare, platform } from '../platform';
 import { queueWith, useFollowTalk, useQueueTalk } from '../queueTalk';
+import { waitOrder } from '../queue';
 import { errorText } from '../report';
 import { dueWants, queueFoot, queueListed, queueSections, quickReply } from '../queueView';
 import { reviewSince, statusTime, type WindowRow } from '../quick';
@@ -48,10 +50,12 @@ interface QueuePageProps {
   /** Shows something in the view it belongs to. */
   reveal: (r: Reveal) => void;
   setView: (view: View) => void;
+  /** Opens Settings › Queue. */
+  onSettings: () => void;
   onResize: (width: number | null) => void;
 }
 
-export function QueuePage({ engineBoard, board, devices, deviceLanes, project, loading, lines, onLines, reveal, setView, onResize }: QueuePageProps) {
+export function QueuePage({ engineBoard, board, devices, deviceLanes, project, loading, lines, onLines, reveal, setView, onSettings, onResize }: QueuePageProps) {
   return (
     <WaitingWork
       // Another project's is another queue, gone through from its first.
@@ -68,7 +72,7 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
       showMain={reveal}
       list={(q) => (
         <>
-          <QueueList q={q} project={project} loading={loading} lines={lines} onLines={onLines} setView={setView} />
+          <QueueList q={q} project={project} loading={loading} lines={lines} onLines={onLines} setView={setView} onSettings={onSettings} />
           {/* Until the board is read there's no card either: the list takes its room, saying so. */}
           {!loading && <Resizer panel="after" cssVar="--panel-w" onResize={onResize} />}
         </>
@@ -79,7 +83,23 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
 
 const domIdOf = (key: string) => `ca-queue-${key}`;
 
-function QueueList({ q, project, loading, lines, onLines, setView }: { q: WaitingList } & Pick<QueuePageProps, 'project' | 'loading' | 'lines' | 'onLines' | 'setView'>) {
+/** The queue's settings, from the page they're about: which end of it goes first, and a click to
+ *  Settings › Queue, the one place that changes that and what's in it. The gear alone until the
+ *  board says which. */
+function QueueSettings({ queue, onOpen }: { queue: Board['queue'] | null; onOpen: () => void }) {
+  const order = queue && waitOrder(queue.newest_first).label;
+  return (
+    <Button variant="ghost" size="sm" icon="settings" className="ca-queue-settings" aria-label={order ? `Queue settings: ${order}` : 'Queue settings'} title="What’s in your queue and in what order, here, in the notch and everywhere else it shows: opens Settings › Queue" onClick={onOpen}>
+      {order}
+    </Button>
+  );
+}
+
+interface QueueListProps extends Pick<QueuePageProps, 'project' | 'loading' | 'lines' | 'onLines' | 'setView' | 'onSettings'> {
+  q: WaitingList;
+}
+
+function QueueList({ q, project, loading, lines, onLines, setView, onSettings }: QueueListProps) {
   const { board, shown } = q;
   const { waiting, rows } = board ? queueListed(board, project) : { waiting: 0, rows: [] };
   const voice = useVoice();
@@ -114,6 +134,7 @@ function QueueList({ q, project, loading, lines, onLines, setView }: { q: Waitin
     <main className="ca-board ca-queue" aria-label="Queue">
       <ListBar>
         <ListTitle count={waiting}>Queue</ListTitle>
+        <QueueSettings queue={board?.queue} onOpen={onSettings} />
         <ListTools label="How Queue is listed">
           <ViewMenu label="How Queue is listed" settings={[rowsSetting(QUEUE_ROWS, lines, onLines)]} />
         </ListTools>

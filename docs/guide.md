@@ -156,8 +156,10 @@ gives its place to the next. ↑ ↓ on the list show the row before or after, a
 click does both. Show in Sessions, Show in PRs and Show in Todo, in a row's menu, go to it there. At
 the foot is what isn't waiting: how many sessions are at work, how many things come back from a snooze
 later today, and how many todos are ready to start. With nothing waiting, it lists the sessions at
-work. With voice on too, *Talk* at the head of the list goes through it with you out loud (*Talking
-with your queue*, under [Voice](#voice)).
+work. The gear at the head of the list says which end of the queue goes first (*Longest wait first*,
+say) and opens Settings › Queue, where that, the order of the kinds and which are in it are changed,
+for the notch and everywhere else the queue shows as well as here. With voice on too, *Talk* beside it
+goes through the queue with you out loud (*Talking with your queue*, under [Voice](#voice)).
 
 ### Sessions
 

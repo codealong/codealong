@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, engine } from '../testing/dom';
+import { createRoot, type Root } from 'react-dom/client';
+import { ALL_PROJECTS } from '../quick';
+import * as fx from '../testing/fixtures';
+import type { Board } from '../types';
+import { QueuePage } from './QueuePage';
+
+let root: Root | undefined;
+beforeEach(() => engine.answer('desktop_pins', () => []));
+afterEach(() => {
+  act(() => root?.unmount());
+  root = undefined;
+  document.body.innerHTML = '';
+});
+
+/** The page on `board`, with voice off, so no Talk, and what its settings button opened. */
+function mount(board: Board | null) {
+  const el = document.body.appendChild(document.createElement('div'));
+  const onSettings = vi.fn();
+  const none = () => {};
+  root = createRoot(el);
+  act(() => root!.render(<QueuePage engineBoard={board} board={board} devices={null} deviceLanes={[]} project={ALL_PROJECTS} loading={!board} lines="one" onLines={none} reveal={none} setView={none} onSettings={onSettings} onResize={none} />));
+  return { button: el.querySelector<HTMLButtonElement>('.ca-listbar .ca-queue-settings')!, talk: el.querySelector('.ca-queue-talk'), onSettings };
+}
+
+const queue = (newest_first: boolean) => ({ order: ['needs', 'unread'], due_within: 0, newest_first });
+
+describe('the Queue page’s way to its settings', () => {
+  it('is at its head with nothing waiting and no Talk, and opens them at a click', () => {
+    const { button, talk, onSettings } = mount(fx.board({ lanes: [], queue: queue(false) }));
+    expect(talk).toBeNull();
+    expect(button.disabled).toBe(false);
+    act(() => button.click());
+    expect(onSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('says which end of the queue goes first, to a screen reader as what it is', () => {
+    const said = (b: HTMLButtonElement) => [b.textContent, b.getAttribute('aria-label')];
+    expect(said(mount(fx.board({ queue: queue(false) })).button)).toEqual(['Longest wait first', 'Queue settings: Longest wait first']);
+    act(() => root!.unmount());
+    expect(said(mount(fx.board({ queue: queue(true) })).button)).toEqual(['Most recent first', 'Queue settings: Most recent first']);
+  });
+
+  it('is the gear alone, still named, until the board is read', () => {
+    const { button } = mount(null);
+    expect([button.textContent, button.getAttribute('aria-label'), !!button.querySelector('svg')]).toEqual(['', 'Queue settings', true]);
+  });
+});

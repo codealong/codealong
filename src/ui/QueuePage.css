@@ -87,9 +87,15 @@
   color: var(--ink-2);
 }
 
-/* Talk, at the head's end, and while a talk is on, in the green of hearing. */
+/* The queue's settings, as tall as View and Talk after it. */
+.ca-queue-settings.ca-btn {
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+
+/* Talk, last in the head, which the title keeps at its end (ListBar.css): a margin of its own would
+   leave what's before it in the middle. While a talk is on, in the green of hearing. */
 .ca-queue-talk {
-  margin-left: auto;
   height: 32px;
   border-radius: var(--radius-pill);
 }
