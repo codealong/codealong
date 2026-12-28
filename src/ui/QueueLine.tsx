@@ -245,8 +245,8 @@ export function QueueLine({ groups, works, look, roomFor, now, shownKey, dragged
         </div>
       )}
       {named && over && (
-        // Under the one it names, and on whichever side of it has the room.
-        <span className="ca-line-named" aria-hidden="true" style={over.from <= over.to ? { left: over.from } : { right: over.to }}>
+        // Under the one it names, running to whichever end of the line is further.
+        <span className={cx('ca-line-named', over.from > over.to && 'is-back')} aria-hidden="true" style={over.from <= over.to ? { left: over.from } : { right: over.to }}>
           <b>{ROW_READS.titleOf(named)}</b>
           <span>{[rowPlace(named, place), rowAge(named, now)].filter(Boolean).join(' · ')}</span>
         </span>

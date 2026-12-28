@@ -488,43 +488,45 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
                   {soon}
                 </span>
               )}
-              <span className="ca-notch-shut">
-                <WaitCount groups={groups} works={works} />
-                <LineWing works={works} />
-              </span>
-              <span className="ca-notch-tools">
-                {asides && <span className="ca-notch-extra">{asides}</span>}
-              <button
-                type="button"
-                className="ca-notch-button ca-notch-popout ca-notch-extra"
-                title="Pop out into the waiting window, which works through what waits on you in a window of its own"
-                aria-label="Pop out into the waiting window"
-                tabIndex={open ? 0 : -1}
-                onClick={(e) => {
-                  // Closed, it's out of sight: the click opens the notch, as anywhere on it.
-                  if (!open) return;
-                  e.stopPropagation();
-                  onPopOut();
-                }}
-              >
-                <Icon name="picture-in-picture-on" size={14} />
-              </button>
-              <button
-                type="button"
-                className={cx('ca-notch-button', 'ca-notch-pin', 'ca-notch-extra', keepOpen && 'is-on')}
-                title={keepOpen ? 'Let it close' : 'Keep it open'}
-                aria-label={keepOpen ? 'Let the notch close' : 'Keep the notch open'}
-                aria-pressed={keepOpen}
-                tabIndex={open ? 0 : -1}
-                onClick={(e) => {
-                  // Closed, it's out of sight: the click opens the notch, as anywhere on it.
-                  if (!open) return;
-                  e.stopPropagation();
-                  onKeepOpen(!keepOpen);
-                }}
-              >
-                <Icon name={keepOpen ? 'pinned' : 'pin'} size={14} />
-              </button>
+              <span className="ca-notch-turns">
+                <span className="ca-notch-shut">
+                  <WaitCount groups={groups} works={works} />
+                  <LineWing works={works} />
+                </span>
+                <span className="ca-notch-tools">
+                  {asides && <span className="ca-notch-extra">{asides}</span>}
+                  <button
+                    type="button"
+                    className="ca-notch-button ca-notch-popout ca-notch-extra"
+                    title="Pop out into the waiting window, which works through what waits on you in a window of its own"
+                    aria-label="Pop out into the waiting window"
+                    tabIndex={open ? 0 : -1}
+                    onClick={(e) => {
+                      // Closed, it's out of sight: the click opens the notch, as anywhere on it.
+                      if (!open) return;
+                      e.stopPropagation();
+                      onPopOut();
+                    }}
+                  >
+                    <Icon name="picture-in-picture-on" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={cx('ca-notch-button', 'ca-notch-pin', 'ca-notch-extra', keepOpen && 'is-on')}
+                    title={keepOpen ? 'Let it close' : 'Keep it open'}
+                    aria-label={keepOpen ? 'Let the notch close' : 'Keep the notch open'}
+                    aria-pressed={keepOpen}
+                    tabIndex={open ? 0 : -1}
+                    onClick={(e) => {
+                      // Closed, it's out of sight: the click opens the notch, as anywhere on it.
+                      if (!open) return;
+                      e.stopPropagation();
+                      onKeepOpen(!keepOpen);
+                    }}
+                  >
+                    <Icon name={keepOpen ? 'pinned' : 'pin'} size={14} />
+                  </button>
+                </span>
               </span>
             </div>
           </div>
