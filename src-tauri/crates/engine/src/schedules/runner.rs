@@ -136,7 +136,7 @@ pub enum Job {
     Name { key: String, name: String },
     /// Mark done the session a bot kept going, as Mark as done does, now that another has taken
     /// its place. Noted once it's done, or once it couldn't be, with why, in its runs.
-    Retire { id: String, key: String },
+    Retire { id: String, key: String, successor: String },
     /// Mark done the session a bot since deleted kept going (`key`, as `Runs::leaving` has it;
     /// `session`, where it moved), as Mark as done does, now that its turn is over (`leaving`).
     /// Let go of once it's done, or once it couldn't be.
@@ -410,7 +410,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                 // its start).
                 if hands_over(s) {
                     if let Some(old) = runs.of.get(&s.id).and_then(|t| target(board, s, Some(t))).filter(|old| *old != key) {
-                        jobs.push(Job::Retire { id: s.id.clone(), key: old });
+                        jobs.push(Job::Retire { id: s.id.clone(), key: old, successor: key.clone() });
                     }
                 }
                 // A start for a schedule that sends to a session is one in place of its session,
@@ -1061,8 +1061,8 @@ pub fn run(engine: &Handle, job: Job) {
                 eprintln!("codealong: couldn't name a schedule's session: {e:#}");
             }
         }
-        Job::Retire { id, key } => {
-            let failed = crate::actions::retire_session(engine, &key).err();
+        Job::Retire { id, key, successor } => {
+            let failed = retire_for(engine, &key, &successor).err();
             let noted = change_runs(|r| retired(r, &id, &key, failed));
             if let Err(e) = noted {
                 eprintln!("codealong: couldn't note schedule {id}'s retired session: {e:#}");
@@ -1729,11 +1729,18 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
 /// new session via `schedules::successor` rather than being archived or made yours.
 pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunRecord) {
     let Some(before) = before.filter(|_| hands_over(s) && rec.outcome == Outcome::Started) else { return };
-    if rec.session.as_deref().is_some_and(|k| k != before) {
-        if let Err(why) = crate::actions::retire_session(engine, before) {
+    if let Some(next) = rec.session.as_deref().filter(|k| *k != before) {
+        if let Err(why) = retire_for(engine, before, next) {
             rec.said.push_str(&format!(" The session before it couldn't be marked done, so it's left a session of yours: {why}"));
         }
     }
+}
+
+/// Hand the user's shells to the new session before archiving closes the old one's terminals.
+/// Only a replacement does this. A bot being removed has no successor (`Job::Leave`).
+fn retire_for(engine: &Handle, before: &str, next: &str) -> std::result::Result<(), String> {
+    crate::terminals::follow_shells(before, next);
+    crate::actions::retire_session(engine, before)
 }
 
 /// Whether a schedule that keeps a session going has one starting that hasn't shown: its first,
@@ -2004,6 +2011,20 @@ mod tests {
         // Another kind keeps sending to its session while it's there.
         let plain = Schedule { run: Run { to: To::Thread, ..Run::default() }, ..Schedule::default() };
         assert!(!starting(&b, &plain, &track));
+    }
+
+    #[test]
+    fn a_bot_start_matched_later_retires_the_old_session_with_its_successor() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 10, 20, 9, 0);
+        let s = Schedule { when: When::Fired, ..bots() };
+        let pending = RunRecord { at: now, outcome: Outcome::Started, pending: Some(Pending { lane: "/r".into(), account: "claude".into(), at: now }), ..RunRecord::default() };
+        let track = Track { thread: Some("old".into()), runs: vec![pending], ..armed(now - DAY_MS) };
+        let runs = Runs { of: [(s.id.clone(), track)].into(), ..Runs::default() };
+        let new = Session { started_at: Some(now), ..session("new") };
+        let b = Board { lanes: vec![lane("/r", vec![session("old"), new])], ..board() };
+        let (jobs, _) = plan(&File { schedules: vec![s], ..File::default() }, &runs, &b, &HashSet::new(), now, &z);
+        assert_eq!(jobs, vec![Job::Retire { id: "b".into(), key: "old".into(), successor: "new".into() }]);
     }
 
     #[test]
