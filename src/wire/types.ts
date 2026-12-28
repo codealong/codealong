@@ -658,7 +658,13 @@ reason?: string,
  * The session's `last_activity` when the bot asked: if it has had new activity since,
  * Codealong leaves it open at your click.
  */
-at: number, };
+at: number, 
+/**
+ * A worktree was made for it that archiving it removes where nothing in it would be lost, as
+ * the board had it when the bot asked. Not for one in a main checkout, in no repo, in a
+ * worktree made by hand or in a reusable one, whose folder stays whatever is in it.
+ */
+worktree?: boolean, };
 
 export type AskDraft = { 
 /**

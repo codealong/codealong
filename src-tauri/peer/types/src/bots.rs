@@ -240,6 +240,12 @@ pub struct AskArchiveSession {
     /// Codealong leaves it open at your click.
     #[serde(default)]
     pub at: i64,
+    /// A worktree was made for it that archiving it removes where nothing in it would be lost, as
+    /// the board had it when the bot asked. Not for one in a main checkout, in no repo, in a
+    /// worktree made by hand or in a reusable one, whose folder stays whatever is in it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub worktree: bool,
 }
 
 /// One or more idle sessions that one choice of a bot's ask archives when you pick it
@@ -806,8 +812,8 @@ mod tests {
         let archive = AskArchive {
             option: "Archive ready sessions".into(),
             sessions: vec![
-                AskArchiveSession { key: "claude:claude:s1".into(), title: "Disk cleanup".into(), reason: "Build folder moved".into(), at: 100 },
-                AskArchiveSession { key: "codex:codex:s2".into(), title: "Smoke test".into(), reason: String::new(), at: 200 },
+                AskArchiveSession { key: "claude:claude:s1".into(), title: "Disk cleanup".into(), reason: "Build folder moved".into(), at: 100, worktree: true },
+                AskArchiveSession { key: "codex:codex:s2".into(), title: "Smoke test".into(), reason: String::new(), at: 200, worktree: false },
             ],
         };
         let options = ["Archive ready sessions", "Keep open"].map(|l| api::Choice { label: l.into(), description: None, recommended: false, preview: None }).to_vec();
@@ -825,7 +831,7 @@ mod tests {
             json!({
                 "option": "Archive ready sessions",
                 "sessions": [
-                    { "key": "claude:claude:s1", "title": "Disk cleanup", "reason": "Build folder moved", "at": 100 },
+                    { "key": "claude:claude:s1", "title": "Disk cleanup", "reason": "Build folder moved", "at": 100, "worktree": true },
                     { "key": "codex:codex:s2", "title": "Smoke test", "at": 200 },
                 ]
             })
