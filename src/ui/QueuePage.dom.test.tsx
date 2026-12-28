@@ -21,7 +21,7 @@ function mount(board: Board | null) {
   const onSettings = vi.fn();
   const none = () => {};
   root = createRoot(el);
-  act(() => root!.render(<QueuePage engineBoard={board} board={board} devices={null} deviceLanes={[]} project={ALL_PROJECTS} loading={!board} lines="one" onLines={none} reveal={none} setView={none} onSettings={onSettings} onResize={none} />));
+  act(() => root!.render(<QueuePage engineBoard={board} board={board} devices={null} deviceLanes={[]} project={ALL_PROJECTS} loading={!board || board.loading} lines="one" onLines={none} reveal={none} setView={none} onSettings={onSettings} onResize={none} />));
   return { button: el.querySelector<HTMLButtonElement>('.ca-listbar .ca-queue-settings')!, talk: el.querySelector('.ca-queue-talk'), onSettings };
 }
 
@@ -43,8 +43,12 @@ describe('the Queue page’s way to its settings', () => {
     expect(said(mount(fx.board({ queue: queue(true) })).button)).toEqual(['Most recent first', 'Queue settings: Most recent first']);
   });
 
-  it('is the gear alone, still named, until the board is read', () => {
-    const { button } = mount(null);
+  // The engine's first board has the default order whatever yours is (engine.rs `starting_board`).
+  it.each([
+    ['there is a board', null],
+    ['the board is read', fx.board({ loading: true, queue: queue(false) })],
+  ])('is the gear alone, still named, until %s', (_until, board) => {
+    const { button } = mount(board);
     expect([button.textContent, button.getAttribute('aria-label'), !!button.querySelector('svg')]).toEqual(['', 'Queue settings', true]);
   });
 });
