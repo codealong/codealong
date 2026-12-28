@@ -430,7 +430,13 @@ fn open_waiting(path: &Path, wait: Duration) -> Result<Connection> {
     // up its parents): taken at the first write instead, the lock is refused at once when another
     // wrote since that look, and the timeout doesn't apply.
     db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
-    db.pragma_update(None, "journal_mode", "WAL")?;
+    {
+        // One at a time: two connections turning a new file to WAL at once are each in the other's
+        // way, and SQLite refuses one as "database is locked" there and then, whatever the timeout.
+        static TURNING: Mutex<()> = Mutex::new(());
+        let _one = TURNING.lock().unwrap_or_else(|e| e.into_inner());
+        db.pragma_update(None, "journal_mode", "WAL")?;
+    }
     db.execute_batch(SCHEMA)?;
     add_columns(&db)?;
     migrate_file_cursors(&mut db)?;
@@ -2250,6 +2256,25 @@ mod tests {
         set_meta(&theirs, "other", "1").unwrap();
         assert_eq!((meta(&ours, "seen").unwrap().as_deref(), meta(&ours, "other").unwrap().as_deref()), (Some("1"), Some("1")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The thread reading the records in, the one writing notes and a window's report each open
+    /// the ledger for themselves, and on a new Mac at much the same moment.
+    #[test]
+    fn a_new_ledger_opens_for_everyone_who_opens_it_at_once() {
+        let dir = crate::fixtures::scratch("ledger-opened-at-once");
+        for n in 0..20 {
+            let path = dir.join(format!("{n}.sqlite"));
+            let together = std::sync::Barrier::new(4);
+            std::thread::scope(|s| {
+                for _ in 0..4 {
+                    s.spawn(|| {
+                        together.wait();
+                        open(&path).unwrap();
+                    });
+                }
+            });
+        }
     }
 
     #[test]
