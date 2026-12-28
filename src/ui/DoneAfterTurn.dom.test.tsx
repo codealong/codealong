@@ -7,7 +7,7 @@ import { sessionActions } from '../menus';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { Reply, SideReply } from './SessionReply';
 import { usePrLinks } from './PrLink';
-import type { Lane, Session } from '../types';
+import type { BotItem, Lane, Session } from '../types';
 
 let cleanup: (() => void) | null = null;
 beforeEach(() => {
@@ -359,5 +359,100 @@ describe('Done after turn workflow', () => {
     });
     await settle();
     expect(onDone).toHaveBeenCalledWith('sent.');
+  });
+
+  it('does not advance past an older open bot ask when settling a concurrent tool approval on the same bot', async () => {
+    const onDone = vi.fn();
+    const bot: BotItem = {
+      id: 'b-combo',
+      slug: 'combo',
+      name: 'Combo',
+      n: 1,
+      said: fx.NOW - 60_000,
+      paused: false,
+      starting: false,
+      past: [],
+      runs: [],
+      triggers: [],
+      dashboards: [],
+      attached: [],
+      asks: [
+        {
+          id: 'ask-older',
+          at: fx.NOW - 120_000,
+          title: 'Older open ask',
+          questions: [{ question: 'Rotate key?', header: null, multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }],
+        },
+      ],
+      bot: { id: 'b-combo', slug: 'combo', name: 'Combo', account: '', folder: '/r/app', prompt: 'Watch.', may: { send: true, start: true, wake: false } },
+    } as unknown as BotItem;
+    const s = fx.session({
+      key: 'claude:claude:bot-combo',
+      status: 'needs',
+      asks: false,
+      need: 'approval',
+      statusSince: fx.NOW - 10_000,
+      live: true,
+      bot: { id: 'b-combo', slug: 'combo', name: 'Combo', n: 1, current: true, paused: false },
+    });
+
+    setupEngine();
+    engine.answer('bot_conversation', () => ({ start: 0, entries: [] }));
+    engine.answer('session_pending', () => ({ id: 'call-combo', label: 'Bash · `ls`', input: 'ls', cannot: null }));
+    engine.answer('session_answer', () => 'Allowed.');
+    engine.answer('bot_op', () => ({}));
+
+    const lane = fx.lane({ id: '/r/app', path: '/r/app', sessions: [s] });
+    const report = { info: vi.fn(), error: vi.fn() };
+    const queue = { next: fx.session({ key: 'claude:claude:next', title: 'Next session' }), left: 1, waiting: true, onNext: vi.fn() };
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const render = (session: Session) =>
+      act(() =>
+        root.render(
+          <PanelHost
+            lanes={[lane]}
+            panel={{
+              lane,
+              session,
+              bot,
+              apps: fx.board().apps,
+              now: fx.NOW,
+              onOpen: () => {},
+              actions: sessionActions(lane, session, { report, open: () => {}, terminal: 'Ghostty', keys: 'chords' }),
+              hotkeys: { next: true },
+              keys: true,
+              autoAdvance: true,
+              onDone,
+              queue,
+            }}
+          />,
+        ),
+      );
+    cleanup = () => {
+      act(() => root.unmount());
+      el.remove();
+    };
+
+    render(s);
+    await settle();
+    await settle();
+
+    // Settling the tool approval while the older open bot ask is showing must not advance the queue.
+    const allowBtn = [...el.querySelectorAll<HTMLButtonElement>('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Allow'))!;
+    expect(allowBtn).toBeDefined();
+    act(() => allowBtn.click());
+    await settle();
+    expect(engine.calls.some((c) => c.cmd === 'session_answer')).toBe(true);
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Once the approval clears and the session waits on the bot ask, answering the ask advances.
+    render({ ...s, asks: true, need: undefined });
+    await settle();
+    act(() => el.querySelector<HTMLButtonElement>('.ca-botask-tray .ca-question-choice')!.click());
+    const answerBtn = [...el.querySelectorAll<HTMLButtonElement>('.ca-botask-tray .ca-composer-foot button')].find((b) => b.textContent?.includes('Answer'))!;
+    act(() => answerBtn.click());
+    await settle();
+    expect(onDone).toHaveBeenCalledWith('answered.');
   });
 });

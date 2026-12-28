@@ -578,14 +578,15 @@ export function clickAdvances(
 }
 
 /** Appends a ⌘-click advance hint to a button's tooltip when plain click stays by default and
- *  ⌘-click advances. */
+ *  ⌘-click moves the queue on (omitted in Sessions when nothing is next, since Sessions has no
+ *  QueueEnd screen to land on). */
 export function advanceClickHint(
   base: string | undefined,
   advance: Pick<QueueAdvance, 'hasNext' | 'promptsAdvance'> | null | undefined,
   prompt = false,
 ): string | undefined {
-  if (!advance || (prompt && advance.promptsAdvance)) return base;
-  const suffix = keysIn(advance.hasNext ? '⌘-click also goes on to the next' : '⌘-click also finishes it');
+  if (!advance || (prompt && advance.promptsAdvance) || (!advance.hasNext && !advance.promptsAdvance)) return base;
+  const suffix = keysIn(advance.hasNext ? '⌘-click also goes on to the next' : '⌘-click also ends the queue');
   if (!base) return suffix;
   return `${base}${/[.!?]$/.test(base) ? ' ' : ' · '}${suffix}`;
 }

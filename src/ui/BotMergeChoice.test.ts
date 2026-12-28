@@ -203,4 +203,34 @@ describe('a bot’s ask that merges a PR', () => {
     await settle();
     expect(done).toEqual(['Merged #20 as 9f8e7d6.', 'Merged #21 as 8e7d6c5.']);
   });
+
+  it('keeps the merge outcome visible on the card when merging the first of two open asks in a triage queue', async () => {
+    engine.answer('merge_box', box('OPEN'));
+    engine.answer('bot_merge', () => ({ message: 'Merged #22 as 7d6c5b4.', repo: 'northwind/web', number: 22, merged: true, queued: false, commit: '7d6c5b4a39' }));
+    const done: string[] = [];
+    const secondAsk: BotAsk = {
+      id: 'ask-second',
+      at: 2000,
+      title: 'Deploy after merge?',
+      questions: [{ question: 'Deploy after merge?', header: null, multiSelect: false, options: [{ label: 'Yes' }, { label: 'Later' }] }],
+    };
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        createElement(BotAskOver, {
+          bot: { id: 'b-rel', name: 'Release', asks: [asking(22), secondAsk] } as unknown as BotItem,
+          session,
+          now: 5000,
+          advance: { onDone: (s) => done.push(s), hasNext: true, promptsAdvance: true },
+        }),
+      ),
+    );
+    await settle();
+    act(() => button(host)!.click());
+    await settle();
+    expect(done).toEqual([]);
+    expect(host.querySelector('.ca-botmerge-note')?.textContent).toBe('Merged #22 as 7d6c5b4.');
+    expect(button(host)).toBeNull();
+  });
 });
