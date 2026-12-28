@@ -54,6 +54,12 @@ export async function fileText(path: string, asked: boolean): Promise<FileText> 
   return appCall('file_text', { path, asked });
 }
 
+/** A PDF's raw bytes, by its path here (sentfiles.rs `read_pdf`). */
+export async function filePdf(path: string, asked: boolean): Promise<Uint8Array> {
+  const bytes = await appCall('file_pdf', { path, asked });
+  return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+}
+
 /** Where a frame loads an HTML page from, with all it names beside it (filepage.rs): `path` is the
  *  page here, `from` where to look for the assets it names. */
 export async function pageUrl(path: string, asked: boolean, from: PageFrom): Promise<string> {

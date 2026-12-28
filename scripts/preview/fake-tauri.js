@@ -2596,6 +2596,13 @@ var FILES = {
       return r.text().then(function (text) { return text.indexOf('\0') >= 0 ? { kind: 'binary' } : { kind: 'text', text: text, clipped: false }; });
     });
   },
+  file_pdf: function (a) {
+    if (isProtected(a.path) && !a.asked) return Promise.reject(new Error('macOS asks before Codealong reads it.'));
+    return fetch('./files' + encodeURI(a.path)).then(function (r) {
+      if (!r.ok) return Promise.reject(new Error(a.path.split('/').pop() + ' isn’t on this machine any more.'));
+      return r.arrayBuffer();
+    });
+  },
   file_page: function () { return 'page'; },
   save_copies: function () { return '~/Downloads'; },
 };

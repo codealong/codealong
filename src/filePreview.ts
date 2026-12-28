@@ -10,7 +10,7 @@ import type { FileAt, FileBundle, FileEntry, FolderHolds, FolderList, FolderTree
 
 /** What a file is shown as. `binary` is one Codealong can't show; `text` one it takes for text,
  *  until reading it says otherwise. */
-export type FileView = 'image' | 'video' | 'audio' | 'markdown' | 'html' | 'text' | 'binary';
+export type FileView = 'image' | 'video' | 'audio' | 'markdown' | 'html' | 'pdf' | 'text' | 'binary';
 
 const extOf = (name: string) => {
   const dot = name.lastIndexOf('.');
@@ -24,7 +24,6 @@ const CANT: Record<string, [string, string]> = {
   stl: ['3D model (STL)', '3D models'],
   usdz: ['3D model (USDZ)', '3D models'],
   blend: ['Blender file', 'Blender files'],
-  pdf: ['PDF', 'PDFs'],
   zip: ['ZIP archive', 'archives'],
   gz: ['Gzip archive', 'archives'],
   tgz: ['Gzip archive', 'archives'],
@@ -80,6 +79,7 @@ export function fileView(name: string): FileView {
   const ext = extOf(name);
   if (ext === 'md' || ext === 'markdown') return 'markdown';
   if (ext === 'html' || ext === 'htm') return 'html';
+  if (ext === 'pdf') return 'pdf';
   return Object.hasOwn(CANT, ext) ? 'binary' : 'text';
 }
 
@@ -94,7 +94,7 @@ export function typeWord(name: string): string {
 /** What Codealong can't show, as a sentence says it. */
 export const cantShow = (name: string) => (Object.hasOwn(CANT, extOf(name)) ? CANT[extOf(name)][1] : 'this kind of file');
 
-const ICONS: Record<FileView, string> = { image: 'photo', video: 'movie', audio: 'music', markdown: 'file-text', html: 'world', text: 'code', binary: 'box' };
+const ICONS: Record<FileView, string> = { image: 'photo', video: 'movie', audio: 'music', markdown: 'file-text', html: 'world', pdf: 'file-text', text: 'code', binary: 'box' };
 const PROSE = new Set(['', 'txt', 'log', 'rtf']);
 
 export function iconOf(entry: Pick<FileEntry, 'name' | 'kind'>): string {

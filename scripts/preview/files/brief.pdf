@@ -1,0 +1,97 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> /Contents 4 0 R /Annots [9 0 R 10 0 R] >>
+endobj
+4 0 obj
+<< /Length 1786 >>
+stream
+0.93 0.94 0.93 rg 56 710 500 28 re f
+0.08 0.09 0.09 rg
+BT /F2 10 Tf 68 720 Td (KESTREL STUDIO  |  DESIGN BRIEF  v2.1) Tj ET
+BT /F2 22 Tf 56 664 Td (Interior Lighting & Finish Schedule) Tj ET
+0.37 0.40 0.39 rg
+BT /F1 11 Tf 56 642 Td (Prepared for Northwind review  -  Eye-level render package) Tj ET
+0.85 0.87 0.85 RG 1 w 56 626 m 556 626 l S
+0.08 0.09 0.09 rg
+BT /F2 13 Tf 56 598 Td (1. Overview) Tj ET
+0.24 0.28 0.26 rg
+BT /F1 11 Tf 16 TL 56 576 Td
+(All nine views are rendered at 1.55 m eye height in afternoon daylight.) Tj T*
+(The kitchen island is 20 cm shorter so the stools clear the wool rug,) Tj T*
+(and the drawing studio now holds nine worktables instead of twelve.) Tj ET
+0.08 0.09 0.09 rg
+BT /F2 13 Tf 56 502 Td (2. Room Summary) Tj ET
+0.95 0.96 0.95 rg 56 468 500 22 re f
+0.08 0.09 0.09 rg
+BT /F2 10 Tf 64 475 Td (Space) Tj 190 0 Td (Key Change) Tj 210 0 Td (Status) Tj ET
+0.85 0.87 0.85 RG 0.7 w 56 468 m 556 468 l S
+0.24 0.28 0.26 rg
+BT /F1 10 Tf 64 450 Td (Living room & kitchen) Tj 190 0 Td (Island shortened by 20 cm) Tj 210 0 Td (Approved) Tj ET
+0.90 0.91 0.90 RG 0.5 w 56 440 m 556 440 l S
+BT /F1 10 Tf 64 422 Td (Drawing studio) Tj 190 0 Td (Nine tables, north skylights) Tj 210 0 Td (Approved) Tj ET
+0.90 0.91 0.90 RG 0.5 w 56 412 m 556 412 l S
+BT /F1 10 Tf 64 394 Td (Plan room & library) Tj 190 0 Td (Full-height sample wall) Tj 210 0 Td (In review) Tj ET
+0.85 0.87 0.85 RG 0.7 w 56 384 m 556 384 l S
+0.12 0.33 0.78 rg
+BT /F1 10.5 Tf 56 344 Td (Jump to Page 2: Appendix & Material Notes) Tj ET
+0.12 0.33 0.78 RG 0.6 w 56 341 m 262 341 l S
+BT /F1 10.5 Tf 56 320 Td (Reference specification: https://www.codealong.com) Tj ET
+0.12 0.33 0.78 RG 0.6 w 56 317 m 302 317 l S
+0.45 0.48 0.46 rg
+BT /F1 9 Tf 56 48 Td (Kestrel Site Package) Tj 465 0 Td (Page 1 of 2) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 503 >>
+stream
+0.08 0.09 0.09 rg
+BT /F2 18 Tf 56 716 Td (Appendix A: Material Notes) Tj ET
+0.85 0.87 0.85 RG 1 w 56 700 m 556 700 l S
+0.24 0.28 0.26 rg
+BT /F1 11 Tf 16 TL 56 672 Td
+(Oak millwork uses matte waterborne lacquer matched to sample board B-14.) Tj T*
+(Acoustic felt baffles in the model shop reduce reverberation below 0.55 s.) Tj T*
+(All glazing specifies low-iron double units with neutral solar control.) Tj ET
+0.45 0.48 0.46 rg
+BT /F1 9 Tf 56 48 Td (Kestrel Site Package) Tj 465 0 Td (Page 2 of 2) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Link /Rect [56 338 265 356] /Border [0 0 0] /Dest [5 0 R /Fit] >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Link /Rect [56 314 306 332] /Border [0 0 0] /A << /Type /Action /S /URI /URI (https://www.codealong.com) >> >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000280 00000 n 
+0000002118 00000 n 
+0000002254 00000 n 
+0000002808 00000 n 
+0000002878 00000 n 
+0000002953 00000 n 
+0000003060 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+3213
+%%EOF

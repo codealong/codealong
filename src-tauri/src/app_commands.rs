@@ -1395,6 +1395,12 @@ async fn file_text(path: String, asked: bool) -> Result<sentfiles::FileText, Str
     blocking(move || sentfiles::read_text(&util::expand(&path), asked)).await?
 }
 
+/// A PDF's bytes, for the file preview (sentfiles.rs `read_pdf`), sent raw over Tauri's IPC.
+#[tauri::command]
+async fn file_pdf(path: String, asked: bool) -> Result<tauri::ipc::Response, String> {
+    blocking(move || sentfiles::read_pdf(&util::expand(&path), asked).map(tauri::ipc::Response::new)).await?
+}
+
 /// Opens an HTML page to the preview's frame (filepage.rs). `from` says where its assets live.
 #[tauri::command]
 fn file_page(path: String, asked: bool, from: filepage::PageFrom) -> Result<String, String> {
@@ -1423,7 +1429,7 @@ async fn save_copies(window: tauri::Window, files: Vec<String>) -> Result<Option
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, open_call, call_asked, close_call, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_page, save_copies]
+        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, open_call, call_asked, close_call, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_pdf, file_page, save_copies]
     };
 }
 
@@ -1464,18 +1470,38 @@ enum MenuPosition {
     Physical { x: i32, y: i32 },
 }
 
+/// Mirrors `tauri::ipc::Response`'s binary wire format (`ArrayBuffer` in `@tauri-apps/api`).
+#[cfg(test)]
+struct RawResponse;
+
+#[cfg(test)]
+impl ts_rs::TS for RawResponse {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+    fn name(_: &ts_rs::Config) -> String {
+        "ArrayBuffer".to_string()
+    }
+    fn inline(_: &ts_rs::Config) -> String {
+        "ArrayBuffer".to_string()
+    }
+}
+
 /// Compile-time check that `tauri::ResourceId` remains `u32` (as `manifest()` declares for
 /// `popup_menu`'s `rid` parameter).
 #[cfg(test)]
 const _: fn(tauri::ResourceId) -> u32 = |id| id;
 
 /// Strips Rust comments and whitespace from a type expression, and rewrites Tauri wire-only types
-/// (`tauri::ResourceId`, `tauri::Position`) to their manifest TS-backed equivalents (`u32`,
-/// `MenuPosition`) on exact type-path boundaries.
+/// (`tauri::ResourceId`, `tauri::Position`, `tauri::ipc::Response`) to their manifest TS-backed
+/// equivalents (`u32`, `MenuPosition`, `RawResponse`) on exact type-path boundaries.
 #[cfg(test)]
 fn normalize_rust_type(raw: &str) -> String {
     let compact: String = strip_rust_comments(raw).chars().filter(|c| !c.is_whitespace()).collect();
-    replace_type_path(&replace_type_path(&compact, "tauri::ResourceId", "u32"), "tauri::Position", "MenuPosition")
+    replace_type_path(
+        &replace_type_path(&replace_type_path(&compact, "tauri::ResourceId", "u32"), "tauri::Position", "MenuPosition"),
+        "tauri::ipc::Response",
+        "RawResponse",
+    )
 }
 
 #[cfg(test)]
@@ -1707,6 +1733,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(file_folder(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderList),
         app_cmd!(file_folder_tree(roots: Vec<String>, at: api::FileAt, asked: bool) -> api::FolderTree),
         app_cmd!(file_text(path: String, asked: bool) -> sentfiles::FileText),
+        app_cmd!(file_pdf(path: String, asked: bool) -> RawResponse),
         app_cmd!(file_page(path: String, asked: bool, from: filepage::PageFrom) -> String),
         app_cmd!(save_copies(files: Vec<String>) -> Option<String>),
     ]

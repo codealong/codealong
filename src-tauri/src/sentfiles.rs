@@ -196,6 +196,10 @@ pub enum FileText {
 /// The most of a file the preview reads as text: past it a window is slow to lay it out.
 const TEXT_MAX: u64 = 2 << 20;
 
+/// The most of a PDF the preview reads into a window at once (matches `PDF_MAX_BYTES` in
+/// src/pdf.ts): past it, opening it in a PDF app is quicker and keeps the window light.
+const PDF_MAX: u64 = 64 << 20;
+
 /// Reads a file on this machine as text, for a window to preview (src/ui/filePreview/). Any file
 /// you open: only the app's own windows can ask (no page in a frame can, dashpage.rs), and only
 /// for one you clicked. One where macOS asks first waits until `you_asked`.
@@ -219,6 +223,40 @@ pub fn read_text(path: &Path, you_asked: bool) -> Result<FileText, String> {
     let clipped = bytes.len() as u64 > TEXT_MAX;
     bytes.truncate(TEXT_MAX as usize);
     Ok(text_of(bytes, clipped))
+}
+
+/// Reads a PDF on this machine as bytes, for a window to preview (src/ui/filePreview/PdfView.tsx).
+/// Any PDF you open: only the app's own windows can ask (no page in a frame can, dashpage.rs),
+/// and only for one you clicked. One where macOS asks first waits until `you_asked`.
+pub fn read_pdf(path: &Path, you_asked: bool) -> Result<Vec<u8>, String> {
+    read_pdf_with(path, you_asked, PDF_MAX, asks_first)
+}
+
+fn read_pdf_with(path: &Path, you_asked: bool, limit: u64, protected: impl FnOnce(&Path) -> bool) -> Result<Vec<u8>, String> {
+    if !path.is_absolute() {
+        return Err("Only a full path on this machine can be previewed.".into());
+    }
+    let name = crate::util::file_name(path);
+    let gone = |_| format!("{name} isn’t on this machine any more.");
+    let real = dunce::canonicalize(path).map_err(gone)?;
+    // Looked up before it's opened: opening a pipe waits for whoever writes to it.
+    let meta = std::fs::metadata(&real).map_err(gone)?;
+    if !meta.is_file() {
+        return Err(format!("{name} isn’t a file."));
+    }
+    if protected(&real) && !you_asked {
+        return Err("macOS asks before Codealong reads it.".into());
+    }
+    if meta.len() > limit {
+        return Err(format!("{name} is too large to preview here. Open it in an app that can."));
+    }
+    let cant = |e: std::io::Error| format!("Couldn’t read {name}: {e}");
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    File::open(&real).map_err(cant)?.take(limit + 1).read_to_end(&mut bytes).map_err(cant)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("{name} is too large to preview here. Open it in an app that can."));
+    }
+    Ok(bytes)
 }
 
 /// Bytes as text, where they're UTF-8: the last character of a `clipped` file may be cut.
@@ -379,6 +417,22 @@ mod tests {
         assert!(read_text(Path::new("relative.md"), false).is_err());
         assert!(read_text(&dir.join("missing.md"), false).is_err());
         assert!(read_text(&dir, false).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_reads_as_bytes_within_its_limit() {
+        let dir = std::env::temp_dir().join(format!("codealong-pdfread-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("brief.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4\nhello").unwrap();
+        assert_eq!(read_pdf_with(&pdf, false, 64, |_| false).unwrap(), b"%PDF-1.4\nhello");
+        assert!(read_pdf_with(&pdf, false, 64, |_| true).unwrap_err().contains("macOS asks"));
+        assert_eq!(read_pdf_with(&pdf, true, 64, |_| true).unwrap(), b"%PDF-1.4\nhello");
+        assert!(read_pdf_with(&pdf, false, 8, |_| false).unwrap_err().contains("too large"));
+        assert!(read_pdf(Path::new("relative.pdf"), false).is_err());
+        assert!(read_pdf(&dir.join("missing.pdf"), false).is_err());
+        assert!(read_pdf(&dir, false).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

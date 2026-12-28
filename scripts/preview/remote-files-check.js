@@ -39,7 +39,7 @@
     await until(() => all('.ca-present', panel).length === 3, 10000, where + 'the cards');
 
     // The header counts what it named, not the nine files in its folders.
-    check(where + 'the header counts what it presented', text('.ca-fileschip', panel) === '8 files, 2 folders', text('.ca-fileschip', panel));
+    check(where + 'the header counts what it presented', text('.ca-fileschip', panel) === '9 files, 2 folders', text('.ca-fileschip', panel));
     const [views, built, lobby] = all('.ca-present', panel);
     // Pictures from another machine are asked for once they're near what's in view.
     check(where + 'its pictures wait until they’re near', !away || asked('session_file_pull', '06-living').length === 0);
@@ -49,7 +49,7 @@
     const cards = all('.ca-foldercard', views);
     check(where + 'a folder of pictures shows a few and says what it holds', cards.length === 2 && text('.ca-foldercard-what', cards[0]) === '6 images, 1 file' && all('.ca-foldercard-peek .ca-filethumb', cards[0]).length === 3, cards.map((c) => c.textContent).join(' | '));
     check(where + 'a folder without any names its files', /sculpture\.glb, manifest\.json/.test(cards[1].textContent) && /4 files/.test(cards[1].textContent), cards[1].textContent);
-    check(where + 'each other file is a line', all('.ca-fileline', built).map((l) => l.textContent).join(' | ') === 'tour.htmlHTML · 214 KB | README.mdMarkdown · 2.1 KB | rooms.jsonJSON · 1.8 KB', all('.ca-fileline', built).map((l) => l.textContent).join(' | '));
+    check(where + 'each other file is a line', all('.ca-fileline', built).map((l) => l.textContent).join(' | ') === 'tour.htmlHTML · 214 KB | README.mdMarkdown · 2.1 KB | brief.pdfPDF · 3.5 KB | rooms.jsonJSON · 1.8 KB', all('.ca-fileline', built).map((l) => l.textContent).join(' | '));
     check(where + 'nothing in the cards is wider than they are', all('.ca-present', panel).every((c) => c.scrollWidth <= c.clientWidth + 1));
     check(where + 'a protected picture isn’t read for its card', !q('img', lobby) && asked('session_file_pull', 'lobby-before').length === 0);
 
@@ -71,7 +71,7 @@
     // The list, and the ways through it.
     q('.ca-fileschip', panel).click();
     await until(() => q('.ca-fileview-side'), 10000, where + 'the list');
-    check(where + 'the list has what it presented, together as it did', all('.ca-fileview-group').length === 3 && rows().length === 10, rows().join(', '));
+    check(where + 'the list has what it presented, together as it did', all('.ca-fileview-group').length === 3 && rows().length === 11, rows().join(', '));
     await pick('07-drawing-studio.jpg');
     await until(() => loaded(q('.ca-fileview-pic')), 10000, where + 'the picture');
     await until(() => text('.ca-fileview-nth') === '2 / 10', 10000, where + 'its folders’ pictures counted, ' + text('.ca-fileview-nth'));
@@ -129,6 +129,17 @@
     check(where + 'a page runs in a sandbox of its own', frame.getAttribute('sandbox') === 'allow-scripts' && /Sandboxed/.test(text('.ca-fileview-foot')));
     all('.ca-fileview-foot [role="radio"]')[1].click();
     await until(() => /<!doctype html>/.test(text('.ca-fileview-code')), 5000, where + 'the page’s source');
+
+    await pick('brief.pdf');
+    await until(() => all('.ca-pdf-page').length === 2 && q('.ca-pdf-canvas').width > 0 && /Interior Lighting/.test(text('.ca-pdf-text')) && all('.ca-pdf-link').length === 2, 15000, where + 'the PDF');
+    check(where + 'a PDF shows its page count, text, and safe links', /^2 pages · PDF · 3\.5 KB/.test(text('.ca-fileview-facts')) && text('.ca-fileview-nth') === '1 / 2' && all('.ca-pdf-link').length === 2, text('.ca-fileview-foot') + ' | links=' + all('.ca-pdf-link').length);
+    q('.ca-fileview-nth [aria-label="Next page"]').click();
+    await until(() => text('.ca-fileview-nth') === '2 / 2', 5000, where + 'next PDF page');
+    const pdfPct = q('.ca-fileview-zoompct');
+    pdfPct.click();
+    await until(() => text('.ca-fileview-zoompct') === '100%', 5000, where + 'PDF 100% zoom');
+    q('.ca-fileview-zoom [aria-label="Zoom in"]').click();
+    await until(() => text('.ca-fileview-zoompct') === '125%', 5000, where + 'PDF zoomed in');
 
     await pick('lobby-before.heic');
     await until(() => q('.ca-fileview-note'), 5000, where + 'why it waits');

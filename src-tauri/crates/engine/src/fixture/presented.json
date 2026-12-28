@@ -105,6 +105,14 @@
      "changed": 1790000000000
     },
     {
+     "path": "/Users/me/projects/kestrel-site/brief.pdf",
+     "shown": "~/projects/kestrel-site/brief.pdf",
+     "name": "brief.pdf",
+     "kind": "file",
+     "size": 3499,
+     "changed": 1790000000000
+    },
+    {
      "path": "/Users/me/projects/kestrel-site/drafts/rooms.json",
      "shown": "~/projects/kestrel-site/drafts/rooms.json",
      "name": "rooms.json",
