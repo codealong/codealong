@@ -68,8 +68,9 @@
   max-width: 160px;
   height: 20px;
 }
+/* In a narrow list its words give way before the title, on one line or two. */
 @container board (max-width: 520px) {
-  .ca-queuerow.is-slim .ca-queuerow-reply {
+  .ca-queuerow.ca-lane .ca-queuerow-reply {
     max-width: 104px;
   }
 }
