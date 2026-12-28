@@ -93,6 +93,14 @@
   button('Back to list').click();
   (await waitFor(function () { return button('Threads', '.ca-team-tabs'); })).click(); await results(1);
   check('thread rollup names its first message, and its team', row('fresh account').textContent.includes('setup flow') && row('fresh account').querySelector('.ca-team-project').title === 'Kestrel');
+  // ← → go through the tabs, as any tab bar's, and the one reached keeps its round ends in the ring.
+  function reached(text) { return waitFor(function () { var on = document.activeElement; return on.closest('.ca-team-tabs') && on.textContent === text && on.getAttribute('aria-selected') === 'true' && on; }); }
+  button('Threads', '.ca-team-tabs').focus();
+  key(document.activeElement, {key: 'ArrowLeft'});
+  var inbox = await reached('Inbox');
+  check('← goes to Inbox, its ring as round as it is', inbox.matches(':focus-visible') && getComputedStyle(inbox).borderRadius === getComputedStyle(button('Threads', '.ca-team-tabs')).borderRadius, getComputedStyle(inbox).borderRadius);
+  key(inbox, {key: 'ArrowRight'});
+  await reached('Threads'); await results(1);
   button('Search messages').click();
   var query = await waitFor('.ca-team-picker input');
   enter(query, 'setup flow');

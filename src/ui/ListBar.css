@@ -378,4 +378,4 @@
 .ca-barchoices button[aria-pressed='true'],
 .ca-barchoices button[aria-selected='true'],
 .ca-boardbar .ca-boardbar-layout button.is-on { background: var(--seg-selected); color: var(--ink); box-shadow: var(--shadow-lift); }
-.ca-barchoices button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
+.ca-barchoices button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-pill); box-shadow: none; }

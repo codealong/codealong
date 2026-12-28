@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSummary, TeamView } from '../types';
 import type { useTeammates } from '../useTeammates';
+import { BarChoices } from './ListBar';
 import { ProjectTeam, TodoScope } from './ProjectTeam';
 import { PrsWhose } from './PrsView';
 import { PeopleFilter } from './TeamSessions';
@@ -109,5 +110,16 @@ describe('whose rows a list shows', () => {
     expect(picked(team.host)).toEqual(['Team']);
     press(team.host, 'Mine');
     expect(team.personal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the choices in a list’s head', () => {
+  it('say no count of 0, as tabs or as buttons', () => {
+    const choices = [{ id: 'all', label: 'All', count: 0 }, { id: 'unread', label: 'Unread', count: 4 }];
+    for (const tabs of [undefined, 'ca-made-up']) {
+      const host = mount(<BarChoices label="Which" choices={choices} picked={['all']} onPick={() => {}} tabs={tabs} />);
+      expect([...host.querySelectorAll('.ca-tab-count')].map((n) => n.textContent)).toEqual(['4']);
+      cleanup?.();
+    }
   });
 });
