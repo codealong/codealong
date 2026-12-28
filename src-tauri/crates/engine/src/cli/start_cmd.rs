@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::actions::{self, params};
 use crate::api;
-use crate::model::{Disk, Load, LoadLevel};
+use crate::model::{Board, Disk, Load, LoadLevel, Origin};
 use crate::server::{self, Request};
 use crate::start::{self, Place, StartSpec};
 use crate::todos::{self, Todo, TodoOp};
@@ -36,10 +36,10 @@ pub(super) struct StartArgs {
     /// The account or routing group to run it on. `auto` picks as the quick panel does: from `[routing] auto` when set, else an account of the first account's harness with room under its `usage_cap`, and among those the one whose weekly limit resets soonest.
     #[arg(long, default_value = "auto")]
     pub(super) account: String,
-    /// The worktree to run in: a path, or `.` (the default). With --device, a folder on that device, where a path under your home here is the same path under its home, and `.` is this repo's main checkout there. With --in naming `[apps.session_target]`, any existing local worktree or folder.
+    /// The worktree to run in: a path, or `.` (the default). With --device, a folder on that device, where a path under your home here is the same path under its home, and `.` is this repo's main checkout there. Where Codealong picks the machine for a fresh worktree, the path of a GitHub repo's main checkout here is that repo's main checkout there, wherever that is. With --in naming `[apps.session_target]`, any existing local worktree or folder.
     #[arg(long, default_value = ".")]
     pub(super) worktree: String,
-    /// With --helper, auto picks a machine for a chat or fresh worktree. Existing worktrees stay here. A bot uses its helper setting when omitted.
+    /// With --helper, auto picks a machine for a chat or a fresh worktree, of this repo or of the one whose main checkout --worktree names. Existing worktrees stay here. A bot uses its helper setting when omitted.
     /// Start it on another of your machines, by name or short id (`codealong devices` lists them), which needs remote control on there. That machine picks the worktree, account, model and place as `codealong start` run there would, from its own folders, accounts and settings; the session it starts is listed here as one of that device's.
     #[arg(long, conflicts_with_all = ["todo", "take"])]
     pub(super) device: Option<String>,
@@ -126,7 +126,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         }
         why = placed.why;
     } else if let Some(device) = &a.device {
-        let there = remote_pick(c, a, device, place)?;
+        let there = remote_pick(c, a, device, None, place)?;
         return launch_there(c, a, given, there, None, json);
     }
     // Codealong's chats are a lane like any other, by their folder, which start.rs gives a chat
@@ -542,8 +542,9 @@ type There = (String, String, StartSpec);
 /// `start --device`: the device picks where the session starts and on what, as `codealong start`
 /// run there would (`api::START_PICK`), and then starts it as it does a window's start from here
 /// (actions.rs `start_there`). Only through the app, which holds the link, so neither request can
-/// end up started on this Mac.
-fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, place: Option<Place>) -> Result<There> {
+/// end up started on this Mac. `repo` is the one `--worktree` names by its path here
+/// (`repo_named`), for the device to find a checkout of its own of.
+fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, repo: Option<&str>, place: Option<Place>) -> Result<There> {
     if c.app.is_none() {
         bail!("Starting a session on another device needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
@@ -561,6 +562,7 @@ fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, place: Option<Place>
     }
     let (folder, repo) = match a.worktree.as_str() {
         _ if a.chat => (String::new(), String::new()),
+        _ if repo.is_some() => (String::new(), repo.unwrap_or_default().to_string()),
         // The device finds its own checkout of this repo.
         "." => {
             let here = std::env::current_dir()?;
@@ -620,13 +622,22 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
     let board = c.raw_board()?;
     let setting = crate::bots::keeping(board, &me).map(|b| b.helper_device.clone());
     let account = board.session(&me).map(|(_, s)| s.account.clone());
-    let portable = portable_helper(a);
+    // A machine named on this command is asked for the folder as it was given.
+    let named = match a.device.as_deref() {
+        None | Some("auto") if a.new_worktree && a.worktree != "." => repo_named(c.loaded_board()?, &util::expand(&a.worktree)),
+        _ => None,
+    };
+    let repo = named.as_deref();
+    let portable = portable_helper(a, repo);
     let selected = a.device.as_deref().or_else(|| if portable { setting.as_deref() } else { None }).unwrap_or_default();
     if selected.is_empty() || selected == "here" {
         return Ok(Placed::default());
     }
     if selected == "auto" && !portable {
-        return Ok(Placed::here("work in an existing checkout stays on its machine"));
+        return Ok(Placed::here(match a.new_worktree {
+            true => "a worktree made from a folder stays with it, unless that’s the main checkout of a GitHub repo",
+            false => "work in an existing checkout stays on its machine",
+        }));
     }
     let cfg = c.cfg()?.clone();
     if account.as_deref().is_some_and(|a| crate::boundary::group_of(&cfg, a).is_some()) || setting.as_deref() == Some("") {
@@ -634,14 +645,14 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
         bail!("This session’s helpers stay on this machine. Check its boundary or bot settings.");
     }
     if selected != "auto" {
-        let picked = remote_pick(c, a, selected, place)?;
+        let picked = remote_pick(c, a, selected, repo, place)?;
         if setting.as_deref().is_some_and(|key| key != "auto" && !key.starts_with(&picked.1)) {
             bail!("That machine isn't enabled for this bot’s helpers. Check Bot settings on its home machine.");
         }
         return Ok(Placed { there: Some(picked), why: None });
     }
     if let Some(fixed) = setting.as_deref().filter(|s| *s != "auto") {
-        return Ok(Placed { there: Some(remote_pick(c, a, fixed, place)?), why: None });
+        return Ok(Placed { there: Some(remote_pick(c, a, fixed, repo, place)?), why: None });
     }
     if c.app.is_none() { return Ok(Placed::here("the others are reached through Codealong’s server, which isn’t running")) }
     let view = ask_devices_summary()?;
@@ -650,10 +661,11 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
     for (i, m) in order.iter().enumerate() {
         let there = if m.is_here() {
             let board = c.board()?;
-            let asked = params::StartPick { chat: a.chat, folder: std::env::current_dir()?.to_string_lossy().into_owned(), account: a.account.clone(), place, model: a.model.clone(), effort: a.effort.clone(), helper: true, ..Default::default() };
+            let folder = if a.worktree == "." { std::env::current_dir()? } else { util::expand(&a.worktree) };
+            let asked = params::StartPick { chat: a.chat, folder: folder.to_string_lossy().into_owned(), account: a.account.clone(), place, model: a.model.clone(), effort: a.effort.clone(), helper: true, ..Default::default() };
             start::picked(board, &cfg, &asked, now_ms(), &util::home()).map(|_| None).map_err(|e| e.to_string())
         } else {
-            remote_pick(c, a, m.short, place).map(Some).map_err(|e| e.to_string())
+            remote_pick(c, a, m.short, repo, place).map(Some).map_err(|e| e.to_string())
         };
         match there {
             Ok(there) => return Ok(Placed { there, why: Some(why_picked(&order, i, a.new_worktree, &reasons)) }),
@@ -663,8 +675,21 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
     bail!("No machine could start this helper. {}", reasons.join(" "))
 }
 
-fn portable_helper(a: &StartArgs) -> bool {
-    a.chat || (a.new_worktree && a.worktree == ".")
+/// Whether a helper's work can be done on any machine: a chat, or a fresh worktree of this repo or
+/// of the one `--worktree` names (`repo_named`).
+fn portable_helper(a: &StartArgs, named: Option<&str>) -> bool {
+    a.chat || (a.new_worktree && (a.worktree == "." || named.is_some()))
+}
+
+/// The GitHub repo `path` is the main checkout of: a fresh worktree asked for by it is one of that
+/// repo, as `.` is one of this, which a machine with a checkout of its own can make as well. None
+/// for a linked worktree, picked for the branch it's on, and for a repo with no name GitHub gives
+/// it, which no other machine could find by.
+fn repo_named(board: &Board, path: &Path) -> Option<String> {
+    // What's wrong with the path is said where it's started here (`resolve_worktree`).
+    let (id, _) = resolve_worktree_path(board, path).ok()??;
+    let lane = board.lanes.iter().find(|l| l.id == id && l.origin == Origin::Main)?;
+    lane.repo_slug_now.clone().or_else(|| lane.repo_slug.clone())
 }
 
 /// A machine automatic placement may pick, with its load as it last said it.
@@ -840,14 +865,16 @@ fn device_said(e: anyhow::Error, name: &str) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Lane;
 
     #[test]
     fn placement_keeps_local_checkouts_and_todos_here() {
-        let portable = |args: &[&str]| {
+        let portable_in = |repo: Option<&str>, args: &[&str]| {
             let args = ["codealong", "start", "--helper"].into_iter().chain(args.iter().copied());
             let Cmd::Start(a) = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
-            portable_helper(&a)
+            portable_helper(&a, repo)
         };
+        let portable = |args: &[&str]| portable_in(None, args);
         assert!(portable(&["--chat", "--prompt", "Review"]));
         assert!(portable(&["--new-worktree", "--prompt", "Review"]));
         // Parsing rules out a todo before placement even when the bot prefers a remote worker.
@@ -855,6 +882,32 @@ mod tests {
         assert_eq!(conflict.kind(), clap::error::ErrorKind::ArgumentConflict);
         assert!(!portable(&["--new-worktree", "--worktree", "/other", "--prompt", "Review"]));
         assert!(!portable(&["--prompt", "Review"]));
+        // A repo named by its main checkout's path is any machine's to make a worktree of, and only that.
+        assert!(portable_in(Some("acme/northwind"), &["--new-worktree", "--worktree", "/northwind", "--prompt", "Review"]));
+        assert!(!portable_in(Some("acme/northwind"), &["--worktree", "/northwind", "--prompt", "Review"]));
+    }
+
+    #[test]
+    fn a_repo_is_named_by_its_main_checkouts_path_and_no_other() {
+        let home = crate::fixtures::scratch("repo-named");
+        let at = |name: &str| home.join(name);
+        for dir in ["northwind/src", "northwind-login", "atlas", "notes"] {
+            std::fs::create_dir_all(at(dir)).unwrap();
+        }
+        let lane = |name: &str, slug: Option<&str>, origin| Lane { repo_slug: slug.map(String::from), origin, ..Lane::new(&at(name).to_string_lossy(), "P", "r") };
+        let lanes = vec![lane("northwind", Some("acme/northwind"), Origin::Main), lane("northwind-login", Some("acme/northwind"), Origin::Script), Lane { repo_slug_now: Some("acme/atlas-app".into()), ..lane("atlas", Some("acme/atlas"), Origin::Main) }, lane("notes", None, Origin::Main)];
+        let board = Board { lanes, ..Board::default() };
+        let named = |name: &str| repo_named(&board, &at(name));
+        assert_eq!(named("northwind").as_deref(), Some("acme/northwind"));
+        // A folder in it is it, as a start there takes it, but only one that's there.
+        assert_eq!(named("northwind/src").as_deref(), Some("acme/northwind"));
+        assert_eq!(named("northwind/sorce"), None);
+        // The name GitHub has for it now, which the others know it by too.
+        assert_eq!(named("atlas").as_deref(), Some("acme/atlas-app"));
+        // A linked worktree is asked for its branch, and a repo not on GitHub has no name elsewhere.
+        assert_eq!(named("northwind-login"), None);
+        assert_eq!(named("notes"), None);
+        assert_eq!(named("elsewhere"), None);
     }
 
     const GB: u64 = 1_000_000_000;

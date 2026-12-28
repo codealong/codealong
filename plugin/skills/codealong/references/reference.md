@@ -6706,19 +6706,21 @@ Options:
       --worktree <WORKTREE>
           The worktree to run in: a path, or `.` (the default). With --device, a folder
           on that device, where a path under your home here is the same path under its
-          home, and `.` is this repo's main checkout there. With --in naming
+          home, and `.` is this repo's main checkout there. Where Codealong picks the
+          machine for a fresh worktree, the path of a GitHub repo's main checkout here
+          is that repo's main checkout there, wherever that is. With --in naming
           `[apps.session_target]`, any existing local worktree or folder
           
           [default: .]
 
       --device <DEVICE>
-          With --helper, auto picks a machine for a chat or fresh worktree. Existing
-          worktrees stay here. A bot uses its helper setting when omitted. Start it on
-          another of your machines, by name or short id (`codealong devices` lists
-          them), which needs remote control on there. That machine picks the worktree,
-          account, model and place as `codealong start` run there would, from its own
-          folders, accounts and settings; the session it starts is listed here as one of
-          that device's
+          With --helper, auto picks a machine for a chat or a fresh worktree, of this
+          repo or of the one whose main checkout --worktree names. Existing worktrees
+          stay here. A bot uses its helper setting when omitted. Start it on another of
+          your machines, by name or short id (`codealong devices` lists them), which
+          needs remote control on there. That machine picks the worktree, account, model
+          and place as `codealong start` run there would, from its own folders, accounts
+          and settings; the session it starts is listed here as one of that device's
 
       --new-worktree
           Start in a fresh git worktree (via the harness's `--worktree` flag when it has
