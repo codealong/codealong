@@ -258,11 +258,12 @@ export function onBarMode(cb: (view: BarModeView) => void): () => void {
   return onServerEvent('bar-mode', cb);
 }
 
-/** Tells Codealong the shape the docked bar shows, in its window's points from the top left:
- *  the window takes clicks only on it (bar.rs). */
-export async function notchShape(x: number, y: number, w: number, h: number): Promise<void> {
+/** Tells Codealong the shape the docked bar shows, in its page's points from the top left, and how
+ *  far past it the page draws (bar.ts `notchReach`): the window takes clicks only on the shape, and
+ *  at rest is no bigger than what's drawn (bar.rs). */
+export async function notchShape(x: number, y: number, w: number, h: number, reach: { side: number; under: number }): Promise<void> {
   if (!inTauri) return;
-  await appCall('notch_shape', { x, y, w, h });
+  await appCall('notch_shape', { x, y, w, h, side: reach.side, under: reach.under });
 }
 
 /** Calls `cb` when the pointer comes onto the docked bar's shape or leaves it: its window lets the

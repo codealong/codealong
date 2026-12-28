@@ -22,9 +22,10 @@
 //
 // Everything is laid out once, at the biggest a session can be dragged to, and shown through a clip, so
 // each state animates the clip and the corners alone: nothing inside moves or lays out again, and
-// the window keeps its size throughout (a window resized as it opens shows its old picture for a
+// the page keeps its size throughout (a page resized as it opens shows its old picture for a
 // frame in the wrong place). The window takes clicks only on the shape, so Codealong watches the
-// pointer and says when it comes onto the shape and leaves it (`notch-pointer`).
+// pointer and says when it comes onto the shape and leaves it (`notch-pointer`). At rest it crops
+// the window round the page to what's drawn, which the page never sees (bar.rs).
 //
 // Pressed where a click is the notch's own and moved, the notch goes to another screen: closed,
 // that's anywhere on it; open, it's the black around the camera, since the line, the buttons and
@@ -34,7 +35,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { fitBar, notchDrag, notchShape, onNotchDragEnd, onNotchPointer, type Notch } from '../api';
-import { closedWing, NOTCH, notchClip, notchDragged, notchLineRoom, notchSizes, type NotchEdge, type NotchHolds, type NotchState, type Size } from '../bar';
+import { closedWing, NOTCH, notchClip, notchDragged, notchLineRoom, notchReach, notchSizes, type NotchEdge, type NotchHolds, type NotchState, type Size } from '../bar';
 import type { Moment } from '../mark';
 import { lineCount, lineTone, type LineGroup } from '../queueLine';
 import type { LogoStatus } from '../types';
@@ -223,7 +224,7 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
   const lineRoom = notchLineRoom(sizes);
   const across = { left: Math.round((sizes.full.w - lineRoom) / 2), width: lineRoom };
 
-  // The window keeps one size; the shape it shows, where the window takes clicks, changes.
+  // The page keeps one size; the shape it shows, where the window takes clicks, changes.
   const reported = useRef('');
   useLayoutEffect(() => {
     const key = `${sizes.window.w}x${sizes.window.h}`;
@@ -234,9 +235,10 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
   const x = Math.round((viewW - sizes.full.w) / 2);
   const shownW = sizes.full.w - 2 * clip.side;
   const shownH = sizes.full.h - clip.bottom;
+  const reach = notchReach(state);
   useLayoutEffect(() => {
-    void notchShape(x + clip.side, 0, shownW, shownH);
-  }, [x, clip.side, shownW, shownH]);
+    void notchShape(x + clip.side, 0, shownW, shownH, { side: reach.side, under: reach.under });
+  }, [x, clip.side, shownW, shownH, reach.side, reach.under]);
 
   const clear = () => {
     if (timer.current != null) window.clearTimeout(timer.current);

@@ -605,10 +605,21 @@ pub fn frame(w: &WebviewWindow) -> Option<Rect> {
     ns(w).map(|n| rect(n.frame()))
 }
 
+/// The view a window's page is in: wry's web view, in the content view it gives the window.
+fn page_view(n: &NSWindow) -> Option<Retained<NSView>> {
+    let class = AnyClass::get(c"WKWebView")?;
+    n.contentView()?.subviews().iter().find(|v| v.isKindOfClass(class))
+}
+
 /// Where a window's page is, in screen points: its whole frame, since the board windows draw
-/// their pages under an Overlay title bar and the panels have none.
+/// their pages under an Overlay title bar and the panels have none. A cropped window's page
+/// reaches past it (`crop`).
 pub fn content(w: &WebviewWindow) -> Option<Rect> {
-    frame(w)
+    let n = ns(w)?;
+    Some(rect(match page_view(n) {
+        Some(view) => n.convertRectToScreen(view.convertRect_toView(view.bounds(), None)),
+        None => n.frame(),
+    }))
 }
 
 /// A rectangle as AppKit takes it.
@@ -616,9 +627,42 @@ pub fn ns_rect(r: Rect) -> NSRect {
     NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.w, r.h))
 }
 
+/// Puts the window, and its page with it, at a frame: one that was cropped (`crop`) is whole again.
 pub fn set_frame(w: &WebviewWindow, r: Rect) {
-    if let Some(n) = ns(w) {
+    let Some(n) = ns(w) else { return };
+    let Some(view) = page_view(n).filter(|v| is_cropped(v)) else {
         n.setFrame_display(ns_rect(r), true);
+        return;
+    };
+    n.setFrame_display(ns_rect(r), false);
+    view.setFrame(ns_rect(Rect { x: 0.0, y: 0.0, ..r }));
+    view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+}
+
+/// Whether `crop` has a page keep its size: wry's follows its window's.
+fn is_cropped(page: &NSView) -> bool {
+    page.autoresizingMask() == NSAutoresizingMaskOptions::ViewNotSizable
+}
+
+/// Makes the window only as big as `part` of its page, or as big as the page again (`None`). The
+/// page stays as it is, at its size and its place on the screen, so WebKit lays nothing out and
+/// draws nothing again, and what shows doesn't move (windows.md has how that was checked).
+///
+/// It's for a window whose page is mostly clear: macOS takes a web page to cover all of its
+/// window, what it leaves clear and lets clicks through included, and Apple Pay's sheet doesn't
+/// ask for Touch ID under one. Only the window's frame counts: a mask or a clipping view doesn't
+/// help.
+pub fn crop(w: &WebviewWindow, part: Option<Rect>) {
+    let Some(n) = ns(w) else { return };
+    let (Some(view), Some(page)) = (page_view(n), content(w)) else { return };
+    match part {
+        Some(part) if rect(n.frame()) != part => {
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+            n.setFrame_display(ns_rect(part), false);
+            view.setFrame(ns_rect(Rect { x: page.x - part.x, y: page.y - part.y, ..page }));
+        }
+        None if is_cropped(&view) => set_frame(w, page),
+        _ => {}
     }
 }
 

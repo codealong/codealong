@@ -159,6 +159,10 @@ pub fn set_frame(w: &WebviewWindow, r: Rect) {
     let _ = w.set_size(LogicalSize::new((r.w - bw).max(1.0), (r.h - bh).max(1.0)));
 }
 
+/// Nothing to do: it's macOS that takes a page's clear parts for a cover over what's under them,
+/// and holds Touch ID back there (`macos.rs`). The window stays as big as its page.
+pub fn crop(_w: &WebviewWindow, _part: Option<Rect>) {}
+
 /// How much wider and taller the window manager makes a window than its inside: none for a panel,
 /// which has no decorations. A window's own is known only once it's up, which the waiting window
 /// isn't yet as its frame is put back, so till then it's another of Codealong's that's up: a

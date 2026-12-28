@@ -190,6 +190,14 @@ export function notchClip(s: Pick<NotchSizes, 'closed' | 'line' | 'session' | 'e
   return { side, bottom: s.full.h - s.closed.h, radius: NOTCH.radius.closed };
 }
 
+/** How far past the shape the page draws, on each side and under it: the corners where it meets
+ *  the menu bar and, with something below the notch, its shadow. At rest the window has no more
+ *  than this round the shape (bar.rs), so what's drawn past it would be cut off. */
+export function notchReach(state: NotchState): { side: number; under: number } {
+  if (state === 'closed' || state === 'hover') return { side: NOTCH.ear.closed, under: 0 };
+  return { side: Math.max(NOTCH.ear.open, NOTCH.shadow.side), under: NOTCH.shadow.bottom };
+}
+
 /** The edges that size the session in the notch: its bottom corners and its bottom edge. */
 export type NotchEdge = 'left' | 'right' | 'bottom';
 
