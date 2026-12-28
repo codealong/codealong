@@ -85,6 +85,13 @@ pub trait Acp: Sync {
         None
     }
 
+    /// Whether the adapter picks a session up in the mode its last prompt ran in, so that a prompt
+    /// says the mode better than what Codealong last switched it to (acp/modes.rs). False for one
+    /// that picks every session up in a default of its own.
+    fn resumes_in_mode(&self) -> bool {
+        false
+    }
+
     /// The model, as `--model` takes it, that a new session Codealong runs goes on when none is
     /// asked for (acp.rs `start`), where the adapter starts every session on a default of its own
     /// whatever the account's settings start the terminal UI on: that one (`Adapter::default_model`),

@@ -142,56 +142,23 @@ pub(super) fn entitle(ag: &Agent, id: &str, name: Option<&str>) -> bool {
 }
 
 /// Puts session `key` (`id`), just picked up (`answer`) and its options published, in its start
-/// mode (`start_mode_for`), or back in the one it was in where its agent had lost it
-/// (`put_back_in`), and, with no model asked for (`asked`), back on the model it ran on
+/// mode (`start_mode_for`), or back in the one it was last switched to (`modes::put_back`), and, with no model asked for (`asked`), back on the model it ran on
 /// (`put_back_on`). Returns what `start_mode_for` does, the answer listing the options as they
 /// stand once it's back on that model: they're published again after, with an older sequence,
 /// and the options it was picked up with would bring back an option the model it's back on
 /// doesn't have (`merge_options`: a level, put back on a model without levels).
 pub(super) fn picked_up(ag: &Agent, key: &str, id: &str, answer: Value, gate: &SwitchGate<'_>, meta: Option<(Arc<ConfigOwner>, u64)>, asked: Option<&str>, asks_first: bool) -> Result<(Value, Option<u64>)> {
     // A bot set to ask first asks each time its session goes on, whatever mode that was in.
-    let lost = !asks_first && state().sessions.get(key).is_some_and(|h| h.mode_back.is_some());
-    let (mut answer, mode_seq) = if lost { put_back_in(ag, key, id, answer)? } else { start_mode_for(ag, key, id, answer, gate, asks_first)? };
+    let back = if asks_first { None } else { super::modes::put_back(ag, key, id, &answer)? };
+    let (mut answer, mode_seq) = match back {
+        Some(back) => back,
+        None => start_mode_for(ag, key, id, answer, gate, asks_first)?,
+    };
     let back_on = asked.is_none().then(|| resumed_model(ag, id)).flatten().and_then(|model| put_back_on(ag, key, id, meta, &model));
     if let (Some(options), Some(o)) = (back_on, answer.as_object_mut()) {
         o.insert("configOptions".into(), options);
     }
     Ok((answer, mode_seq))
-}
-
-/// Puts session `key` (`id`) back in the mode it was in when its agent lost it
-/// (`Hosted::mode_back`). An agent picks one up in the mode of its last prompt, which doesn't say of
-/// a mode picked since (`.claude/rules/claude-asks.md`): the next prompt would run in Bypass though
-/// you'd switched to a mode that asks. So one that can't be put back is an error, which leaves it to
-/// be picked up, and put back, by the next prompt, or by a mode you pick for it. Returns what
-/// `start_mode_for` does.
-fn put_back_in(ag: &Agent, key: &str, id: &str, mut answer: Value) -> Result<(Value, Option<u64>)> {
-    // Its agent may say what mode it's in as it's picked up, and you may pick one: looked at again
-    // then (`ConfigApply::ModeStale`), since neither says it's in this one.
-    for _ in 0..4 {
-        let Some((options, mode, owner, snap_mode_gen)) = state().sessions.get(key).and_then(|h| Some((h.options.clone(), h.mode_back.clone()?, Arc::clone(&h.config_owner.0), h.config_owner.0.mode_gen()))) else { return Ok((answer, None)) };
-        if current_option(&options, "mode").is_none_or(|now| now == mode) {
-            return Ok((answer, None));
-        }
-        let Some(config_id) = offered_option(&options, "mode", &mode) else {
-            anyhow::bail!("Its agent doesn't offer the mode it was in any more ({mode}). Pick one for it, then send again.");
-        };
-        match set_config_for(ag, key, id, options, &config_id, &mode, &SwitchGate::StartupMode { owner: &owner, snap_mode_gen }, SwitchSlotKind::ModeRefresh)? {
-            ConfigApply::Applied(options, seq) => {
-                if current_option(&options, "mode").as_deref() != Some(mode.as_str()) {
-                    break;
-                }
-                if let Some(o) = answer.as_object_mut() {
-                    o.insert("configOptions".into(), options);
-                }
-                return Ok((answer, Some(seq)));
-            }
-            ConfigApply::Stale => return Ok((answer, None)),
-            ConfigApply::ModeStale if owner.wait_mode_idle(super::REQUEST_TIMEOUT) => {}
-            ConfigApply::ModeStale => break,
-        }
-    }
-    anyhow::bail!("Its agent didn't go back into the mode it was in. Pick one for it, then send again.")
 }
 
 /// The model a new session of `a`'s starts on: `asked`, else the one its account's settings
@@ -256,13 +223,13 @@ mod tests {
         assert!(asking_mode(Harness::Opencode, &modes(&["build", "plan"])).is_err());
     }
 
-    /// A bot set to ask first while its session ran in Bypass asks once the session is picked up,
-    /// its agent having lost it: what the session was in is only put back for one that isn't.
+    /// A bot set to ask first while its session ran in Bypass asks once the session is picked up:
+    /// the mode a session was switched to is only put back for one that isn't.
     #[test]
-    fn a_lost_session_goes_back_to_its_mode_unless_its_bot_asks_first() {
+    fn a_session_goes_back_to_its_mode_unless_its_bot_asks_first() {
         use super::super::tests::{cleanup_session, heard, stand_in_sh};
         use super::super::{connect_as, key_of, Hosted};
-        let account = "test-lost-asks-first";
+        let account = "test-mode-asks-first";
         let dir = crate::store::test_dir(account);
         let key = key_of(Harness::Claude, account, "s1");
         let ids = ["bypassPermissions", "acceptEdits", "default"];
@@ -275,7 +242,8 @@ mod tests {
         let ag = connect_as(account, Some((Harness::Claude, dir.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         state().agents.insert(account.into(), ag.clone());
         for (asks_first, resumed, ends_in, sets) in [(true, "bypassPermissions", "default", 1), (true, "default", "default", 1), (false, "acceptEdits", "bypassPermissions", 2)] {
-            state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), options: listed(resumed), mode_back: Some("bypassPermissions".into()), ..Default::default() });
+            state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), options: listed(resumed), ..Default::default() });
+            state().modes.insert(key.clone(), super::super::modes::Picked { mode: "bypassPermissions".into(), at: 1 });
             let (answer, _) = picked_up(&ag, &key, "s1", serde_json::json!({ "configOptions": listed(resumed) }), &SwitchGate::None, None, None, asks_first).unwrap();
             assert_eq!(current_option(&answer["configOptions"], "mode").as_deref(), Some(ends_in), "{asks_first} {resumed}");
             assert_eq!(heard(&dir).len(), sets, "{asks_first} {resumed}");

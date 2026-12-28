@@ -1548,18 +1548,21 @@ review, Strict, Proceed in sandbox, Always proceed, which `--dangerously-skip-pe
 gives); for a conversation nothing has open, the permissions its latest turn ran with. A session
 Codealong runs itself starts in the mode its account's settings give new sessions (Claude Code's
 `permissions.defaultMode` in the account's `settings.json`: without one, a new hosted Claude Code
-session starts in Auto where Auto mode is offered and Manual otherwise, and a resumed session
-restores its previous permission mode; Antigravity's `agentMode` in its command line's
-`~/.gemini/antigravity-cli/settings.json`, which `agy acp` itself passes over, so Codealong
-switches each session to it as it starts and again whenever it's picked up; `agy` 1.5.16 deletes
-that setting as it starts a print run or `agy models`, Codealong's usage reads among them, and
+session starts in Auto where Auto mode is offered and Manual otherwise; Antigravity's `agentMode`
+in its command line's `~/.gemini/antigravity-cli/settings.json`, which `agy acp` itself passes over,
+so Codealong switches each session to it as it starts and again whenever it's picked up with no
+other mode picked for it; `agy` 1.5.16 deletes that setting as it starts a print run or `agy models`, Codealong's usage reads among them, and
 Codealong puts it back after each run of its own), and its mode is a
 menu of the modes its agent offers (Claude Code's Manual, Accept edits, Plan, Auto and Bypass; Antigravity's Default — named by its `toolPermission` setting, such as Always proceed, Strict, Proceed in sandbox or Request review — Accept edits, Auto and Plan); ⇧⇥ in its box steps to the next, as in Claude
 Code's terminal. Either switches that session alone, mid-turn too and while it waits on you: what it
 asks from then on goes by the new mode, and what it asks now still waits for your answer (in
 Antigravity `agy acp`, switching to Auto mid-turn takes effect for commands on the next turn, and
 `agy acp` ignores Auto altogether while `toolPermission` is `always-proceed` or `strict` — Codealong
-notes both when you pick it).
+notes both when you pick it). The session keeps the mode it was last switched to however it's picked
+up again: after Codealong closed it while it sat idle, or its agent or the server restarted. A
+Claude Code session prompted since in a terminal goes on in the mode it had there. One that can't be
+put back in its mode, and would skip your permission prompts instead, sends nothing until you pick
+another; a bot set to ask before it changes anything asks, whatever its session was in.
 
 Inside the mode dropdown, every session Codealong runs itself (except a bot set to ask before it
 changes anything) also has a **Dangerously accept all** switch at the bottom — and standard hosted

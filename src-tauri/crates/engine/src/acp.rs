@@ -37,6 +37,7 @@ mod handover;
 mod install;
 mod lost;
 mod modelless;
+mod modes;
 mod options;
 mod permissions;
 mod queue;
@@ -241,9 +242,6 @@ struct Hosted {
     options: Value,
     /// Its agent has it on no model, and what to put it on once it can (`modelless.rs`).
     no_model: Option<NoModel>,
-    /// The mode it was in when its agent lost it (`lost::forget`), which it's put back in as it's
-    /// picked up (`start_mode::picked_up`), and not loaded until it is.
-    mode_back: Option<String>,
     /// It's in hosted.json, which notes its turn while it runs (`note_turn`).
     remembered: bool,
     /// Test-only override for `hosted.json` so unit tests can exercise `note_turn` / `sync_turn`
@@ -417,6 +415,8 @@ struct State {
     agents: HashMap<String, Arc<Agent>>,
     /// By session key.
     sessions: HashMap<String, Hosted>,
+    /// The mode each was last switched to, by session key (`modes.rs`).
+    modes: HashMap<String, modes::Picked>,
     remembered: bool,
     /// Test-only per-account override simulating target managed packages not yet installed on disk.
     #[cfg(test)]
@@ -434,10 +434,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     if !s.remembered {
         s.remembered = true;
         let now = now_ms();
-        for r in load_remembered(now) {
-            let key = key_of(r.harness, &r.account, &r.id);
-            s.sessions.entry(key).or_insert_with(|| r.into_hosted(now));
-        }
+        modes::take_in(&mut s, load_remembered(now), now);
     }
     s
 }
@@ -739,8 +736,11 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
         if h.replaying {
             return;
         }
+        let mode = current_option(&h.options, "mode");
         if options::on_options_notification(h, kind, u) {
+            let switched = modes::said(&mut st, &key, mode.as_deref());
             drop(st);
+            if switched { modes::write_soon(&key); }
             notify(Change::Board);
             return;
         }
@@ -1456,7 +1456,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
     let (answer, mode_seq) = start_mode::picked_up(ag, key, id, answer, &gate, base_meta, asked_model, tools.is_some_and(|t| t.asks_first))?;
     let final_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), mode_seq.unwrap_or(*s)));
     let options = answer.get("configOptions").cloned().unwrap_or_default();
-    set(key, |h| { (h.loaded, h.mode_back) = (true, None); options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
+    set(key, |h| { h.loaded = true; options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
     Ok((answer, final_meta))
 }
 
@@ -1699,6 +1699,8 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded && h.cut_off.is_none()) && alive(&st, &account);
         let held_by_adapter = st.sessions.get(&s.key).is_some_and(|h| h.held && h.cut_off.is_none()) && st.agents.get(&account).is_some_and(|a| a.client.is_writable() || a.client.is_handed_out());
         let account_home = st.agents.get(&account).and_then(|a| a.who.as_ref().map(|(_, p)| p.clone()));
+        if modes::prompted(&mut st, s) { modes::write_soon(&s.key); }
+        let picked = st.modes.get(&s.key).filter(|_| !asks_first).cloned();
         let h = st.sessions.get_mut(&s.key).unwrap();
         let was_bg = h.background_waiting;
         let mut became_idle = false;
@@ -1716,6 +1718,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         }
         if crate::board::went_on_by_itself(s, is_alive, h.since) { h.error = None; }
         h.sync_prompt_blocked(); apply_hosted_overlay(s, h, account_home.as_deref(), asks_first, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
+        if let Some(picked) = picked.filter(|_| !h.loaded) { modes::overlay(&picked, s, account_home.as_deref()); }
         if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
         (became_idle || (was_bg && !h.background_waiting)).then_some((account, became_idle, close_pending))
@@ -3858,6 +3861,7 @@ done"#
         let ag = {
             let mut st = state();
             st.sessions.remove(key);
+            st.modes.remove(key);
             st.agents.remove(account)
         };
         if let Some(ag) = ag {

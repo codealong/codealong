@@ -550,7 +550,11 @@ fn release_with_wait(key: &str, harness: Harness, unlock_wait: Duration) -> Resu
                 return Err(e);
             }
         }
-        state().sessions.remove(key);
+        {
+            let mut st = state();
+            st.sessions.remove(key);
+            st.modes.remove(key);
+        }
         super::remember::clear_unflushed_queue(key);
         super::handover::clear_active_idle_dispatch(key);
     }
