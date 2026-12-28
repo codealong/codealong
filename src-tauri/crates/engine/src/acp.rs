@@ -20,7 +20,8 @@
 //! ending it as stopped: hosted.json notes each turn while it runs (`note_turn`), so a session
 //! whose turn is still noted at launch, or whose process ended under it, shows as cut off
 //! (`Session::cut_off`) rather than as one stopped on purpose, and is told to carry on
-//! (reconnect.rs, autoreview.rs for a review).
+//! (reconnect.rs, autoreview.rs for a review). One whose own process ends while its agent goes on is
+//! picked up again too (`lost.rs`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ pub(crate) mod denied;
 mod forms;
 mod handover;
 mod install;
+mod lost;
 mod modelless;
 mod options;
 mod permissions;
@@ -345,6 +347,9 @@ impl Claim {
     }
     #[cfg(test)]
     fn send(&self) -> bool { self.try_send(false) }
+    /// Takes back a prompt its agent refused without running it, to be written again
+    /// (`lost::send_again`): false once stopped.
+    fn reopen(&self) -> bool { self.cas(|v| ((v & !Self::FLAGS) == Self::SENT).then_some(Self::WAITING)).is_some() }
     /// Stops the turn before its prompt is written (whether `WAITING` or `PARKED`): false once sent/stopped.
     fn stop(&self) -> bool {
         self.cas(|v| matches!(v & !Self::FLAGS, Self::WAITING | Self::PARKED).then_some(Self::STOPPED)).is_some()
@@ -470,7 +475,7 @@ impl Agent {
         match e {
             Failure::Timeout => anyhow!("{} didn't answer {method} in time.", self.account),
             Failure::Closed(_) => anyhow!("{}'s agent stopped.", self.account),
-            Failure::Refused(e) => anyhow!("{}", e.get("message").and_then(Value::as_str).unwrap_or("error")),
+            Failure::Refused(e) => lost::Refused(e).into(),
             Failure::Write(e) => e.into(),
         }
     }
@@ -480,9 +485,15 @@ impl Agent {
         self.request_if(method, params, timeout, || true).unwrap_or_else(|| unreachable!("a request that's always wanted is always made"))
     }
 
-    /// As `request`, if `wanted()` says so as it's written (`rpc::Link::request_if`).
+    /// As `request`, if `wanted()` says so as it's written (`rpc::Link::request_if`). A session the
+    /// agent answers it doesn't hold is marked so (`lost::forget`).
     fn request_if(&self, method: &str, params: Value, timeout: Option<Duration>, wanted: impl FnOnce() -> bool) -> Option<Result<Value>> {
-        Some(self.client.request_if(method, params, timeout, wanted)?.map_err(|e| self.failure(method, e)))
+        let id = params.get("sessionId").and_then(Value::as_str).map(String::from);
+        let r = self.client.request_if(method, params, timeout, wanted)?.map_err(|e| self.failure(method, e));
+        if let (Err(e), Some(id)) = (&r, id) {
+            if lost::not_held(e) { lost::forget(self, &id); }
+        }
+        Some(r)
     }
 
     /// The protocol's handshake: who's asking and what Codealong lends the agent. It answers

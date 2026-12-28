@@ -13,7 +13,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::{apply_queued_switch, handover, lock_turn_sync, next_note_id, note_queue, note_turn, notify, options, permissions, prompt_blocks_in, queue, ready_model, release, remember, retire_if_stale, state, steer, watch_stopped, Agent, Change, Claim, Hosted, Phase, QueueAuthor, Stream, TurnMark};
+use super::{apply_queued_switch, handover, lock_turn_sync, lost, next_note_id, note_queue, note_turn, notify, options, permissions, prompt_blocks_in, queue, ready_model, release, remember, retire_if_stale, state, steer, watch_stopped, Agent, Change, Claim, Hosted, Phase, QueueAuthor, Stream, TurnMark};
 use crate::rpc;
 use crate::util::now_ms;
 
@@ -145,7 +145,7 @@ pub(super) fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>
     let queue_changed = h.unflushed_queue | steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
     (cut_mid_work, paused_cut, queue_changed)
 }
-type TurnStepOutcome = (String, Claim, Option<i64>, Option<u64>, Result<Value>);
+pub(super) type TurnStepOutcome = (String, Claim, Option<i64>, Option<u64>, Result<Value>);
 
 fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStepOutcome> {
     match step {
@@ -159,35 +159,42 @@ fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStep
             Some((state().sessions.get(key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result))
         }
         TurnStart::Prompt(text, author, turn) => {
-            let (id, began) = {
-                let st = state();
-                let h = st.sessions.get(key);
-                (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
-            };
-            ready_model(ag, key, &id, &turn);
-            let Ok(Some(is_held)) = queue::mark_starting_in_flight(key, &turn, began, Some((&text, author))) else { return None };
-            let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
-            let (turn_hook, sent_at) = (turn.clone(), now_ms());
-            let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || turn.try_send(is_held));
-            let Some(started) = started else {
-                if !queue::repark_blocked_starting(key, &turn, began) { if let Some(b) = began { note_turn(key, b, TurnMark::Done); } }
-                return None;
-            };
-            let (req_id_opt, r) = match started {
-                Ok((req_id, rx)) => {
-                    queue::resolve_starting_sent(key, &turn, req_id, sent_at);
-                    (Some(req_id), ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e)))
-                }
-                Err((e, wrote_any)) => {
-                    let err = ag.failure("session/prompt", e);
-                    if !wrote_any && queue::resolve_starting_failed_zero_byte_recovery(key, &turn, began, &err) { return None; }
-                    queue::resolve_starting_failed(key, &turn);
-                    (None, Err(err))
-                }
-            };
-            Some((id, turn, began, req_id_opt, r))
+            let sent = send_prompt(ag, key, &text, author, turn)?;
+            if sent.4.as_ref().is_err_and(lost::not_held) { lost::send_again(ag, key, &text, author, sent) } else { Some(sent) }
         }
     }
+}
+
+/// Writes a turn's prompt while its claim holds, and waits for the agent's answer. None when it
+/// never went: the turn was stopped first, or a held prompt put back in its place.
+pub(super) fn send_prompt(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, turn: Claim) -> Option<TurnStepOutcome> {
+    let (id, began) = {
+        let st = state();
+        let h = st.sessions.get(key);
+        (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
+    };
+    ready_model(ag, key, &id, &turn);
+    let Ok(Some(is_held)) = queue::mark_starting_in_flight(key, &turn, began, Some((text, author))) else { return None };
+    let prompt = prompt_blocks_in(text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
+    let (turn_hook, sent_at) = (turn.clone(), now_ms());
+    let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || turn.try_send(is_held));
+    let Some(started) = started else {
+        if !queue::repark_blocked_starting(key, &turn, began) { if let Some(b) = began { note_turn(key, b, TurnMark::Done); } }
+        return None;
+    };
+    let (req_id_opt, r) = match started {
+        Ok((req_id, rx)) => {
+            queue::resolve_starting_sent(key, &turn, req_id, sent_at);
+            (Some(req_id), ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e)))
+        }
+        Err((e, wrote_any)) => {
+            let err = ag.failure("session/prompt", e);
+            if !wrote_any && queue::resolve_starting_failed_zero_byte_recovery(key, &turn, began, &err) { return None; }
+            queue::resolve_starting_failed(key, &turn);
+            (None, Err(err))
+        }
+    };
+    Some((id, turn, began, req_id_opt, r))
 }
 
 pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
@@ -199,7 +206,7 @@ pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnS
                 retire_if_stale(&account);
                 return;
             };
-            let Some((id, turn, began, req_id_opt, r)) = run_turn_step(&ag, &key, step) else {
+            let Some((id, turn, began, req_id_opt, mut r)) = run_turn_step(&ag, &key, step) else {
                 drop(ag);
                 retire_if_stale(&account);
                 return;
@@ -207,7 +214,9 @@ pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnS
             #[cfg(test)]
             if let Some(gate) = remember::take_pause_after_prompt(&key) { let _ = gate.recv_timeout(Duration::from_secs(10)); }
             // Process ended mid-work unless the reader's `AnswerHook` already settled this claim.
-            let cut = r.is_err() && ag.client.is_closed() && !turn.is_settled();
+            let closed = r.is_err() && ag.client.is_closed() && !turn.is_settled();
+            // Or the session's own process did, its agent and the agent's other sessions going on.
+            let cut = closed || lost::ended_under(&ag, &key, &id, &mut r);
             // Clear `prompt_id` as soon as `session/prompt` settles, before any post-turn
             // model/effort switch, so hand-over knows the prompt RPC is done. If a prompt-based
             // steer superseded this request, notify the steer caller and exit.
@@ -232,7 +241,7 @@ pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnS
             }
             // Before publishing `cut_off`, ensure the closed adapter and its workers are aborted and
             // verified gone; if `abort()` times out, hand off to the reaper and withhold `cut_off`.
-            if cut && !ag.client.is_terminated() && !ag.client.abort() { watch_stopped(&account, &ag); }
+            if closed && !ag.client.is_terminated() && !ag.client.abort() { watch_stopped(&account, &ag); }
             // If the server is handing adapters over right as this turn's response arrived, finish
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if handover::is_handing_over_account(&account) {
@@ -243,7 +252,7 @@ pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnS
                     let now = now_ms();
                     let (mut cut_mid_work, mut paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, now);
                     let (mut mark_began, mut ended_at) = (began, now);
-                    if cut_mid_work && !(ag.client.is_terminated() && ag.client.workers_verified()) { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
+                    if closed && cut_mid_work && !(ag.client.is_terminated() && ag.client.workers_verified()) { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
                     h.set_phase(Phase::Idle);
                     (h.turn, h.since, h.succeeded_switch) = (None, now, (None, None));
                     (cut_mid_work, paused_cut, mark_began, ended_at, queue_changed)
@@ -293,7 +302,7 @@ pub(super) fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnS
                 let now = now_ms();
                 let (mut cut_mid_work, mut paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, now);
                 let (mut mark_began, mut ended_at) = (began, now);
-                if cut_mid_work && !(ag.client.is_terminated() && ag.client.workers_verified()) { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
+                if closed && cut_mid_work && !(ag.client.is_terminated() && ag.client.workers_verified()) { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
                 if let (Some(note), Some(e)) = (pre_switch_queue_note.take(), h.error.as_mut()) {
                     if !e.ends_with(note) { e.push_str(note); }
                 }

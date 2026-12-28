@@ -1,0 +1,367 @@
+//! A session its agent doesn't hold any more while the agent itself goes on. claude-agent-acp runs
+//! a `claude` for each session it holds; once one's process has ended (killed, crashed), it fails
+//! the turn that process was taking, forgets the session, and answers every request about it after
+//! `Resource not found`, though the conversation is saved as ever and `session/resume` picks it up
+//! again (`.claude/rules/acp.md`). It says nothing of one that ended between turns, so Codealong
+//! hears of it only as it next asks something of the session. So:
+//!
+//! - a turn whose own process ended under it was cut off, as one whose agent ended is
+//!   (`ended_under`), and is told to carry on (reconnect.rs);
+//! - a prompt the agent refused for not holding its session never ran, so the session is picked up
+//!   again and the prompt goes once more (`send_again`), and so does a switch of its model, effort
+//!   or mode (`again`).
+
+use anyhow::{anyhow, Result};
+use serde_json::{json, Value};
+
+use super::queue::{self, QueueAuthor, StartingPrompt};
+use super::remember::note_queue_locked;
+use super::turn::{send_prompt, TurnStepOutcome};
+use super::{current, handover, load, lock_turn_sync, notify, release, resume_cwd, state, Agent, Change, Claim};
+
+/// The protocol's error for a request about a session, or anything else, its agent doesn't have.
+const NOT_FOUND: i64 = -32002;
+
+/// What an agent refused a request with, its JSON-RPC `error`, said by its message. One for not
+/// holding the session says so in words of ours: the protocol's name no session.
+#[derive(Debug)]
+pub(super) struct Refused(pub(super) Value);
+
+impl Refused {
+    /// Not for a file or anything else a prompt names, which the error gives by its `uri`.
+    fn not_held(&self) -> bool {
+        self.0.get("code").and_then(Value::as_i64) == Some(NOT_FOUND) && self.0.pointer("/data/uri").is_none()
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.not_held() {
+            return f.write_str("Its agent doesn't have this session any more.");
+        }
+        f.write_str(self.0.get("message").and_then(Value::as_str).unwrap_or("error"))
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether a request failed because its agent doesn't hold the session it was about.
+pub(super) fn not_held(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Refused>().is_some_and(Refused::not_held)
+}
+
+/// Marks session `id` as one `ag` doesn't hold, so its next use picks it up again.
+pub(super) fn forget(ag: &Agent, id: &str) {
+    let mut st = state();
+    if !current(&st, &ag.account, &ag.client) {
+        return;
+    }
+    for h in st.sessions.values_mut().filter(|h| h.account == ag.account && h.id == id) {
+        (h.loaded, h.held) = (false, false);
+    }
+}
+
+/// Does `f` again, once, when its agent answered that it doesn't hold the session: marked so as the
+/// answer came (`Agent::request_if`), the session is picked up again first.
+pub(super) fn again<T>(f: impl Fn() -> Result<T>) -> Result<T> {
+    f().or_else(|e| if not_held(&e) { f() } else { Err(e) })
+}
+
+/// Whether a turn ended because its session's own process did, its agent going on: cut off partway,
+/// as a turn whose agent ended is. The session isn't held any more, and `r` says what happened in
+/// place of the adapter's advice to start a new one.
+pub(super) fn ended_under(ag: &Agent, key: &str, id: &str, r: &mut Result<Value>) -> bool {
+    let acp = release::harness_of(key).and_then(|h| super::slot::above().acp(h));
+    let ended = r.as_ref().is_err_and(|e| e.downcast_ref::<Refused>().is_some_and(|e| acp.is_some_and(|a| a.session_ended(&e.0))));
+    if ended {
+        forget(ag, id);
+        *r = Err(anyhow!("Its agent stopped."));
+    }
+    ended
+}
+
+/// A prompt its agent refused (`refused`) for not holding the session, which it so never ran: picks
+/// the session up again and sends the prompt once more, in the same turn, which a Stop meanwhile
+/// ends as it does any whose session is being picked up. Where that can't be, the prompt goes back
+/// to the reply box. Returns how the turn went; None once it's no longer this one's to end.
+pub(super) fn send_again(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, refused: TurnStepOutcome) -> Option<TurnStepOutcome> {
+    let (id, turn, began, req_id, r) = refused;
+    forget(ag, &id);
+    let Some(cwd) = reopen(ag, key, text, author, &turn) else {
+        queue::resolve_starting_failed(key, &turn);
+        let r = if turn.is_cancelled() { Ok(json!({ "stopReason": "cancelled" })) } else { r };
+        return Some((id, turn, began, req_id, r));
+    };
+    notify(Change::Board);
+    if let Err(e) = resume_cwd(&cwd, None).and_then(|c| load(ag, key, &id, &c)) {
+        if handover::abort_pickup_for_handover(key, &ag.account, &turn) || !turn.try_send(false) {
+            return None;
+        }
+        // Answered, and never run: with its claim left open, an agent that ended as it was asked
+        // to pick the session up would have the turn told to carry on (`run_turn_loop` `closed`).
+        turn.mark_settled();
+        queue::resolve_starting_failed(key, &turn);
+        return Some((id, turn, began, None, Err(e)));
+    }
+    let sent = send_prompt(ag, key, text, author, turn)?;
+    if sent.4.as_ref().is_err_and(not_held) {
+        give_back(key, text, author, &sent.1);
+        queue::resolve_starting_failed(key, &sent.1);
+    }
+    Some(sent)
+}
+
+/// Makes the refused prompt the turn's unsent one again, as it was before it went, and returns the
+/// session's folder. None when the turn was stopped meanwhile, or the server is handing its agents
+/// to its next build, which waits for none that begins now.
+fn reopen(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, turn: &Claim) -> Option<String> {
+    let sync = lock_turn_sync();
+    give_back(key, text, author, turn);
+    let cwd = {
+        let mut st = state();
+        let h = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)))?;
+        if handover::is_handing_over_account(&ag.account) || !turn.reopen() {
+            return None;
+        }
+        h.prompt_id = None;
+        h.cwd.clone()
+    };
+    note_queue_locked(&sync, key);
+    Some(cwd)
+}
+
+/// Puts a prompt that went and never ran back as the one `turn` is starting, for Stop to return or
+/// `resolve_starting_failed` to.
+fn give_back(key: &str, text: &str, author: Option<QueueAuthor>, turn: &Claim) {
+    super::set(key, |h| {
+        if h.starting_prompt.is_none() && h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+            h.starting_prompt = Some(StartingPrompt::new(queue::make_as(text.to_string(), author), Some(turn.clone())));
+            h.queue_gen = h.queue_gen.wrapping_add(1);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use super::super::options::Switched;
+    use super::super::tests::{cleanup_session, heard, stand_in, test_account, wait_until};
+    use super::super::{cancel, carry_on, init, key_of, overlay_at, send_as, switch, switch_mode, CarriedOn, Hosted, Remembered};
+    use super::*;
+    use crate::harness::Switch;
+    use crate::model::{Harness, Session, Status};
+    use crate::store;
+
+    /// claude-agent-acp as it answers about a session whose `claude` has ended: `Resource not
+    /// found` until the session is resumed, which runs `resume` first. `gone` starts it without
+    /// the session; a prompt saying "die" ends its process under the turn.
+    fn adapter(gone: bool, resume: &str) -> String {
+        format!(
+            r#"gone={gone}
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  ok() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$id" "$1"; }}
+  lost() {{ printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32002,"message":"Resource not found","data":{{"sessionId":"s1"}}}}}}\n' "$id"; }}
+  case "$line" in
+    *'"method":"session/resume"'*) {resume} ;;
+    *'"method":"session/set_config_option"'*) if [ $gone = 1 ]; then lost; else ok '{{"configOptions":{options}}}'; fi ;;
+    *'"method":"session/prompt"'*'"sessionId":"s2"'*) ;;
+    *'"method":"session/prompt"'*)
+      if [ $gone = 1 ]; then lost
+      else case "$line" in
+        *'"text":"die"'*) gone=1; printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32603,"message":"Internal error: The Claude Agent process exited unexpectedly. Please start a new session."}}}}\n' "$id" ;;
+        *) ok '{{"stopReason":"end_turn"}}' ;;
+      esac; fi ;;
+  esac
+done"#,
+            gone = i32::from(gone),
+            options = options(),
+        )
+    }
+
+    /// Picks the session up again.
+    fn picks_up() -> String {
+        format!(r#"gone=0; ok '{{"configOptions":{}}}'"#, options())
+    }
+
+    fn options() -> Value {
+        json!([
+            { "id": "model", "category": "model", "currentValue": "opus", "options": [{ "value": "opus" }, { "value": "sonnet" }] },
+            { "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }, { "value": "plan" }] },
+        ])
+    }
+
+    /// Session s1 on `account`, loaded in a stand-in running `script`, as Codealong has it whose
+    /// agent said nothing of its process's end.
+    fn hosted(account: &str, script: &str) -> (PathBuf, String, Arc<Agent>) {
+        init(|_| {});
+        let dir = store::test_dir(account);
+        let file = dir.join("hosted.json");
+        let key = key_of(Harness::Claude, account, "s1");
+        let cwd = dir.to_string_lossy().into_owned();
+        super::super::remember_in(&file, Remembered::new(Harness::Claude, account.into(), "s1".into(), cwd.clone())).unwrap();
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd, loaded: true, held: true, options: options(), remembered: true, remembered_file: Some(file), ..Default::default() });
+        let ag = stand_in(account, script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        (dir, key, ag)
+    }
+
+    fn say(account: &str, key: &str, text: &str) {
+        assert_eq!(send_as(&test_account(account, "claude"), key, text, None, Some(QueueAuthor::User)).unwrap().message, "Sent.");
+    }
+
+    fn ends(key: &str) -> Hosted {
+        wait_until("the turn to end", 30, || !state().sessions[key].running);
+        state().sessions[key].clone()
+    }
+
+    /// What the agent was asked, by its method, a prompt with its text.
+    fn asked(dir: &Path) -> Vec<String> {
+        heard(dir)
+            .iter()
+            .map(|l| {
+                let v: Value = serde_json::from_str(l).unwrap();
+                let method = v["method"].as_str().unwrap_or_default().trim_start_matches("session/").to_string();
+                v.pointer("/params/prompt/0/text").and_then(Value::as_str).map_or(method.clone(), |t| format!("{method} {t}"))
+            })
+            .collect()
+    }
+
+    /// A session whose process ended between turns takes the next message all the same: refused for
+    /// not being held, it's picked up again and sent once more. Every message to one ended on
+    /// "Resource not found" until its agent was restarted (2026-12-28, 22 sessions at once).
+    #[test]
+    fn a_message_to_a_session_its_agent_lost_picks_it_up_again() {
+        let account = "test-lost-send";
+        let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
+        say(account, &key, "continue");
+        let h = ends(&key);
+        assert_eq!(asked(&dir), ["prompt continue", "resume", "prompt continue"]);
+        assert_eq!((h.error, h.cut_off, h.loaded, h.held), (None, None, true, true));
+        assert!(h.returned.is_empty() && h.starting_prompt.is_none(), "it went, so nothing comes back to the reply box");
+
+        say(account, &key, "and then");
+        ends(&key);
+        assert_eq!(asked(&dir)[3..], ["prompt and then"], "held again, it's sent to as ever");
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// One that can't be picked up either gives the message back, and says why once, as an error
+    /// and not a turn cut off: nothing of it ran for the agent to carry on.
+    #[test]
+    fn a_message_that_cant_go_comes_back() {
+        for (account, resume, why, heard) in [
+            ("test-lost-unsaved", "lost".to_string(), "Its agent doesn't have this session any more.", vec!["prompt continue", "resume"]),
+            // It says it picked it up, and still doesn't have it.
+            ("test-lost-again", "ok '{}'".to_string(), "Its agent doesn't have this session any more.", vec!["prompt continue", "resume", "prompt continue"]),
+        ] {
+            let (dir, key, _ag) = hosted(account, &adapter(true, &resume));
+            say(account, &key, "continue");
+            let h = ends(&key);
+            assert_eq!(asked(&dir), heard, "{account}");
+            assert_eq!((h.error.as_deref(), h.cut_off), (Some(why), None), "{account}");
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["continue"], "{account}");
+            assert!(h.turn.is_none() && h.starting_prompt.is_none(), "{account}");
+            cleanup_session(account, &key, &dir);
+        }
+    }
+
+    /// An agent that ends as it's asked to pick the session up leaves the message with you too.
+    #[test]
+    fn an_agent_that_ends_as_it_picks_one_up_cuts_nothing_off() {
+        let account = "test-lost-agent-ends";
+        let (dir, key, _ag) = hosted(account, &adapter(true, "exit 0"));
+        say(account, &key, "continue");
+        let h = ends(&key);
+        assert_eq!(asked(&dir), ["prompt continue", "resume"]);
+        assert_eq!(h.cut_off, None, "the message never ran, so there's nothing to carry on");
+        assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["continue"]);
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// Stop while the session is being picked up again ends the turn there, as it does while one
+    /// is first picked up: the message never goes, and is back in the reply box.
+    #[test]
+    fn a_stop_as_its_picked_up_again_ends_the_turn() {
+        let account = "test-lost-stop";
+        let gate = store::test_dir("test-lost-stop-gate").join("go");
+        let resume = format!("while [ ! -f '{}' ]; do sleep 0.02; done; {}", gate.display(), picks_up());
+        let (dir, key, _ag) = hosted(account, &adapter(true, &resume));
+        say(account, &key, "continue");
+        wait_until("the session to be picked up again", 30, || asked(&dir).iter().any(|m| m == "resume"));
+        assert!(state().sessions[&key].running, "it's still the same turn");
+        cancel(&key).unwrap();
+        let h = state().sessions[&key].clone();
+        assert_eq!((h.running, h.returned.iter().map(|m| m.text.clone()).collect::<Vec<_>>()), (false, vec!["continue".to_string()]));
+        std::fs::write(&gate, "").unwrap();
+        wait_until("the pick-up to end", 30, || state().sessions[&key].loading == 0);
+
+        say(account, &key, "something else");
+        assert_eq!(ends(&key).error, None);
+        assert_eq!(asked(&dir), ["prompt continue", "resume", "prompt something else"]);
+        cleanup_session(account, &key, &dir);
+        let _ = std::fs::remove_dir_all(gate.parent().unwrap());
+    }
+
+    /// A turn whose session's own process ended under it was cut off partway, for Codealong to tell
+    /// it to carry on, and the agent and its other sessions go on as they were.
+    #[test]
+    fn a_turn_whose_own_process_ended_is_cut_off_and_carried_on() {
+        let account = "test-lost-under-turn";
+        let (dir, key, ag) = hosted(account, &adapter(false, &picks_up()));
+        let other = key_of(Harness::Claude, account, "s2");
+        state().sessions.insert(other.clone(), Hosted { account: account.into(), id: "s2".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, ..Default::default() });
+        say(account, &other, "Take your time");
+        say(account, &key, "die");
+        let h = ends(&key);
+        let cut = h.cut_off.expect("cut off partway");
+        assert_eq!((h.error.as_deref(), h.loaded, h.not_cut_off), (Some("Its agent stopped."), false, None));
+        assert!(ag.client.is_writable() && state().sessions[&other].running && state().sessions[&other].loaded, "the agent and its other session go on");
+
+        // Its process gone from the account's records, the board has it as one Codealong tells to
+        // carry on (reconnect.rs `cut_off_here`).
+        let mut s = Session { live: false, last_prompt_at: cut, last_activity: cut + 1, ..crate::fixtures::session(&key) };
+        overlay_at(&mut s, 0, crate::util::now_ms());
+        assert_eq!((s.hosted, s.live, s.cut_off.is_some(), s.status), (true, false, true, Status::Error));
+
+        assert!(matches!(carry_on(&test_account(account, "claude"), &key, "Carry on", None, cut).unwrap(), CarriedOn::Sent(_)));
+        let h = ends(&key);
+        assert_eq!((h.error, h.cut_off, h.loaded), (None, None, true));
+        assert_eq!(asked(&dir), ["prompt Take your time", "prompt die", "resume", "prompt Carry on"]);
+        state().sessions.remove(&other);
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// A model or a mode picked for a session its agent lost is set once it's picked up again.
+    #[test]
+    fn a_switch_on_a_session_its_agent_lost_picks_it_up_again() {
+        let account = "test-lost-switch";
+        let a = test_account(account, "claude");
+        let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
+        assert_eq!(switch(&a, &key, Switch::Model("sonnet"), None).unwrap(), Switched::Now);
+        assert_eq!(asked(&dir), ["set_config_option", "resume", "set_config_option"]);
+        cleanup_session(account, &key, &dir);
+
+        let (dir, key, _ag) = hosted(account, &adapter(true, &picks_up()));
+        switch_mode(&a, &key, "plan", None).unwrap();
+        assert_eq!(asked(&dir), ["set_config_option", "resume", "set_config_option"]);
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// The protocol's error is for anything a request names that isn't there: a file a prompt
+    /// links to is no sign the session is gone.
+    #[test]
+    fn a_missing_file_isnt_a_lost_session() {
+        let refused = |v: Value| anyhow::Error::from(Refused(v));
+        assert!(not_held(&refused(json!({ "code": -32002, "message": "Resource not found", "data": { "sessionId": "s1" } }))));
+        assert!(not_held(&refused(json!({ "code": -32002, "message": "Resource not found" }))));
+        let file = refused(json!({ "code": -32002, "message": "Resource not found: file:///w/a.png", "data": { "uri": "file:///w/a.png" } }));
+        assert!(!not_held(&file));
+        assert_eq!(file.to_string(), "Resource not found: file:///w/a.png");
+        assert!(!not_held(&refused(json!({ "code": -32603, "message": "Internal error" }))));
+        assert!(!not_held(&anyhow!("Resource not found")));
+    }
+}

@@ -696,8 +696,13 @@ fn execute_idle_rpc(
 /// Switches a session Codealong runs to a model or an effort level (`send::switch_model`,
 /// `switch_effort`). Between turns the agent switches at once; while a turn runs (including
 /// while it waits on a permission), the switch is queued on the session and applied as soon as
-/// that turn ends, before any queued prompt starts its turn.
+/// that turn ends, before any queued prompt starts its turn. A session its agent turns out not to
+/// hold any more is picked up again and switched then (`lost.rs`).
 pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) -> Result<Switched> {
+    super::lost::again(|| switch_once(a, key, to, fallback))
+}
+
+fn switch_once(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) -> Result<Switched> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let is_model = matches!(to, Switch::Model(_));
@@ -773,7 +778,7 @@ fn finish_idle_switch(key: &str, owner: &Arc<ConfigOwner>, is_model: bool, start
 /// mode it's in now, as its agent says: claude-agent-acp offers Auto to a model that doesn't take
 /// it, and puts the session in Accept edits instead.
 pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path>) -> Result<String> {
-    let (owner, confirmed) = set_option(a, key, "mode", mode, fallback)?;
+    let (owner, confirmed) = super::lost::again(|| set_option(a, key, "mode", mode, fallback))?;
     let options = state()
         .sessions
         .get(key)

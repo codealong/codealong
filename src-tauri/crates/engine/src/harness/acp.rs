@@ -124,4 +124,12 @@ pub trait Acp: Sync {
     fn said_going_in(&self) -> Option<&'static str> {
         None
     }
+
+    /// Whether `error`, the JSON-RPC error the adapter answered a prompt with, says the process it
+    /// ran that one session in ended under the turn, the adapter going on: the turn was cut off
+    /// partway, and the session is picked up again to carry on (acp/lost.rs). False for an adapter
+    /// that runs its sessions in one process, which ends with them all.
+    fn session_ended(&self, _error: &Value) -> bool {
+        false
+    }
 }
