@@ -11,8 +11,8 @@
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GLASS=1 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
 (function () {
   var disk = function (free, level) { return { free: free, size: 995e9, level: level }; };
-  var strained = { level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true, cpuLevel: 'strained', memoryLevel: 'busy', disk: disk(120e9, 'calm') };
-  var calm = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false, cpuLevel: 'calm', memoryLevel: 'calm', disk: disk(120e9, 'calm') };
+  var strained = { level: 'strained', perCpu: 9, cpus: 10, cpuIdle: 5, memoryFree: 45, memoryShort: true, cpuLevel: 'strained', memoryLevel: 'busy', disk: disk(120e9, 'calm') };
+  var calm = { level: 'calm', perCpu: 6, cpus: 10, cpuIdle: 60, memoryFree: 60, memoryShort: false, cpuLevel: 'calm', memoryLevel: 'calm', disk: disk(120e9, 'calm') };
   // This runs before the app's script: the board says this machine is strained.
   var board = null;
   mockInvoke({
@@ -53,7 +53,7 @@
       check('it says this machine is strained and what that means', /This machine is strained/.test(c.textContent) && /everything on it waits/.test(c.textContent), c.textContent);
       var bars = all('.ca-loadcard .ca-loadbar').map(function (b) { return b.textContent; });
       check('it has a bar for its CPUs, memory and disk', bars.length === 3 && all('.ca-loadcard .ca-meter-track').length === 3, bars.join(' | '));
-      check('its CPUs nine times what they can do, in plain words', /9×/.test(bars[0]) && /All 10 busy, 8 more tasks waiting for each/.test(bars[0]) && !!q('.ca-loadcard .ca-loadbar.is-critical[data-meter="cpu"]'), bars[0]);
+      check('its CPUs all in use, with what waits for them in plain words', /95%/.test(bars[0]) && /All 10 busy, 8 more tasks waiting for each/.test(bars[0]) && !!q('.ca-loadcard .ca-loadbar.is-critical[data-meter="cpu"]'), bars[0]);
       check('its memory getting short', /55%/.test(bars[1]) && /45% free, getting short/.test(bars[1]) && !!q('.ca-loadcard .ca-loadbar.is-warning[data-meter="memory"]'), bars[1]);
       check('and its disk', /88%/.test(bars[2]) && /120 GB free of 995 GB/.test(bars[2]), bars[2]);
       var r = c.getBoundingClientRect();
@@ -118,7 +118,7 @@
       var tag = all('.ca-settings .ca-ucard .ca-load')[0];
       check('a linked machine’s card in Settings has its load', !!tag && /Calm/.test(tag.textContent), tag ? tag.textContent : 'no tag');
       if (!tag) return;
-      check('with its numbers in a tooltip', /Mac mini is calm: load 0.3 per CPU of 8/.test(tag.title), tag.title);
+      check('with its numbers in a tooltip', /Mac mini is calm: 30% of its 8 CPUs busy/.test(tag.title), tag.title);
       enter(tag);
       return wait(800).then(function () { check('and no card under the dialog', !card(), card() ? card().textContent : ''); });
     })

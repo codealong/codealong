@@ -14,6 +14,7 @@ pub struct Load {
     pub level: LoadLevel,
     /// Its load average over the last five minutes for each of its CPUs: at 1 every CPU is busy,
     /// at 3 two more threads wait for each. None where the OS keeps no load average (Windows).
+    /// It can be high with CPUs to spare, so `cpu_level` goes by it only where `cpu_idle` is None.
     pub per_cpu: Option<f64>,
     pub cpus: u32,
     /// How much of its memory is free, in percent, as the OS counts it.
@@ -28,8 +29,7 @@ pub struct Load {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_level: Option<LoadLevel>,
     /// How much of their time its CPUs sat idle over the last five minutes, in percent, in steps
-    /// of 5: what automatic placement goes by, since a load average can say far more is waiting
-    /// than the CPUs have trouble with. None in a server's first half a minute, where it couldn't
+    /// of 5: what `cpu_level` goes by. None in a server's first half a minute, where it couldn't
     /// be read, or from an older build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_idle: Option<u32>,
@@ -58,8 +58,8 @@ pub struct Disk {
 pub enum LoadLevel {
     /// CPUs to spare and memory enough: a session started there gets going at once.
     Calm,
-    /// Every CPU busy, or memory getting short, but keeping up.
+    /// CPUs mostly in use, or memory getting short, but keeping up.
     Busy,
-    /// Far more work than CPUs, or memory critical: everything there waits, a new session too.
+    /// Next to no CPU time left, or memory critical: everything there waits, a new session too.
     Strained,
 }
