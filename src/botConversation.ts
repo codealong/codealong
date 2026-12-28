@@ -12,7 +12,7 @@ import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from '.
 import { shortOf } from './devices';
 import { onDraftChange, readAnswers, readDraft } from './drafts';
 import { plainOf } from './threadFind';
-import type { BotAsk, BotConversation, BotEntry, BotItem, Question, Session, TranscriptItem } from './types';
+import type { BotAsk, BotConversation, BotEntry, BotHanded, BotItem, Question, Session, TranscriptItem } from './types';
 
 /** How many of its entries a read brings, and each read further back. */
 export const BOT_PAGE = 120;
@@ -30,6 +30,9 @@ export type BotRow =
   /** What it said on the way through a turn of yours, in a row, folded into one line (voice.rs
    *  `along`): its answers to what you sent into the turn show as said. */
   | { kind: 'updates'; entries: BotEntry[] }
+  /** Files it put in front of you, where it did, whatever the entry that has them folds into:
+   *  `alone` where that's folded away, so nothing under them says when they came. */
+  | { kind: 'files'; entry: BotEntry; handed: BotHanded; alone: boolean }
   /** An ask in the conversation: open (pointer to the docked tray), answered with your picks,
    *  dismissed, or (for legacy pre-id asks only) superseded by a later legacy ask. */
   | {
@@ -145,19 +148,29 @@ function askState(entry: BotEntry, after: readonly BotEntry[]): Pick<Extract<Bot
  *  later for a turn's reply than for what you sent while it went on, and for what a bot said along
  *  a turn than for what you sent as it said it (voice.rs `take_along`). Entries of the same time
  *  keep the log's order. */
-export function inTimeOrder(entries: readonly BotEntry[]): BotEntry[] {
+export function inTimeOrder<T extends { at: number }>(entries: readonly T[]): T[] {
   return entries.map((e, i) => [e, i] as const).sort(([a, i], [b, j]) => a.at - b.at || i - j).map(([e]) => e);
 }
 
+/** Each entry, and ahead of it the files it has (`BotEntry.handed`) at the time each was handed
+ *  over. */
+type Step = { at: number; entry: BotEntry; handed?: BotHanded };
+const stepsOf = (entry: BotEntry): Step[] => [...(entry.handed ?? []).map((handed) => ({ at: handed.at, entry, handed })), { at: entry.at, entry }];
+
 /** The rows `entries` show as, in the order they happened (`inTimeOrder`): quiet turns in a row
- *  are one row, and so are a turn's updates on the way. Targeted answers stay in the timeline as
+ *  are one row, and so are a turn's updates on the way. Files it put in front of you are a row of
+ *  their own, never folded, as a session's conversation shows them. Targeted answers stay in the timeline as
  *  `you` rows (carrying their ask's questions so `BotConversation` renders them through the same
  *  right-aligned `<YourAnswers>` bubble as agent sessions). */
 export function botRows(logged: readonly BotEntry[]): BotRow[] {
   const rows: BotRow[] = [];
   const askByKey = new Map<string, BotAsk>();
-  const entries = inTimeOrder(logged);
-  for (const [i, entry] of entries.entries()) {
+  const steps = inTimeOrder(logged.flatMap(stepsOf));
+  for (const [i, { entry, handed }] of steps.entries()) {
+    if (handed) {
+      rows.push({ kind: 'files', entry, handed, alone: entry.along === 'update' || isQuiet(entry) });
+      continue;
+    }
     if (entry.kind === 'dismiss') continue;
     if (entry.along === 'update') {
       const last = rows[rows.length - 1];
@@ -168,7 +181,7 @@ export function botRows(logged: readonly BotEntry[]): BotRow[] {
     if (entry.kind === 'ask') {
       const ask = askFromEntry(entry);
       askByKey.set(askKeyOf(entry), ask);
-      const state = askState(entry, entries.slice(i + 1));
+      const state = askState(entry, steps.slice(i + 1).flatMap((s) => (s.handed ? [] : [s.entry])));
       rows.push({ kind: 'ask', entry, ask, ...state });
       continue;
     }
@@ -195,6 +208,7 @@ export type BotPlaced = { kind: 'row'; row: BotRow } | { kind: 'sent'; send: Ahe
 
 /** When `r` begins in the conversation's timeline. */
 export function botRowAt(r: BotRow): number {
+  if (r.kind === 'files') return r.handed.at;
   return r.kind === 'quiet' || r.kind === 'updates' ? r.entries[0].at : r.entry.at;
 }
 
@@ -313,6 +327,20 @@ const TO_YOU_SLACK = 1000;
 export function saidToYou(toYou: ToYou | undefined, it: Pick<TranscriptItem, 'kind' | 'text' | 'at'>): boolean {
   if (it.kind !== 'agent' || !toYou) return false;
   return (toYou.get(it.text.trim()) ?? []).some(([from, to]) => it.at >= from - TO_YOU_SLACK && it.at <= to + TO_YOU_SLACK);
+}
+
+/** The calls of its session's record (`items`, its last page) that put files in front of you in the
+ *  turn going on and that `entries` haven't got yet: a call's go in once it has said something after
+ *  it (voice.rs `hand_over`), and its reply can be about them for as long as that takes to write. */
+export function handedSince(items: readonly TranscriptItem[], entries: readonly BotEntry[]): TranscriptItem[] {
+  const read = Math.max(-Infinity, ...entries.map((e) => e.to ?? -Infinity));
+  const had = new Set(entries.flatMap((e) => (e.handed ?? []).map((h) => h.at)));
+  const results = new Map(items.flatMap((it) => (it.kind === 'result' && it.id ? [[it.id, it] as const] : [])));
+  return items.filter((it) => {
+    if (it.kind !== 'tool' || !it.sent || it.at <= read || had.has(it.at)) return false;
+    const result = it.id ? results.get(it.id) : undefined;
+    return !it.failed && !result?.failed && (!!result || it.output != null);
+  });
 }
 
 /** What you wrote that no reply has answered yet, as the engine counts it (voice.rs `look`):

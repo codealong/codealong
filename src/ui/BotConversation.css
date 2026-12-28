@@ -30,6 +30,10 @@
   gap: var(--space-1);
   margin-top: 6px;
 }
+/* Files it put in front of you, close over its reply about them, or over when they came. */
+.ca-botconv-said > .ca-present {
+  margin: 0 0 var(--space-1);
+}
 .ca-botconv-cause {
   min-width: 0;
   padding: 0 6px;

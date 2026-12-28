@@ -287,6 +287,49 @@ fn a_look_along_a_turn_writes_what_it_said_once() {
     assert_eq!(last_turn_kind(&log[..4], "k", 1), None);
 }
 
+/// Files a bot put in front of you are in its conversation, each once, on what it said next, or on
+/// its turn's note where that's all it said: "The page is open above" once had nothing above it.
+#[test]
+fn what_a_bot_puts_in_front_of_you_goes_in_with_what_it_says_next() {
+    let dir = crate::fixtures::scratch("bot-voice-handed");
+    let page = |items: &[Item]| { let items = items.to_vec(); move |_: Option<u64>| Ok(crate::transcript::Page { items: items.clone(), before: None, after: 0 }) };
+    let sent = |file: &str| Some(codealong_peer::api::SentFiles { files: vec![format!("/w/{file}")], caption: Some(format!("The {file}")) });
+    let present = |at: i64, file: &str| Item { id: Some(file.into()), sent: sent(file), ..item(at, "tool", "Bash · `codealong present`") };
+    let result = |at: i64, file: &str, failed: bool| Item { id: Some(file.into()), failed, ..item(at, "result", "") };
+    heard_in(&dir, "b-1", "", 0, "Show me the plans.", 990).unwrap();
+    let items = vec![
+        item(1_000, "you", "Show me the plans."),
+        present(1_100, "old.html"),
+        result(1_150, "old.html", false),
+        item(1_200, "agent", "That's the one before."),
+        item(1_250, "agent", "Looking for the new one."),
+        present(1_300, "new.html"),
+        result(1_350, "new.html", false),
+        present(1_400, "gone.html"),
+        result(1_450, "gone.html", true),
+        // A reply's own links are `sent` too, for other devices, and aren't handed over.
+        Item { sent: sent("linked.md"), ..item(1_500, "agent", "It's open above. See [the notes](/w/linked.md).") },
+    ];
+    let handed = || read_in(&dir, "b-1").iter().map(|e| (e.at, e.along, e.handed.iter().map(|h| (h.at, h.sent.files[0].clone())).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let file = |at: i64, name: &str| (at, format!("/w/{name}"));
+    let none = HashSet::new();
+    // The turn goes on: what it's moved on from goes in with what came before it, and the next waits.
+    take_along(&dir, "b-1", "k", 1, 900, &none, 1_360, page(&items[..7])).unwrap();
+    assert_eq!(handed(), [(990, None, vec![]), (1_200, Some(Along::Update), vec![file(1_100, "old.html")])]);
+    take_in_with(&dir, "b-1", "k", 1, 900, 1_500, false, &none, 1_600, page(&items)).unwrap();
+    assert_eq!(handed()[2..], [(1_250, Some(Along::Update), vec![]), (1_500, None, vec![file(1_300, "new.html")])], "each once, and none that failed");
+    // One in a turn you didn't start goes on its note, which is no more news for it.
+    let woken = [item(2_000, "codealong", "The weekly sweep."), present(2_100, "week.html"), result(2_150, "week.html", false), item(2_200, "agent", "Nothing new.")];
+    assert_eq!(take_in(&dir, "b-1", "k", 1, 1_500, false, page(&woken)), Some((2_200, Some(false))));
+    assert_eq!(handed()[4..], [(2_200, None, vec![file(2_100, "week.html")])]);
+    assert_eq!(read_in(&dir, "b-1")[4].kind, Kind::Turn);
+    // And with nothing said to you but the files, a turn of yours has its answer.
+    heard_in(&dir, "b-1", "", 0, "And last week's?", 2_990).unwrap();
+    let wordless = [item(3_000, "you", "And last week's?"), present(3_100, "last.html"), result(3_150, "last.html", false)];
+    assert_eq!(take_in(&dir, "b-1", "k", 1, 2_200, false, page(&wordless)), Some((3_150, Some(true))));
+    assert_eq!(handed()[6..], [(3_150, None, vec![file(3_100, "last.html")])]);
+}
+
 /// What you sent a bot in a terminal while it was at work waits in its queue (`queued.json`) until
 /// its session takes it into the turn: a look along the turn confirms it from the transcript, logs
 /// `Kind::You` right away (so later messages or updates never appear ahead of it), and logs its

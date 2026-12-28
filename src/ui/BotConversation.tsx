@@ -1,8 +1,9 @@
 // A bot's conversation (botConversation.ts), in its panel in place of its session's record: what
 // you wrote, its replies and what it said by itself, what it said on the way through a turn of
 // yours (its answers to what you sent into it, and its other updates folded into a line), the
-// turns something else woke it for folded into a line, and where another of its sessions took
-// over. Its session's record is a step away:
+// turns something else woke it for folded into a line, the files it put in front of you in any of
+// them, as the card its session's record has (SentFiles.tsx), and where another of its sessions
+// took over. Its session's record is a step away:
 // the header's Session shows it, a turn's own button finds the turn's words there (ThreadFind.tsx),
 // and the header's Conversation goes back. While its session works on what you wrote, its reply
 // shows as it's written, its latest words staying till newer ones come; while it works on anything
@@ -13,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { claimedIn, delivered, sentAt } from '../ahead';
 import { earlierWords, type Away } from '../away';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutLinks, answersYou, BOT_PAGE, botRows, landingWords, placeBotSends, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
+import { aboutLinks, answersYou, BOT_PAGE, botRows, handedSince, landingWords, placeBotSends, saidOn, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, yoursOf, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { shortOf } from '../devices';
@@ -22,7 +23,7 @@ import { waitingOnHelpers } from '../lanes';
 import { inBotConversation } from '../inRecord';
 import { keepBot, keptBot } from '../keptThreads';
 import { latestWords, LiveReply, wordsOf } from '../liveReply';
-import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
+import { BOT_SAID, type BotEntry, type BotItem, type BotStatusLine, type Session, type TranscriptItem } from '../types';
 import { AboutLinks } from './AboutLinks';
 import { AwayLine, saidAt, useCutOff } from './AwayLine';
 import { BotAskInline } from './BotAsk';
@@ -30,12 +31,13 @@ import { ImagesFrom } from './DescriptionEditor';
 import { inline, Markdown } from './Markdown';
 import { BotTeammates } from './BotTeammates';
 import { BotWords } from './BotWords';
+import { FilesHereContext } from './filePreview/filesHere';
 import { PicturesOf } from './LocalImage';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
-import { ThreadGrows } from './SentFiles';
+import { SentFiles, ThreadGrows } from './SentFiles';
 import { goToEnd, stillAt } from './slide';
 import { Placed, Said, sentRow, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
@@ -219,7 +221,7 @@ export function BotConversation({ bot, session, away = null, now, onShowSession,
           ),
         )}
         {mine && <AwayLine away={away} shown="page" working={session?.status === 'working'} now={now} />}
-        {session && !away && <AtNow bot={bot} session={session} answering={answering} now={now} onGrow={follow} />}
+        {session && !away && <AtNow bot={bot} session={session} entries={entries} answering={answering} now={now} onGrow={follow} />}
         {session && <QueuedMessagesList session={session} queue={queue} now={now} answeredBelow={answeredBelow} away={away} />}
       </div>
       </ThreadGrows.Provider>
@@ -259,14 +261,18 @@ function Unread({ failed, away, session, shown, now }: { failed: { why: string; 
 
 /** What its session does now: its reply to you as it's written, at work on something else, or
  *  waiting on its helpers. */
-function AtNow({ bot, session, answering, now, onGrow }: { bot: BotItem; session: Session; answering: boolean; now: number; onGrow: () => void }) {
+function AtNow({ bot, session, entries, answering, now, onGrow }: { bot: BotItem; session: Session; entries: BotEntry[]; answering: boolean; now: number; onGrow: () => void }) {
   if (session.status !== 'working') return waitingOnHelpers(session) ? <Waiting session={session} onGrow={onGrow} /> : null;
-  return answering ? <Answering bot={bot} session={session} now={now} onGrow={onGrow} /> : <AtWork session={session} />;
+  return answering ? <Answering bot={bot} session={session} entries={entries} now={now} onGrow={onGrow} /> : <AtWork session={session} />;
 }
 
 const NONE: BotEntry[] = [];
+const NO_ITEMS: TranscriptItem[] = [];
 
-const rowKey = (r: BotRow) => (r.kind === 'quiet' || r.kind === 'updates' ? `${r.kind[0]}${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`);
+const rowKey = (r: BotRow) => {
+  if (r.kind === 'files') return `files${r.handed.at}${r.handed.sent.files[0]}`;
+  return r.kind === 'quiet' || r.kind === 'updates' ? `${r.kind[0]}${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`;
+};
 
 function Row({ row, bot, now, away, inSession }: { row: BotRow; bot: BotItem; now: number; away: boolean; inSession: (e: BotEntry) => (() => void) | undefined }) {
   if (row.kind === 'you') {
@@ -280,6 +286,7 @@ function Row({ row, bot, now, away, inSession }: { row: BotRow; bot: BotItem; no
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet bot={bot} entries={row.entries} now={now} inSession={inSession} />;
   if (row.kind === 'updates') return <Updates bot={bot} entries={row.entries} now={now} inSession={inSession} />;
+  if (row.kind === 'files') return <Files row={row} bot={bot} now={now} onShow={inSession(row.entry)} />;
   return (
     <BotWords bot={bot} session={row.entry.session} at={row.entry.at}>
       {row.kind === 'ask' ? <BotAskInline bot={bot} row={row} now={now} away={away} /> : <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />}
@@ -306,6 +313,27 @@ function BotSaid({ entry: e, now, onShow }: { entry: BotEntry; now: number; onSh
         {e.kind === 'turn' && e.cause && <span className="ca-botconv-cause">{e.cause}</span>}
         {onShow && <ShowTurn onShow={onShow} />}
       </div>
+    </div>
+  );
+}
+
+/** Files it put in front of you, asked for by the entry that has them (`BOT_SAID`). Its words under
+ *  them say when; where those are folded away, the card does, with what woke it and the way to its
+ *  turn. What it put there on another machine than it's on now is that machine's, so a bot that
+ *  moved since has them only named, unless they're here. */
+function Files({ row, bot, now, onShow }: { row: Extract<BotRow, { kind: 'files' }>; bot: BotItem; now: number; onShow?: () => void }) {
+  const { entry: e, handed, alone } = row;
+  const card = <SentFiles sent={handed.sent} cursor={e.at} n={BOT_SAID} />;
+  return (
+    <div className="ca-botconv-said">
+      {saidOn(bot, e.session) === shortOf(bot.id) ? card : <FilesHereContext.Provider value={null}>{card}</FilesHereContext.Provider>}
+      {alone && (
+        <div className="ca-botconv-foot">
+          <span title={absolute(handed.at)}>{agoPhrase(handed.at, now)}</span>
+          {e.cause && <span className="ca-botconv-cause">{e.cause}</span>}
+          {onShow && <ShowTurn onShow={onShow} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -400,12 +428,13 @@ function TookOver({ entry: e, now }: { entry: BotEntry; now: number }) {
   );
 }
 
-/** Its reply to what you wrote, as it's written: the working line, its latest words since the last
- *  prompt from its record, whatever it's done since (which the conversation has only once it's
- *  moved on from them: voice.rs `read_turns`), and what it's writing ahead of that. */
-function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Session; now: number; onGrow: () => void }) {
+/** Its reply to what you wrote, as it's written: the working line, the files it's put in front of
+ *  you and its latest words since the last prompt from its record, whatever it's done since (which
+ *  the conversation has only once it's moved on from them: voice.rs `read_turns`), and what it's
+ *  writing ahead of that. */
+function Answering({ bot, session: s, entries, now, onGrow }: { bot: BotItem; session: Session; entries: BotEntry[]; now: number; onGrow: () => void }) {
   const [reply] = useState(() => new LiveReply());
-  const [recorded, setRecorded] = useState<TranscriptItem | null>(null);
+  const [items, setItems] = useState<TranscriptItem[]>(NO_ITEMS);
   useEffect(() => {
     reply.clear();
     let live = true;
@@ -421,11 +450,11 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
       off();
     };
   }, [s.key, reply]);
-  // What its record has written of the reply so far: its latest words.
+  // What its record has of the reply so far.
   useEffect(() => {
     let live = true;
     sessionPage(s.key, null).then(
-      (p) => live && setRecorded(latestWords(p.items)),
+      (p) => live && setItems(p.items),
       // What it writes ahead of its record still shows.
       () => {},
     );
@@ -433,12 +462,17 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
       live = false;
     };
   }, [s.key, s.lastActivity]);
-  useLayoutEffect(onGrow, [recorded, onGrow]);
+  const recorded = useMemo(() => latestWords(items), [items]);
+  const handed = useMemo(() => handedSince(items, entries), [items, entries]);
+  useLayoutEffect(onGrow, [recorded, handed, onGrow]);
   const words = useMemo(() => (recorded ? [wordsOf(recorded.text)] : []), [recorded]);
   return (
     <div className="ca-botconv-said is-writing">
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
       {/* Still only in its session's record, so what it names is asked for from there. */}
+      {handed.map((it) => (
+        <SentFiles key={`${it.cursor}:${it.n}`} sent={it.sent!} cursor={it.cursor} n={it.n} />
+      ))}
       {recorded && (
         <PicturesOf session={s.key}>
           <Placed cursor={recorded.cursor} n={recorded.n}>

@@ -142,8 +142,9 @@ fn may_read(cfg: &Config, item: &Item, all: &[BotEntry], reader: Option<&crate::
     Ok(())
 }
 
-/// The paths a bot named in what it said at `at` (`api::BOT_SAID`), and the folders one it wrote
-/// without its start is taken from: what another device may read of this machine's files for it, as
+/// The paths a bot named in what it said at `at` (`api::BOT_SAID`), with the files it put in front
+/// of you that go with it (`BotEntry::handed`), and the folders one it wrote without its start is
+/// taken from: what another device may read of this machine's files for it, as
 /// `transcript::cited_at` says for an item of a session's record. The bot is the one `key` is of
 /// (`bots::had`). Only what it said here: a path in what it said before it moved to this machine
 /// (its session's key names the one it was on) is a file of that one's. Whoever may not read its
@@ -161,6 +162,7 @@ pub(super) fn said_at(support: &std::path::Path, cfg: &Config, board: &Board, ar
         // take in the next.
         let asked = e.questions.iter().flat_map(|q| std::iter::once(q.question.as_str()).chain(q.options.iter().filter_map(|o| o.description.as_deref())));
         named.extend(std::iter::once(e.text.as_str()).chain(asked).flat_map(|text| crate::transcript::cited_in(text, &folders)));
+        named.extend(e.handed.iter().flat_map(|h| &h.sent.files).map(|path| Cited { written: path.clone(), path: path.clone() }));
         roots.extend(folders);
     }
     Ok((named, roots))
@@ -444,6 +446,7 @@ mod tests {
         board.lanes[0].path = work.to_string_lossy().into_owned();
         board.lanes[0].sessions[0].cwd = work.to_string_lossy().into_owned();
         let entry = |kind, at, session: &str, text: &str| BotEntry { kind, at, session: session.into(), text: text.into(), n: 1, ..BotEntry::default() };
+        let handed = |at, file: &str| vec![codealong_peer::bots::BotHanded { at, sent: codealong_peer::api::SentFiles { files: vec![file.into()], caption: None } }];
         let choice = Choice { label: "Light".into(), description: Some("As in `img/light.png`".into()), recommended: false, preview: None };
         let question = Question { question: "Which one? ![Both](/tmp/kestrel/both.png)".into(), header: None, options: vec![choice], multi_select: false, form: None };
         voice::append_in(&dir, "b-1", &[
@@ -451,7 +454,8 @@ mod tests {
             // The fence left open in its context doesn't take in its question.
             BotEntry { questions: vec![question], ..entry(BotEntryKind::Ask, 20, key, "Two looks: ![Hero](img/hero.png)\n```\n![no](/tmp/kestrel/fenced.png)") },
             entry(BotEntryKind::You, 30, key, "Like ![this](/tmp/kestrel/yours.png)"),
-            entry(BotEntryKind::Reply, 40, "@9f8e7d6c5b:claude:atlas:s0", "There: ![Then](/tmp/kestrel/elsewhere.png)"),
+            BotEntry { handed: handed(35, "/tmp/kestrel/elsewhere.html"), ..entry(BotEntryKind::Reply, 40, "@9f8e7d6c5b:claude:atlas:s0", "There: ![Then](/tmp/kestrel/elsewhere.png)") },
+            BotEntry { handed: handed(45, "/tmp/kestrel/tour.html"), ..entry(BotEntryKind::Reply, 50, key, "It's open above.") },
         ]).unwrap();
         let archived = Default::default();
         let at = |cfg: &Config, reader: Option<&crate::boundary::Reader>, key: &str, at: u64| said_at(&dir, cfg, &board, &archived, reader, key, at).map(|(named, roots)| (named.into_iter().map(|c| c.path).collect::<Vec<_>>(), roots));
@@ -461,6 +465,9 @@ mod tests {
             assert_eq!(at(&atlas(), None, key, 20).unwrap(), ask, "{key}");
         }
         assert_eq!(at(&atlas(), None, "bot:b-1", 10).unwrap().0, ["/tmp/kestrel/old.png"]);
+        // What it put in front of you is asked for by the entry that has it.
+        assert_eq!(at(&atlas(), None, "bot:b-1", 50).unwrap().0, ["/tmp/kestrel/tour.html"]);
+        assert_eq!(at(&atlas(), None, "bot:b-1", 45).unwrap(), Default::default());
         // Not what you wrote, what it said on another machine, a time it said nothing at, nor of another's.
         for (key, when) in [("bot:b-1", 30), ("bot:b-1", 40), ("bot:b-1", 21), ("bot:b-2", 20), ("claude:atlas:other", 20), ("bot:b-1", u64::MAX)] {
             assert_eq!(at(&atlas(), None, key, when).unwrap(), Default::default(), "{key} {when}");

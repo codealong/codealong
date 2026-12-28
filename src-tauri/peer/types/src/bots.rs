@@ -142,6 +142,24 @@ pub struct BotEntry {
     /// It isn't a turn's close: it reads nothing on (`to`) and answers nothing (`heard`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub along: Option<BotAlong>,
+    /// What it put in front of you before this entry that no entry before it has, oldest first (the
+    /// engine's voice.rs `hand_over`): each shows where it was handed over, whatever this entry
+    /// folds into. A device without it shows none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub handed: Vec<BotHanded>,
+}
+
+/// Files a bot put in front of you in one go (`codealong present`, its harness's own way), as its
+/// session's record has them on the call. They're asked for by the entry that has them
+/// (`api::BOT_SAID`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BotHanded {
+    /// When the call was made (ms).
+    pub at: i64,
+    pub sent: api::SentFiles,
 }
 
 /// What a bot said along a turn of yours, before the turn's last words (`BotEntry::along`). A
@@ -200,11 +218,11 @@ impl AskMerge {
 }
 
 impl BotEntry {
-    /// Whether it's news to you: a reply with something in it, a turn that posted or failed, or a
-    /// post.
+    /// Whether it's news to you: a reply with something in it, words or files, a turn that posted
+    /// or failed, or a post.
     pub fn speaks(&self) -> bool {
         match self.kind {
-            BotEntryKind::Reply => !self.text.trim().is_empty() || self.failed || self.posts > 0,
+            BotEntryKind::Reply => !self.text.trim().is_empty() || self.failed || self.posts > 0 || !self.handed.is_empty(),
             BotEntryKind::Turn => self.failed || self.posts > 0,
             BotEntryKind::Post | BotEntryKind::Ask => true,
             BotEntryKind::You | BotEntryKind::TookOver | BotEntryKind::Dismiss => false,

@@ -1,5 +1,6 @@
 // The files and folders a call presented (`codealong present`, Claude Code's SendUserFile, an
-// Antigravity artifact), as a card under its line in a conversation (ThreadRows.tsx): what the agent
+// Antigravity artifact), as a card in its line's place in a session's conversation (ThreadRows.tsx)
+// and where a bot handed them over in its own (BotConversation.tsx `Files`): what the agent
 // said of them, then the pictures side by side, the folders with a look at what's in them, films
 // and recordings in their players, and any other file on a line of its own. The same card whichever
 // harness ran it, and whichever machine it ran on: a session on another shows its files' names at
@@ -64,7 +65,8 @@ const nameOf = (path: string) => {
   return p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1) || p;
 };
 
-/** `cursor` and `n` are the call's place, by which its session names each file. */
+/** `cursor` and `n` are the call's place, by which its session names each file, or for a bot's, that
+ *  of the entry that has them (`BOT_SAID`). */
 export function SentFiles({ sent, cursor, n }: { sent: NonNullable<TranscriptItem['sent']>; cursor: number; n: number }) {
   const files = useFilesFrom();
   const root = useGrowsThread();
