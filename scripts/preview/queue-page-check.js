@@ -1,6 +1,7 @@
 // Checks the main window's Queue page (QueuePage.tsx, WaitingWork.tsx, queueView.ts) on the made-up
 // Mac: what waits on you in one list, whatever kind it is, under its headings in the queue's order,
-// the first of it shown beside the list, its head level with the list's. ⌘] goes on through every
+// the first of it shown beside the list, its head level with the list's. A row is on one line until
+// View has it on two. ⌘] goes on through every
 // kind, the row shown the one selected; ↑ ↓ on the list show the row before or after and leave the
 // keyboard there, ⏎ goes to its box, and a click on a row puts the cursor there. A suggested reply on
 // a row is sent at a click, without showing the row, and one the engine turns down says so. ⇧⌘E
@@ -50,6 +51,17 @@
     var s = all('.ca-queue .ca-bayblock').filter(function (b) { return q('.ca-bay--section', b).textContent.indexOf(label) === 0; })[0];
     return s ? rows().indexOf(q('.ca-queuerow', s)) : -1;
   };
+  var slim = function (on) { return rows().every(function (r) { return r.classList.contains('is-slim') === on; }); };
+  var view = function () { return q('.ca-queue .ca-viewmenu-btn'); };
+  /** Picks how much a row says in View, and puts the menu away. */
+  var pickRows = function (label) {
+    view().click();
+    return until(function () { return q('.ca-queue .ca-viewmenu-pop'); }, 3000, 'View’s menu').then(function (pop) {
+      all('button', pop).filter(function (b) { return b.textContent === label; })[0].click();
+      view().click();
+      return until(function () { return !q('.ca-queue .ca-viewmenu-pop'); }, 3000, 'it to be put away');
+    });
+  };
   var sends = function () { return calls('send_to_session').length; };
   var before;
 
@@ -62,6 +74,21 @@
       var a = q('.ca-queue .ca-listtitle > span').getBoundingClientRect();
       var b = q('.ca-waiting .ca-panelhead-name > :is(h2, h3)').getBoundingClientRect();
       check('its name is level with the list’s', Math.abs(a.top - b.top) <= 1, a.top + ' ' + b.top);
+      check('each row is on one line as it starts, with what it wants of you and its project at the end', slim(true) && rows().every(function (r) { return r.offsetHeight <= 34 && !!q('.ca-lane-detail', r).textContent && !!q('.ca-rowend-place', r); }), rows().map(function (r) { return r.offsetHeight; }).join(' '));
+      check('a title is never cut while what it wants has room to give', rows().every(function (r) { var t = q('.ca-lane-headline', r); return t.scrollWidth <= t.clientWidth + 1 || q('.ca-lane-detail', r).clientWidth === 0; }));
+      check('its project’s picture is in one column down the list, a reply suggested on a row or not', !!q('.ca-queuerow .ca-queuerow-reply') && rows().every(function (r) { return Math.abs(q('.ca-rowend-place', r).getBoundingClientRect().right - q('.ca-rowend-place', rows()[0]).getBoundingClientRect().right) <= 1; }), rows().map(function (r) { return Math.round(q('.ca-rowend-place', r).getBoundingClientRect().right); }).join(' '));
+      check('no age runs over its column', rows().every(function (r) { var a = q('.ca-seg-age', r); return a.scrollWidth <= a.clientWidth && a.scrollHeight <= a.clientHeight; }), rows().map(function (r) { return q('.ca-seg-age', r).textContent; }).join(' | '));
+      return pickRows('Two lines');
+    })
+    .then(function () { return until(function () { return slim(false); }, 3000, 'two lines a row'); })
+    .then(function () {
+      check('View has them on two, what each wants under it and where in words, and says so', rows().every(function (r) { return !!q('.ca-lane-line2 .ca-queuerow-wants', r).textContent; }) && /two lines/.test(view().textContent), view().textContent);
+      check('one with no worktree says its project alone', !all('.ca-queuerow').some(function (r) { return /\/$/.test((q('.ca-queuerow-place', r) || {}).textContent || ''); }));
+      return pickRows('One line');
+    })
+    .then(function () { return until(function () { return slim(true); }, 3000, 'one line again'); })
+    .then(function () {
+      check('and back on one', at() === 0 && view().textContent === '', at() + ' ' + view().textContent);
       step();
       return on(1);
     })
@@ -138,7 +165,6 @@
     })
     .then(function () {
       check('and a due todo as its', !!q('.ca-waiting .ca-todocard'), q('.ca-waiting').className);
-      check('one with no worktree says its project alone', !all('.ca-queuerow').some(function (r) { return /\/$/.test((q('.ca-queuerow-place', r) || {}).textContent || ''); }));
       all('.ca-queue-foot button').filter(function (b) { return /todos? ready/.test(b.textContent); })[0].click();
       return until(function () { return !q('.ca-queue') && !!q('.ca-board[aria-label="Todo"]'); }, 5000, 'Todo');
     })

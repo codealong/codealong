@@ -67,6 +67,7 @@ const BOARDS_ON_KEY = 'codealong.boardsOn';
 const DASHBOARDS_ON_KEY = 'codealong.dashboardsOn';
 /** Whether the Queue page was (`[experimental] queue`). */
 const QUEUE_ON_KEY = 'codealong.queueOn';
+const QUEUE_ROWS_KEY = 'codealong.queueRows';
 const AGE_KEY = 'codealong.age';
 const SESSION_SORT_KEY = 'codealong.sessionSort';
 const SESSION_ROWS_KEY = 'codealong.sessionRows';
@@ -197,7 +198,8 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean; que
   const [prTab, setPrTab] = useStored<PrTab>(PR_TAB_KEY, PR_TAB_STORED, 'all');
   const [todoSort, setTodoSort] = useStored<TodoSort>(TODO_SORT_KEY, TODO_SORT_STORED, 'status');
   const [scheduleSort, setScheduleSort] = useStored<ScheduleSort>(SCHEDULE_SORT_KEY, SCHEDULE_SORT_STORED, 'next');
-  // How much each row says in Sessions, PRs, Todo and Schedules: two lines, or one.
+  // How much each row says in Queue, Sessions, PRs, Todo and Schedules: two lines, or one.
+  const [queueLines, setQueueLines] = useStored<RowLines>(QUEUE_ROWS_KEY, ROWS_STORED, 'one');
   const [sessionLines, setSessionLines] = useStored<RowLines>(SESSION_ROWS_KEY, ROWS_STORED, 'one');
   const [prLines, setPrLines] = useStored<RowLines>(PR_ROWS_KEY, ROWS_STORED, 'one');
   const [todoLines, setTodoLines] = useStored<RowLines>(TODO_ROWS_KEY, ROWS_STORED, 'one');
@@ -263,6 +265,8 @@ export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean; que
     setTodoSort,
     scheduleSort,
     setScheduleSort,
+    queueLines,
+    setQueueLines,
     sessionLines,
     setSessionLines,
     prLines,

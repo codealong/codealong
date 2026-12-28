@@ -908,7 +908,7 @@ export function App() {
   // The views that aren't a list with the window's panel beside it.
   const ownPages: Partial<Record<View, () => ReactNode>> = {
     team: () => <TeamPage />, dashboards: () => <DashboardsHost v={dashView} />,
-    queue: () => <QueuePage engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} reveal={(r) => reveal.current(r)} setView={setView} onResize={setPanelWidth.session} />,
+    queue: () => <QueuePage engineBoard={engineBoard} board={localBoard} devices={devices} deviceLanes={deviceLanes} project={current} loading={loading} lines={prefs.queueLines} onLines={prefs.setQueueLines} reveal={(r) => reveal.current(r)} setView={setView} onResize={setPanelWidth.session} />,
   };
   // Everything in it says a worktree's or a PR's project where it isn't the one shown
   // (ProjectSaid.tsx): under All projects, everywhere.

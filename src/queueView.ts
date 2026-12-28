@@ -3,6 +3,7 @@
 // wants of you. What it lists, under which headings, what a row can answer at once and what its foot
 // counts are here, as pure functions with tests; working through it is WaitingWork.tsx's.
 
+import { dueWords } from './due';
 import { waitsOnYou } from './lanes';
 import { ALL_PROJECTS, attentionRows, GROUP_WORD, windowRows, type WindowRow } from './quick';
 import type { Board, Session } from './types';
@@ -39,6 +40,12 @@ export function queueListed(board: Board, project: string): { waiting: number; r
  *  Not while it waits at a prompt, where a message would turn down what it asks for. */
 export function quickReply(s: Session): string | null {
   return waitsOnYou(s) ? null : (s.suggestions?.replies[0] ?? null);
+}
+
+/** What a due todo wants of you: it's listed only while nobody is on it. */
+export function dueWants(due: string | null | undefined, now: number): string {
+  const said = due ? dueWords(due, now)?.text : undefined;
+  return said ? `${said} · nobody is on it` : 'Nobody is on it';
 }
 
 /** What the page's foot counts, of what isn't waiting: the sessions at work, what's snoozed until

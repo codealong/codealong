@@ -1,14 +1,13 @@
 // The main window's Queue page (`[experimental] queue`): everything that waits on you as one list,
 // beside the one you're on. What waits is Sessions', PRs' and Todo's apart; here it's in the order
-// every window works through it (`[queue]`), each row saying what it wants of you, and a reply
-// another session suggested a click away. The one shown is a card, as in the waiting window, and
+// every window works through it (`[queue]`), each row saying what it wants of you, on one line or two
+// (Rows, in View), and a reply another session suggested a click away. The one shown is a card, as in the waiting window, and
 // goes on to the next as it's dealt with (WaitingWork.tsx, whose list this is). Talk goes through it
 // out loud (queueTalk.ts), the page and the talk on one row. With nothing waiting it lists the
 // sessions at work. What's listed and counted is queueView.ts's.
 
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
 import { openCall, type Reveal } from '../api';
-import { dueWords } from '../due';
 import { ago } from '../format';
 import { sessionWhy } from '../lanes';
 import { useVoice } from '../listening';
@@ -16,21 +15,25 @@ import type { View } from '../mainViews';
 import { bare, platform } from '../platform';
 import { queueWith, useFollowTalk, useQueueTalk } from '../queueTalk';
 import { errorText } from '../report';
-import { queueFoot, queueListed, queueSections, quickReply } from '../queueView';
+import { dueWants, queueFoot, queueListed, queueSections, quickReply } from '../queueView';
 import { reviewSince, statusTime, type WindowRow } from '../quick';
 import type { Board, DevicesView, Lane } from '../types';
 import { CallActs } from './CallActs';
 import { DeviceBadge } from './DeviceBadge';
-import { ListBar, ListTitle } from './ListBar';
+import { ListBar, ListTitle, ListTools, rowsOptions, rowsSetting, ViewMenu, type RowLines } from './ListBar';
 import { Button, cx, Icon, Row, SectionHeader, SessionEmblem, SessionGlyph } from './primitives';
 import { PrGlyph } from './PrsView';
 import { ProjectPrefix, ProjectTag } from './ProjectSaid';
 import { prWhy } from './QuickRows';
 import { AheadChips } from './RaisedChips';
 import { Resizer } from './Resizer';
+import { Place, ProjectTile } from './RowEnd';
 import { Reading } from './Tip';
 import { TodoGlyph } from './TodoBits';
 import { WaitingWork, type WaitingList } from './WaitingWork';
+
+/** How much each row says: two lines, or one, as the other lists have it. */
+const QUEUE_ROWS = rowsOptions('each with where it is, and under it what it wants of you', 'each with what it wants of you while there’s room, and its project at the end');
 
 interface QueuePageProps {
   engineBoard: Board | null;
@@ -40,13 +43,15 @@ interface QueuePageProps {
   /** The project shown, or all of them. */
   project: string;
   loading: boolean;
+  lines: RowLines;
+  onLines: (lines: RowLines) => void;
   /** Shows something in the view it belongs to. */
   reveal: (r: Reveal) => void;
   setView: (view: View) => void;
   onResize: (width: number | null) => void;
 }
 
-export function QueuePage({ engineBoard, board, devices, deviceLanes, project, loading, reveal, setView, onResize }: QueuePageProps) {
+export function QueuePage({ engineBoard, board, devices, deviceLanes, project, loading, lines, onLines, reveal, setView, onResize }: QueuePageProps) {
   return (
     <WaitingWork
       // Another project's is another queue, gone through from its first.
@@ -63,7 +68,7 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
       showMain={reveal}
       list={(q) => (
         <>
-          <QueueList q={q} project={project} loading={loading} setView={setView} />
+          <QueueList q={q} project={project} loading={loading} lines={lines} onLines={onLines} setView={setView} />
           {/* Until the board is read there's no card either: the list takes its room, saying so. */}
           {!loading && <Resizer panel="after" cssVar="--panel-w" onResize={onResize} />}
         </>
@@ -74,7 +79,7 @@ export function QueuePage({ engineBoard, board, devices, deviceLanes, project, l
 
 const domIdOf = (key: string) => `ca-queue-${key}`;
 
-function QueueList({ q, project, loading, setView }: { q: WaitingList; project: string; loading: boolean; setView: (view: View) => void }) {
+function QueueList({ q, project, loading, lines, onLines, setView }: { q: WaitingList } & Pick<QueuePageProps, 'project' | 'loading' | 'lines' | 'onLines' | 'setView'>) {
   const { board, shown } = q;
   const { waiting, rows } = board ? queueListed(board, project) : { waiting: 0, rows: [] };
   const voice = useVoice();
@@ -86,10 +91,11 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
     shown,
     (key) => q.show(key, true),
   );
-  // However it came to be shown: from the list, or from the card, going on to the next.
+  // However it came to be shown: from the list, or from the card, going on to the next. The rows
+  // changing height keep it in sight too.
   useEffect(() => {
     if (shown) document.getElementById(domIdOf(shown))?.scrollIntoView({ block: 'nearest' });
-  }, [shown]);
+  }, [shown, lines]);
   /** ↑ ↓ on the list show the one before or after, the keyboard staying on it, and ⏎ goes to its
    *  box. */
   const keys = (e: KeyboardEvent) => {
@@ -108,6 +114,9 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
     <main className="ca-board ca-queue" aria-label="Queue">
       <ListBar>
         <ListTitle count={waiting}>Queue</ListTitle>
+        <ListTools label="How Queue is listed">
+          <ViewMenu label="How Queue is listed" settings={[rowsSetting(QUEUE_ROWS, lines, onLines)]} />
+        </ListTools>
         {voice.on && platform() === 'mac' && (
           <Button size="sm" icon="waveform" className={cx('ca-queue-talk', talk && 'is-on')} title={talk ? 'You’re talking with your queue: shows its window' : 'Talk through your queue out loud, hands free: it says what waits, and does what you say'} onClick={() => void openCall(talk?.with ?? queueWith(project)).catch((e: unknown) => q.say(errorText(e)))}>
             {talk ? 'Talking' : 'Talk'}
@@ -125,7 +134,7 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
                 <SectionHeader label={s.label} count={s.rows.length} />
                 <div className="ca-bay-lanes">
                   {s.rows.map((r) => (
-                    <QueueRow key={r.key} r={r} q={q} selected={r.key === shown} talking={r.key === talk?.queue?.at} />
+                    <QueueRow key={r.key} r={r} q={q} slim={lines === 'one'} selected={r.key === shown} talking={r.key === talk?.queue?.at} />
                   ))}
                 </div>
               </section>
@@ -142,86 +151,123 @@ function QueueList({ q, project, loading, setView }: { q: WaitingList; project: 
 /** What a row says, whichever kind it is. */
 interface Said {
   glyph: ReactNode;
-  title: ReactNode;
+  emblem?: ReactNode;
+  title: string;
   project: string;
+  /** Where it is, in words on two lines, and as its project's picture at the end of one. */
   place: string;
+  tile: ReactNode;
   /** What it wants of you. */
   wants: string;
   since: string;
-  chips?: ReactNode;
+  ahead?: ReactNode;
+  device?: ReactNode;
 }
 
 function saidOf(r: WindowRow, now: number): Said {
   if (r.kind === 'todo') {
-    const due = r.todo.due ? dueWords(r.todo.due, now)?.text : undefined;
-    return { glyph: <TodoGlyph status="todo" />, title: r.todo.title || 'Untitled todo', project: r.todo.project, place: r.todo.callsign ?? '', wants: 'Nobody is on it', since: due ?? '' };
+    const { todo } = r;
+    return { glyph: <TodoGlyph status="todo" />, title: todo.title || 'Untitled todo', project: todo.project, place: todo.callsign ?? '', tile: <ProjectTile project={todo.project} more={[todo.callsign]} />, wants: dueWants(todo.due, now), since: '' };
   }
   if (r.kind === 'review') {
-    return { glyph: <PrGlyph pr={r.pr} />, title: r.pr.title, project: r.pr.project, place: r.pr.repo, wants: prWhy(r.pr), since: ago(reviewSince(r.pr), now) };
+    const { pr } = r;
+    return { glyph: <PrGlyph pr={pr} />, title: pr.title, project: pr.project, place: pr.repo, tile: <ProjectTile project={pr.project} repo={pr.repo} more={[pr.head]} />, wants: prWhy(pr), since: ago(reviewSince(pr), now) };
   }
-  const s = r.session;
+  const { lane, session: s } = r;
   return {
     glyph: <SessionGlyph s={s} />,
-    title: (
-      <>
-        <SessionEmblem emblem={s.emblem} of={s.key} />
-        {s.title}
-      </>
-    ),
-    project: r.lane.project,
-    place: r.lane.callsign,
+    emblem: <SessionEmblem emblem={s.emblem} of={s.key} />,
+    title: s.title,
+    project: lane.project,
+    place: lane.callsign,
+    tile: <Place lane={lane} session={s} />,
     wants: sessionWhy(s.detail, s.headline, now),
     since: ago(statusTime(s), now),
-    chips: (
-      <>
-        <AheadChips of={s} now={now} brief />
-        {r.lane.device && <DeviceBadge device={r.lane.device} now={now} />}
-      </>
-    ),
+    ahead: <AheadChips of={s} now={now} brief />,
+    device: lane.device && <DeviceBadge device={lane.device} now={now} />,
   };
 }
 
-function QueueRow({ r, q, selected, talking }: { r: WindowRow; q: WaitingList; selected: boolean; talking: boolean }) {
-  const said = saidOf(r, q.now);
-  const reply = r.kind === 'session' ? quickReply(r.session) : null;
+/** On one line: what it is, what it wants of you in the room that's left, and at the end why it's
+ *  ahead of the rest, the reply it offers and whose it is, as every list's one-line row ends
+ *  (RowEnd.tsx). */
+function SlimSaid({ said, reply }: { said: Said; reply: ReactNode }) {
   return (
-    <Row id={domIdOf(r.key)} selected={selected} className={cx('ca-lane is-item ca-queuerow', talking && 'is-talking')} onSelect={() => q.show(r.key)} onMenu={() => q.menu(r)}>
-      <span className="ca-seg ca-seg-glyph">{said.glyph}</span>
-      <span className="ca-seg ca-seg-main">
-        <span className="ca-lane-line1 ca-queuerow-title">
-          <span className="ca-lane-headline">{said.title}</span>
-          {said.place ? (
-            <span className="ca-queuerow-place">
-              <ProjectPrefix project={said.project} beside={[said.place]} />
-              {said.place}
-            </span>
-          ) : (
-            <ProjectTag project={said.project} />
-          )}
-          {said.chips && <span className="ca-chips">{said.chips}</span>}
-        </span>
-        <span className="ca-lane-line2">
-          <span className="ca-queuerow-wants" title={said.wants}>
-            {said.wants}
+    <span className="ca-lane-line1 ca-queuerow-title">
+      {said.emblem}
+      <span className="ca-lane-headline">{said.title}</span>
+      <span className="ca-lane-detail" title={said.wants}>
+        {said.wants}
+      </span>
+      <span className="ca-rowend">
+        <span className="ca-rowend-words">{said.ahead}</span>
+        {reply}
+        {said.tile}
+      </span>
+    </span>
+  );
+}
+
+/** On two: what it is and where, and under it what it wants of you. */
+function FullSaid({ said }: { said: Said }) {
+  return (
+    <>
+      <span className="ca-lane-line1 ca-queuerow-title">
+        {said.emblem}
+        <span className="ca-lane-headline">{said.title}</span>
+        {said.place ? (
+          <span className="ca-queuerow-place">
+            <ProjectPrefix project={said.project} beside={[said.place]} />
+            {said.place}
           </span>
+        ) : (
+          <ProjectTag project={said.project} />
+        )}
+        {(said.ahead || said.device) && (
+          <span className="ca-chips">
+            {said.ahead}
+            {said.device}
+          </span>
+        )}
+      </span>
+      <span className="ca-lane-line2">
+        <span className="ca-queuerow-wants" title={said.wants}>
+          {said.wants}
         </span>
       </span>
-      {reply && r.kind === 'session' && (
-        <button
-          type="button"
-          className="ca-queuerow-reply"
-          title={`Send “${reply}” as your reply`}
-          // It sends; it doesn't show the row.
-          onMouseDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onClick={() => q.reply(r.session, reply)}
-        >
-          <Icon name="sparkles" size={12} />
-          <span>{reply}</span>
-        </button>
-      )}
+    </>
+  );
+}
+
+/** The reply suggested for a session, sent at a click. */
+function ReplyPill({ text, onSend }: { text: string; onSend: () => void }) {
+  return (
+    <button
+      type="button"
+      className="ca-queuerow-reply"
+      title={`Send “${text}” as your reply`}
+      // It sends; it doesn't show the row.
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={onSend}
+    >
+      <Icon name="sparkles" size={12} />
+      <span>{text}</span>
+    </button>
+  );
+}
+
+function QueueRow({ r, q, slim, selected, talking }: { r: WindowRow; q: WaitingList; slim: boolean; selected: boolean; talking: boolean }) {
+  const said = saidOf(r, q.now);
+  const text = r.kind === 'session' ? quickReply(r.session) : null;
+  const reply = text && r.kind === 'session' && <ReplyPill text={text} onSend={() => q.reply(r.session, text)} />;
+  return (
+    <Row id={domIdOf(r.key)} selected={selected} className={cx('ca-lane is-item ca-queuerow', slim && 'is-slim', talking && 'is-talking')} onSelect={() => q.show(r.key)} onMenu={() => q.menu(r)}>
+      <span className="ca-seg ca-seg-glyph">{said.glyph}</span>
+      <span className="ca-seg ca-seg-main">{slim ? <SlimSaid said={said} reply={reply} /> : <FullSaid said={said} />}</span>
+      {!slim && reply}
       <span className="ca-seg ca-seg-age">{said.since}</span>
     </Row>
   );

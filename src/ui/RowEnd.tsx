@@ -63,7 +63,8 @@ export function ProjectTile({ project, repo, more = [], icon = 'folder' }: { pro
   );
 }
 
-function Place({ lane, session: { orchestrator: o } }: { lane: Lane; session: Session }) {
+/** Where a session works, as its row's end says it. */
+export function Place({ lane, session: { orchestrator: o } }: { lane: Lane; session: Session }) {
   if (o) return <ProjectTile project={o.project ?? ALL_PROJECTS} icon="compass" more={['It keeps watch over their sessions']} />;
   const branch = branchLabel(lane);
   return <ProjectTile project={lane.project} repo={lane.repo} more={[lane.origin !== 'main' && lane.callsign !== lane.repo ? lane.callsign : null, branch && `on ${branch}`, lane.device && `On ${lane.device.name}`]} />;

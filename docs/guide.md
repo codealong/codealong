@@ -145,8 +145,9 @@ there, and lists everything that waits on you in the project shown, whichever ki
 whichever of your machines it's on: the sessions that need you, the PRs waiting on your review, yours
 ready to merge, the todos due and the sessions whose turn ended, under a heading each, in the order
 Settings › Queue has them (*What waits on you, and in what order*), with what you moved to the top,
-what paged you, urgent work and Loud ones under Ahead of the rest. Each row says what it is, where, what it wants
-of you and since when. A session with a reply suggested for it (*Suggested replies*) has the first one
+what paged you, urgent work and Loud ones under Ahead of the rest. Each row says what it is, what it wants
+of you, where it is and since when: on one line, as it starts, with its project's picture at the end, or on
+two (Rows, in View), with its worktree in words. A session with a reply suggested for it (*Suggested replies*) has the first one
 on its row: a click sends it, wherever you are in the list. A right-click has the row's menu.
 
 Beside the list is the one you're on, as the card the waiting window shows it as, with the same keys

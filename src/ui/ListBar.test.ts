@@ -34,6 +34,11 @@ describe('ViewMenu', () => {
   it('is a plain View at every default', () => {
     expect(html([rowsSetting(ROWS, 'one', () => {})])).not.toContain('ca-viewmenu-said');
   });
+
+  it('says what it sets: Queue’s rows alone, another list’s sort and groups too', () => {
+    expect(html([rowsSetting(ROWS, 'one', () => {})])).toContain('title="How Sessions is listed: rows"');
+    expect(html([viewSetting('Sort', SORTS, 'status', 'status', () => {}, byWords), rowsSetting(ROWS, 'one', () => {})])).toContain('title="How Sessions is listed: sort, groups and rows"');
+  });
 });
 
 describe('FilterChips', () => {
