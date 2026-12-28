@@ -57,7 +57,7 @@ impl TearDown {
 
 /// Sends `session/close` for `id`, treating an already-evicted session or an adapter that exited
 /// meanwhile as closed.
-fn send_close(ag: &Agent, id: &str) -> Result<()> {
+pub(super) fn send_close(ag: &Agent, id: &str) -> Result<()> {
     let closed = ag.request("session/close", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
     let already_gone = match &closed {
         Ok(_) => true,

@@ -314,11 +314,13 @@ impl Claim {
     const CANCELLED: u8 = 3;
     /// Held prompt declined atomically at send because an out-of-turn blocker was active.
     const PARKED: u8 = 4;
-    /// Orthogonal bits: `BLOCKED` (out-of-turn blocker active while `WAITING`), `SETTLED`, `SETTLED_OK`.
+    /// Orthogonal bits: `HEARD` (the agent has said or done something in the turn), `BLOCKED`
+    /// (out-of-turn blocker active while `WAITING`), `SETTLED`, `SETTLED_OK`.
+    const HEARD: u8 = 0x10;
     const BLOCKED: u8 = 0x20;
     const SETTLED_OK: u8 = 0x40;
     const SETTLED: u8 = 0x80;
-    const FLAGS: u8 = Self::SETTLED | Self::SETTLED_OK | Self::BLOCKED;
+    const FLAGS: u8 = Self::SETTLED | Self::SETTLED_OK | Self::BLOCKED | Self::HEARD;
 
     /// A claim whose prompt was already sent before a server hand-over.
     fn already_sent() -> Self {
@@ -350,6 +352,8 @@ impl Claim {
     /// Takes back a prompt its agent refused without running it, to be written again
     /// (`lost::send_again`): false once stopped.
     fn reopen(&self) -> bool { self.cas(|v| ((v & !Self::FLAGS) == Self::SENT).then_some(Self::WAITING)).is_some() }
+    fn mark_heard(&self) { self.cas(|v| ((v & !Self::FLAGS) == Self::SENT).then_some(v | Self::HEARD)); }
+    fn is_heard(&self) -> bool { (self.0.load(Ordering::SeqCst) & Self::HEARD) != 0 }
     /// Stops the turn before its prompt is written (whether `WAITING` or `PARKED`): false once sent/stopped.
     fn stop(&self) -> bool {
         self.cas(|v| matches!(v & !Self::FLAGS, Self::WAITING | Self::PARKED).then_some(Self::STOPPED)).is_some()
@@ -737,8 +741,8 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             notify(Change::Board);
             return;
         }
-        if !h.in_prompt_turn() && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
-            mark_autonomous(h);
+        if matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
+            if h.in_prompt_turn() { h.turn.iter().for_each(Claim::mark_heard); } else { mark_autonomous(h); }
         }
         match kind {
             "agent_message_chunk" => {

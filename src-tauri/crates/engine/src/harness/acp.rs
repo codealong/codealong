@@ -132,4 +132,16 @@ pub trait Acp: Sync {
     fn session_ended(&self, _error: &Value) -> bool {
         false
     }
+
+    /// Whether `error`, answered to a prompt, says the session's process had ended by itself and the
+    /// adapter still holds the session, to answer every prompt so. Whether that one got to the
+    /// process isn't said (acp/lost.rs).
+    fn session_over(&self, _error: &Value) -> bool {
+        false
+    }
+
+    /// Why session `id`'s process ended, where `line` of the adapter's log says so.
+    fn end_logged<'a>(&self, _line: &'a str, _id: &str) -> Option<&'a str> {
+        None
+    }
 }

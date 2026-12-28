@@ -9,7 +9,17 @@
 //!   (`ended_under`), and is told to carry on (reconnect.rs);
 //! - a prompt the agent refused for not holding its session never ran, so the session is picked up
 //!   again and the prompt goes once more (`send_again`), and so does a switch of its model, effort
-//!   or mode (`again`).
+//!   or mode (`again`). Only while nothing was heard of the agent in the turn (`answered`): the
+//!   protocol's error is for anything that isn't there, and a prompt under way never runs twice;
+//! - a session whose process ended by itself stays with its adapter, which turns down every prompt
+//!   and hands it back as it is when it's picked up. It's closed there, so the next message picks it
+//!   up afresh, and the prompt, which may have got to the process, is yours to send again
+//!   (`give_up`).
+//!
+//! The adapter writes why a process ended only in its own log, among all else and with no time, so
+//! the server's log gets it too as Codealong finds the session gone (`forget`).
+
+use std::path::Path;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -17,10 +27,12 @@ use serde_json::{json, Value};
 use super::queue::{self, QueueAuthor, StartingPrompt};
 use super::remember::note_queue_locked;
 use super::turn::{send_prompt, TurnStepOutcome};
-use super::{current, handover, load, lock_turn_sync, notify, release, resume_cwd, state, Agent, Change, Claim};
+use super::{current, handover, load, lock_turn_sync, log_path, notify, release, resume_cwd, slot, state, Agent, Change, Claim};
 
 /// The protocol's error for a request about a session, or anything else, its agent doesn't have.
 const NOT_FOUND: i64 = -32002;
+/// How much of the end of an agent's log is looked through for why a session's process ended.
+const LOG_READ: u64 = 256 * 1024;
 
 /// What an agent refused a request with, its JSON-RPC `error`, said by its message. One for not
 /// holding the session says so in words of ours: the protocol's name no session.
@@ -50,14 +62,37 @@ pub(super) fn not_held(e: &anyhow::Error) -> bool {
     e.downcast_ref::<Refused>().is_some_and(Refused::not_held)
 }
 
-/// Marks session `id` as one `ag` doesn't hold, so its next use picks it up again.
+/// Marks session `id` as one `ag` doesn't hold, so its next use picks it up again, and says so in
+/// the server's log the first time, with why its process ended.
 pub(super) fn forget(ag: &Agent, id: &str) {
-    let mut st = state();
-    if !current(&st, &ag.account, &ag.client) {
-        return;
+    let mut lost = Vec::new();
+    {
+        let mut st = state();
+        if !current(&st, &ag.account, &ag.client) {
+            return;
+        }
+        for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == ag.account && h.id == id) {
+            if h.loaded { lost.push(key.clone()); }
+            (h.loaded, h.held) = (false, false);
+        }
     }
-    for h in st.sessions.values_mut().filter(|h| h.account == ag.account && h.id == id) {
-        (h.loaded, h.held) = (false, false);
+    for key in lost {
+        eprintln!("{} codealong: {}", crate::perf::stamp(), end_line(&log_path(&ag.account), &key, id));
+    }
+}
+
+/// The server's line about session `key`, which its agent doesn't hold any more: what the agent's
+/// `log` last says ended its process. That may be of an earlier time, as the log outlives the agent
+/// and a process that ended by itself isn't in it.
+fn end_line(log: &Path, key: &str, id: &str) -> String {
+    let at = crate::util::tilde(log);
+    let acp = release::harness_of(key).and_then(|h| slot::above().acp(h));
+    let why = acp.zip(crate::util::read_last(log, LOG_READ).ok()).and_then(|(acp, tail)| {
+        String::from_utf8_lossy(&tail.bytes).lines().rev().find_map(|line| acp.end_logged(line, id)).map(String::from)
+    });
+    match why {
+        Some(why) => format!("{key} isn't open in its agent any more. {at} last says of it: {why}"),
+        None => format!("{key} isn't open in its agent any more. {at} doesn't say why."),
     }
 }
 
@@ -71,8 +106,7 @@ pub(super) fn again<T>(f: impl Fn() -> Result<T>) -> Result<T> {
 /// as a turn whose agent ended is. The session isn't held any more, and `r` says what happened in
 /// place of the adapter's advice to start a new one.
 pub(super) fn ended_under(ag: &Agent, key: &str, id: &str, r: &mut Result<Value>) -> bool {
-    let acp = release::harness_of(key).and_then(|h| super::slot::above().acp(h));
-    let ended = r.as_ref().is_err_and(|e| e.downcast_ref::<Refused>().is_some_and(|e| acp.is_some_and(|a| a.session_ended(&e.0))));
+    let ended = r.as_ref().is_err_and(|e| said_by(key, e, |acp, error| acp.session_ended(error)));
     if ended {
         forget(ag, id);
         *r = Err(anyhow!("Its agent stopped."));
@@ -80,11 +114,41 @@ pub(super) fn ended_under(ag: &Agent, key: &str, id: &str, r: &mut Result<Value>
     ended
 }
 
+/// Whether session `key`'s adapter refused with `e`, and `says` so of it.
+fn said_by(key: &str, e: &anyhow::Error, says: impl FnOnce(&dyn crate::harness::Acp, &Value) -> bool) -> bool {
+    let acp = release::harness_of(key).and_then(|h| slot::above().acp(h));
+    acp.zip(e.downcast_ref::<Refused>()).is_some_and(|(acp, refused)| says(acp, &refused.0))
+}
+
+/// How a turn went whose prompt was answered (`sent`): as it was, unless the agent had lost the
+/// session before the prompt ran.
+pub(super) fn answered(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, sent: TurnStepOutcome) -> Option<TurnStepOutcome> {
+    match &sent.4 {
+        Err(e) if not_held(e) && !sent.1.is_heard() => send_again(ag, key, text, author, sent),
+        Err(e) if said_by(key, e, |acp, error| acp.session_over(error)) => Some(give_up(ag, key, text, author, sent)),
+        _ => Some(sent),
+    }
+}
+
+/// A prompt refused because the session's process had ended by itself, its adapter holding on to
+/// the session (`Acp::session_over`): closes it there, and gives the prompt back to whoever sent it,
+/// since nothing says whether it got to the process.
+fn give_up(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, refused: TurnStepOutcome) -> TurnStepOutcome {
+    let (id, turn, began, req_id, _) = refused;
+    if ag.can("close") {
+        let _ = release::send_close(ag, &id);
+    }
+    forget(ag, &id);
+    give_back(key, text, author, &turn);
+    queue::resolve_starting_failed(key, &turn);
+    (id, turn, began, req_id, Err(anyhow!("Its agent's process had ended, so the last message may not have reached it.")))
+}
+
 /// A prompt its agent refused (`refused`) for not holding the session, which it so never ran: picks
 /// the session up again and sends the prompt once more, in the same turn, which a Stop meanwhile
 /// ends as it does any whose session is being picked up. Where that can't be, the prompt goes back
 /// to the reply box. Returns how the turn went; None once it's no longer this one's to end.
-pub(super) fn send_again(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, refused: TurnStepOutcome) -> Option<TurnStepOutcome> {
+fn send_again(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, refused: TurnStepOutcome) -> Option<TurnStepOutcome> {
     let (id, turn, began, req_id, r) = refused;
     forget(ag, &id);
     let Some(cwd) = reopen(ag, key, text, author, &turn) else {
@@ -143,7 +207,7 @@ fn give_back(key: &str, text: &str, author: Option<QueueAuthor>, turn: &Claim) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use super::super::options::Switched;
@@ -156,22 +220,28 @@ mod tests {
 
     /// claude-agent-acp as it answers about a session whose `claude` has ended: `Resource not
     /// found` until the session is resumed, which runs `resume` first. `gone` starts it without
-    /// the session; a prompt saying "die" ends its process under the turn.
+    /// the session; a prompt saying "die" ends its process under the turn, one saying "over" finds it
+    /// ended by itself, which the session stays as until it's closed, and one saying "said" is
+    /// answered so after the agent spoke.
     fn adapter(gone: bool, resume: &str) -> String {
         format!(
-            r#"gone={gone}
+            r#"gone={gone} over=0
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$1"
   id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
   ok() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$id" "$1"; }}
   lost() {{ printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32002,"message":"Resource not found","data":{{"sessionId":"s1"}}}}}}\n' "$id"; }}
+  ended() {{ printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32603,"message":"Internal error: The Claude Agent session has ended. Please start a new session."}}}}\n' "$id"; }}
   case "$line" in
     *'"method":"session/resume"'*) {resume} ;;
+    *'"method":"session/close"'*) gone=1 over=0; ok '{{}}' ;;
     *'"method":"session/set_config_option"'*) if [ $gone = 1 ]; then lost; else ok '{{"configOptions":{options}}}'; fi ;;
     *'"method":"session/prompt"'*'"sessionId":"s2"'*) ;;
     *'"method":"session/prompt"'*)
-      if [ $gone = 1 ]; then lost
+      if [ $over = 1 ]; then ended; elif [ $gone = 1 ]; then lost
       else case "$line" in
+        *'"text":"said"'*) printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"On it"}}}}}}}}\n'; lost ;;
+        *'"text":"over"'*) over=1; ended ;;
         *'"text":"die"'*) gone=1; printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32603,"message":"Internal error: The Claude Agent process exited unexpectedly. Please start a new session."}}}}\n' "$id" ;;
         *) ok '{{"stopReason":"end_turn"}}' ;;
       esac; fi ;;
@@ -349,6 +419,54 @@ done"#,
         switch_mode(&a, &key, "plan", None).unwrap();
         assert_eq!(asked(&dir), ["set_config_option", "resume", "set_config_option"]);
         cleanup_session(account, &key, &dir);
+    }
+
+    /// The same answer once the agent has said something isn't taken for a prompt that never ran: it
+    /// would run twice.
+    #[test]
+    fn a_prompt_under_way_never_goes_again() {
+        let account = "test-lost-under-way";
+        let (dir, key, _ag) = hosted(account, &adapter(false, &picks_up()));
+        say(account, &key, "said");
+        let h = ends(&key);
+        assert_eq!(asked(&dir), ["prompt said"]);
+        assert_eq!((h.error.as_deref(), h.returned.len()), (Some("Its agent doesn't have this session any more."), 0));
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// One whose process ended by itself stays with its adapter, which hands it back dead: it's
+    /// closed there first, so the next message goes. The one that found out is back with you, once,
+    /// as it may have run.
+    #[test]
+    fn a_session_whose_process_ended_by_itself_is_closed_and_picked_up() {
+        let account = "test-lost-over";
+        let (dir, key, ag) = hosted(account, &adapter(false, &format!("if [ $over = 1 ]; then ok '{{}}'; else {}; fi", picks_up())));
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        say(account, &key, "over");
+        let h = ends(&key);
+        assert_eq!(h.error.as_deref(), Some("Its agent's process had ended, so the last message may not have reached it."));
+        assert_eq!((h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), h.cut_off, h.loaded), (vec!["over"], None, false));
+        say(account, &key, "again");
+        assert_eq!(ends(&key).error, None);
+        assert_eq!(asked(&dir), ["prompt over", "close", "resume", "prompt again"]);
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// What ended a session's process is in the server's line, as its agent's log last has it.
+    #[test]
+    fn the_servers_log_says_what_ended_a_session() {
+        let dir = store::test_dir("test-lost-log");
+        let log = dir.join("acp-work.log");
+        let key = key_of(Harness::Claude, "work", "s1");
+        let line = || end_line(&log, &key, "s1");
+        assert!(line().starts_with(&key) && line().ends_with("acp-work.log doesn't say why."), "{}", line());
+        std::fs::write(&log, "Session s1: Claude Agent process died: Claude Code process exited with code 1\nSession s1: Claude Agent process died: Claude Code process terminated by signal SIGKILL\nSession s2: Claude Agent process died: Claude Code process exited with code 143\nsomething else\n").unwrap();
+        assert!(line().ends_with("acp-work.log last says of it: Claude Code process terminated by signal SIGKILL"), "{}", line());
+        // No other harness's adapter runs a process a session.
+        for h in [Harness::Codex, Harness::Opencode, Harness::Antigravity, Harness::Cursor] {
+            assert!(end_line(&log, &key_of(h, "work", "s1"), "s1").ends_with("doesn't say why."), "{h:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The protocol's error is for anything a request names that isn't there: a file a prompt

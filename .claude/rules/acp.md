@@ -280,10 +280,15 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   with `data.sessionId` (`RequestError.sessionNotFound`), until `session/resume` starts it another
   `claude`, conversation and all. No session need be new. One that ends between turns the adapter
   tells no client but AIR of, so the next request is the first Codealong hears of it
-  (`acp/lost.rs`, `Acp::session_ended`). A stream that ends without the process (`query stream
-  error` in the log, never seen here) leaves a session every prompt to which fails with "The Claude
-  Agent session has ended", and which a `session/resume` with the same folder and options hands
-  back as it is: it would need a `session/close` first.
+  (`acp/lost.rs`, `Acp::session_ended`). Its log has the reason with no time (a SIGTERM, which
+  `claude` takes itself, as code 143), so the server's log gets it as Codealong finds out
+  (`Acp::end_logged`). A stream that ends without the process (`query stream error` in the log,
+  never seen here) leaves a session every prompt to which fails with "The Claude Agent session has
+  ended", which one already handed to the `claude` gets too, so it doesn't say the prompt never
+  ran, and which a `session/resume` with the same folder and options hands back as it is: it's
+  closed first (`Acp::session_over`). codex-acp 2.14.1 answers `-32002` "Session <id> not found"
+  with `data.sessionId`, also before a turn starts; what OpenCode's, Antigravity's and Cursor's
+  answer isn't checked.
 - What ended them all at once (2026-12-28: the 22 Claude Code sessions four adapters held, all but the
   one whose agent did it) was an agent's `pkill -f "xcodebuild …" -u $(id -u)`: BSD's `pkill` reads
   no options after the first pattern, so `-u` and `501` were patterns too, and with `-f` they're in
