@@ -487,9 +487,9 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // One that moved goes on as its copy (`Session.movedTo`), which the engine sends to instead: its
   // box is the copy's, and says so (MovedNote.tsx).
   const copy = useMovedCopy(s);
-  // While the bot's open-asks tray is up on this session, settling a harness approval/question or
-  // sending a message must not advance past the unanswered bot asks (BotAskOver advances once any
-  // approval clears and the final ask settles).
+  // While the bot's open-asks tray is up on this session, settling a harness approval/question
+  // must not advance past the unanswered bot asks (BotAskOver advances once any approval clears
+  // and the final ask settles), while explicit ⌘⏎ / ⌘-click Send in the message box still works.
   const showsBotAsks = answersHere(copy, device, away) && !!s.bot?.current && (header.bot?.asks?.length ?? 0) > 0;
   const replyRun = useMemo(() => runPlaceForCopy(run, copy, remoteMachine !== undefined), [run, copy, remoteMachine]);
   const ownActions = copy ? undefined : acts;
@@ -588,7 +588,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
                 onSent={onSent}
                 onFailed={onFailed}
                 onAnswered={onAnswered}
-                advance={showsBotAsks ? undefined : advance}
+                advance={advance}
+                holdApprovalAdvance={showsBotAsks}
                 onAsked={ownActions?.askAside}
                 sayKeys={!!hotkeys}
                 moves={ownActions?.moveAccounts}

@@ -317,8 +317,8 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     void runAnswer((id) => answerHeldAhead(s, id, heldId, pending?.instance), nextStep(clickAdvances(advanceRef.current, e, true)));
   };
 
-  const acceptAll = () => {
-    void runAnswer(() => acceptAllAhead(s), nextStep(true));
+  const acceptAll = (e?: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) => {
+    void runAnswer(() => acceptAllAhead(s), nextStep(clickAdvances(advanceRef.current, e, true)));
   };
 
   const asks = !!pending?.questions?.length;
@@ -476,7 +476,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
           </Button>
         )}
         {canOfferAcceptAll(s, pending) && (
-          <Button size="sm" icon="bolt" disabled={busy} title={ACCEPT_ALL_CARD_TITLE} onClick={acceptAll}>
+          <Button size="sm" icon="bolt" disabled={busy} title={advanceClickHint(ACCEPT_ALL_CARD_TITLE, advance, true)} onClick={acceptAll}>
             Accept all
           </Button>
         )}

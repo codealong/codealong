@@ -446,9 +446,18 @@ describe('Done after turn workflow', () => {
     expect(engine.calls.some((c) => c.cmd === 'session_answer')).toBe(true);
     expect(onDone).not.toHaveBeenCalled();
 
-    // Once the approval clears and the session waits on the bot ask, answering the ask advances.
+    // Once the approval clears and the session waits on the bot ask, explicit ⌘⏎ in the box still
+    // sends and advances as on main, and answering the ask advances too.
     render({ ...s, asks: true, need: undefined });
     await settle();
+    const box = typeInBox(el, 'Check this first');
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(onDone).toHaveBeenCalledWith('sent.');
+    onDone.mockClear();
+
     act(() => el.querySelector<HTMLButtonElement>('.ca-botask-tray .ca-question-choice')!.click());
     const answerBtn = [...el.querySelectorAll<HTMLButtonElement>('.ca-botask-tray .ca-composer-foot button')].find((b) => b.textContent?.includes('Answer'))!;
     act(() => answerBtn.click());
