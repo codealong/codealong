@@ -131,16 +131,19 @@ pub(super) fn answered(ag: &Agent, key: &str, text: &str, author: Option<QueueAu
 }
 
 /// A prompt refused because the session's process had ended by itself, its adapter holding on to
-/// the session (`Acp::session_over`): closes it there, and gives the prompt back to whoever sent it,
-/// since nothing says whether it got to the process.
+/// the session (`Acp::session_over`): closes it there, and gives you yours back to send again, since
+/// nothing says whether it got to the process. So another agent isn't told that its message wasn't
+/// taken in (`queue/unread.rs`): it may have been.
 fn give_up(ag: &Agent, key: &str, text: &str, author: Option<QueueAuthor>, refused: TurnStepOutcome) -> TurnStepOutcome {
     let (id, turn, began, req_id, _) = refused;
     if ag.can("close") {
         let _ = release::send_close(ag, &id);
     }
     forget(ag, &id);
-    give_back(key, text, author, &turn);
-    queue::resolve_starting_failed(key, &turn);
+    if queue::is_user(&queue::make_as(text.to_string(), author)) {
+        give_back(key, text, author, &turn);
+        queue::resolve_starting_failed(key, &turn);
+    }
     (id, turn, began, req_id, Err(anyhow!("Its agent's process had ended, so the last message may not have reached it.")))
 }
 
@@ -449,6 +452,31 @@ done"#,
         say(account, &key, "again");
         assert_eq!(ends(&key).error, None);
         assert_eq!(asked(&dir), ["prompt over", "close", "resume", "prompt again"]);
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// Another agent's message that found it out may have gone in, so its sender isn't told it
+    /// wasn't, and it's no draft of yours; one that never ran, its sender is told of.
+    #[test]
+    fn an_agents_message_is_only_said_to_be_unread_when_it_is() {
+        let account = "test-lost-from-agent";
+        let sent = |key: &str| {
+            let text = queue::unread::from_agent("claude:work:helper", "Is the atlas fix in?");
+            assert_eq!(send_as(&test_account(account, "claude"), key, &text, None, Some(QueueAuthor::Agent)).unwrap().message, "Sent.");
+            (ends(key), queue::unread::dropped_for(key))
+        };
+        // It can't be closed here, so it stays as it is for the next message too.
+        let (dir, key, _ag) = hosted(account, &adapter(false, &picks_up()));
+        say(account, &key, "over");
+        ends(&key);
+        let (h, unread) = sent(&key);
+        assert_eq!(asked(&dir).len(), 3, "{:?}", asked(&dir));
+        assert_eq!(h.error.as_deref(), Some("Its agent's process had ended, so the last message may not have reached it."));
+        assert_eq!((h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), unread), (vec!["over"], vec![]));
+        cleanup_session(account, &key, &dir);
+
+        let (dir, key, _ag) = hosted(account, &adapter(true, "lost"));
+        assert_eq!(sent(&key).1, [("claude:work:helper".to_string(), queue::unread::Ended::Failed)]);
         cleanup_session(account, &key, &dir);
     }
 
