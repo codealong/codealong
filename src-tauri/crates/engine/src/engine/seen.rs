@@ -469,19 +469,29 @@ mod tests {
         assert!(!s.is_loud() && s.quiet && s.status == Status::Idle && s.raised.is_none());
     }
 
-    /// Made a bot while it was Loud, a session is one of the bot's: its turns that say nothing to you
-    /// are quiet (voice.rs), and it has no Loud in its menu to uncheck.
+    /// How much you hear of a bot is the bot's, whichever session it keeps going and whatever that was
+    /// before it was the bot's. Its turns that say nothing to you are quiet all the same (voice.rs).
     #[test]
-    fn a_bots_session_isnt_loud_whatever_it_was_before() {
+    fn a_bots_session_is_as_loud_as_its_bot() {
         use super::*;
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let key = "claude:claude:a".to_string();
         assert_eq!(e.on_raise(std::slice::from_ref(&key), true, Raised { kind: RaisedAs::Loud, ..Default::default() }, now_ms()), Ok(true));
+        let shown = |e: &Engine, heard: crate::bots::Heard, current: bool| {
+            let bot = Some(crate::model::SessionBot { id: "b-1".into(), current, heard, ..Default::default() });
+            let s = e.with_snoozes(vec![Session { status: Status::Unread, bot, ..crate::fixtures::session(&key) }], &Default::default(), &Default::default(), now_ms()).remove(0);
+            (s.status, s.is_loud(), s.raised.is_some())
+        };
+        use crate::bots::Heard;
+        // Its turn said something to you.
+        assert_eq!(shown(&e, Heard::Normal, true), (Status::Unread, false, false));
+        assert_eq!(shown(&e, Heard::Loud, true), (Status::Unread, true, true));
+        assert_eq!(shown(&e, Heard::Quiet, true), (Status::Idle, false, false));
+        assert_eq!(shown(&e, Heard::Loud, false), (Status::Unread, false, false), "one it had before");
+        // Or nothing.
         e.seen.set_quiet(&key, true);
-        let bot = Some(crate::model::SessionBot { id: "b-1".into(), current: true, ..Default::default() });
-        let s = e.with_snoozes(vec![Session { status: Status::Unread, bot, ..crate::fixtures::session(&key) }], &Default::default(), &Default::default(), now_ms()).remove(0);
-        assert!(!s.is_loud() && s.raised.is_none() && s.quiet && s.status == Status::Idle);
+        assert_eq!(shown(&e, Heard::Loud, true), (Status::Idle, true, true));
     }
 
     #[test]

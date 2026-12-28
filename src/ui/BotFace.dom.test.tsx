@@ -23,7 +23,6 @@ const BOT: BotItem = {
   folder: '',
   account: '',
   freshAfter: '1d',
-  quiet: true,
   paused: false,
   may: { send: true, start: true, wake: false },
   createdAt: 0,

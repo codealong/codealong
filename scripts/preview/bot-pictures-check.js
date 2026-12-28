@@ -37,7 +37,7 @@
         text: `Here are both, at the same size.\n\n![Left: today’s. Right: the new one](${looks})\n\n- **The new one:** quieter, with one button.\n- **Today’s, tidied:** the same page with half the words.`,
         questions: [{ question: 'Which should go in?', header: null, multiSelect: false, form: null, options: [{ label: 'The new one', description: 'In every size.', recommended: true }, { label: 'Today’s, tidied', description: 'In the sizes it has.' }] }],
       };
-      view.bots = [{ id, slug: 'kestrel', name: 'Kestrel', emoji: '🪁', prompt: '', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 3, session: key, kept: key, waiting: 0, triggers: [], past: [], runs: [], notes: '', said: askedAt, asks: [ask], project: lane.project, worktree: lane.id }];
+      view.bots = [{ id, slug: 'kestrel', name: 'Kestrel', emoji: '🪁', prompt: '', folder: '', account: '', freshAfter: '1d', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 3, session: key, kept: key, waiting: 0, triggers: [], past: [], runs: [], notes: '', said: askedAt, asks: [ask], project: lane.project, worktree: lane.id }];
       return view;
     },
     bot_conversation: () => ({

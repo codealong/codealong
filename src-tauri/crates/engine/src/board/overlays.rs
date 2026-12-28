@@ -728,11 +728,18 @@ pub fn apply_raise(s: &mut Session, raises: &[&Raise]) {
     s.loud = loud;
 }
 
-/// That you made `s` Loud, where it counts. A helper goes by the session it works for
-/// (`share_ahead`). A bot's session is one of many, and most of its turns say nothing to you.
+/// That you made `s` Loud, where it counts: a helper goes by the session it works for
+/// (`share_ahead`).
 pub fn made_loud<'a>(s: &Session, raises: &[&'a Raise]) -> Option<&'a Raised> {
-    let its_own = !s.helps_an_agent() && s.bot.is_none();
-    raises.iter().find(|r| its_own && r.raised.kind == RaisedAs::Loud).map(|r| &r.raised)
+    raises.iter().find(|r| !s.helps_an_agent() && r.raised.kind == RaisedAs::Loud).map(|r| &r.raised)
+}
+
+/// What has a bot's session ahead (`apply_raise`): what it has as any session's, but Loud, which is
+/// its bot's to be, whichever session it keeps going (`SessionBot::heard`).
+pub fn bots_raises(s: &Session, raises: &[&Raise]) -> Vec<Raise> {
+    let own = raises.iter().filter(|r| r.raised.kind != RaisedAs::Loud).map(|r| (*r).clone());
+    let loud = s.bot.as_ref().filter(|b| b.current && b.heard == crate::bots::Heard::Loud).map(|_| Raise { key: s.key.clone(), raised: Raised { kind: RaisedAs::Loud, ..Default::default() }, lowered: None });
+    own.chain(loud).collect()
 }
 
 /// Gives helpers what the session they work for has ahead of the rest for as long as it lasts, at any

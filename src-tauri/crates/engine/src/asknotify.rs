@@ -36,6 +36,9 @@ use crate::util::{now_ms, one_line};
 
 /// How long a session asks before your phone is told.
 const WAIT_MS: i64 = 30_000;
+/// How long before its turn ended a bot can have said what the turn came to: it goes on a while with
+/// what's left to do after it.
+const SAID_BEFORE_MS: i64 = 10 * 60_000;
 /// A question older than this when it's first seen isn't told.
 const LATE_MS: i64 = 10 * 60_000;
 
@@ -44,6 +47,9 @@ const LATE_MS: i64 = 10 * 60_000;
 struct Ask {
     /// It stopped, and asks nothing: `question` has how.
     stopped: bool,
+    /// The bot whose session it is, by its id: what it said to you is in its conversation, not in how
+    /// its turn ended (`in_its_words`).
+    bot: Option<String>,
     /// What it's told once by: the session's key, or a bot's ask's own id.
     id: String,
     /// The session.
@@ -96,8 +102,9 @@ fn asking(cfg: &Config, board: &Board, now: i64) -> Vec<Ask> {
         let open = bot.map_or(&[][..], |i| &i.asks);
         let private = keeps_words(cfg, board, s);
         let named = may_name(cfg, board, s);
+        let its = |stopped: bool| Ask { stopped, bot: bot.map(|i| i.bot.id.clone()), id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(bot.filter(|_| stopped).map_or(&s.title, |i| &i.bot.name), 100), question: String::new(), project: project.into(), since: 0 };
         if let Some(i) = bot {
-            out.extend(open.iter().map(|a| Ask { stopped: false, id: format!("{}/{}", i.bot.id, a.target_key()), key: s.key.clone(), private, named, title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), project: project.into(), since: a.at }));
+            out.extend(open.iter().map(|a| Ask { id: format!("{}/{}", i.bot.id, a.target_key()), title: one_line(&i.bot.name, 100), question: one_line(a.headline(), 240), since: a.at, ..its(false) }));
         }
         // With asks open, a need its reply would have is theirs, laid over it. Its harness's
         // question tool holds its turn, which nothing is laid over.
@@ -108,13 +115,22 @@ fn asking(cfg: &Config, board: &Board, now: i64) -> Vec<Ask> {
         };
         if own {
             let question = s.excerpt.as_deref().and_then(|e| e.split_once(" · ")).map(|(_, q)| one_line(q, 240)).unwrap_or_default();
-            out.push(Ask { stopped: false, id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question, project: project.into(), since: s.status_since.unwrap_or(s.last_activity) });
+            out.push(Ask { question, since: s.status_since.unwrap_or(s.last_activity), ..its(false) });
         } else if s.is_loud() && s.reading.is_none() && (open.is_empty() || s.need() != Some(Need::Reply)) {
-            let stop = stop_of(s, now).map(|(how, since)| Ask { stopped: true, id: s.key.clone(), key: s.key.clone(), private, named, title: one_line(&s.title, 100), question: how, project: project.into(), since });
-            out.extend(stop);
+            out.extend(stop_of(s, now).map(|(question, since)| Ask { question, since, ..its(true) }));
         }
     }
     out
+}
+
+/// A Loud bot's stop, with what it said to you where its turn ended on that: its turn's own last
+/// words are for its notes, or for whoever woke it.
+fn in_its_words(a: Ask, support: &std::path::Path) -> Ask {
+    let said = a.bot.as_deref().filter(|_| a.stopped).and_then(|id| crate::bots::voice::last_said(support, id, &a.key));
+    match said {
+        Some((text, at)) if at >= a.since - SAID_BEFORE_MS => Ask { question: one_line(&text, 240), ..a },
+        _ => a,
+    }
 }
 
 /// Leaves out what you've looked at since it was asked, by when each session was last seen: a
@@ -233,6 +249,7 @@ fn tell(engine: &Handle, peers: &Peers, asks: &Arc<Mutex<Asks>>, due: Vec<Ask>) 
         if due.is_empty() {
             return;
         }
+        let due: Vec<Ask> = due.into_iter().map(|a| in_its_words(a, &crate::config::support_dir())).collect();
         let sent = crate::config::current().and_then(|cfg| send(&cfg, &peers, &due));
         engine.went(Trouble::AskNotify, sent.map_err(crate::util::words));
     });
@@ -432,6 +449,21 @@ mod tests {
         // Its question is told as any session's is.
         let asked = Session { loud: loud(Status::Needs, NOW, "").loud, ..asks(KEY, NOW) };
         assert!(matches!(&asking(&Config::default(), &board(vec![asked]), NOW)[..], [a] if !a.stopped && a.question == "Shall I land it?"));
+    }
+
+    #[test]
+    fn a_loud_bot_tells_you_what_it_said_and_not_how_its_turn_ended() {
+        use crate::bots::voice::{append_in, Entry, Kind};
+        let dir = crate::fixtures::scratch("loud-bot");
+        let mut b = bot_board(&[]);
+        b.lanes[0].sessions[0] = Session { bot: b.lanes[0].sessions[0].bot.clone(), ..loud(Status::Unread, NOW, "Notes are up to date.") };
+        let stop = asking(&Config::default(), &b, NOW).remove(0);
+        assert_eq!((stop.stopped, stop.title.as_str()), (true, "Night"));
+        let said = |at: i64, text: &str| Entry { kind: Kind::Post, at, session: KEY.into(), n: 1, text: text.into(), ..Entry::default() };
+        append_in(&dir, "b-1", &[said(NOW - LATE_MS - 2, "The deploy is out.")]).unwrap();
+        assert_eq!(in_its_words(stop.clone(), &dir).question, "Notes are up to date.", "said long before");
+        append_in(&dir, "b-1", &[said(NOW - 5_000, "The nightly build is red.\nIt's the map tiles.")]).unwrap();
+        assert_eq!(in_its_words(stop, &dir).question, "The nightly build is red.", "its first line");
     }
 
     #[test]

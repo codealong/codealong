@@ -2,6 +2,7 @@
 //! is handed them (`BotTools`): the engine's bots/ keeps them and runs their sessions.
 
 use codealong_peer_types::api::Place;
+pub use codealong_peer_types::bots::Heard;
 use codealong_peer_types::bots::{BotAsk, BotStatusLine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,10 +67,11 @@ pub struct Bot {
     #[serde(skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub helper_device: String,
-    /// Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
-    /// turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
-    /// a reply, a post or a failure.
-    pub quiet: bool,
+    /// How much you hear of its own turns. A turn that says nothing to you is no news whatever this
+    /// says (voice.rs).
+    #[serde(skip_serializing_if = "Heard::is_normal")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub heard: Heard,
     /// Nothing wakes it: the schedules that would are skipped. You and other sessions can still
     /// write to it.
     pub paused: bool,
@@ -132,7 +134,7 @@ impl Default for Bot {
             place: None,
             fresh_after: FRESH_AFTER.to_string(),
             helper_device: String::new(),
-            quiet: true,
+            heard: Heard::default(),
             paused: false,
             archived_at: None,
             may: May { send: true, start: true, wake: false },

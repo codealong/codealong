@@ -486,8 +486,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub urgent: Option<Raised>,
-    /// You made it Loud, the opposite of quiet: it goes ahead each time it waits on you, for as long
-    /// as you leave it so (`board::apply_raise`). A helper has that of the session it works for, named
+    /// You made it Loud, the opposite of quiet, or its bot (`SessionBot::heard`): it goes ahead each
+    /// time it waits on you, for as long as you leave it so (`board::apply_raise`). A helper has that of the session it works for, named
     /// in `by`, and isn't Loud itself (`is_loud`). None from Macs before 2026-12-28.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
@@ -833,6 +833,10 @@ pub struct SessionBot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub asks_first: bool,
+    /// How much you hear of it. Normal from Macs before 2026-12-28, which had none of it.
+    #[serde(skip_serializing_if = "crate::bots::Heard::is_normal")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub heard: crate::bots::Heard,
 }
 
 /// What a helper session works for: the session whose agent started it, or the PR it reviews.

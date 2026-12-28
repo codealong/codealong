@@ -6,7 +6,7 @@
 
 use anyhow::{anyhow, bail, Result};
 
-use crate::bots::{self, Bot, Op, OpResult};
+use crate::bots::{self, Bot, Heard, Op, OpResult};
 use crate::config::Config;
 use crate::model::Board;
 use crate::schedules::{self, rule::Local, Ended};
@@ -236,9 +236,12 @@ pub(super) struct BotOptions {
     /// Once its session started this long ago (`1d`, `12h`), the next message starts another, from its notes; empty for never (a new bot's), its session compacted as it fills. Past 300k tokens of context, the next message starts another all the same.
     #[arg(long)]
     pub(super) fresh_after: Option<String>,
-    /// Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so it shows only when it asks your user something.
+    /// It's quiet (a new bot isn't): what it says is in its conversation for when your user looks, and it waits on them only when it needs them. A turn that says nothing to them never does.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) quiet: Option<bool>,
+    /// It's Loud, the opposite of quiet: each time it waits on your user their queue goes to it ahead of the rest, and their phone is told each time it says something to them. Theirs alone to say.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no, conflicts_with = "quiet")]
+    pub(super) loud: Option<bool>,
     /// Let it message other sessions (a new bot may) or not (`=no`). Whatever it's let do, a bot never reviews or approves a PR, removes a worktree or archives a session, and merges a PR only on its user's pick.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_send: Option<bool>,
@@ -684,6 +687,9 @@ fn keep_watch(c: &mut Client, b: &Bot, watch: &str, json: bool) -> Result<()> {
 /// off is anyone's (`bots::lets_wake`). So is stopping it asking before it changes anything
 /// (`bots::lets_unasked`), the other way round.
 fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
+    if bots::changes_loud(was, b) && find_me(c)?.0.is_some() {
+        bail!("Only your user makes a bot Loud, or no longer: in the bot's settings in Codealong, or with `codealong bot edit {} --loud` in their own terminal. Nothing was changed.", b.slug);
+    }
     if bots::lets_unasked(was, b) && find_me(c)?.0.is_some() {
         bail!("Only your user stops a bot asking before it changes anything: in the bot's settings in Codealong, or with `codealong bot edit {} --asks-first=no` in their own terminal. Nothing was changed.", b.slug);
     }
@@ -823,8 +829,10 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     if let Some(e) = &b.effort {
         starts.push_str(&format!(", {e} effort"));
     }
-    if b.quiet {
-        starts.push_str("; quiet");
+    match b.heard {
+        Heard::Normal => {}
+        Heard::Quiet => starts.push_str("; quiet"),
+        Heard::Loud => starts.push_str("; Loud"),
     }
     match b.fresh_after.trim() {
         "" => starts.push_str(&format!("; one session, compacted as it fills, a new one past {}k tokens of context", bots::CONTEXT_CAP / 1000)),
@@ -1009,8 +1017,12 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     if let Some(after) = o.fresh_after {
         b.fresh_after = after.trim().to_string();
     }
-    if let Some(quiet) = o.quiet {
-        b.quiet = quiet;
+    for (said, heard) in [(o.quiet, Heard::Quiet), (o.loud, Heard::Loud)] {
+        match said {
+            Some(true) => b.heard = heard,
+            Some(false) if b.heard == heard => b.heard = Heard::Normal,
+            _ => {}
+        }
     }
     if let Some(send) = o.may_send {
         b.may.send = send;

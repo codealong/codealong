@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::bots::Heard;
 use crate::engine::Handle;
 use crate::peers::Peers;
 use crate::stops::Stop;
@@ -1974,14 +1975,12 @@ mod tests {
 
     #[test]
     fn you_alone_make_a_session_of_your_own_loud_and_quieting_it_takes_that_off() {
-        use crate::model::{Board, Helper, RaisedAs, Session, SessionBot};
+        use crate::model::{Board, Helper, RaisedAs, Session};
         const YOURS: &str = "claude:claude:k";
         const HELPER: &str = "claude:claude:h";
-        const BOTS: &str = "claude:claude:b";
         let sessions = vec![
             crate::fixtures::session(YOURS),
             Session { helper: Some(Helper { parent: Some(YOURS.into()), ..Default::default() }), ..crate::fixtures::session(HELPER) },
-            Session { bot: Some(SessionBot { id: "b-1".into(), current: true, ..Default::default() }), ..crate::fixtures::session(BOTS) },
         ];
         let (engine, seen) = Handle::for_tests_raises(Board { lanes: vec![crate::fixtures::lane("/r", sessions)], ..Board::default() });
         let peers = crate::peers::Peers::for_tests();
@@ -2000,13 +1999,10 @@ mod tests {
             ask(from, api::SESSION_QUIET, json!({ "keys": [YOURS], "quiet": true })).unwrap();
             assert!(!is_loud(YOURS));
         }
-        // A helper goes by its session, and a bot's session is one of many: neither is made so, and
-        // both can have it taken off.
-        for (key, why) in [(HELPER, "is a helper"), (BOTS, "bot’s session")] {
-            assert!(ask(From::Here, api::SESSION_LOUD, loud(key, true)).unwrap_err().contains(why), "{key}");
-            ask(From::Here, api::SESSION_LOUD, loud(key, false)).unwrap();
-            assert!(!is_loud(key));
-        }
+        // A helper goes by its session: it isn't made so, and can have it taken off.
+        assert!(ask(From::Here, api::SESSION_LOUD, loud(HELPER, true)).unwrap_err().contains("is a helper"));
+        ask(From::Here, api::SESSION_LOUD, loud(HELPER, false)).unwrap();
+        assert!(!is_loud(HELPER));
     }
 
     #[test]

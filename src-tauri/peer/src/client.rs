@@ -506,6 +506,11 @@ impl Client {
         read(self.ask(device, api::CALL_NOW, of(params::CallNow { call: call.into(), seen }), CALL_NOW_WAIT)?)
     }
 
+    /// Whether `device`'s sessions and bots can be made Loud (`proto::HEARD`): not while it's away.
+    pub fn takes_loud(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::HEARD))
+    }
+
     /// Whether `device` can talk with you about everything that waits on you (`proto::QUEUE_TALK`): a
     /// call to `calls::QUEUE` there.
     pub fn talks_queue(&self, device: &str) -> bool {
@@ -1796,6 +1801,9 @@ mod tests {
         assert!(!client.takes_calls(&mini) && client.call(&mini, "claude:claude:a", "v=0").unwrap_err().contains("to talk with its sessions from here"));
         on(proto::PHONE_CALLS);
         assert!(client.takes_calls(&mini));
+        assert!(!client.takes_loud(&mini));
+        on(proto::HEARD);
+        assert!(client.takes_loud(&mini));
         on(proto::PHONE_EARS);
         assert!(client.takes_ears(&mini));
         assert!(!ask(api::EAR_START, "l-1", "claude:claude:a"), "it was never asked for");

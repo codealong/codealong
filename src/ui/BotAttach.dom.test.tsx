@@ -33,7 +33,6 @@ function bot(over: Partial<BotItem> = {}): BotItem {
     folder: '/r/app',
     account: 'claude',
     freshAfter: '',
-    quiet: true,
     paused: false,
     may: { send: true, start: true, wake: false },
     createdAt: 0,

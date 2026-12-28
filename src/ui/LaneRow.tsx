@@ -11,7 +11,7 @@ import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, foldWords, helperLine, isDone, listedStatus, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
+import { branchLabel, foldWords, helperLine, isDone, listedStatus, madeQuiet, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -385,7 +385,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
           <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
           <DoneChip s={s} now={now} />
-          {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
+          {(!s.orchestrator || s.bot) && <QuietChip quiet={madeQuiet(s)} />}
           <Listens sessionKey={s.key} />
           <AgentSeenChip seen={s.agentSeen} />
           <DoneAfterChip session={s} compact />

@@ -38,7 +38,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -83,7 +82,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -625,7 +623,6 @@
             ],
             "paused": false,
             "prompt": "Standing prompt for b-1.",
-            "quiet": true,
             "runs": [
               {
                 "at": 900,
@@ -670,7 +667,6 @@
             ],
             "paused": false,
             "prompt": "Standing prompt for b-2.",
-            "quiet": true,
             "runs": [
               {
                 "at": 900,
@@ -1215,7 +1211,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -1260,7 +1255,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -1843,7 +1837,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -1888,7 +1881,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -2470,7 +2462,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -2515,7 +2506,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -3166,7 +3156,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -3211,7 +3200,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -3834,7 +3822,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -3879,7 +3866,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -4492,7 +4478,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -4537,7 +4522,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -5098,7 +5082,6 @@
           ],
           "paused": false,
           "prompt": "Updated standing prompt for b-1.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -5145,7 +5128,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 1500,
@@ -5794,7 +5776,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-3.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -5846,7 +5827,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 1500,
@@ -6417,7 +6397,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-3.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,
@@ -6543,7 +6522,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-2.",
-          "quiet": true,
           "runs": [
             {
               "at": 1500,
@@ -6594,7 +6572,6 @@
           ],
           "paused": false,
           "prompt": "Standing prompt for b-3.",
-          "quiet": true,
           "runs": [
             {
               "at": 900,

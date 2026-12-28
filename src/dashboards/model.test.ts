@@ -142,7 +142,7 @@ describe('what an item’s actions pass on', () => {
   });
 
   it('says who keeps a dashboard on its bar, and what its Refresh does: a bot it wakes, a schedule it runs', () => {
-    const bot: BotItem = { id: 'b-1', slug: 'security', name: 'Security obligations', prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
+    const bot: BotItem = { id: 'b-1', slug: 'security', name: 'Security obligations', prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
     const schedule: ScheduleItem = { ...blankSchedule('/Users/me/projects/northwind-app'), id: 's-1', name: 'Collect security data', whenWords: 'Daily at 6:00', runs: [], asked: 0 };
     const byBot = keeperShown({ kind: 'bot', id: 'b-1' }, [bot], [schedule]);
     expect(byBot?.kind === 'bot' && byBot.bot).toBe(bot);

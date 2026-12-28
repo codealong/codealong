@@ -455,7 +455,7 @@ describe('sessionMenu', () => {
     expect(has(session(), 'Make it my own')).toBe(false);
     expect(has(session({ helper: { parent: 'claude:c:boss' }, archived: true }), 'Make it my own')).toBe(false);
     // An eligible local session can be put under a bot, right after Make it my own.
-    const secBot = { id: 'b-sec', slug: 'sec', name: 'Security', prompt: 'Watch.', folder: '', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
+    const secBot = { id: 'b-sec', slug: 'sec', name: 'Security', prompt: 'Watch.', folder: '', account: '', freshAfter: '', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
     const attachRun = vi.fn();
     const attachBot = { bots: [secBot], run: attachRun };
     expect(has(session(), 'Put under Security…', { attachBot })).toBe(true);
@@ -700,7 +700,25 @@ describe('sessionMenu', () => {
     expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], false);
   });
 
-  it('makes a session of yours Loud, and not a helper or a bot’s', () => {
+  it('says how much you hear of a bot’s session now of its bot', () => {
+    const bot = (heard?: 'quiet' | 'loud', current = true) => ({ id: 'b-1', name: 'Night', slug: 'night', n: 1, current, heard });
+    const checked = (over: Partial<Session>) => {
+      const acts = sessionActions(lane(), session(over), base);
+      return [acts.quiet?.checked, acts.loud?.checked];
+    };
+    // Its session is quiet after a turn that said nothing to you, whichever the bot is.
+    expect(checked({ bot: bot(), quiet: true })).toEqual([false, false]);
+    expect(checked({ bot: bot('quiet') })).toEqual([true, false]);
+    expect(checked({ bot: bot('loud'), quiet: true, loud: { at: 0, kind: 'loud' } })).toEqual([false, true]);
+    // One it had before isn't the bot any more.
+    expect(checked({ bot: bot('loud', false) })).toEqual([false, undefined]);
+    const quiet = vi.mocked(quietAhead);
+    quiet.mockClear();
+    sessionActions(lane(), session({ bot: bot(), quiet: true }), base).quiet?.run();
+    expect(quiet).toHaveBeenLastCalledWith(['claude:c:1'], true);
+  });
+
+  it('makes a session of yours Loud, and not a helper or one a bot had', () => {
     const loud = { at: 1, kind: 'loud' as const };
     const mark = vi.mocked(loudAhead);
     mark.mockClear();
@@ -712,7 +730,7 @@ describe('sessionMenu', () => {
     expect([marked.raise?.label, marked.loud?.checked]).toEqual(['Move to top', true]);
     marked.loud?.run();
     expect(mark).toHaveBeenLastCalledWith(['claude:c:1'], false);
-    for (const other of [{ archived: true }, { helper: { parent: 'claude:c:9' } }, { bot: { id: 'b-1', name: 'Night', slug: 'night', n: 1, current: true } }] as Partial<Session>[]) expect(sessionActions(lane(), session(other), base).loud).toBeUndefined();
+    for (const other of [{ archived: true }, { helper: { parent: 'claude:c:9' } }, { bot: { id: 'b-1', name: 'Night', slug: 'night', n: 1 } }] as Partial<Session>[]) expect(sessionActions(lane(), session(other), base).loud).toBeUndefined();
     // Of several, the ones that aren't are made so, and all are taken off together.
     const two = [session({ loud, raised: loud }), session({ key: 'claude:c:2' })];
     sessionsActions(two.map((s) => ({ lane: lane(), session: s })), { report }).loud?.run();

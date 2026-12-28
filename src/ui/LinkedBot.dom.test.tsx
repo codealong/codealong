@@ -21,13 +21,12 @@ const home: Bot = {
   folder: '/Users/me/projects/northwind-app',
   account: 'atlas',
   freshAfter: '1d',
-  quiet: true,
   paused: false,
   may: { send: true, start: true, wake: false },
   createdAt: 10,
   updatedAt: 40,
 };
-const card: BotItem = { id: ID, slug: 'patrol', name: 'Patrol', emoji: '🔎', prompt: '', folder: '', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '' };
+const card: BotItem = { id: ID, slug: 'patrol', name: 'Patrol', emoji: '🔎', prompt: '', folder: '', account: '', freshAfter: '', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '' };
 const wake: Schedule = {
   id: 's-wake',
   name: 'Weekday sweep',

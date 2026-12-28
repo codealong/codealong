@@ -252,7 +252,6 @@ describe('the session header’s place', () => {
       folder: '',
       account: '',
       freshAfter: '1d',
-      quiet: true,
       paused: false,
       may: { send: true, start: true, wake: false },
       createdAt: 0,
@@ -319,7 +318,7 @@ describe('the session header’s place', () => {
       { id: 'd-1', name: 'Obligations', project: 'Northwind' },
       { id: 'd-2', name: 'Release dashboard', project: ALL_PROJECTS },
     ];
-    const bot: BotItem = { id: 'b-sec', slug: 'security', name: 'Security', prompt: '', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '', dashboards: kept };
+    const bot: BotItem = { id: 'b-sec', slug: 'security', name: 'Security', prompt: '', folder: '', account: '', freshAfter: '1d', paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '', dashboards: kept };
     const header = (current: boolean, b: BotItem) => <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: { ...botRef, current } })} bot={b} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />;
     const chips = () => [...el.querySelectorAll<HTMLButtonElement>('.ca-sessinsp-links > .ca-keptchip')];
 

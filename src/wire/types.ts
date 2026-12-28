@@ -1571,11 +1571,10 @@ freshAfter: string,
  */
 helperDevice?: string, 
 /**
- * Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
- * turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
- * a reply, a post or a failure.
+ * How much you hear of its own turns. A turn that says nothing to you is no news whatever this
+ * says (voice.rs).
  */
-quiet: boolean, 
+heard?: Heard, 
 /**
  * Nothing wakes it: the schedules that would are skipped. You and other sessions can still
  * write to it.
@@ -1949,11 +1948,10 @@ freshAfter: string,
  */
 helperDevice?: string, 
 /**
- * Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
- * turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
- * a reply, a post or a failure.
+ * How much you hear of its own turns. A turn that says nothing to you is no news whatever this
+ * says (voice.rs).
  */
-quiet: boolean, 
+heard?: Heard, 
 /**
  * Nothing wakes it: the schedules that would are skipped. You and other sessions can still
  * write to it.
@@ -2039,7 +2037,7 @@ export type BotOp = { "op": "save", bot: Bot, } | { "op": "adopt", bot: Bot, ses
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.
  */
-shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "archive", id: string, archived: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, 
+shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "hear", id: string, heard: Heard, } | { "op": "archive", id: string, archived: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, 
 /**
  * The PR one of its choices merges when you pick it (merge.rs): as the bot names it, and
  * once GitHub has been asked (`merge::resolved`), as GitHub has it.
@@ -3856,6 +3854,8 @@ lasts: string,
  * thread is gone (codex/automations.rs).
  */
 problem?: string, };
+
+export type Heard = "quiet" | "loud" | "normal";
 
 export type Hearing = { session: string, who?: string, text?: string, gone?: boolean, line?: number, said?: string, told?: number, };
 
@@ -7252,8 +7252,8 @@ paged?: Raised,
  */
 urgent?: Raised, 
 /**
- * You made it Loud, the opposite of quiet: it goes ahead each time it waits on you, for as long
- * as you leave it so (`board::apply_raise`). A helper has that of the session it works for, named
+ * You made it Loud, the opposite of quiet, or its bot (`SessionBot::heard`): it goes ahead each
+ * time it waits on you, for as long as you leave it so (`board::apply_raise`). A helper has that of the session it works for, named
  * in `by`, and isn't Loud itself (`is_loud`). None from Macs before 2026-12-28.
  */
 loud?: Raised, 
@@ -7505,7 +7505,11 @@ paused?: boolean,
 /**
  * The bot's sessions ask before they change anything, as one is resumed too.
  */
-asksFirst?: boolean, };
+asksFirst?: boolean, 
+/**
+ * How much you hear of it. Normal from Macs before 2026-12-28, which had none of it.
+ */
+heard?: Heard, };
 
 export type SessionFiles = { bundles: Array<FileBundle>, };
 

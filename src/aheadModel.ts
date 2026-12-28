@@ -2,7 +2,7 @@
 // actions on top of a board or bar feed so every window shows changes immediately, and deciding
 // when each change has landed in a newer board or transcript and can be dropped.
 
-import { byRaise, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
+import { byRaise, madeQuiet, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
 import { asksYou, heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
 import { outOfLine, pageAnswered, pagedMidturn, takenUp, withLoud, withUrgent, type Ahead as AheadOf } from './raised';
@@ -280,6 +280,16 @@ function sessionPlaced(s: Session, c: Placing, at: number): Session {
   return { ...out, snoozedUntil: undefined, ...(back ? { status: 'unread' as const, statusSince: at } : {}) };
 }
 
+/** Quieted, or its bot, a finished turn is idle (board.rs, `apply_quiet`), and it's Loud no more. Made
+ *  heard again, one you haven't seen is Your turn again, which only the engine knows: the board brings
+ *  it. */
+function quieted(s: Session, quiet: boolean): Session {
+  if (madeQuiet(s) === quiet) return s;
+  const bot = s.bot?.current ? { ...s.bot, heard: quiet ? ('quiet' as const) : undefined } : s.bot;
+  const out = { ...s, bot, quiet };
+  return quiet ? { ...out, ...(s.loud ? withLoud(s, undefined) : {}), ...(s.status === 'unread' ? { status: 'idle' as const } : {}) } : out;
+}
+
 /** A session with this window's changes to it. */
 export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session {
   if (!changes) return s;
@@ -293,9 +303,7 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
     else if (c.kind === 'archive' && out.archived !== c.archived) out = { ...out, archived: c.archived };
     else if (c.kind === 'rename' && out.title !== c.title) out = { ...out, title: c.title, bot: out.bot?.current ? { ...out.bot, name: c.title } : out.bot };
     else if (c.kind === 'answer' && stillAsked(out, out.statusSince, c)) out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, ...pageAnswered(out) };
-    // Quieted, a finished turn is idle (board.rs, `apply_quiet`), and it's Loud no more. Made heard again, one you
-    // haven't seen is Your turn again, which only the engine knows: the board brings it.
-    else if (c.kind === 'quiet' && !!out.quiet !== c.quiet) out = { ...out, ...(c.quiet && out.loud ? withLoud(out, undefined) : {}), quiet: c.quiet, ...(c.quiet && out.status === 'unread' ? { status: 'idle' as const } : {}) };
+    else if (c.kind === 'quiet') out = quieted(out, c.quiet);
     else if (c.kind === 'label' && !labelled(out, c)) out = { ...out, labels: withLabels(out.labels ?? [], c.add, c.remove) };
     else if (places(c)) out = sessionPlaced(out, c, a.at);
     else if (c.kind === 'snooze' && !out.archived) {
@@ -632,7 +640,7 @@ export function boardView(boardAt: number | null, laneLists: Lane[][]): View {
       for (const lanes of laneLists) {
         for (const l of lanes) {
           const s = l.sessions.find((x) => x.key === key && !x.visitor);
-          if (s) return { title: s.title, status: s.status, statusSince: s.statusSince, lastPromptAt: s.lastPromptAt, archived: s.archived, asks: !!s.asks, snoozedUntil: s.snoozedUntil ?? null, aside: s.aside != null, answeredAt: s.sideAnswer?.at, quiet: !!s.quiet, raised: outOfLine(s), urgent: !!s.urgent, loud: !!s.loud, paged: s.paged, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), returnedQueued: s.returnedQueued?.map((m) => m.id), stuck: stuckMidTurn(s), labels: s.labels ?? [] };
+          if (s) return { title: s.title, status: s.status, statusSince: s.statusSince, lastPromptAt: s.lastPromptAt, archived: s.archived, asks: !!s.asks, snoozedUntil: s.snoozedUntil ?? null, aside: s.aside != null, answeredAt: s.sideAnswer?.at, quiet: madeQuiet(s), raised: outOfLine(s), urgent: !!s.urgent, loud: !!s.loud, paged: s.paged, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), returnedQueued: s.returnedQueued?.map((m) => m.id), stuck: stuckMidTurn(s), labels: s.labels ?? [] };
         }
       }
       return undefined;

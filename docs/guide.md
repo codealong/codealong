@@ -5424,7 +5424,8 @@ you bring it back.
 With notifications on (*A notification when a session asks you something*), your phone is told each
 time it stops, not only when it asks you something. It brings back nothing you've seen and wakes no
 snooze. What a helper of a Loud session asks you goes
-ahead with it, though the helper isn't Loud itself. A bot's sessions can't be Loud. One moved to
+ahead with it, though the helper isn't Loud itself. Of a bot's session, Loud and Quiet are said of the
+bot, whichever session it goes on in (*Bots*). One moved to
 another account stays Loud, and one on another device is made so on its Mac, which needs a Codealong
 that knows of it: a device from before lists a Loud session as one you moved to the top.
 
@@ -8783,9 +8784,8 @@ sight, as a helper's, unless you pick a place; `--in`; a new session of it start
 none of the accounts it starts on can start there, the place kept for later, and a start fails,
 saying so, where it can't start out of sight either), its standing prompt, how long a session of
 it goes on, what it keeps watch over as an orchestrator (*An orchestrator*; `--watch`), whether its
-sessions are quiet (a new bot's are; whatever this says, a turn that says nothing to you isn't
-Your turn: see below; `--quiet=no`), and what it may do). Its face is what its sessions and their
-helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
+own turns are Quiet, Normal, as a new bot's are, or Loud (below; `--quiet`, `--loud`), and what it may
+do). Its face is what its sessions and their helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
 its settings, which opens a picker. An emoji: the decision model picks one for its name once you've
 named it (one its account's boundary and its folder's project let read it), and the picker shows
 the others it ranked side by side, with yours first, to take one of (↻ there asks again, for its name
@@ -8874,8 +8874,16 @@ another session's message) says nothing to you unless its session runs `codealon
 (`--about` a session, todo, PR or schedule it's about), which its sessions are told to keep for what
 finished, failed or changed the plan, or a question none of its helpers is already asking; never to
 pass on a question a helper is asking you itself, nor to say it's still at work. So its session is quiet after a turn
-that said nothing to you, and Your turn after a reply, something it said, or a turn that failed. A
-helper of a bot's waiting on you isn't news to the bot: you see the helper under the bot's row. A
+that said nothing to you, and Your turn after a reply, something it said, or a turn that failed.
+
+How much you hear of that is yours to say, in its settings or in the menu of the session it has:
+**Quiet**, and what it says is only in its conversation, for when you look, the bot waiting on you
+when it needs you alone; **Normal**, as above; or **Loud** (*Loud*), and it goes ahead of the rest each
+time it waits on you, and your phone is told what it said. It's the bot's, whichever session it goes on
+in, and a Loud session made a bot makes a Loud bot. Only you make one Loud, as of a session: `codealong
+bot edit <bot> --loud` is turned down in any session.
+
+A helper of a bot's waiting on you isn't news to the bot: you see the helper under the bot's row. A
 helper whose turn ended on a question for you isn't waiting on you anywhere you'd see, so the bot
 asks it for the helper (below).
 `codealong bot status "<line>"` keeps its one-line status, over its conversation;

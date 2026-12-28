@@ -710,7 +710,7 @@ function withExperiments(board) {
       var slug = orchName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       if (latest && !orch.off) Object.assign(latest, { bot: { id: orchBot, slug: slug, name: orchName, emoji: '🧭', n: 3, current: true, paused: false }, emblem: face });
       out.bots = (out.bots || []).concat([{
-        id: orchBot, slug: slug, name: orchName, emoji: '🧭', face: face, prompt: 'You’re Codealong’s orchestrator for ' + (project || 'All projects') + '.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false,
+        id: orchBot, slug: slug, name: orchName, emoji: '🧭', face: face, prompt: 'You’re Codealong’s orchestrator for ' + (project || 'All projects') + '.', folder: '', account: '', freshAfter: '1d', paused: false,
         may: { send: false, start: false, wake: false }, createdAt: 0, updatedAt: 0, session: latest && !orch.off ? latest.key : undefined, n: 3, waiting: 0, triggers: [id], past: [], runs: [], notes: '/Users/me/Library/Application Support/Codealong/bots/' + orchBot + '/notes.md',
       }]);
     }
@@ -821,13 +821,13 @@ function withBots(out, opts) {
   out.bots = (out.bots || []).concat([
     {
       id: 'b-rel', slug: 'release', name: 'Release captain', emoji: '🚀', face: { emoji: '🚀', name: 'Release captain' }, prompt: 'You’re Kestrel’s release captain. When a release is tagged, draft its notes from the PRs merged since the last one, and open them as a PR. Never merge or tag a release yourself.',
-      folder: kestrel.path, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
+      folder: kestrel.path, account: '', freshAfter: '1d', paused: false, may: { send: true, start: true, wake: false }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
       n: 6, waiting: 0, triggers: ['s-bot-rel'], nextAt: now + 4 * day, past: [{ key: 'claude:claude:rel-6', n: 6, from: now - 3 * day - 8 * hour, to: now - 3 * day, ended: 'done' }], runs: [],
       project: kestrel.project, worktree: kestrel.id, notes: notes + 'b-rel/notes.md', notesAt: now - 3 * day,
     },
     {
       id: sec.id, slug: sec.slug, name: sec.name, emoji: sec.emoji, face: secFace, drawn: opts.drawn ? now - 2 * day : undefined, prompt: 'You keep Northwind’s security obligations: triage new advisories, keep the main checkouts current, and post the monthly alert counts. Start a helper for each item that needs work, and keep your notes current.',
-      folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true, wake: false }, createdAt: now - 21 * day, updatedAt: now - day,
+      folder: home.lane.path, account: '', freshAfter: '1d', paused: !!opts.paused, may: { send: true, start: true, wake: false }, createdAt: now - 21 * day, updatedAt: now - day,
       session: key, n: 14, since: now - 6 * hour, waiting: opts.waiting ? 1 : 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
       queued: opts.waiting ? { at: now - 20 * min, why: ['Vulnerability scan: Its watch found: GHSA-9q2x'], files: [], todos: [], messages: ['A new advisory showed up: triage it.'] } : undefined,
       past: [past(13, 30 * hour, 6 * hour, 'stale', true), past(12, 50 * hour, 30 * hour, 'fresh')],
@@ -1546,7 +1546,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'bot_template') {
       var over = (args || {}).project;
       var named = over ? over + ' orchestrator' : 'Orchestrator';
-      return Promise.resolve({ id: '', slug: named.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: named, emoji: '🧭', prompt: "You're Codealong's orchestrator for " + (over || 'All projects') + ': you keep watch over its sessions for your user. Each time you’re woken, run a tick as the codealong skill’s references/orchestrate.md says.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: false, start: false, wake: false }, createdAt: 0, updatedAt: 0 });
+      return Promise.resolve({ id: '', slug: named.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: named, emoji: '🧭', prompt: "You're Codealong's orchestrator for " + (over || 'All projects') + ': you keep watch over its sessions for your user. Each time you’re woken, run a tick as the codealong skill’s references/orchestrate.md says.', folder: '', account: '', freshAfter: '1d', paused: false, may: { send: false, start: false, wake: false }, createdAt: 0, updatedAt: 0 });
     }
     // The emoji picked for a bot's name (emblems.rs `suggest_for_bot`), likeliest first.
     // `window.__BOT_EMOJI_DELAY__` (ms) holds the answer back, as a decision model takes its time.

@@ -347,6 +347,27 @@ pub struct BotConversation {
     pub start: u32,
 }
 
+/// How much you hear of a bot's own turns, whichever of its sessions takes them (`SessionBot::heard`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum Heard {
+    /// Only what needs you: what it says to you is in its conversation, for when you look.
+    Quiet,
+    /// It's ahead of the rest each time it waits on you, as a Loud session is (`Session::loud`).
+    Loud,
+    /// What it says to you is Your turn. Also what a later build's reads as.
+    #[default]
+    #[serde(other)]
+    Normal,
+}
+
+impl Heard {
+    pub fn is_normal(&self) -> bool {
+        *self == Heard::Normal
+    }
+}
+
 /// A bot as another device lists it: who it is, what it's at, what it asks you, and whether its
 /// conversation has more since it was read (`said`). Cut from the engine's `BotItem`, which has
 /// what only its Mac's windows show (its settings, its schedules, its runs). Every field reads as

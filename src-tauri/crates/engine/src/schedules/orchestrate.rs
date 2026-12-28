@@ -65,7 +65,6 @@ pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, may: crat
         account: account.trim().to_string(),
         model: model.filter(|m| !m.trim().is_empty()),
         fresh_after: FRESH_AFTER.to_string(),
-        quiet: true,
         may,
         ..crate::bots::Bot::default()
     }
@@ -135,7 +134,7 @@ pub(crate) fn adopt_in(support: &std::path::Path, cfg: &Config, now: i64) -> any
         if !bots.bots.iter().any(|b| b.id == id) {
             // What it was let do, said on its schedule then, is its bot's.
             let may = crate::bots::May { send: scope.send, start: scope.start, wake: false };
-            let mut b = crate::bots::Bot { id: id.clone(), effort: s.run.effort.clone(), place: s.run.place, quiet: s.quiet, fresh_after: s.run.fresh_after.clone(), ..bot(&scope, &s.run.account, s.run.model.clone(), may, &bots) };
+            let mut b = crate::bots::Bot { id: id.clone(), effort: s.run.effort.clone(), place: s.run.place, fresh_after: s.run.fresh_after.clone(), ..bot(&scope, &s.run.account, s.run.model.clone(), may, &bots) };
             // An account it ran on that's gone since: Auto picks one at each start.
             if crate::bots::check(&b, cfg).is_err() {
                 (b.account, b.model, b.effort) = (String::new(), None, None);
@@ -877,7 +876,7 @@ mod tests {
     }
 
     /// A new orchestrator's bot is named for what it keeps watch over, or with a number where a bot
-    /// of yours has that name, wears a compass, is quiet, uses `FRESH_AFTER`, and may do what
+    /// of yours has that name, wears a compass, uses `FRESH_AFTER`, and may do what
     /// was asked; its schedule, named for the watch, wakes it.
     #[test]
     fn an_orchestrators_bot_is_named_as_it_is_and_may_do_what_was_asked() {
@@ -886,7 +885,7 @@ mod tests {
         let none = crate::bots::File::default();
         let b = bot(&scope, "codex", Some("gpt-6".into()), may, &none);
         assert_eq!((b.name.as_str(), b.slug.as_str(), b.emoji.as_str(), b.account.as_str(), b.model.as_deref()), ("Web orchestrator", "web-orchestrator", EMOJI, "codex", Some("gpt-6")));
-        assert!(b.quiet && b.fresh_after == FRESH_AFTER && b.may.send && !b.may.start && b.folder.is_empty());
+        assert!(b.heard.is_normal() && b.fresh_after == FRESH_AFTER && b.may.send && !b.may.start && b.folder.is_empty());
         assert!(b.prompt.starts_with(PROMPT_OPENS) && b.prompt.contains("orchestrate.md"));
         let mine = crate::bots::File { bots: vec![crate::bots::Bot { name: "Web Orchestrator".into(), slug: "mine".into(), ..Default::default() }] };
         assert_eq!(bot(&scope, "", None, may, &mine).name, "Web orchestrator 2");
@@ -1188,7 +1187,7 @@ mod tests {
 
         assert_eq!(adopt_in(&dir, &cfg, 100).unwrap(), 1);
         let b = crate::bots::load_in(&dir).unwrap().bots.into_iter().find(|b| b.id == "b-web1").expect("its bot");
-        assert_eq!((b.name.as_str(), b.model.as_deref(), b.may.send, b.may.start, b.quiet), ("Web orchestrator 2", Some("opus"), true, false, true));
+        assert_eq!((b.name.as_str(), b.model.as_deref(), b.may.send, b.may.start), ("Web orchestrator 2", Some("opus"), true, false));
         let runs = crate::schedules::load_runs_in(&dir).unwrap();
         let kept = &runs.of["b-web1"];
         assert_eq!((kept.thread.as_deref(), kept.thread_since, kept.n, kept.was.len()), (Some("claude:claude:t1"), Some(5), 2, 1));
