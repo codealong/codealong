@@ -4,17 +4,17 @@
 
 import { ago } from '../format';
 import { dueWords } from '../due';
-import { sessionWhy } from '../lanes';
 import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
 import { GROUP_WORD, statusTime, type TodoRow } from '../quick';
+import { queueWants } from '../queueView';
 import { botRowWhy, type BotRow } from '../quickBots';
 import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
 import { sureness, toSessionSuggestion, type Suggestion, type suggestionWords } from '../route';
 import { skillWhere } from '../skills';
 import { todoAgent } from '../todos';
-import type { Lane, PrItem, Route } from '../types';
+import type { Board, Lane, PrItem, Route } from '../types';
 import { DeviceBadge } from './DeviceBadge';
 import { SnoozeChip } from './LaneRow';
 import { AheadChips } from './RaisedChips';
@@ -36,6 +36,8 @@ export interface RowsShown {
   /** The rows ⌘1 to ⌘9 reach, in order. */
   numbered: Row[];
   now: number;
+  /** The open questions on the same queue rows as the main window. */
+  bots?: Board['bots'];
   /** Jev's answer for what's typed, and the one before it, which stands while the next is worked out. */
   route: Route | null;
   lastRoute: Route | null;
@@ -440,7 +442,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         {r.said ? (
           <SaidText said={r.said} className="ca-quick-row-why is-said" />
         ) : (
-          <span className="ca-quick-row-why">{sessionWhy(s2.detail, s2.headline, now)}</span>
+          <span className="ca-quick-row-why">{queueWants(s2, r.group === 'needs' || r.group === 'top' ? list.bots : undefined, now)}</span>
         )}
       </span>
       {s2.archived && (

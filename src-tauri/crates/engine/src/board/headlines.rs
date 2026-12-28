@@ -143,8 +143,10 @@ pub fn headline_with(bay: Bay, sessions: &[Session], pr: Option<&Pr>, git: Optio
     let first = |st: Status| sessions.iter().find(|s| s.status == st);
     match bay {
         Bay::Needs => {
-            let asking = sessions.iter().find(|s| s.midturn_wait().is_some());
-            session_headline_with(asking.or_else(|| first(Status::Needs)).or_else(|| first(Status::Error)).expect("needs bay has an agent that needs you"), hooks)
+            // A page takes precedence. A bot's questions take their place in the usual queue.
+            let asking = sessions.iter().find(|s| s.paged_midturn())
+                .or_else(|| sessions.iter().find(|s| s.status == Status::Needs || s.midturn_wait().is_some()));
+            session_headline_with(asking.or_else(|| first(Status::Error)).expect("needs bay has an agent that needs you"), hooks)
         }
         Bay::Working => session_headline_with(first(Status::Working).expect("working bay has a working session"), hooks),
         Bay::Unread => session_headline_with(first(Status::Unread).expect("unread bay has an unread session"), hooks),

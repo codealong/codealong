@@ -1803,6 +1803,10 @@ mod tests {
             last_activity: NOW - active * MIN,
             ..crate::fixtures::session(&Session::key_for(Harness::Claude, "claude", id))
         };
+        let asking = |place: &str, id: &str| {
+            let bot = crate::model::SessionBot { id: id.into(), current: true, asked_at: Some(NOW - 8 * MIN), ..Default::default() };
+            Session { bot: Some(bot), ..at(place, id, Status::Working, 40, 1) }
+        };
         let said = |s: Session, excerpt: &str| Session { excerpt: Some(excerpt.into()), ..s };
         let helping = |s: Session, parent: &str, yours: bool| Session { helper: Some(Helper { parent: Some(Session::key_for(Harness::Claude, "claude", parent)), yours, ..Default::default() }), ..s };
         let mut sessions = vec![
@@ -1887,6 +1891,11 @@ mod tests {
             ahead(RaisedAs::Paged, NOW - MIN, said(at("paged", "midturn", Status::Working, 40, 2), "`npm run deploy`")),
             Session { paged: Some(Raised { at: NOW - 2 * MIN, kind: RaisedAs::Paged, agent: true, ..Default::default() }), ..said(at("paged", "midturn-without-why", Status::Working, 41, 3), "`npm run roll-back`") },
             said(at("paged", "working-beside", Status::Working, 5, 1), "`npm test`"),
+            // A working bot asks on its own, snoozed, or behind a longer-waiting approval.
+            asking("asking", "atlas"),
+            Session { snoozed_until: Some(NOW + MIN), ..asking("later", "kestrel") },
+            asking("together", "heron"),
+            said(at("together", "older", Status::Needs, 20, 15), "Bash · `make test`"),
             Session { raised: Some(Raised { at: NOW - 3 * MIN, ..Default::default() }), ..said(at("unread", "raised-before", Status::Unread, 100, 150), "Whenever.") },
             Session { raised: Some(Raised { at: NOW - 4 * MIN, agent: true, ..Default::default() }), ..said(at("unread", "raised-by-an-agent-before", Status::Unread, 50, 60), "When you can.") },
             // Nothing active: the one last active speaks for the worktree, whichever was prompted
@@ -1922,7 +1931,7 @@ mod tests {
         sessions.retain(|s| Some(s.key.as_str()) != without);
         let places = [
             "needs", "failed", "working", "paged", "unread", "idle", "review", "draft", "approved", "changes", "merged", "closed", "review-at-work", "visited", "visitors-home", "visited-only", "reused", "empty", "dirty", "committed",
-            "committed-undated", "makers-home",
+            "committed-undated", "makers-home", "asking", "later", "together",
         ];
         let mut seeds: Vec<LaneSeed> = places.iter().map(|p| LaneSeed { callsign: p.to_string(), ..seed(&format!("/r/spark-{p}"), p) }).collect();
         seeds.push(LaneSeed { callsign: "made".into(), ..seed(&format!("/private/tmp/claude-501/-r-spark-makers-home/{MAKER}/scratchpad/spark-made"), "made") });

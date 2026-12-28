@@ -339,10 +339,14 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
   if (out === s) return s;
   // What it waited on goes with the status that said so.
   if (out.need !== needOf(out)) out = { ...out, need: needOf(out) };
-  // The headline names the session, after what it's doing or that it paged you.
-  if (out.status === s.status && out.title === s.title && !!out.paged === !!s.paged) return out;
+  if (sameHeadline(out, s)) return out;
   const [headline, detail] = sessionHeadline(out);
   return { ...out, headline, detail };
+}
+
+/** Snoozing a working bot puts its questions away while its turn continues. */
+function sameHeadline(a: Session, b: Session): boolean {
+  return a.status === b.status && a.title === b.title && !!a.paged === !!b.paged && midturnWait(a) === midturnWait(b);
 }
 
 /** The lanes with this window's changes to their sessions, each lane's bay and sentence worked
@@ -356,9 +360,7 @@ export function lanesAhead(lanes: Lane[], changes: Ahead[]): Lane[] {
     const sessions = l.sessions.map((s) => sessionAhead(s, by.get(s.key)));
     if (sessions.every((s, i) => s === l.sessions[i])) return l;
     changed = true;
-    // The lane's status and sentence come from its sessions' statuses and headlines; a snooze
-    // alone leaves them.
-    const moved = sessions.some((s, i) => s.status !== l.sessions[i].status || s.archived !== l.sessions[i].archived || s.title !== l.sessions[i].title || midturnWait(s) !== midturnWait(l.sessions[i]));
+    const moved = sessions.some((s, i) => s.archived !== l.sessions[i].archived || !sameHeadline(s, l.sessions[i]));
     return moved ? relaned(l, sessions) : { ...l, sessions };
   });
   return changed ? out : lanes;

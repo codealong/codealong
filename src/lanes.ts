@@ -618,6 +618,11 @@ export function bayOf(sessions: Session[], pr: Pr | null): [Bay, Status] {
   return ['idle', 'idle'];
 }
 
+/** A page takes precedence. A bot's questions take their place in the usual queue. */
+function firstNeedingYou(ordered: Session[]) {
+  return ordered.find(pagedMidturn) ?? ordered.find((s) => s.status === 'needs' || needsMidturn(s)) ?? ordered.find((s) => s.status === 'error');
+}
+
 /**
  * The sentence for a lane whose status changed under the filter. As in the engine (board.rs,
  * `headline`), an agent bay takes its sentence from the first agent with that status in the
@@ -627,8 +632,7 @@ function headlineFor(bay: Bay, own: Session[], pr: Pr | null, since: string): [s
   // In the engine's order, whatever order they came in: a lane changed ahead of the engine
   // (ahead.ts) keeps its sessions where they were.
   const ordered = [...own].sort(bySession);
-  const first = (...statuses: Status[]) => statuses.map((st) => ordered.find((s) => s.status === st)).find((s) => s != null);
-  const agent = bay === 'needs' ? (ordered.find(needsMidturn) ?? first('needs', 'error')) : bay === 'working' || bay === 'unread' ? first(bay) : undefined;
+  const agent = bay === 'needs' ? firstNeedingYou(ordered) : bay === 'working' || bay === 'unread' ? ordered.find((s) => s.status === bay) : undefined;
   if (agent) return [agent.headline, agent.detail];
   if (pr && bay === 'merged') return [`#${pr.number} ${pr.state === 'closed' ? 'closed' : 'merged'}`, null];
   if (pr && bay === 'review') return [pr.checks.failed > 0 ? `#${pr.number} · checks failing` : `#${pr.number} ${pr.title}`, null];
@@ -921,7 +925,7 @@ export function relaned(lane: Lane, sessions: Session[]): Lane {
   const [bay, glyph] = bayOf(own, lane.pr);
   const next = { ...lane, sessions, bay, glyph };
   if (bay === 'needs' || bay === 'working' || bay === 'unread') {
-    const first = (bay === 'needs' ? own.find(needsMidturn) : undefined) ?? own.find((s) => s.status === glyph) ?? (bay === 'needs' ? own.find((s) => s.status === 'error') : undefined);
+    const first = bay === 'needs' ? firstNeedingYou(own) : own.find((s) => s.status === glyph);
     if (first) return { ...next, headline: first.headline, detail: first.detail };
   }
   if (bay === 'idle') {

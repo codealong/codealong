@@ -177,6 +177,17 @@ describe('lanesAhead', () => {
     expect([woke.sessions[1].snoozedUntil, woke.sessions[1].status]).toEqual([undefined, 'unread']);
   });
 
+  it('updates both headlines immediately when snoozing or waking a working bot with questions', () => {
+    const bot = { id: 'b-watch', slug: 'watch', name: 'Watch', n: 1, current: true, askedAt: NOW - 10_000 };
+    const asking = '`claude` asks you · Task a';
+    const working = '`claude` · Task a';
+    const start = lane([session('a', 'working', { bot, headline: asking })]);
+    const [later] = lanesAhead([start], [change({ kind: 'snooze', keys: ['a'], until: NOW + 60_000 })]);
+    expect([later.bay, later.headline, later.sessions[0].headline]).toEqual(['working', working, working]);
+    const [back] = lanesAhead([later], [change({ kind: 'snooze', keys: ['a'], until: null })]);
+    expect([back.bay, back.headline, back.sessions[0].headline]).toEqual(['needs', asking, asking]);
+  });
+
   it('sets aside a session that needs you, and nothing else', () => {
     const lanes = [lane([session('q', 'needs', { need: 'question' }), session('u', 'unread'), session('w', 'working')])];
     const [l] = lanesAhead(lanes, [change({ kind: 'aside', keys: ['q', 'u', 'w'] })]);
