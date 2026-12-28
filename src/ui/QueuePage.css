@@ -68,8 +68,9 @@
   max-width: 160px;
   height: 20px;
 }
+/* In a narrow list its words give way before the title, on one line or two. */
 @container board (max-width: 520px) {
-  .ca-queuerow.is-slim .ca-queuerow-reply {
+  .ca-queuerow.ca-lane .ca-queuerow-reply {
     max-width: 104px;
   }
 }
@@ -87,9 +88,9 @@
   color: var(--ink-2);
 }
 
-/* Talk, at the head's end, and while a talk is on, in the green of hearing. */
+/* Talk, at the head's end after View, where the title's own margin puts them both (ListBar.css), and
+   while a talk is on, in the green of hearing. */
 .ca-queue-talk {
-  margin-left: auto;
   height: 32px;
   border-radius: var(--radius-pill);
 }

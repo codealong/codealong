@@ -24,6 +24,8 @@
   until(function () { return rows().length > 5 && at() === 0 && !!talk(); }, 20000, 'the list, and Talk')
     .then(function () {
       check('Talk is at the list’s head, whole', talk().textContent.trim() === 'Talk' && talk().getBoundingClientRect().right <= q('.ca-queue').getBoundingClientRect().right, talk().textContent);
+      var gap = talk().getBoundingClientRect().left - q('.ca-queue .ca-viewmenu-btn').getBoundingClientRect().right;
+      check('View is right beside it, at the head’s end', gap >= 0 && gap <= 12, gap + 'px between them');
       talk().click();
       return until(function () { return calls('open_call').length === 1; }, 3000, 'the call window');
     })
