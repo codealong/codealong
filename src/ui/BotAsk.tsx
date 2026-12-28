@@ -33,7 +33,7 @@ import { BotWords } from './BotWords';
 import { Button, Chip, cx, Icon } from './primitives';
 import { BotArchiveChoice, type ArchiveNote } from './BotArchiveChoice';
 import { BotMergeChoice, type MergeNote } from './BotMergeChoice';
-import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks } from './QuestionList';
+import { editingText, FoldQuestions, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks, writeAnswersDraft, type Picking } from './QuestionList';
 import { QuestionsCard } from './QuestionsCard';
 import { takesReply } from './replyWays';
 
@@ -288,6 +288,9 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
   const draft = botAskDraftKey(bot.id, askKey);
   const [kept] = useState(() => readAnswers(readDraft(draft), askKey));
   const [unchecked, setUnchecked] = useState<string[]>(() => kept?.unchecked ?? []);
+  const uncheckedNow = useRef(unchecked);
+  uncheckedNow.current = unchecked;
+  const picksRef = useRef<{ current: Picking } | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const advanceRef = useRef(advance);
@@ -295,13 +298,28 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, advance, moreCoun
   const nextStep = (goNext: boolean) => (goNext ? advanceRef.current?.onDone : undefined);
   // Only the bot's final open ask moves the outer queue on; earlier ones surface the next ask.
   const leafAdvance = moreCount === 0 ? advance : undefined;
-  const toggleUnchecked = (key: string, on: boolean) => setUnchecked((prev) => (on ? prev.filter((k) => k !== key) : prev.includes(key) ? prev : [...prev, key]));
+  const toggleUnchecked = (key: string, on: boolean) => {
+    const cur = uncheckedNow.current;
+    const next = on ? cur.filter((k) => k !== key) : cur.includes(key) ? cur : [...cur, key];
+    uncheckedNow.current = next;
+    setUnchecked(next);
+    if (picksRef.current) writeAnswersDraft(draft, askKey, picksRef.current.current, next);
+  };
   // The choice that merges a PR or archives sessions is its own card with its own button, never a
   // pick that Answer sends: the engine refuses that.
   const { cardOption, hasCard, settled, lead } = useAskLead(bot.id, ask, askKey, draft, busy, setBusy, setFailed, compact, leafAdvance, onClosed, unchecked, toggleUnchecked);
   const questions = useMemo(() => (cardOption ? ask.questions.map((q) => ({ ...q, options: q.options.filter((o) => o.label !== cardOption) })) : ask.questions), [ask.questions, cardOption]);
-  const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }));
-  useQuestionDraftSync(draft, askKey, questions, p, { unchecked, setUnchecked });
+  const p = useQuestionPicks(
+    questions,
+    () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }),
+    undefined,
+    (next) => writeAnswersDraft(draft, askKey, next, uncheckedNow.current),
+  );
+  picksRef.current = p.current;
+  useQuestionDraftSync(draft, askKey, questions, p, (next) => {
+    uncheckedNow.current = next;
+    setUnchecked(next);
+  });
   const { at, answers, answered, next, go } = p;
   const allAnswered = answered.every(Boolean);
   // Words of your own typed where the keyboard goes (the peek, Write…) are in the draft every

@@ -33,40 +33,64 @@ export function FoldQuestions({ folded, onFold }: { folded: boolean; onFold: (on
   return <Button variant="ghost" size="sm" icon={folded ? 'chevron-up' : 'chevron-down'} className="ca-approval-fold" aria-expanded={!folded} aria-label={folded ? 'Show the questions' : 'Minimize'} title={folded ? 'Show the questions' : 'Minimize, to read the conversation while you think'} onClick={() => onFold(!folded)} />;
 }
 
+/** Persists a question box's local picks, typed own answers, active step, and optional unchecked
+ *  archive keys to `drafts.ts`. Called only from user edits in this window — never from inbound
+ *  `storage` syncs — so two windows open on the same ask never echo stale drafts over each other. */
+export function writeAnswersDraft(draft: string, call: string, picking: Picking, unchecked?: readonly string[]): void {
+  const text = writtenAnswers({
+    call,
+    picks: picking.picks,
+    own: picking.own,
+    at: picking.at,
+    ...(unchecked?.length ? { unchecked: [...unchecked] } : {}),
+  });
+  if (text !== readDraft(draft)) writeDraft(draft, text);
+}
+
 /** Synchronizes a question box's picks, typed own answers, and active step with `drafts.ts` across
- *  switches and windows (shared by `SessionApproval` and `BotAskOver`). */
+ *  switches and windows (shared by `SessionApproval` and `BotAskOver`): clears a leftover draft
+ *  from an earlier call, prunes stored picks when a waiting call's choices change, and applies
+ *  inbound cross-window updates without writing back. */
 export function useQuestionDraftSync(
   draft: string,
   call: string,
   questions: Question[],
   p: QuestionPicks,
-  archive?: { unchecked: readonly string[]; setUnchecked: (keys: string[]) => void },
+  onUnchecked?: (keys: string[]) => void,
 ): void {
-  const { picks, own, at, asked, setPicks, setOwn, setStep } = p;
+  const { shape, apply } = p;
   const questionsNow = useLatest(questions);
-  const setUncheckedNow = useLatest(archive?.setUnchecked);
-  const uncheckedSig = archive?.unchecked.join('\0') ?? '';
-  const heard = useRef<string | null>(null);
+  const applyNow = useLatest(apply);
+  const onUncheckedNow = useLatest(onUnchecked);
+  // Drop any draft left behind by a previous call on the same session once the new call mounts.
   useEffect(() => {
-    const unchecked = uncheckedSig ? uncheckedSig.split('\0') : undefined;
-    const text = writtenAnswers({ call, picks, own, at, ...(unchecked?.length ? { unchecked } : {}) });
-    if (text === heard.current) return;
-    heard.current = null;
-    if (text !== readDraft(draft)) writeDraft(draft, text);
-  }, [draft, call, picks, own, at, uncheckedSig]);
+    const raw = readDraft(draft);
+    if (raw && !readAnswers(raw, call)) writeDraft(draft, '');
+  }, [draft, call]);
+  // When a waiting call's questions change options in place, prune picks no longer offered from
+  // the stored draft without clobbering newer typed words or archive exclusions.
+  const prevShape = useRef(shape);
+  useEffect(() => {
+    if (prevShape.current === shape) return;
+    prevShape.current = shape;
+    const stored = readAnswers(readDraft(draft), call);
+    if (!stored) return;
+    const pruned = stillOffered(questionsNow.current, stored.picks);
+    if (JSON.stringify(pruned) === JSON.stringify(stored.picks)) return;
+    writeAnswersDraft(draft, call, { picks: pruned, own: stored.own, at: stored.at }, stored.unchecked);
+  }, [draft, call, shape, questionsNow]);
   useEffect(
     () =>
       onDraftChange(draft, (text) => {
         const there = text ? readAnswers(text, call) : { call, picks: {}, own: {}, at: 0 };
         if (!there) return;
-        const offered = stillOffered(questionsNow.current, there.picks);
-        heard.current = writtenAnswers({ ...there, picks: offered });
-        setPicks(offered);
-        setOwn(there.own);
-        setStep({ asked, at: there.at });
-        setUncheckedNow.current?.(there.unchecked ?? []);
+        const qs = questionsNow.current;
+        const offered = stillOffered(qs, there.picks);
+        const at = Math.min(there.at, Math.max(0, qs.length - 1));
+        applyNow.current({ picks: offered, own: there.own, at });
+        onUncheckedNow.current?.(there.unchecked ?? []);
       }),
-    [draft, call, asked, questionsNow, setPicks, setOwn, setStep, setUncheckedNow],
+    [draft, call, questionsNow, applyNow, onUncheckedNow],
   );
 }
 
@@ -235,24 +259,33 @@ const offeredNone = (): string[] => [];
  *  (`QuestionSteps`), from `first`, and the answers they make: each choice its own label, your
  *  words one more. A question you haven't touched has the choices `offered` picks for it (another
  *  session's suggestions). */
-export function useQuestionPicks(questions: Question[], first: () => Picking, offered: (q: Question) => string[] = offeredNone) {
+export function useQuestionPicks(
+  questions: Question[],
+  first: () => Picking,
+  offered: (q: Question) => string[] = offeredNone,
+  onEdit?: (next: Picking) => void,
+) {
   const [start] = useState(first);
   // Your picks, by question; a question you haven't touched has the ones offered for it.
   const [picks, setPicks] = useState(start.picks);
   // The questions as they were when you picked, so picks no longer offered go as they change.
   const shape = JSON.stringify(questions.map((q) => [q.question, !!q.multiSelect, q.options.map((o) => o.label)]));
   const [pickedAmong, setPickedAmong] = useState(shape);
+  const shownPicks = pickedAmong !== shape ? stillOffered(questions, picks) : picks;
   if (pickedAmong !== shape) {
     setPickedAmong(shape);
-    setPicks((all) => stillOffered(questions, all));
+    setPicks(shownPicks);
   }
   const [own, setOwn] = useState(start.own);
-  const chosenFor = (q: Question): string[] => picks[q.question] ?? offered(q);
+  const chosenFor = (q: Question): string[] => shownPicks[q.question] ?? offered(q);
   // The question showing, for the questions it was picked among: another set starts at the first.
   const asked = questions.map((q) => q.question).join('\n');
   const [step, setStep] = useState({ asked, at: start.at });
-  const at = step.asked === asked ? Math.min(step.at, questions.length - 1) : 0;
-  const go = (i: number) => setStep({ asked, at: i });
+  const at = step.asked === asked ? Math.min(step.at, Math.max(0, questions.length - 1)) : 0;
+  // Latest committed state so consecutive edits or inbound syncs in one tick compose cleanly.
+  const current = useRef<Picking>({ picks: shownPicks, own, at });
+  current.current = { picks: shownPicks, own, at };
+  const onEditNow = useLatest(onEdit);
   const answers: Answers = {};
   for (const q of questions) {
     const words = (own[q.question] ?? '').trim();
@@ -270,27 +303,39 @@ export function useQuestionPicks(questions: Question[], first: () => Picking, of
   const ready = Object.keys(answers).length > 0 && missing.length === 0;
   // Where Next goes, while another question has no answer; with none, what's left is to answer.
   const next = nextQuestion(answered, at);
+  const apply = (nextState: Picking) => {
+    current.current = nextState;
+    setPicks(nextState.picks);
+    setOwn(nextState.own);
+    setStep({ asked, at: nextState.at });
+  };
+  const commit = (nextState: Picking) => {
+    apply(nextState);
+    onEditNow.current?.(nextState);
+  };
+  const go = (i: number) => commit({ ...current.current, at: i });
   const pick = (q: Question, label: string) => {
-    setPicks((all) => {
-      const chosen = all[q.question] ?? offered(q);
-      const next = q.multiSelect ? (chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label]) : [label];
-      return { ...all, [q.question]: next };
-    });
+    const cur = current.current;
+    const chosen = cur.picks[q.question] ?? offered(q);
+    const nextChosen = q.multiSelect ? (chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label]) : [label];
+    const nextPicks = { ...cur.picks, [q.question]: nextChosen };
     // One answer to a question that takes one: a choice clears what was typed, and is all the
     // question takes, so the next one without an answer shows.
-    if (!q.multiSelect) {
-      setOwn((all) => ({ ...all, [q.question]: '' }));
-      if (next !== null) go(next);
-    }
+    const nextOwn = !q.multiSelect ? { ...cur.own, [q.question]: '' } : cur.own;
+    const nextAt = !q.multiSelect && next !== null ? next : cur.at;
+    commit({ picks: nextPicks, own: nextOwn, at: nextAt });
   };
   const type = (q: Question, text: string) => {
-    setOwn((all) => ({ ...all, [q.question]: text }));
-    if (!q.multiSelect && text.trim()) setPicks((all) => ({ ...all, [q.question]: [] }));
+    const cur = current.current;
+    const nextOwn = { ...cur.own, [q.question]: text };
+    let nextPicks = cur.picks;
+    if (!q.multiSelect && text.trim()) nextPicks = { ...cur.picks, [q.question]: [] };
     // Words of yours to go with picks are an answer you've begun: picks suggested later don't
     // join it, and the ones it went with stay.
-    else if (q.multiSelect) setPicks((all) => (q.question in all ? all : { ...all, [q.question]: offered(q) }));
+    else if (q.multiSelect && !(q.question in cur.picks)) nextPicks = { ...cur.picks, [q.question]: offered(q) };
+    commit({ picks: nextPicks, own: nextOwn, at: cur.at });
   };
-  return { picks, own, at, asked, go, setPicks, setOwn, setStep, offered, chosenFor, answers, ready, answered, missing, next, pick, type };
+  return { picks: shownPicks, own, at, asked, shape, current, go, apply, offered, chosenFor, answers, ready, answered, missing, next, pick, type };
 }
 
 export type QuestionPicks = ReturnType<typeof useQuestionPicks>;

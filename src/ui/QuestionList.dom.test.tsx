@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { act, engine, settle } from '../testing/dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { botAskDraftKey, foldBotAsk, selectBotAsk } from '../botConversation';
+import { answersDraft, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
 import * as fx from '../testing/fixtures';
-import type { Pending, Question, Session, TranscriptItem } from '../types';
+import type { BotAsk, BotItem, Pending, Question, Session, TranscriptItem } from '../types';
+import { BotAskOver } from './BotAsk';
 import { RewindDialog } from './EditFrom';
 import { QuestionList, QuestionSteps, useQuestionPicks } from './QuestionList';
 import { Approval } from './SessionApproval';
@@ -179,5 +183,182 @@ describe('a path in a question', () => {
     await settle();
     expect(document.querySelector('.ca-question-text code')?.textContent).toBe(path);
     expect(looked(path)).toBe(false);
+  });
+});
+
+// Two windows open on the same ask (e.g. Queue in the main window and a hidden Waiting window)
+// share localStorage through `useQuestionDraftSync`. Inbound `storage` events must update local
+// state silently without ever writing back to localStorage, or staggered/throttled updates in one
+// window overwrite what the user is typing in the other (2026-12-28).
+describe('cross-window question draft sync', () => {
+  const storageKey = (draft: string) => `codealong.draft.${draft}`;
+  const storedPayload = (text: string) => JSON.stringify({ text, at: 1000 });
+  const dispatchFromOtherWindow = (draft: string, text: string | null) => {
+    const key = storageKey(draft);
+    const newValue = text ? storedPayload(text) : null;
+    if (newValue !== null) localStorage.setItem(key, newValue);
+    else localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    foldBotAsk('b-watch', false);
+    selectBotAsk('b-watch', null);
+    writeDraft(botAskDraftKey('b-watch', 'ask-sync'), '');
+    writeDraft(answersDraft('claude:claude:sync-ask'), '');
+  });
+
+  it('never writes back to localStorage on inbound storage events, even across rapid staggered keystrokes', async () => {
+    const qText = 'Archive the finished sessions?';
+    const ask: BotAsk = {
+      id: 'ask-sync',
+      at: 2000,
+      title: 'Archive idle sessions: needs your click',
+      questions: [
+        {
+          question: qText,
+          header: 'Old sessions',
+          multiSelect: false,
+          options: [{ label: 'Archive ready sessions' }, { label: 'Keep open' }],
+        },
+      ],
+      archive: {
+        option: 'Archive ready sessions',
+        sessions: [
+          { key: 'claude:claude:s1', title: 'Session 1', at: 1000 },
+          { key: 'claude:claude:s2', title: 'Session 2', at: 1000 },
+        ],
+      },
+    };
+    const botSession = fx.session({
+      key: 'claude:claude:watch',
+      bot: { id: 'b-watch', slug: 'watch', name: 'Watch', n: 1, current: true, paused: false },
+    });
+    const bot = { id: 'b-watch', name: 'Watch', asks: [ask] } as unknown as BotItem;
+    const draft = botAskDraftKey('b-watch', 'ask-sync');
+
+    const el = mount(<BotAskOver bot={bot} session={botSession} now={5000} />);
+    await settle();
+
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const removeSpy = vi.spyOn(Storage.prototype, 'removeItem');
+    const draftOf = (words: string) => writtenAnswers({ call: 'ask-sync', picks: { [qText]: [] }, own: { [qText]: words }, at: 0 });
+
+    // Deliver two inbound storage events without letting passive effects flush in between,
+    // reproducing a throttled/hidden second window receiving keystrokes from the active window.
+    const key = storageKey(draft);
+    const v1 = draftOf('I');
+    const v2 = draftOf('I ');
+    const v3 = draftOf('I tried');
+    localStorage.setItem(key, storedPayload(v1));
+    localStorage.setItem(key, storedPayload(v2));
+    localStorage.setItem(key, storedPayload(v3));
+    setSpy.mockClear();
+    removeSpy.mockClear();
+
+    // Fire v1 inside flushSync (committing render #1 while passive effects stay queued), then
+    // deliver v2 before passive effects flush — reproducing a throttled/hidden second window
+    // receiving consecutive keystrokes from the active window.
+    act(() => {
+      flushSync(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue: storedPayload(v1) }));
+      });
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: storedPayload(v2) }));
+    });
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(readAnswers(readDraft(draft), 'ask-sync')?.own[qText]).toBe('I tried');
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: storedPayload(v3) }));
+    });
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(el.querySelector<HTMLInputElement>('.ca-question-own')?.value).toBe('I tried');
+
+    // Editing locally in this window AFTER syncing from another window writes both the synced
+    // text and the new local edit (unchecking a session).
+    act(() => el.querySelectorAll<HTMLElement>('.ca-askarchive-row .ca-checkbox-face')[1].click());
+    expect(setSpy).toHaveBeenCalledTimes(1);
+    const saved = readAnswers(readDraft(draft), 'ask-sync');
+    expect(saved?.own[qText]).toBe('I tried');
+    expect(saved?.unchecked).toEqual(['claude:claude:s2']);
+  });
+
+  it('clears a prior call’s leftover draft on mount and prunes dropped options without losing typed words', async () => {
+    const q1: Question = { question: 'Which color?', header: 'Color', options: [{ label: 'Red' }, { label: 'Blue' }] };
+    const q2: Question = { question: 'Which days?', header: 'Days', options: [{ label: 'Mon' }, { label: 'Tue' }], multiSelect: true };
+    const s = fx.session({ key: 'claude:claude:sync-ask', status: 'needs' });
+    const draft = answersDraft(s.key);
+    writeDraft(draft, writtenAnswers({ call: 'old-call', picks: { 'Which color?': ['Red'] }, own: {}, at: 0 }));
+
+    let pending: Pending = { id: 'new-call', label: 'Asks you · Which color?', input: null, cannot: null, questions: [q1, q2] } as Pending;
+    engine.answer('session_pending', () => pending);
+
+    const el = mount(<Approval session={s} terminal="Ghostty" onOpen={() => {}} />);
+    await settle();
+    await settle();
+    // Stale draft from old-call is cleared once new-call mounts.
+    expect(readDraft(draft)).toBe('');
+
+    // Pick Red on q1 (advances to q2), then type on q2.
+    act(() => el.querySelectorAll<HTMLButtonElement>('.ca-question-choice')[0].click());
+    const own = el.querySelector<HTMLInputElement>('.ca-question-own')!;
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(own, 'mornings only');
+      own.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(readAnswers(readDraft(draft), 'new-call')).toEqual({
+      call: 'new-call',
+      picks: { 'Which color?': ['Red'], 'Which days?': [] },
+      own: { 'Which color?': '', 'Which days?': 'mornings only' },
+      at: 1,
+    });
+
+    // Update q1's choices so Red is no longer offered: stored draft drops Red while keeping typed words.
+    pending = { ...pending, questions: [{ ...q1, options: [{ label: 'Green' }] }, q2] };
+    act(() => root!.render(<Approval session={{ ...s, lastActivity: s.lastActivity + 1 }} terminal="Ghostty" onOpen={() => {}} />));
+    await settle();
+    await settle();
+    expect(readAnswers(readDraft(draft), 'new-call')).toEqual({
+      call: 'new-call',
+      picks: { 'Which days?': [] },
+      own: { 'Which color?': '', 'Which days?': 'mornings only' },
+      at: 1,
+    });
+  });
+
+  it('never clobbers another window’s draft when local choices or step bounds differ on inbound sync', async () => {
+    const q1: Question = { question: 'Which color?', header: 'Color', options: [{ label: 'Red' }] };
+    const s = fx.session({ key: 'claude:claude:sync-ask', status: 'needs' });
+    const draft = answersDraft(s.key);
+    engine.answer('session_pending', () => ({ id: 'call-1', label: 'Asks you · Which color?', input: null, cannot: null, questions: [q1] }) as Pending);
+
+    const el = mount(<Approval session={s} terminal="Ghostty" onOpen={() => {}} />);
+    await settle();
+    await settle();
+
+    // Another window has a newer option ('Blue'), a higher step (at: 1), and archive exclusions.
+    const remote = writtenAnswers({ call: 'call-1', picks: { 'Which color?': ['Blue'] }, own: { 'Which color?': 'keep me' }, at: 1, unchecked: ['claude:claude:x'] });
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const removeSpy = vi.spyOn(Storage.prototype, 'removeItem');
+    localStorage.setItem(storageKey(draft), storedPayload(remote));
+    setSpy.mockClear();
+    removeSpy.mockClear();
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: storageKey(draft), newValue: storedPayload(remote) }));
+    });
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(readDraft(draft)).toBe(remote);
+    expect(el.querySelector<HTMLInputElement>('.ca-question-own')?.value).toBe('keep me');
+
+    // Clearing the draft in another window empties local state without writing back either.
+    act(() => dispatchFromOtherWindow(draft, null));
+    expect(el.querySelector<HTMLInputElement>('.ca-question-own')?.value).toBe('');
+    expect(readDraft(draft)).toBe('');
   });
 });
