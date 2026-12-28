@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { botAskDraftKey, selectBotAsk } from '../botConversation';
-import { writeDraft } from '../drafts';
+import { botAskDraftKey, foldBotAsk, selectBotAsk } from '../botConversation';
+import { readDraft, writeDraft } from '../drafts';
 import * as fx from '../testing/fixtures';
 import type { AskArchive, AskArchiveSession, BotAsk, BotItem, Session } from '../types';
 import { BotAskOver } from './BotAsk';
@@ -19,8 +19,10 @@ let root: Root | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  foldBotAsk('b-watch', false);
   selectBotAsk('b-watch', null);
   writeDraft(botAskDraftKey('b-watch', 'ask-a'), '');
+  writeDraft(botAskDraftKey('b-watch', 'ask-b'), '');
 });
 
 const AT = 1000;
@@ -89,11 +91,14 @@ describe('a bot’s ask that archives idle sessions', () => {
     expect(host.querySelectorAll('.ca-askarchive-row a.ca-sesslink')).toHaveLength(2);
     expect(button(host)?.textContent).toBe('Archive 2 sessions');
 
-    // Uncheck the second session: button updates and only the first key is sent.
-    const checks = [...host.querySelectorAll<HTMLInputElement>('.ca-askarchive-row input[type="checkbox"]')];
-    expect(checks.map((c) => c.checked)).toEqual([true, true]);
-    act(() => checks[1].click());
+    // Uncheck the second session by clicking its visible checkbox face (label forwarding) and
+    // verify the exclusion survives folding/reopening and switching to another queued ask.
+    const faces = () => [...host.querySelectorAll<HTMLElement>('.ca-askarchive-row .ca-checkbox-face')];
+    const checks = () => [...host.querySelectorAll<HTMLInputElement>('.ca-askarchive-row input[type="checkbox"]')];
+    expect(checks().map((c) => c.checked)).toEqual([true, true]);
+    act(() => faces()[1].click());
     await settle();
+    expect(checks().map((c) => c.checked)).toEqual([true, false]);
     expect(button(host)?.textContent).toBe('Archive 1 of 2 sessions');
 
     act(() => button(host)!.click());
@@ -104,20 +109,73 @@ describe('a bot’s ask that archives idle sessions', () => {
 
     act(() => land({ message: 'Archived “Mac disk cleanup”.', archived: [s1.key], already: [], kept: [] }));
     await settle();
+    expect(readDraft(botAskDraftKey('b-watch', 'ask-a'))).toBe('');
     expect(host.querySelector('.ca-askarchive-note')?.textContent).toBe('Archived “Mac disk cleanup”.');
     expect(button(host)).toBeNull();
     expect(footButton(host, 'Dismiss').disabled).toBe(true);
   });
 
-  it('marks sessions that became active or archived as stale and hides the button when none remain', async () => {
-    const s1 = fx.session({ key: 'claude:claude:s1', title: 'Moved on', status: 'idle', lastActivity: AT + 500 });
+  it('keeps unchecked exclusions across folding and switching queued asks', async () => {
+    const s1 = fx.session({ key: 'claude:claude:s1', title: 'Mac disk cleanup', status: 'idle', lastActivity: AT });
+    const s2 = fx.session({ key: 'codex:codex:s2', title: 'Smoke test', status: 'idle', lastActivity: AT });
+    const ask1 = asking([
+      { key: s1.key, title: s1.title, reason: 'Done', at: AT },
+      { key: s2.key, title: s2.title, reason: 'Done', at: AT },
+    ]);
+    const ask2: BotAsk = {
+      id: 'ask-b',
+      at: 3000,
+      title: 'Other question',
+      questions: [{ question: 'Ship today?', header: null, multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }],
+    };
+    engine.answer('bot_archive', { message: 'Archived “Mac disk cleanup”.', archived: [s1.key], already: [], kept: [] });
+    const host = show(ask1, [s1, s2], { id: 'b-watch', name: 'Watch', asks: [ask1, ask2] } as unknown as BotItem);
+    await settle();
 
-    const host = show(asking([{ key: s1.key, title: s1.title, reason: 'Looks done', at: AT }]), [s1]);
+    // Uncheck s2 by clicking the checkbox face.
+    act(() => host.querySelectorAll<HTMLElement>('.ca-askarchive-row .ca-checkbox-face')[1].click());
+    await settle();
+    expect(button(host)?.textContent).toBe('Archive 1 of 2 sessions');
+
+    // Fold and reopen the tray.
+    act(() => host.querySelector<HTMLButtonElement>('.ca-approval-fold')!.click());
+    await settle();
+    expect(button(host)).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('.ca-approval-folded')!.click());
+    await settle();
+    expect(button(host)?.textContent).toBe('Archive 1 of 2 sessions');
+
+    // Switch to the second queued ask and back (unmounts and remounts ActiveAskBody).
+    act(() => host.querySelector<HTMLButtonElement>('.ca-botask-qrow')!.click());
+    await settle();
+    expect(button(host)).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('.ca-botask-qrow')!.click());
+    await settle();
+    expect(button(host)?.textContent).toBe('Archive 1 of 2 sessions');
+    expect([...host.querySelectorAll<HTMLInputElement>('.ca-askarchive-row input[type="checkbox"]')].map((c) => c.checked)).toEqual([true, false]);
+
+    // Archiving sends only the still-checked s1.
+    act(() => button(host)!.click());
+    await settle();
+    expect(engine.sent('bot_archive')).toEqual([{ bot: 'b-watch', ask: 'ask-a', keys: [s1.key] }]);
+  });
+
+  it('marks sessions that became active, snoozed, or archived as stale and hides the button when none remain', async () => {
+    const s1 = fx.session({ key: 'claude:claude:s1', title: 'Moved on', status: 'idle', lastActivity: AT + 500 });
+    const s2 = fx.session({ key: 'claude:claude:s2', title: 'Snoozed', status: 'idle', lastActivity: AT, snoozedUntil: AT + 60_000 });
+
+    const host = show(
+      asking([
+        { key: s1.key, title: s1.title, reason: 'Looks done', at: AT },
+        { key: s2.key, title: s2.title, reason: 'Old branch', at: AT },
+      ]),
+      [s1, s2],
+    );
     await settle();
 
     expect(host.querySelector('.ca-askarchive.is-stale')).not.toBeNull();
-    expect(host.querySelector('.ca-askarchive-state')?.textContent).toBe('Active since it asked');
-    expect(host.querySelector('.ca-askarchive-note')?.textContent).toBe('Active since it asked: nothing left to archive.');
+    expect([...host.querySelectorAll('.ca-askarchive-state')].map((el) => el.textContent)).toEqual(['Active since it asked', 'Snoozed']);
+    expect(host.querySelector('.ca-askarchive-note')?.textContent).toBe('None of these sessions are still idle and unchanged.');
     expect(button(host)).toBeNull();
   });
 

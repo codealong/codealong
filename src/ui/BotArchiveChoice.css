@@ -60,8 +60,14 @@
   gap: var(--space-2);
   min-width: 0;
 }
-.ca-askarchive-row .ca-checkbox {
+.ca-askarchive-check {
+  display: inline-flex;
+  flex: none;
   margin-top: 2px;
+  cursor: pointer;
+}
+.ca-askarchive-check.is-disabled {
+  cursor: default;
 }
 .ca-askarchive-row.is-stale {
   color: var(--ink-3);

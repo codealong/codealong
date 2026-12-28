@@ -35,16 +35,25 @@ export function FoldQuestions({ folded, onFold }: { folded: boolean; onFold: (on
 
 /** Synchronizes a question box's picks, typed own answers, and active step with `drafts.ts` across
  *  switches and windows (shared by `SessionApproval` and `BotAskOver`). */
-export function useQuestionDraftSync(draft: string, call: string, questions: Question[], p: QuestionPicks): void {
+export function useQuestionDraftSync(
+  draft: string,
+  call: string,
+  questions: Question[],
+  p: QuestionPicks,
+  archive?: { unchecked: readonly string[]; setUnchecked: (keys: string[]) => void },
+): void {
   const { picks, own, at, asked, setPicks, setOwn, setStep } = p;
   const questionsNow = useLatest(questions);
+  const setUncheckedNow = useLatest(archive?.setUnchecked);
+  const uncheckedSig = archive?.unchecked.join('\0') ?? '';
   const heard = useRef<string | null>(null);
   useEffect(() => {
-    const text = writtenAnswers({ call, picks, own, at });
+    const unchecked = uncheckedSig ? uncheckedSig.split('\0') : undefined;
+    const text = writtenAnswers({ call, picks, own, at, ...(unchecked?.length ? { unchecked } : {}) });
     if (text === heard.current) return;
     heard.current = null;
     if (text !== readDraft(draft)) writeDraft(draft, text);
-  }, [draft, call, picks, own, at]);
+  }, [draft, call, picks, own, at, uncheckedSig]);
   useEffect(
     () =>
       onDraftChange(draft, (text) => {
@@ -55,8 +64,9 @@ export function useQuestionDraftSync(draft: string, call: string, questions: Que
         setPicks(offered);
         setOwn(there.own);
         setStep({ asked, at: there.at });
+        setUncheckedNow.current?.(there.unchecked ?? []);
       }),
-    [draft, call, asked, questionsNow, setPicks, setOwn, setStep],
+    [draft, call, asked, questionsNow, setPicks, setOwn, setStep, setUncheckedNow],
   );
 }
 

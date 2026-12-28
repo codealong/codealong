@@ -421,6 +421,10 @@ describe('drafts', () => {
     // Untouched again, a choice taken back is still an answer begun: a suggested pick stays away.
     expect(writtenAnswers({ call, picks: { 'Which days?': [] }, own: {}, at: 0 })).not.toBe('');
     expect(writtenAnswers({ call, picks: {}, own: {}, at: 1 })).not.toBe('');
+    expect(writtenAnswers({ call, picks: {}, own: {}, at: 0, unchecked: [] })).toBe('');
+    const withUnchecked = writtenAnswers({ call, picks: {}, own: {}, at: 0, unchecked: ['claude:claude:s2', 'claude:claude:s2'] });
+    expect(withUnchecked).not.toBe('');
+    expect(readAnswers(withUnchecked, call)).toEqual({ call, picks: {}, own: {}, at: 0, unchecked: ['claude:claude:s2'] });
   });
 
   it('reads what of kept answers it can', () => {

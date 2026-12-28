@@ -59,7 +59,9 @@ fn resolve_populates_titles_and_rejects_active_bot_remote_or_boundary_veiled_ses
         ..idle_session("claude:claude:otherbot", "Ops", NOW - 60_000)
     };
     let secret = Session { account: "work".into(), ..idle_session("claude:work:secret", "Corp secret", NOW - 60_000) };
-    let board = Board { lanes: vec![lane("/r/app", vec![caller, ready, busy, archived, other_bot, secret])], ..Board::default() };
+    let snoozed = Session { snoozed_until: Some(NOW + 3_600_000), ..idle_session("claude:claude:snoozed", "Snoozed work", NOW - 60_000) };
+    let queued = Session { queued_at: Some(NOW - 10_000), ..idle_session("claude:claude:queued", "Queued reply", NOW - 60_000) };
+    let board = Board { lanes: vec![lane("/r/app", vec![caller, ready, busy, archived, other_bot, secret, snoozed, queued])], ..Board::default() };
 
     let ask = |keys: &[&str]| AskArchive {
         option: "Archive".into(),
@@ -73,6 +75,8 @@ fn resolve_populates_titles_and_rejects_active_bot_remote_or_boundary_veiled_ses
     assert!(resolve(&ask(&["claude:claude:arch"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err().contains("archived already"));
     assert!(resolve(&ask(&["claude:claude:otherbot"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err().contains("bot's or orchestrator's"));
     assert!(resolve(&ask(&["@mini:claude:claude:ready"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err().contains("on this machine"));
+    assert!(resolve(&ask(&["claude:claude:snoozed"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err().contains("snoozed"));
+    assert!(resolve(&ask(&["claude:claude:queued"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err().contains("queued"));
     let err = resolve(&ask(&["claude:work:secret"]), &board, &cfg, Some("claude:claude:bot"), NOW).unwrap_err();
     assert!(err.contains("boundary") && !err.contains("Corp secret"), "{err}");
 }
@@ -85,7 +89,8 @@ fn clicking_archives_checked_sessions_rechecks_activity_and_refuses_plain_answer
     let s1 = idle_session("claude:claude:one", "Disk cleanup", NOW - 100_000);
     let s2 = idle_session("claude:claude:two", "Smoke test", NOW - 90_000);
     let s3 = idle_session("claude:claude:three", "Moved on", NOW - 80_000);
-    let board = Board { lanes: vec![lane("/r/app", vec![bot_session(&bot), s1.clone(), s2.clone(), s3.clone()])], ..Board::default() };
+    let s4 = idle_session("claude:claude:four", "Snoozed later", NOW - 70_000);
+    let board = Board { lanes: vec![lane("/r/app", vec![bot_session(&bot), s1.clone(), s2.clone(), s3.clone(), s4.clone()])], ..Board::default() };
 
     let question = codealong_peer::api::Question {
         question: "Archive these idle sessions?".into(),
@@ -103,6 +108,7 @@ fn clicking_archives_checked_sessions_rechecks_activity_and_refuses_plain_answer
             AskArchiveSession { key: s1.key.clone(), reason: "Build moved".into(), ..Default::default() },
             AskArchiveSession { key: s2.key.clone(), reason: "Report sent".into(), ..Default::default() },
             AskArchiveSession { key: s3.key.clone(), reason: "Looks done".into(), ..Default::default() },
+            AskArchiveSession { key: s4.key.clone(), reason: "Old branch".into(), ..Default::default() },
         ],
     };
     let asked = match apply_op_in(
@@ -119,7 +125,7 @@ fn clicking_archives_checked_sessions_rechecks_activity_and_refuses_plain_answer
         other => panic!("{other:?}"),
     };
     // Option description is replaced with Codealong's words.
-    assert!(asked.questions[0].options[0].description.as_deref().unwrap_or("").contains("Codealong archives 3 sessions"));
+    assert!(asked.questions[0].options[0].description.as_deref().unwrap_or("").contains("Codealong archives 4 sessions"));
 
     // Plain Op::Answer picking the archive option is refused.
     let err = apply_op_in(
@@ -134,24 +140,28 @@ fn clicking_archives_checked_sessions_rechecks_activity_and_refuses_plain_answer
     .to_string();
     assert!(err.contains("picked on the ask's own card"), "{err}");
 
-    // Suppose s3 had new activity since the bot asked, and the user unchecked s2.
+    // Suppose s3 had new activity since the bot asked, s4 was snoozed after the ask (with its
+    // last_activity unchanged), and the user unchecked s2.
     let mut live_s3 = s3.clone();
     live_s3.last_activity = NOW + 500;
-    let live_board = Board { lanes: vec![lane("/r/app", vec![bot_session(&bot), s1.clone(), s2.clone(), live_s3])], ..Board::default() };
+    let mut live_s4 = s4.clone();
+    live_s4.snoozed_until = Some(NOW + 3_600_000);
+    let live_board = Board { lanes: vec![lane("/r/app", vec![bot_session(&bot), s1.clone(), s2.clone(), live_s3, live_s4])], ..Board::default() };
     let engine = Handle::over(live_board);
 
     // Selecting an unoffered session key is refused.
     assert!(pick_in(&dir, &engine, &bot.id, &asked.id, &["claude:claude:other".into()], NOW + 1000).unwrap_err().contains("wasn't among"));
 
-    // Picking s1 and s3 (leaving s2 unchecked): s1 archives, s3 is kept because it moved on, s2 stays open.
-    let picked = pick_in(&dir, &engine, &bot.id, &asked.id, &[s1.key.clone(), s3.key.clone()], NOW + 1000).unwrap();
+    // Picking s1, s3, and s4 (leaving s2 unchecked): s1 archives, s3 is kept (moved on), s4 is
+    // kept (snoozed even though last_activity didn't move), s2 stays open.
+    let picked = pick_in(&dir, &engine, &bot.id, &asked.id, &[s1.key.clone(), s3.key.clone(), s4.key.clone()], NOW + 1000).unwrap();
     assert_eq!(picked.archived, vec![s1.key.clone()]);
-    assert_eq!(picked.kept, vec![s3.key.clone()]);
-    assert!(picked.message.contains("Archived “Disk cleanup”") && picked.message.contains("1 kept open"), "{}", picked.message);
+    assert_eq!(picked.kept, vec![s3.key.clone(), s4.key.clone()]);
+    assert!(picked.message.contains("Archived “Disk cleanup”") && picked.message.contains("2 kept open"), "{}", picked.message);
 
     // Ask is now closed in conversation.jsonl, and the bot received a Fired message naming kept/unchecked sessions.
     assert!(voice::open_asks(&voice::read_in(&dir, &bot.id)).is_empty());
     let runs = schedules::load_runs_in(&dir).unwrap();
     let fired = runs.fired.last().expect("bot notified");
-    assert!(fired.text.contains("Disk cleanup") && fired.text.contains("Smoke test") && fired.text.contains("Moved on"), "{}", fired.text);
+    assert!(fired.text.contains("Disk cleanup") && fired.text.contains("Smoke test") && fired.text.contains("Moved on") && fired.text.contains("Snoozed later") && fired.text.contains("snoozed"), "{}", fired.text);
 }

@@ -155,6 +155,8 @@ export interface AnswersDraft {
   own: Record<string, string>;
   /** The question showing, by its place among them. */
   at: number;
+  /** Session keys unchecked on an archive ask (`BotArchiveChoice`), kept across folds and windows. */
+  unchecked?: string[];
 }
 
 /** The answers kept for `call`'s questions, from its draft's text; null for another call's or
@@ -170,7 +172,8 @@ export function readAnswers(text: string, call: string): AnswersDraft | null {
     for (const [q, labels] of Object.entries(d.picks ?? {})) if (Array.isArray(labels)) picks[q] = labels.filter((l): l is string => typeof l === 'string');
     const own: Record<string, string> = {};
     for (const [q, words] of Object.entries(d.own ?? {})) if (typeof words === 'string') own[q] = words;
-    return { call, picks, own, at: typeof d.at === 'number' && d.at >= 0 ? Math.floor(d.at) : 0 };
+    const unchecked = Array.isArray(d.unchecked) ? [...new Set(d.unchecked.filter((k): k is string => typeof k === 'string' && k.length > 0))] : [];
+    return { call, picks, own, at: typeof d.at === 'number' && d.at >= 0 ? Math.floor(d.at) : 0, ...(unchecked.length ? { unchecked } : {}) };
   } catch {
     return null;
   }
@@ -178,8 +181,10 @@ export function readAnswers(text: string, call: string): AnswersDraft | null {
 
 /** The text a call's answers are kept as: none while nothing's picked, written or gone on to. */
 export function writtenAnswers(d: AnswersDraft): string {
-  const empty = Object.keys(d.picks).length === 0 && Object.values(d.own).every((w) => !w) && d.at === 0;
-  return empty ? '' : JSON.stringify(d);
+  const unchecked = d.unchecked?.length ? [...new Set(d.unchecked.filter(Boolean))] : [];
+  const empty = Object.keys(d.picks).length === 0 && Object.values(d.own).every((w) => !w) && d.at === 0 && unchecked.length === 0;
+  if (empty) return '';
+  return JSON.stringify(unchecked.length ? { call: d.call, picks: d.picks, own: d.own, at: d.at, unchecked } : { call: d.call, picks: d.picks, own: d.own, at: d.at });
 }
 
 /** Tells the windows' boxes what's written to a session now; the one in this window takes the
