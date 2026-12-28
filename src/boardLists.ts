@@ -14,6 +14,7 @@ import { ALL_PROJECTS, hasWords, inProject, queryWords, saidLine, type SaidLine 
 import { isOpen, type TodoItem } from './todos';
 import { primaryHere } from './prStatus';
 import { scheduleProject } from './schedules';
+import { ME } from './whose';
 import type { Board, BotItem, DevicesView, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo, UnreadSchedule } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
 import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow, reviewSnoozed } from './ui/PrsView';
@@ -289,7 +290,7 @@ export function sessionLabelOptions(rows: SessionItem[], f: Facets): FacetOption
 
 /** PRs' repos, labels and authors, each counting the open PRs among `rows` that the other facets
  *  let through and the tab shown lists (`shown`), so none counts PRs a pick of it wouldn't show.
- *  Your own PRs' author is "you", first. */
+ *  Your own PRs' author is Me, first (whose.ts). */
 export function prFacetOptions(rows: PrRowItem[], f: Facets, shown: (r: PrRowItem) => boolean = () => true): { repos: FacetOption[]; prLabels: FacetOption[]; authors: FacetOption[] } {
   const open = rows.filter((r) => prIsOpen(r.pr) && shown(r));
   const names = new Map(open.map((r) => [r.pr.repoSlug, r.pr.repo]));
@@ -300,7 +301,7 @@ export function prFacetOptions(rows: PrRowItem[], f: Facets, shown: (r: PrRowIte
       open.filter((r) => prInFacets(r, { ...f, authors: [] })),
       (r) => (r.pr.author ? [r.pr.author] : []),
       f.authors,
-      (login) => (login === me ? { label: 'you', title: `PRs you opened, as ${login}` } : { label: login, title: `PRs ${login} opened` }),
+      (login) => (login === me ? { label: ME, title: `PRs you opened, as ${login}` } : { label: login, title: `PRs ${login} opened` }),
     ).sort((a, b) => Number(b.id === me) - Number(a.id === me)),
     repos: optionsOf(
       open.filter((r) => prInFacets(r, { ...f, repos: [] })),

@@ -1,5 +1,5 @@
-// The PRs view: every PR in the project's repos, under tabs for all of them, yours and everyone
-// else's (`PR_TABS`), each tab counting the PRs in it that need you. The ones you pinned come first
+// The PRs view: every PR in the project's repos, under tabs for yours, everyone else's and all of
+// them (`PrsWhose`), each tab counting the PRs in it that need you. The ones you pinned come first
 // in every tab, in your order; then, sorted by status, what needs you, flagged: the reviews asked of
 // you (Approve is in the PR's panel and its menu), then your own PRs ready to merge, then your own
 // that need work; then the reviews Codealong's agent is still on, which are yours once it's done;
@@ -26,7 +26,8 @@ import { helpsAnAgent, listedStatus } from '../lanes';
 import { asksYou, heldForAgent, prFlag, prPills, prStand, type PrPrimary } from '../prStatus';
 import { prEndWord } from '../rowEnds';
 import type { GitInfo, Lane, PrItem, Session } from '../types';
-import { rowsOptions, type RowLines } from './ListBar';
+import { WHOSE_WORDS } from '../whose';
+import { rowsOptions, Whose, type RowLines } from './ListBar';
 import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
@@ -102,11 +103,20 @@ export type PrSort = 'status' | 'opened';
 /** Whose PRs the view lists: every one, yours, or everyone else's. */
 export type PrTab = 'all' | 'mine' | 'others';
 
-export const PR_TABS: { id: PrTab; label: string; title: string }[] = [
-  { id: 'all', label: 'All', title: 'Every PR, yours and everyone else’s: what needs you first' },
-  { id: 'mine', label: 'Yours', title: 'The PRs you opened: the ones ready to merge or needing work first, then the ones waiting on others, then your drafts' },
-  { id: 'others', label: 'Others', title: 'Everyone else’s PRs: the reviews asked of you first, then the ones Codealong’s agent is reviewing, the ones you snoozed, and the ones that don’t ask for you' },
-];
+export const PR_TABS: readonly PrTab[] = ['mine', 'others', 'all'];
+
+/** What each tab lists first, for its tooltip. */
+const PR_TAB_SAYS: Record<PrTab, string> = {
+  mine: 'the ones ready to merge or needing work first, then the ones waiting on others, then your drafts',
+  others: 'the reviews asked of you first, then the ones Codealong’s agent is reviewing, the ones you snoozed, and the ones that don’t ask for you',
+  all: 'what needs you first',
+};
+
+/** The view's tabs, in the bar over it: whose PRs it lists, each with how many of them need you.
+ *  The list is the picked one's panel, `ca-prtabs-<tab>`. */
+export function PrsWhose({ tab, counts, onPick }: { tab: PrTab; counts: Record<PrTab, number>; onPick: (tab: PrTab) => void }) {
+  return <Whose of="PRs" who={PR_TABS} says={PR_TAB_SAYS} counts={counts} tabs="ca-prtabs" picked={[tab]} onPick={onPick} />;
+}
 
 /** Whether a PR is listed under a tab. */
 export function inPrTab(pr: Pick<PrItem, 'mine'>, tab: PrTab): boolean {
@@ -218,14 +228,14 @@ function standing(r: PrRowItem): Standing {
   return prAgentWork(r) ?? 'rest';
 }
 
-/** The PRs of a tab (`PR_TABS`). What needs you comes first, under what it needs:
+/** The PRs of a tab (`PrTab`). What needs you comes first, under what it needs:
  *  Review requested (the reviews asked of you), Ready to merge and Needs work (your own PRs that
  *  could be merged now, or whose checks fail, with changes asked for, conflicts or an out-of-date
  *  branch); then Agent reviewing (asked of you, but the agent's review comes first:
  *  `heldForAgent`); then Fixing and Working, the PRs an agent of yours is at work on
  *  (`prAgentWork`), out of the sections above but Review requested, since what they'd ask of you
- *  waits on the agent; then the rest under headings of the tab's own: All under Yours and Others,
- *  Yours under Waiting on others and Drafts, Others under Not asking you, after Snoozed (the
+ *  waits on the agent; then the rest under headings of the tab's own: All under Mine and Others,
+ *  Mine under Waiting on others and Drafts, Others under Not asking you, after Snoozed (the
  *  soonest back first) there. By when opened, each heading has the newest first. With `flat` (no
  *  groups, or grouped by place) the open ones are one section under no heading (`ALL_ROWS`): by
  *  status in the headings' order, by when opened the newest first. Either way Merged & closed
@@ -264,7 +274,7 @@ function byStanding(listed: PrRowItem[], tab: PrTab): PrSection[] {
     ? [...needs, { id: 'waiting', label: 'Waiting on others', rows: rest.filter((r) => r.pr.state !== 'draft') }, { id: 'drafts', label: 'Drafts', rows: rest.filter((r) => r.pr.state === 'draft') }, snoozed]
     : tab === 'others'
       ? [...needs, snoozed, { id: 'unasked', label: 'Not asking you', rows: rest }]
-      : [...needs, { id: 'mine', label: 'Yours', rows: rest.filter((r) => r.pr.mine) }, { id: 'others', label: 'Others', rows: rest.filter((r) => !r.pr.mine) }, snoozed];
+      : [...needs, { id: 'mine', label: WHOSE_WORDS.mine, rows: rest.filter((r) => r.pr.mine) }, { id: 'others', label: WHOSE_WORDS.others, rows: rest.filter((r) => !r.pr.mine) }, snoozed];
 }
 
 export function PrGlyph({ pr }: { pr: PrItem }) {

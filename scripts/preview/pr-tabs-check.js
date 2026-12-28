@@ -1,6 +1,6 @@
-// Checks the PRs view's tabs (PrsView.tsx `PR_TABS`, `prSections`): All, Yours and Others over the
-// list, All shown first, each counting the PRs in it that need you; All leads with Review
-// requested, then Ready to merge, then Agent reviewing; Yours lists only yours, under Ready to
+// Checks the PRs view's tabs (PrsView.tsx `PrsWhose`, `prSections`): Mine, Others and All over the
+// list, All shown as it starts, each counting the PRs in it that need you; All leads with Review
+// requested, then Ready to merge, then Agent reviewing; Mine lists only yours, under Ready to
 // merge, Needs work, Fixing, Working, Waiting on others and Drafts; Others only everyone else's,
 // under Review requested, Agent reviewing, Fixing, Working, Snoozed and Not asking you; the
 // sidebar's Authors count only the tab's
@@ -19,7 +19,7 @@
     if (cmd !== 'get_board') return p;
     return p.then(function (board) {
       var open = board.prs.filter(function (pr) { return pr.state !== 'merged' && pr.state !== 'closed'; });
-      // The PR made yours is by you, as your own are, so the sidebar's Authors call it you.
+      // The PR made yours is by you, as your own are, so the sidebar's Authors call it Me.
       var me = (board.prs.filter(function (pr) { return pr.mine && pr.author; })[0] || {}).author;
       board.projects.forEach(function (project) {
         var three = open.filter(function (pr) { return pr.project === project.name; }).slice(0, 3);
@@ -42,7 +42,7 @@
     });
   };
 
-  var tabs = function () { return all('.ca-listtabs .ca-tab'); };
+  var tabs = function () { return all('.ca-whose .ca-tab'); };
   var tab = function (label) { return tabs().filter(function (t) { return t.firstChild && t.firstChild.textContent === label; })[0]; };
   var countOf = function (t) { var c = q('.ca-tab-count', t); return c ? Number(c.textContent) : 0; };
   var headings = function () { return all('.ca-board-list .ca-bayblock').map(function (b) { var h = q('.ca-bay-toggle > span', b); return h ? h.textContent : null; }); };
@@ -57,7 +57,7 @@
   var listed = function (pr) { return all('.ca-board-list .ca-prrow').some(isRow(pr)); };
   var numbers = function () { return all('.ca-board-list .ca-prrow').map(num).join(' '); };
   var nav = function (label) { return all('.ca-side .ca-nav').filter(function (b) { return b.textContent.indexOf(label) === 0; })[0]; };
-  /** The sidebar's Authors, each as its name and count run together (`you3`). */
+  /** The sidebar's Authors, each as its name and count run together (`Me3`). */
   var authors = function () {
     var head = all('.ca-side .ca-side-label').filter(function (x) { return (q('span', x) || {}).textContent === 'Authors'; })[0];
     var chips = head && head.nextElementSibling;
@@ -72,7 +72,7 @@
   say('pr tabs check: waiting for the tabs');
   until(function () { return tabs().length === 3 && q('.ca-prrow'); }, 20000, 'the PRs view with its tabs')
     .then(function () {
-      check('the tabs read All, Yours, Others, All shown', tabs().map(function (t) { return t.firstChild.textContent; }).join('|') === 'All|Yours|Others' && tab('All').getAttribute('aria-selected') === 'true', tabs().map(function (t) { return t.textContent + '=' + t.getAttribute('aria-selected'); }).join(', '));
+      check('the tabs read Mine, Others, All, All shown', tabs().map(function (t) { return t.firstChild.textContent; }).join('|') === 'Mine|Others|All' && tab('All').getAttribute('aria-selected') === 'true', tabs().map(function (t) { return t.textContent + '=' + t.getAttribute('aria-selected'); }).join(', '));
       [].concat(made.asked, made.ready, made.held).forEach(function (pr) { if (listed(pr)) seen[pr.key] = true; });
       var asked = shown(made.asked), ready = shown(made.ready), held = shown(made.held);
       if (!asked || !ready || !held) throw new Error('the project shown has fewer than three open PRs');
@@ -82,16 +82,16 @@
       check('a review the agent is still on waits under Agent reviewing, after them', under('Agent reviewing', held) && heads.indexOf('Agent reviewing') > heads.indexOf('Ready to merge'), heads.join(', '));
       var needing = rowsUnder('Review requested').length + rowsUnder('Ready to merge').length + rowsUnder('Needs work').length;
       check('All counts what needs you', countOf(tab('All')) === needing, countOf(tab('All')) + ' for ' + needing);
-      tab('Yours').click();
-      return until(function () { return tab('Yours').getAttribute('aria-selected') === 'true'; }, 5000, 'Yours picked').then(function () { return wait(200); }).then(function () {
-        check('Yours lists none of everyone else’s', !listed(asked) && !listed(held), '#' + asked.number + ', #' + held.number + ' among ' + numbers());
-        check('Yours lists yours under its own headings', only(['Ready to merge', 'Needs work', 'Fixing', 'Working', 'Waiting on others', 'Drafts', 'Merged & closed']), headings().join(', '));
+      tab('Mine').click();
+      return until(function () { return tab('Mine').getAttribute('aria-selected') === 'true'; }, 5000, 'Mine picked').then(function () { return wait(200); }).then(function () {
+        check('Mine lists none of everyone else’s', !listed(asked) && !listed(held), '#' + asked.number + ', #' + held.number + ' among ' + numbers());
+        check('Mine lists yours under its own headings', only(['Ready to merge', 'Needs work', 'Fixing', 'Working', 'Waiting on others', 'Drafts', 'Merged & closed']), headings().join(', '));
         check('with your PR under Ready to merge', under('Ready to merge', ready), headings().join(', '));
-        check('Yours counts its own', countOf(tab('Yours')) === rowsUnder('Ready to merge').length + rowsUnder('Needs work').length, String(countOf(tab('Yours'))));
-        check('the list is the tab’s panel', q('.ca-board-list').id === 'ca-prtabs-mine' && tab('Yours').getAttribute('aria-controls') === 'ca-prtabs-mine', q('.ca-board-list').id);
+        check('Mine counts its own', countOf(tab('Mine')) === rowsUnder('Ready to merge').length + rowsUnder('Needs work').length, String(countOf(tab('Mine'))));
+        check('the list is the tab’s panel', q('.ca-board-list').id === 'ca-prtabs-mine' && tab('Mine').getAttribute('aria-controls') === 'ca-prtabs-mine', q('.ca-board-list').id);
         var who = authors();
         if (who.length === 0) note('no Authors in the sidebar to count');
-        else check('the sidebar’s Authors count only yours', who.every(function (a) { return /^you\d*$/.test(a); }), who.join(', '));
+        else check('the sidebar’s Authors count only yours', who.every(function (a) { return /^Me\d*$/.test(a); }), who.join(', '));
         tab('Others').click();
         return until(function () { return tab('Others').getAttribute('aria-selected') === 'true'; }, 5000, 'Others picked').then(function () { return wait(200); });
       }).then(function () {
@@ -100,9 +100,9 @@
         check('with the review asked of you under Review requested, and the agent’s under Agent reviewing', under('Review requested', asked) && under('Agent reviewing', held), headings().join(', '));
         check('the tab picked is remembered', /others/.test(localStorage.getItem('codealong.prTab') || ''), localStorage.getItem('codealong.prTab'));
         window.__emit('reveal', { kind: 'pr', key: ready.key });
-        return until(function () { return tab('Yours').getAttribute('aria-selected') === 'true' && listed(ready); }, 5000, 'Yours shown for a PR of yours shown from elsewhere').then(function () {
+        return until(function () { return tab('Mine').getAttribute('aria-selected') === 'true' && listed(ready); }, 5000, 'Mine shown for a PR of yours shown from elsewhere').then(function () {
           var row = all('.ca-board-list .ca-prrow').filter(isRow(ready))[0];
-          check('a PR of yours shown from elsewhere switches to Yours, selected', row && row.classList.contains('is-selected'), row && row.className);
+          check('a PR of yours shown from elsewhere switches to Mine, selected', row && row.classList.contains('is-selected'), row && row.className);
           tab('Others').click();
           return until(function () { return tab('Others').getAttribute('aria-selected') === 'true'; }, 5000, 'Others shown');
         }).then(function () {
@@ -119,7 +119,7 @@
           var scroll = Element.prototype.scrollIntoView;
           Element.prototype.scrollIntoView = function () { went.push(this); return scroll.apply(this, arguments); };
           window.__emit('reveal', { kind: 'pr', key: ready.key });
-          return until(function () { return tab('Yours').getAttribute('aria-selected') === 'true' && listed(ready); }, 5000, 'Yours again for the PR shown again').then(function () { return wait(200); }).then(function () {
+          return until(function () { return tab('Mine').getAttribute('aria-selected') === 'true' && listed(ready); }, 5000, 'Mine again for the PR shown again').then(function () { return wait(200); }).then(function () {
             Element.prototype.scrollIntoView = scroll;
             var row = all('.ca-board-list .ca-prrow').filter(isRow(ready))[0];
             check('shown again while selected out of sight, it switches back and the list goes to it', row && row.classList.contains('is-selected') && went.some(function (el) { return el === row || el.contains(row) || row.contains(el); }), went.length + ' scrolled to');

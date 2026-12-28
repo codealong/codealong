@@ -14,7 +14,8 @@
 // box in the title bar.
 
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Button, Chip, cx, Icon, Seg } from './primitives';
+import { whoseChoices, whoseLabel, type WhoseId, type WhoseOffer } from '../whose';
+import { Button, Chip, cx, Icon, Seg, Tabs } from './primitives';
 import { useDismiss } from './useDismiss';
 
 export function ListBar({ children }: { children: ReactNode }) {
@@ -31,15 +32,51 @@ export function ListTitle({ children, count }: { children: ReactNode; count?: nu
   );
 }
 
-/** Whose rows a list shows, beside View, alike over every list: Sessions' people, PRs' authors and
- *  the team's. Each choice a word on one track, the one picked raised off it, with no icon before
- *  them (ListBar.css `.ca-whose`): buttons that say they're pressed, or tabs. */
-export function Whose({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+/** One of the words on a track in the list's head. */
+export interface BarChoice<T extends string> {
+  id: T;
+  label: string;
+  title?: string;
+  /** Said quieter after it; none says nothing. */
+  count?: number | null;
+}
+
+interface BarChoicesProps<T extends string> {
+  /** What they choose, for a screen reader. */
+  label: string;
+  choices: readonly BarChoice<T>[];
+  picked: readonly string[];
+  onPick: (id: T) => void;
+  /** Where one is picked at a time and what's under the head is its panel: they're tabs, which
+   *  ← → go through, by the ids `Tabs` makes of this. Buttons that say they're pressed without. */
+  tabs?: string;
+  className?: string;
+}
+
+/** What a list shows, picked in its head: each choice a word on one track, the ones picked raised
+ *  off it, with no icon before them (ListBar.css `.ca-barchoices`). Whose rows is `Whose`, which
+ *  words them; Team's are its own (TeamInbox.tsx). */
+export function BarChoices<T extends string>({ label, choices, picked, onPick, tabs, className }: BarChoicesProps<T>) {
+  const look = cx('ca-barchoices', className);
+  if (tabs) return <Tabs className={look} label={label} idBase={tabs} tabs={choices} value={picked[0] as T} onPick={onPick} />;
   return (
-    <div className={cx('ca-whose', className)} role="group" aria-label={label}>
-      {children}
+    <div className={look} role="group" aria-label={label}>
+      {choices.map((c) => (
+        <button type="button" key={c.id} aria-pressed={picked.includes(c.id)} title={c.title} onClick={() => onPick(c.id)}>
+          {c.label}
+          {!!c.count && <> <span className="ca-tab-count">{c.count.toLocaleString('en-US')}</span></>}
+        </button>
+      ))}
     </div>
   );
+}
+
+/** Whose rows a list shows, at its head's end, in the same words and order over every list
+ *  (whose.ts): a page gives its people and its counts, and says whether they're `tabs`, one at a
+ *  time, or buttons, for a list that takes several people at once or a choice that goes to another
+ *  page. */
+export function Whose<W extends WhoseId, P extends string = never>({ picked, onPick, tabs, ...offer }: WhoseOffer<W, P> & Pick<BarChoicesProps<W | P>, 'picked' | 'onPick' | 'tabs'>) {
+  return <BarChoices className="ca-whose" label={whoseLabel(offer.of)} choices={whoseChoices(offer)} picked={picked} onPick={onPick} tabs={tabs} />;
 }
 
 /** A view's tools in the list's head, outside the list's listbox: its View menu. */

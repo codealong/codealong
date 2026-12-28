@@ -44,13 +44,13 @@ import { noteListMove } from './heldOrder';
 import { KanbanView } from './KanbanView';
 import { PeopleFilter } from './TeamSessions';
 import { TodoScope } from './ProjectTeam';
-import { byWords, ListBar, ListFind, ListTitle, ListTools, rowsSetting, ViewMenu, viewSetting, Whose } from './ListBar';
+import { byWords, ListBar, ListFind, ListTitle, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
 import { ListGlide } from './ListGlide';
 import type { Drill } from './MainPanel';
 import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
-import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
-import { BoardPrs, Button, CheckBox, cx, Icon, Tabs } from './primitives';
+import { PR_GROUPS, PR_ROWS, PR_SORTS, PrsView, PrsWhose, type PrRowItem } from './PrsView';
+import { BoardPrs, Button, CheckBox, cx, Icon } from './primitives';
 import { PrBots } from './PrBot';
 import { PrsElsewhere } from './SessionPrs';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
@@ -424,18 +424,7 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
-          {view === 'prs' && (
-            <Whose label="Whose PRs">
-              <Tabs
-                className="ca-listtabs"
-                label="Whose PRs"
-                idBase="ca-prtabs"
-                tabs={PR_TABS.map((t) => ({ ...t, count: prCounts[t.id] || null, title: prCounts[t.id] ? `${t.title}. ${prCounts[t.id]} ${prCounts[t.id] === 1 ? 'needs' : 'need'} you` : t.title }))}
-                value={prTab}
-                onPick={setPrTab}
-              />
-            </Whose>
-          )}
+          {view === 'prs' && <PrsWhose tab={prTab} counts={prCounts} onPick={setPrTab} />}
           {view === 'sessions' && <PeopleFilter team={lists.teammates} />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && (
             <ListTools label="What the board shows">

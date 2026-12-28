@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, 
 import { inboxRows, mine, pending, people, topicLabel, type InboxFilter, type TeamList } from '../team';
 import type { TeamTopic } from '../types';
 import { typed } from '../platform';
-import { ListBar, ListTitle, ListTools, ViewMenu, viewSetting, Whose, type ListOption } from './ListBar';
+import { BarChoices, ListBar, ListTitle, ListTools, ViewMenu, viewSetting, type ListOption } from './ListBar';
 import { Button, cx, Dialog, SectionHeader, Select } from './primitives';
 import { TeamPane } from './TeamPane';
 import { byDay, MessageRow, rowId, rowKey, type TeamRow } from './TeamRows';
@@ -124,13 +124,8 @@ function OverviewBar({rooms, visible, all, threads, list, browse, filter, setFil
   };
   return <ListBar>
     <ListTitle count={unread ? `${unread} unread` : undefined}>Team</ListTitle>
-    <div className="ca-whose ca-team-tabs" role="tablist" aria-label="Team">
-      {TEAM_TABS.map((t) => <button key={t.id} type="button" role="tab" id={`ca-teamtabs-${t.id}-tab`} aria-controls={`ca-teamtabs-${t.id}`} aria-selected={t.id === list} title={t.title} onClick={() => browse(t.id)}>{t.label}</button>)}
-    </div>
-    {!threads && <Whose label="Which messages">
-      <button type="button" aria-pressed={filter === 'All'} onClick={() => setFilter('All')}>All</button>
-      <button type="button" aria-pressed={filter === 'Unread'} onClick={() => setFilter('Unread')}>Unread{unread > 0 && ` ${unread}`}</button>
-    </Whose>}
+    <BarChoices className="ca-team-tabs" label="Team" tabs="ca-teamtabs" choices={TEAM_TABS} picked={[list]} onPick={browse} />
+    {!threads && <BarChoices label="Which messages" choices={[{id: 'All' as const, label: 'All'}, {id: 'Unread' as const, label: 'Unread', count: unread}]} picked={[filter]} onPick={setFilter} />}
     <Button className="ca-team-search" size="sm" variant="ghost" icon="search" title="Search messages" aria-label="Search messages" disabled={!first} onClick={() => open('search')} />
     {!threads && unread > 0 && <Button size="sm" variant="ghost" icon="check" title="Mark all read" aria-label="Mark all read" onClick={readAll} />}
     {settings.length > 0 && <ListTools label="Team’s list"><ViewMenu label={threads ? 'How Threads shows' : 'How Inbox shows'} settings={settings} /></ListTools>}

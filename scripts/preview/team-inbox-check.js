@@ -21,7 +21,7 @@
     return waitFor('.ca-viewmenu-pop select').then(function (el) { el.value = name; el.dispatchEvent(new Event('change', {bubbles: true})); return closeView(); });
   }
   function badge() { var b = button('Team').querySelector('.ca-nav-badge'); return b ? Number(b.textContent) : 0; }
-  function unread() { return all('.ca-team-main .ca-whose button').find(function (b) { return /^Unread/.test(b.textContent); }); }
+  function unread() { return all('.ca-team-main .ca-barchoices button').find(function (b) { return /^Unread/.test(b.textContent); }); }
   await results(8);
   check('project teams grouped below Team', all('.ca-team-fold').length === 2 && !!q('.ca-win-bar-end .ca-barplace'));
   check('newest conversation per room', row('fresh account') === q('.ca-teamrow') && !row('setup flow'));
@@ -30,7 +30,7 @@
   unread().click(); await results(4);
   await view('Mentions'); await results(2);
   check('mentions across teams', !!row('onboarding') && !!row('receipt'));
-  button('All', '.ca-team-main .ca-whose').click(); await results(8);
+  button('All', '.ca-team-main .ca-barchoices').click(); await results(8);
   await team('Kestrel');
   await results(4);
   check('Mark all read is there while something is', !!button('Mark all read'));
@@ -129,7 +129,7 @@
   button('Close', '.ca-team-picker').click();
   button('Inbox', '.ca-team-tabs').click(); await results(2);
   check('leaving the dialog clears the error', !q('.ca-team [role="alert"]'));
-  button('All', '.ca-team-main .ca-whose').click(); await results(8);
+  button('All', '.ca-team-main .ca-barchoices').click(); await results(8);
   var previousBadge = badge();
   window.addTeamWithoutCheckout();
   button('Start or join a team').click();

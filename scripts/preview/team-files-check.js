@@ -62,8 +62,8 @@
   // The panel of the session asked about, not the one it takes the place of.
   const SAMS = '[data-shows-session="team:Kestrel:laptop:s"] ';
   const MAYAS = '[data-shows-session="team:Northwind:maya:s"] ';
-  await waitFor('.ca-session-people');
-  all('.ca-session-people button').find((b) => b.textContent === 'All').click();
+  await waitFor('.ca-whose');
+  all('.ca-whose button').find((b) => b.textContent === 'All').click();
   choose(await waitFor(() => rowOf('Review account setup')));
   const chip = await waitFor(SAMS + '.ca-fileschip');
   check('the header counts what its agent handed over', chip.textContent.includes('3 files, 1 folder'), chip.textContent);

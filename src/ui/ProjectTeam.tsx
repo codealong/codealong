@@ -92,20 +92,17 @@ export function useSessionRoom(key: string, project: string): { room: RoomProps;
   return room && id ? { room, topic: { kind: 'session', owner: room.view.me, id } } : undefined;
 }
 
-// Whose todos show, as every list's bar has at its end (ListBar.tsx `Whose`).
+// Whose todos show, as every list's bar says it (ListBar.tsx `Whose`): two pages, so it's a way
+// from one to the other rather than what narrows a list.
 // Team todos use Team's own page, so personal Todo shortcuts and agent
 // actions cannot operate on a hidden selection while editing shared work.
 export function TodoScope({shared = false}: {shared?: boolean}) {
   const team = useContext(Team);
   if (!team || !(team.all ? team.joined : team.rooms.length)) return null;
-  const switchTodos = (scope: string) => {
-    if (scope === 'personal') team.personal();
+  return <Whose of="todos" who={['mine', 'team']} picked={[shared ? 'team' : 'mine']} onPick={(whose) => {
+    if (whose === 'mine') team.personal();
     else { team.browse('todos'); team.show(); }
-  };
-  return <Whose className="ca-todo-scope" label="Whose todos">
-    <button type="button" aria-pressed={!shared} title="Your own todos" onClick={() => switchTodos('personal')}>Mine</button>
-    <button type="button" aria-pressed={shared} title="The todos your team shares" onClick={() => switchTodos('team')}>Team</button>
-  </Whose>;
+  }} />;
 }
 
 export function TeamSettingsButton({project}: {project: string}) {
