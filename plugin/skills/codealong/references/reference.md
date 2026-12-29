@@ -2767,7 +2767,8 @@ Commands:
   notes       Where a bot's folder and notes are, and what the notes say. The folder is
               its home for what it keeps between sessions, and moves with it (`bot
               move`); its conversation.jsonl, status.json, queued.json and crossing.json
-              are Codealong's
+              are Codealong's. Turned down for a session outside a boundary the bot is
+              in or has run in
   say         From a bot's session: say something to your user in the bot's
               conversation, which is what they read of it rather than the session. A
               turn your user started is answered by your last words in it; any other
@@ -3617,7 +3618,8 @@ Options:
 ```
 Where a bot's folder and notes are, and what the notes say. The folder is its home for
 what it keeps between sessions, and moves with it (`bot move`); its conversation.jsonl,
-status.json, queued.json and crossing.json are Codealong's
+status.json, queued.json and crossing.json are Codealong's. Turned down for a session
+outside a boundary the bot is in or has run in
 
 Usage: codealong bot notes [OPTIONS] <BOT>
 

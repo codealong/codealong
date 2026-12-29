@@ -435,13 +435,13 @@ impl Client {
     /// whether its sign-in qualifies, as the server keeps it (`account_check_on`), else as this
     /// command finds it. None for a person's own terminal.
     pub(super) fn reader(&mut self) -> Result<Option<crate::boundary::Reader>> {
-        Ok(self.reader_identity()?.map(|(r, _)| r))
+        Ok(self.reader_and_session()?.map(|(r, _)| r))
     }
 
     /// Like `reader`, also returning the verified session key from the exact identity check that
     /// qualified the reader (`None` when the check came only from `CODEALONG_SESSION` or did not
     /// qualify).
-    fn reader_identity(&mut self) -> Result<Option<(crate::boundary::Reader, Option<String>)>> {
+    pub(super) fn reader_and_session(&mut self) -> Result<Option<(crate::boundary::Reader, Option<String>)>> {
         let check = match self.app.is_some() {
             true => match self.ask_server_within(&check_request(None, None), CHECK_WAIT) {
                 Some(Ok(v)) => serde_json::from_value::<AccountCheck>(v).ok(),
@@ -725,7 +725,7 @@ impl Client {
         };
         let has_boundaries = crate::boundary::any(&cfg);
         let (reader, verified_session) = if has_boundaries {
-            match self.reader_identity() {
+            match self.reader_and_session() {
                 Ok(Some((r, s))) => (Some(r), s),
                 Ok(None) => (None, None),
                 Err(_) => return HashMap::new(),
