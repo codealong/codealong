@@ -308,7 +308,7 @@ fn swap(n: &NSWindow, keys: Keys, unconstrained: bool) -> Option<Original> {
     // SAFETY: the object is tao's NSWindow subclass, at least as large as the panel class,
     // which only adds methods. tao reads its own ivar only when focusability changes, which
     // these windows never do after they're made.
-    unsafe { AnyObject::set_class(obj, panel) };
+    unsafe { set_class(obj, panel) };
     n.setStyleMask(n.styleMask() | NSWindowStyleMask::NonactivatingPanel);
     // Panels hide when their app deactivates unless told not to.
     n.setHidesOnDeactivate(false);
@@ -335,7 +335,21 @@ pub fn unmake(w: &WebviewWindow, original: Original) {
     engage(n, false);
     n.setStyleMask(n.styleMask() & !NSWindowStyleMask::NonactivatingPanel);
     // SAFETY: the class the object had before, which `make` checked is no larger than it.
-    unsafe { AnyObject::set_class(n, original.0) };
+    unsafe { set_class(n, original.0) };
+}
+
+/// Changes an object's class. objc2's own `AnyObject::set_class` wants both classes to be of one
+/// size and, in a debug build, stops the app when they aren't: tao's window has an ivar NSPanel
+/// hasn't, so no debug build got as far as its first panel. A smaller class is fine: the object
+/// keeps the room it was made with.
+///
+/// # Safety
+///
+/// The object has room for all of the new class's storage, and answers whatever it's asked from
+/// then on as the class it had would.
+unsafe fn set_class(object: &AnyObject, class: &AnyClass) {
+    // SAFETY: both are live, and the caller holds to the rest.
+    unsafe { objc2::ffi::object_setClass(object as *const AnyObject as *mut AnyObject, class) };
 }
 
 /// Brings the panel up without making it key or activating Codealong, whichever app is in front.
@@ -931,6 +945,24 @@ mod tests {
         // Asked for again, it's the same class.
         assert!(std::ptr::eq(class(Keys::WhenAsked, true), class(Keys::WhenAsked, true)));
         assert!(!std::ptr::eq(class(Keys::WhenAsked, true), class(Keys::WhenAsked, false)));
+    }
+
+    #[test]
+    fn a_window_with_storage_of_its_own_takes_a_smaller_class_and_gets_its_own_back() {
+        // As tao's window, which has an ivar, takes NSPanel's class, which has none past NSWindow's.
+        let mut wide = ClassBuilder::new(c"CodealongTestWide", NSObject::class()).expect("a new class");
+        wide.add_ivar::<usize>(c"own");
+        let (wide, narrow) = (wide.register(), ClassBuilder::new(c"CodealongTestNarrow", NSObject::class()).expect("a new class").register());
+        assert!(narrow.instance_size() < wide.instance_size());
+        // SAFETY: NSObject's `new`, whose result is owned.
+        let object: Retained<NSObject> = unsafe { msg_send![wide, new] };
+        let object: &AnyObject = &object;
+        // SAFETY: neither class adds anything to NSObject's but the ivar, which nothing reads.
+        unsafe { set_class(object, narrow) };
+        assert_eq!(object.class(), narrow);
+        // SAFETY: the class it was made with.
+        unsafe { set_class(object, wide) };
+        assert_eq!(object.class(), wide);
     }
 
     #[test]
