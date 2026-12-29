@@ -355,6 +355,17 @@ pub(super) fn bot_dismiss(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(dismiss_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
 }
 
+/// Archives what a bot's ask offers, of the sessions kept checked, as its card in a window does
+/// (calls.rs `bot_archive`): for your phone, whose taps are yours. Another Mac's window asks it as
+/// `api::BOT_DESKTOP` (linked.rs `archive_ask_in`), which keeps to what a boundary lets it read.
+pub(super) fn bot_ask_archive(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours(c.from)?;
+    let p: params::BotAskArchive = c.read()?;
+    let id = bot_of(&engine.board(), &p.bot)?.bot.id.clone();
+    let picked = bots::archive::pick_in(&support_dir(), engine, &id, &p.ask_id, &p.keys, now_ms())?;
+    to_value(BotChanged { message: picked.message })
+}
+
 /// Dismisses an open ask of a bot, by `ask_id` or `at`, as yours (bots/mod.rs `dismiss_ask_in` with
 /// no session asking): it closes in the conversation, and the bot is told quietly to drop it.
 /// Refused once it's been answered or dismissed. The windows say nothing of it but close the ask
@@ -427,8 +438,8 @@ mod tests {
         assert!(bot_is_yours(&serde_json::json!({ "bot": "b-1", "text": "hi" })).is_err());
         // As each asks it: another machine through peers.rs, the command through the server.
         let engine = Handle::for_tests();
-        let asked = serde_json::json!({ "bot": "b-1", "at": 1, "text": "hi" });
-        for name in [codealong_peer::api::BOT_SEND, codealong_peer::api::BOT_ANSWER] {
+        let asked = serde_json::json!({ "bot": "b-1", "at": 1, "text": "hi", "ask_id": "ask-a", "keys": ["claude:atlas:s"] });
+        for name in [codealong_peer::api::BOT_SEND, codealong_peer::api::BOT_ANSWER, codealong_peer::api::BOT_ASK_ARCHIVE] {
             assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
             assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot send"), "{name}");
         }

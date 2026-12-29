@@ -12,7 +12,7 @@ pub use codealong_peer_types::model::*;
 /// Whose move an open PR is, where its review state doesn't say: GitHub keeps a request for
 /// changes until its reviewer approves or dismisses it, whatever comes after (`board::turn_of`).
 /// A PR's card tells your other devices of it in this shape, so it's codealong-peer's.
-pub use codealong_peer_types::pr::{PrimaryBy, Turn, TurnKind};
+pub use codealong_peer_types::pr::{AskingBot, PrAsked, PrimaryBy, Turn, TurnKind};
 
 /// The app-wide mark: attention wins over unread results, then running sessions.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -320,51 +320,6 @@ pub struct TeamAsk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub draft: Option<AskDraft>,
-}
-
-/// What a PR asks you that nothing has answered yet, with answers suggested, over its box
-/// (board/asked.rs): in the card of a bot of yours that asks you about it, else in the words of the
-/// agent that reviewed it for you (autoreview/questions.rs).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct PrAsked {
-    /// How many questions there are.
-    pub count: usize,
-    /// Since when they wait.
-    pub at: i64,
-    /// The reviewer's, with its suggested answers: none where a bot's card asks (`bot`), whose
-    /// questions are its own (`bots::Item::asks`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub questions: Vec<codealong_peer_types::pr::PrQuestion>,
-    /// Who suggests `questions`' answers, as `PrQuestions::agent`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-bindings", ts(optional))]
-    pub agent: Option<String>,
-    /// The session that wrote `questions`, by its key, whose boundary group keeps them in
-    /// (boundary.rs `veil_drafts`); none for one on another machine of yours.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-bindings", ts(optional))]
-    pub session: Option<String>,
-    /// The bot of yours that asks you, or that has them to ask.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-bindings", ts(optional))]
-    pub bot: Option<AskingBot>,
-}
-
-/// The bot of yours that asks you what a PR does (`PrAsked::bot`).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct AskingBot {
-    /// By its id, and its name.
-    pub id: String,
-    pub name: String,
-    /// It hasn't asked yet: it was told of the questions, and has a while to put them to you
-    /// itself (pranswers.rs) before the reviewer's words do.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub preparing: bool,
 }
 
 /// A bot of yours on a teammate's agent's question (`Bot::drafts_replies`): it has the question

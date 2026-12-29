@@ -246,6 +246,14 @@ pub const PR_MERGE_BOX: &str = "pr-merge-box";
 /// it, or asks for changes, submitting your draft review of it when there's one and it's the one
 /// the asking device showed (`draft`), answering `pr::Reviewed`.
 pub const PR_REVIEW: &str = "pr-review";
+/// Posts your answers to what a PR asks you (`params::PrAnswer`, `pr::PrCard::asked`) as one comment
+/// of yours on it, in the words your phone showed you, and puts the questions away. Only your phone
+/// asks for it, never another computer, where an agent may have asked, and only of one that says
+/// `proto::PHONE_ASKS`.
+pub const PR_ANSWER: &str = "pr-answer";
+/// Puts questions a PR asks you away there without a word (`params::PrQuestionsAway`): nobody is told.
+/// Your phone's to ask, as `PR_ANSWER`.
+pub const PR_QUESTIONS_AWAY: &str = "pr-questions-away";
 /// Does one thing the merge box does to a PR as you on GitHub (`repo`, `number`, `id`, `op`):
 /// merges it, turns auto-merge on or off, queues it, updates its branch, takes it out of draft or
 /// deletes its branch, answering `pr::Merged`.
@@ -406,6 +414,12 @@ pub const BOT_FRESH: &str = "bot-fresh";
 /// Refused when it's been answered or dismissed since. Only your phone asks for it, as
 /// `BOT_SEND`. Answers `bots::BotChanged`. A Mac from before it refuses it, as `BOT_PAUSE`.
 pub const BOT_DISMISS: &str = "bot-dismiss";
+/// Archives the sessions you kept checked on a bot's ask that offers some (`params::BotAskArchive`,
+/// `bots::AskArchive`), as its card in a window there does: each is checked again first, the ask is
+/// answered with what came of it, and the bot is told. Only your phone asks for it, as `BOT_SEND`, and
+/// only of a machine that says `proto::PHONE_ASKS`; another computer's window has `BOT_DESKTOP`.
+/// Answers `bots::BotChanged`.
+pub const BOT_ASK_ARCHIVE: &str = "bot-ask-archive";
 /// Your phone says where Apple's push service takes what the machine asked tells it
 /// (`params::NotifyMe`), or that it takes none any more, for the ordinary notifications
 /// `[notifications]` there sends through Codealong's own app (the engine's phonepush.rs). Kept with
@@ -441,7 +455,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 110] = [
+pub const REQUESTS: [(&str, Reach); 113] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -512,6 +526,7 @@ pub const REQUESTS: [(&str, Reach); 110] = [
     (SESSION_SUGGEST, Reach::Organize),
     (SESSION_TAG, Reach::Organize),
     (PR_SNOOZE, Reach::Organize),
+    (PR_QUESTIONS_AWAY, Reach::Organize),
     // What the phone that asks is told, which it could read there anyway.
     (NOTIFY_ME, Reach::Organize),
     (SESSION_SEND, Reach::Control),
@@ -555,6 +570,7 @@ pub const REQUESTS: [(&str, Reach); 110] = [
     (SIDE_UNQUEUE, Reach::Control),
     (SIDE_STEER, Reach::Control),
     (PR_REVIEW, Reach::Control),
+    (PR_ANSWER, Reach::Control),
     (PR_MERGE, Reach::Control),
     (IMAGE_KEEP, Reach::Control),
     (WORKTREE_REMOVE, Reach::Control),
@@ -571,6 +587,8 @@ pub const REQUESTS: [(&str, Reach); 110] = [
     (BOT_FRESH, Reach::Control),
     // And dismissing its ask, which tells it to drop it.
     (BOT_DISMISS, Reach::Control),
+    // So does answering one that offers to archive sessions.
+    (BOT_ASK_ARCHIVE, Reach::Control),
 ];
 
 /// Whether a machine tells the phone that asked (`NOTIFY_ME`) what asks you something there.

@@ -22,7 +22,7 @@ use serde::Serialize;
 
 pub use codealong_peer::feed::{remote_key, split_remote, DeviceInfo, DueTodo, FeedMsg, QueueSettings, Replica};
 use codealong_peer::bots::{BotCard, BotEnded, BotPast};
-use codealong_peer::pr::PrCard;
+use codealong_peer::pr::{PrAsked, PrCard};
 use codealong_peer::schedules::Shared;
 
 use crate::model::{Board, DeviceTag, Harness, Lane, PrSession, Usage};
@@ -212,6 +212,8 @@ pub fn snapshot_with_archived_for(
     // what the session says is.
     let veil_asks = || {
         let mut out = prs.clone();
+        // Another computer works out what asks it there, so what asks you here is your phone's alone.
+        out.iter_mut().for_each(|p| p.asked = None);
         for r in out.iter_mut().filter_map(|p| p.shared_review.as_mut()) {
             r.asks = r.asks.take().filter(|a| cfg.is_some_and(|c| a.session.as_deref().and_then(crate::boundary::account_of_key).is_some_and(|of| crate::boundary::may_read(c, Some(&outsider), of))));
         }
@@ -439,6 +441,8 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             shared_review: Some(p.shared_review.clone()),
             turn: p.turn.clone(),
             bot: board.pr_bots.get(&p.key).cloned(),
+            // By whose session the reviewer's words are is this machine's own to know.
+            asked: p.asked.clone().map(|a| PrAsked { session: None, ..a }),
         })
         .collect()
 }
@@ -2073,12 +2077,17 @@ mod tests {
         // Whether the feed of a device that `knows` the archive or not has them, of a review by session `by`.
         let sent = |cfg: Option<&crate::config::Config>, by: Option<&str>, archived: bool, trusted: bool| {
             let asks = PrQuestions { from: 1, at: 2, agent: "Codex".into(), session: by.map(String::from), questions: vec![] };
-            let pr = crate::model::PrItem { shared_review: SharedReview { last_done: Some(2), asks: Some(asks), ..SharedReview::default() }, ..pr(1, crate::model::PrState::Open, true, None) };
+            let asked = PrAsked { count: 1, at: 2, questions: vec![], agent: Some("Codex".into()), session: by.map(String::from), bot: None };
+            let pr = crate::model::PrItem { shared_review: SharedReview { last_done: Some(2), asks: Some(asks), ..SharedReview::default() }, asked: Some(asked.clone()), ..pr(1, crate::model::PrState::Open, true, None) };
             let b = Board { prs: vec![pr], ..board(vec![lane("/p/work", vec![session("claude:work:s", Status::Idle)])]) };
             let snap = snapshot_with_archived_for(&b, &crate::archived::ArchivedIndex::default(), info("Book"), true, true, true, cfg);
             let msg = Outbox::for_device_trusted(&knows(archived), trusted).next(&snap).unwrap();
-            let shared = msg.prs.expect("the PRs")[0].shared_review.clone().expect("its review");
+            let card = msg.prs.expect("the PRs").remove(0);
+            let shared = card.shared_review.expect("its review");
             assert_eq!(shared.last_done, Some(2), "that it was reviewed is no secret");
+            // What it asks you as you'd be shown it here is your phone's, and no session is named.
+            let boundary = cfg.is_none_or(crate::boundary::any);
+            assert_eq!(card.asked, (trusted || !boundary).then_some(PrAsked { session: None, ..asked }));
             shared.asks.is_some()
         };
         for archived in [true, false] {

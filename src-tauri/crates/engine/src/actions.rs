@@ -436,6 +436,10 @@ const REQUESTS: &[Request] = &[
     Request { name: api::PR_DETAIL, here: pr_detail, ..ANY },
     Request { name: api::PR_MERGE_BOX, here: pr_merge_box, ..ANY },
     Request { name: api::PR_REVIEW, here: pr_review, ..ANY },
+    // Your answers to what a PR asks go on it in your name, at your tap on your phone or your click in
+    // a window here (calls.rs `answer_pr`): not another machine's, nor the command's.
+    Request { name: api::PR_ANSWER, here: pr_answer, command: answers_are_yours, ..ANY },
+    Request { name: api::PR_QUESTIONS_AWAY, here: pr_questions_away, command: answers_are_yours, ..ANY },
     // The command never merges (`merge_is_the_windows`): another device's merge box still asks it.
     Request { name: api::PR_MERGE, here: pr_merge, command: merge_is_the_windows, ..ANY },
     // A review's snooze is kept here, as a session's is.
@@ -594,6 +598,8 @@ const REQUESTS: &[Request] = &[
     Request { name: api::BOT_PAUSE, here: bots::bot_pause, command: bots::bot_run_is_yours, ..ANY },
     Request { name: api::BOT_FRESH, here: bots::bot_fresh, command: bots::bot_run_is_yours, ..ANY },
     Request { name: api::BOT_DISMISS, here: bots::bot_dismiss, command: bots::bot_dismiss_is_yours, ..ANY },
+    // And archiving what its ask offers, which another Mac's window asks as `BOT_DESKTOP`.
+    Request { name: api::BOT_ASK_ARCHIVE, here: bots::bot_ask_archive, command: bots::bot_is_yours, wait: Some(Duration::from_secs(300)), ..ANY },
 ];
 
 fn find(name: &str) -> Option<&'static Request> {

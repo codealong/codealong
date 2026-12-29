@@ -613,6 +613,24 @@ pub struct PrReview {
     pub draft: Option<String>,
 }
 
+/// `pr-answer`: the PR (`owner/name#12`), the questions it answers, by their words, and your answers
+/// as the comment says them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PrAnswer {
+    pub pr: String,
+    pub questions: Vec<String>,
+    pub text: String,
+}
+
+/// `pr-questions-away`: the PR (`owner/name#12`), and the questions to put away, by their words.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PrQuestionsAway {
+    pub pr: String,
+    pub questions: Vec<String>,
+}
+
 /// `pr-merge`: the PR's node id, as its merge box gave it, and what to do.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PrMerge {
@@ -834,7 +852,7 @@ pub struct SideTurnAct {
 
 /// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `bot-dismiss`: kept
 /// with the bots' other shapes.
-pub use crate::bots::{BotAnswer, BotDismiss, BotFresh, BotPage, BotPause, BotSend};
+pub use crate::bots::{BotAnswer, BotAskArchive, BotDismiss, BotFresh, BotPage, BotPause, BotSend};
 
 /// `todo-list`: open by default, completed on request. Archived ones stay on the Mac.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

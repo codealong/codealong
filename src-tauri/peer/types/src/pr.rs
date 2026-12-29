@@ -130,6 +130,13 @@ pub struct PrCard {
     /// that's no bot's, and from machines before 0.66.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<PrBot>,
+    /// What it asks you on the sending device, for your phone to show over its box as the windows do
+    /// there, less what you answered or put away: its reviewer's questions with the answers it
+    /// suggests, or which bot asks you. Your other computers work theirs out from
+    /// `SharedReview::asks`. None where it asks nothing, for another computer where a boundary keeps
+    /// the words in, and from machines before `proto::PHONE_ASKS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<PrAsked>,
 }
 
 /// What a machine's automatic reviews of a PR come to, for your other machines: which of them
@@ -206,6 +213,51 @@ pub struct PrQuestion {
     /// lists it so. What you were asked about the PR since then can have been this.
     #[serde(default)]
     pub since: i64,
+}
+
+/// What a PR asks you that nothing has answered yet, with answers suggested, over its box
+/// (the engine's board/asked.rs), as the windows and your phone (`PrCard::asked`) have it: in the card of a bot of yours that asks you about it, else in the words of the
+/// agent that reviewed it for you (autoreview/questions.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PrAsked {
+    /// How many questions there are.
+    pub count: usize,
+    /// Since when they wait.
+    pub at: i64,
+    /// The reviewer's, with its suggested answers: none where a bot's card asks (`bot`), whose
+    /// questions are its own (`bots::Item::asks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<PrQuestion>,
+    /// Who suggests `questions`' answers, as `PrQuestions::agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub agent: Option<String>,
+    /// The session that wrote `questions`, by its key, whose boundary group keeps them in
+    /// (boundary.rs `veil_drafts`); none for one on another machine of yours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub session: Option<String>,
+    /// The bot of yours that asks you, or that has them to ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub bot: Option<AskingBot>,
+}
+
+/// The bot of yours that asks you what a PR does (`PrAsked::bot`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AskingBot {
+    /// By its id, and its name.
+    pub id: String,
+    pub name: String,
+    /// It hasn't asked yet: it was told of the questions, and has a while to put them to you
+    /// itself (pranswers.rs) before the reviewer's words do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub preparing: bool,
 }
 
 /// A review a machine wrote of a PR of yours for the machine that owns it (`SharedReview::owner`),

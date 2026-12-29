@@ -161,7 +161,7 @@ fn others() -> Vec<Pair> {
 }
 
 /// The model's structs no interface mirrors, each with why.
-const UNMIRRORED: [(&str, &str); 12] = [
+const UNMIRRORED: [(&str, &str); 13] = [
     ("RepoSummary", "typed in place, as `ProjectSummary.repos`"),
     ("AppNames", "typed in place, as `Board.apps`"),
     ("BotCard", "peer-to-peer bot summary sent between linked devices (`codealong-peer`), not to the desktop app's windows"),
@@ -172,6 +172,7 @@ const UNMIRRORED: [(&str, &str); 12] = [
     ("BotPause", "peer-to-peer bot pause request params (`codealong-peer`), not sent to the desktop app's windows"),
     ("BotFresh", "peer-to-peer bot start-afresh request params (`codealong-peer`), not sent to the desktop app's windows"),
     ("BotDismiss", "peer-to-peer bot ask dismiss params (`codealong-peer`), not sent to the desktop app's windows"),
+    ("BotAskArchive", "peer-to-peer bot ask archive params (`codealong-peer`), not sent to the desktop app's windows"),
     ("BotChanged", "peer-to-peer bot state change reply (`codealong-peer`), not sent to the desktop app's windows"),
     ("BotSent", "peer-to-peer bot send reply (`codealong-peer`), not sent to the desktop app's windows"),
 ];
