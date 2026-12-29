@@ -94,11 +94,19 @@
   display: inline-flex;
   opacity: 0.4;
 }
-/* Asked to list them all under the row: ringed, as a toggle that's on. */
-.ca-chip.ca-helperschip.is-shown,
-.ca-chip.ca-runschip.is-shown,
-.ca-chip.ca-sideschip.is-shown {
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+/* Asked to list them all under the row: filled, with its words in ink, as a toggle that's on is
+   anywhere. The same pill on one line, where the chip is bare till then (RowEnd.css), as on two.
+   The fill is a wash, so it shows on a selected row and a hovered one too. */
+.ca-lane .ca-chip:is(.ca-helperschip, .ca-runschip, .ca-sideschip).is-shown {
+  padding: 0 7px 0 6px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+}
+.ca-lane .ca-chip.ca-helperschip.is-shown.is-waiting {
+  background: color-mix(in srgb, var(--attn-solid) 18%, var(--attn-tint));
+}
+.ca-lane .ca-chip:is(.ca-helperschip, .ca-runschip, .ca-sideschip).is-shown > .ca-icon {
+  color: inherit;
 }
 
 /* A helper under the session it works for (SessionsView.tsx): on one line (it's .is-slim on two
