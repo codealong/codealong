@@ -208,6 +208,16 @@ pub fn snapshot_with_archived_for(
         archived_rev,
     );
 
+    // A reviewer's questions and answers for you (`SharedReview::asks`) are its session's words, as
+    // what the session says is.
+    let veil_asks = || {
+        let mut out = prs.clone();
+        for r in out.iter_mut().filter_map(|p| p.shared_review.as_mut()) {
+            r.asks = r.asks.take().filter(|a| cfg.is_some_and(|c| a.session.as_deref().and_then(crate::boundary::account_of_key).is_some_and(|of| crate::boundary::may_read(c, Some(&outsider), of))));
+        }
+        out
+    };
+
     let veil_live = || {
         let mut out_lanes = lanes.clone();
         for l in &mut out_lanes {
@@ -227,7 +237,7 @@ pub fn snapshot_with_archived_for(
             device.clone(),
             veil_live(),
             usage.clone(),
-            prs.clone(),
+            veil_asks(),
             schedules.clone(),
             archived_counts,
             archived_rev,
@@ -267,7 +277,7 @@ pub fn snapshot_with_archived_for(
             device.clone(),
             out_lanes,
             usage.clone(),
-            prs.clone(),
+            if apply_veil { veil_asks() } else { prs.clone() },
             schedules.clone(),
             BTreeMap::new(),
             0,
@@ -2050,6 +2060,35 @@ mod tests {
         assert!(phone_s.chrome.is_some());
         assert_eq!(phone_s.browser_tabs.len(), 1);
         assert_eq!(phone_s.artifacts.len(), 1);
+    }
+
+    /// What a PR's reviewer suggests you answer is its session's words: another Mac has them only
+    /// where a session outside every boundary could, whichever feed it's sent.
+    #[test]
+    fn a_boundary_reviewers_questions_for_you_stay_on_its_mac() {
+        use codealong_peer::pr::{PrQuestions, SharedReview};
+        let mut cfg = crate::config::Config::default();
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "Work".into(), accounts: vec!["work".into()], ..Default::default() });
+        let knows = |archived: bool| -> Vec<String> { codealong_peer::proto::KNOWS.into_iter().filter(|k| archived || (*k != codealong_peer::proto::ARCHIVED && *k != codealong_peer::proto::ARCHIVED_HINTS)).map(String::from).collect() };
+        // Whether the feed of a device that `knows` the archive or not has them, of a review by session `by`.
+        let sent = |cfg: Option<&crate::config::Config>, by: Option<&str>, archived: bool, trusted: bool| {
+            let asks = PrQuestions { from: 1, at: 2, agent: "Codex".into(), session: by.map(String::from), questions: vec![] };
+            let pr = PrItem { shared_review: SharedReview { last_done: Some(2), asks: Some(asks), ..SharedReview::default() }, ..pr(1, crate::model::PrState::Open, true, None) };
+            let b = Board { prs: vec![pr], ..board(vec![lane("/p/work", vec![session("claude:work:s", Status::Idle)])]) };
+            let snap = snapshot_with_archived_for(&b, &crate::archived::ArchivedIndex::default(), info("Book"), true, true, true, cfg);
+            let msg = Outbox::for_device_trusted(&knows(archived), trusted).next(&snap).unwrap();
+            let shared = msg.prs.expect("the PRs")[0].shared_review.clone().expect("its review");
+            assert_eq!(shared.last_done, Some(2), "that it was reviewed is no secret");
+            shared.asks.is_some()
+        };
+        for archived in [true, false] {
+            assert!(!sent(Some(&cfg), Some("claude:work:rev"), archived, false), "a boundary's");
+            assert!(sent(Some(&cfg), Some("claude:claude:rev"), archived, false), "one outside it");
+            assert!(!sent(Some(&cfg), None, archived, false), "nothing says whose");
+            assert!(!sent(None, Some("claude:claude:rev"), archived, false), "settings that don't read");
+            assert!(sent(Some(&cfg), Some("claude:work:rev"), archived, true), "your phone");
+            assert!(sent(Some(&crate::config::Config::default()), None, archived, false), "no boundary");
+        }
     }
 
     #[test]

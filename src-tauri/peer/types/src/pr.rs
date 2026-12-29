@@ -182,6 +182,10 @@ pub struct PrQuestions {
     pub at: i64,
     /// Who suggests the answers: the reviewer's harness, and its model where that's known.
     pub agent: String,
+    /// The session that wrote them, by its key, on the machine it ran on: whose words they are, for
+    /// what a boundary group keeps in. No other device is told it, so there nothing says whose.
+    #[serde(skip)]
+    pub session: Option<String>,
     pub questions: Vec<PrQuestion>,
 }
 

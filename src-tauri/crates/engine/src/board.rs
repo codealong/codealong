@@ -218,9 +218,9 @@ pub struct PrLinks {
     /// The comments you posted as your reply to one of them, by link (sharing/network/drafts.rs):
     /// that one is put away as you do, and they answer no other.
     pub replies: HashSet<String>,
-    /// What each PR asks you, by the latest review of it for you on any of your machines, with the
-    /// session here that wrote that (autoreview/questions.rs `asks`).
-    pub asks: HashMap<String, (codealong_peer::pr::PrQuestions, Option<String>)>,
+    /// What each PR asks you, by the latest review of it for you on any of your machines
+    /// (autoreview/questions.rs `asks`).
+    pub asks: HashMap<String, codealong_peer::pr::PrQuestions>,
 }
 
 fn plain(s: &str) -> String {
