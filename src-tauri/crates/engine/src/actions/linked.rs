@@ -635,7 +635,7 @@ mod tests {
         let dir = crate::fixtures::scratch("linked-archive-ask");
         let mut cfg = crate::config::Config::default();
         cfg.accounts.push(crate::config::AccountCfg { name: "corp".into(), harness: "claude".into(), home: "/tmp/.corp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
-        cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, decisions: None, emblems: None, session_link: false });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, ..Default::default() });
 
         let open_bot = local::save_in(&dir, local::Bot { id: "b-1".into(), name: "Watch".into(), prompt: "Watch.".into(), ..Default::default() }, None, &cfg, 1).unwrap();
         let boundary_bot = local::save_in(&dir, local::Bot { id: "b-corp".into(), name: "Corp".into(), account: "corp".into(), prompt: "Watch.".into(), ..Default::default() }, None, &cfg, 2).unwrap();
