@@ -301,7 +301,9 @@ its session now, only the bot that was asked, and only into the thread that aske
 anchor `codealong.bot/1/<team id>/<name>` marks the post as the bot's). Its bots go in this
 computer's presence (`TeamPresence::bots`), not in the signed activity feed, so an older
 `cap2` replica still verifies the feed; what another computer says there is cut to its shape
-(`botasks::tidy`). An answer never asks a bot, and only channels and direct messages with
+(`botasks::tidy`). What it chose to share goes there too (`TeamPresence::shares`, `Room::presence`),
+for Members: what the choices come to, never `agentLinks` or `agentAsks`, which are between a person
+and their agents. An answer never asks a bot, and only channels and direct messages with
 this computer ask one: never a session's or PR's discussion.
 
 Only the creator orders posts in original `cap1` teams. They require a

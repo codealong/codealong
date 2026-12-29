@@ -117,6 +117,13 @@
 .ca-team-members summary > .ca-icon { color: var(--ink-3); }
 .ca-team-members details[open] > summary > .ca-icon { transform: rotate(180deg); }
 .ca-team-members .ca-team-row label { font: var(--type-meta); }
+/* What a computer shares, on a line of its own under its row's. */
+.ca-team-shares { flex-basis: 100%; }
+.ca-team-shares, .ca-team-shares > ul { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.ca-team-shares > ul { list-style: none; margin: 0; padding: 0; }
+.ca-team-shares li { display: inline-flex; align-items: center; gap: var(--space-1); }
+.ca-team-shares li.is-on { color: var(--ink); }
+.ca-team-shares li.is-on > .ca-icon { color: var(--pr-open); }
 .ca-team-callout { padding: var(--space-3); background: var(--unread-tint); border-radius: var(--radius-sm); }
 .ca-team-preview { overflow: auto; max-height: 220px; user-select: text; }
 /* In a narrow window a thread or linked work takes the conversation's place until it's closed. */

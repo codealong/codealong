@@ -571,6 +571,11 @@ impl Room {
             + identity.map_or(0, |v| v.requests.len())
     }
 
+    /// What this computer says of itself to the team (`Live::presence`), with what it shares.
+    pub fn presence(&self, live: &Live, now: i64) -> TeamPresence {
+        TeamPresence { shares: Some(self.publication.options.choices()), ..live.presence(now) }
+    }
+
     fn activity(&self, me: &str, live: &Live, now: i64) -> (Vec<TeamActivity>, Vec<TeamActivity>, bool) {
         let mut cached = vec![];
         let mut active = live.activity(now);
@@ -585,7 +590,9 @@ impl Room {
                     if a.feed == ProjectFeed::default() { continue; }
                     let mut feed = a.feed.clone();
                     for s in feed.worktrees.iter_mut().flat_map(|w| &mut w.sessions) { s.conversation = false; }
-                    cached.push(TeamActivity { member: k.clone(), feed, presence: TeamPresence::default() });
+                    // What it chose to share is as it last said, as its work is.
+                    let shares = live.present.get(k).and_then(|(_, a)| a.presence.shares);
+                    cached.push(TeamActivity { member: k.clone(), feed, presence: TeamPresence { shares, ..Default::default() } });
                 }
             }
         } else if !online { active.clear(); }

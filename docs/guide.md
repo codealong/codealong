@@ -8031,6 +8031,13 @@ can open, hidden files stay hidden. A file macOS asks about first (in Desktop, D
 Downloads, say) opens only on your computer, since its question would come up on your screen. Files
 come straight from your computer while it's online, as conversations do.
 
+**See what each teammate shares** under their name in **Team settings › Members**: how many
+sessions, and which of Sharing's choices are on (titles, conversations, files, helpers, bots' work by
+title, todos). Everyone sees everyone's, yours included, and only you change yours. Each computer
+says its own while it's online; one that's away shows them as it last said, until Codealong
+restarts. For one on a Codealong before 0.66 it shows how many sessions it shares, and nothing of its
+choices. What you let your own agents do isn't shown.
+
 **Stop sharing my work** withdraws live activity and conversation
 access. Other people can keep what they've already seen.
 

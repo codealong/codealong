@@ -24,7 +24,7 @@ pub mod teambots;
 pub mod network;
 pub mod teamlanes;
 pub mod overlaps;
-use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask, SharedWork};
+use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask, SharedWork, ShareChoices};
 
 /// Whether a room's message is a record of a team todo or a shared bot, which shows where those do
 /// and never as something said.
@@ -60,6 +60,19 @@ pub struct PublishOptions {
     // The same, for asking a teammate about a PR in an agent's own words (network/requests.rs).
     #[serde(default, rename = "agentAsks")]
     pub agent_asks: bool,
+}
+
+impl PublishOptions {
+    /// What teammates are told of these: what each comes to with the ones it goes with, and not
+    /// what your own agents may do.
+    pub fn choices(&self) -> ShareChoices {
+        let (activity, titles, conversations) = (self.activity, self.activity && self.titles, self.activity && self.conversations);
+        ShareChoices {
+            activity, titles, conversations,
+            files: conversations && self.files, helpers: activity && self.helpers,
+            titles_only: titles && self.titles_only, todos: activity && self.todos,
+        }
+    }
 }
 
 /// A project may keep growing through repo patterns. The publisher confirms concrete repos
@@ -526,6 +539,17 @@ mod tests {
         assert!(fresh.clone().accept_activity(&room.id, claimed.clone()).is_err());
         claimed.prs = None;
         assert!(fresh.clone().accept_activity(&room.id, claimed).is_err());
+    }
+
+    #[test]
+    fn what_teammates_are_told_of_the_choices_is_what_they_come_to() {
+        let every = PublishOptions { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, todos: true, agent_links: true, agent_asks: true };
+        assert_eq!(every.choices(), ShareChoices { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, todos: true });
+        let some = PublishOptions { titles: false, conversations: false, ..every.clone() }.choices();
+        assert_eq!(some, ShareChoices { activity: true, helpers: true, todos: true, ..Default::default() }, "files go with conversations, and bots' work with titles");
+        assert_eq!(PublishOptions { activity: false, ..every }.choices(), ShareChoices::default());
+        // What your agents may do is between you and them.
+        assert!(!serde_json::to_string(&some).unwrap().contains("gent"));
     }
 
     #[test]

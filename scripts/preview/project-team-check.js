@@ -175,7 +175,10 @@
   check('and takes out only that', kept().join() === before.join(), kept().join());
   button('Team settings').click();
   var group = await waitFor('.ca-team summary');
-  check('one member with two computers', group.textContent.includes('Sam') && group.textContent.includes('2 computers'));
+  check('one member with two computers', group.textContent.includes('Sam') && group.textContent.includes('2 computers') && group.textContent.includes('1 session shared'), group.textContent);
+  group.click();
+  var shares = await waitFor(function () { return all('.ca-team-settings details .ca-team-shares').find(function (s) { return s.getBoundingClientRect().height > 0 && s.querySelector('li'); }); });
+  check('each computer says what it shares, and what it doesn’t', q('span', shares).textContent === 'Shares 1 session' && all('li.is-on', shares).map(function (l) { return l.textContent; }).join() === 'Titles,Conversations', shares.textContent);
   button('Computers').click();
   await waitFor('.ca-team-settings #ca-team-options-computers:not([hidden])');
   button('Sharing').click();

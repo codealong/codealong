@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { teamPreview } from '../api';
 import { copyText } from '../clipboard';
 import { count } from '../format';
-import { computers, mine, online, people, person } from '../team';
-import type { ProjectMember, PublishOptions, SharePreview } from '../types';
+import { computers, mine, online, people, person, sharing } from '../team';
+import type { ProjectMember, PublishOptions, ShareChoices, SharePreview, TeamView } from '../types';
 import { Button, CheckBox, Icon, Row, Seg, Select, Tabs } from './primitives';
 import { Face, type RoomProps } from './ProjectTeam';
 
@@ -242,6 +242,38 @@ function MyComputers(props: Props) {
   </div>;
 }
 
+/** What a computer that shares its sessions can share of them, in Sharing's order. */
+const CHOICES: { of: Exclude<keyof ShareChoices, 'activity'>; word: string; means: string }[] = [
+  { of: 'titles', word: 'Titles', means: 'Session titles and emblems' },
+  { of: 'conversations', word: 'Conversations', means: 'Prompts and replies, to read while it’s online' },
+  { of: 'files', word: 'Files', means: 'Pictures and files in shared conversations' },
+  { of: 'helpers', word: 'Helpers', means: 'Helpers started by shared sessions' },
+  { of: 'titlesOnly', word: 'Bots’ work', means: 'Bots’ work and sessions on protected accounts, by title only' },
+  { of: 'todos', word: 'Todos', means: 'Project todo titles and completion' },
+];
+
+/** What one computer shares with the team, under its row: how much there is, and which of Sharing's
+ *  choices are on. Only its own person changes them. */
+function Shares({ view: v, device }: { view: TeamView; device: string }) {
+  const s = sharing(v, device);
+  const has = [s.sessions > 0 && count(s.sessions, 'session'), s.dashboards > 0 && count(s.dashboards, 'dashboard')].filter(Boolean).join(' and ');
+  const when = s.online ? '' : ' when last online';
+  if (!s.choices) {
+    const says = has ? `Shares ${has}${when}.${s.online ? ' Their Codealong needs an update to say what else.' : ''}` : s.online ? 'Shares no sessions now. Their Codealong needs an update to say more.' : 'Offline. What they share shows once they’re back.';
+    return <p className="ca-team-shares">{says}</p>;
+  }
+  const { choices } = s;
+  if (!choices.activity) return <p className="ca-team-shares">{has ? `Shares ${has}${when}, and no sessions.` : 'Shares nothing.'}</p>;
+  return <div className="ca-team-shares">
+    <span>Shares {has || 'sessions, none now'}{when}</span>
+    <ul aria-label="What they share">
+      {CHOICES.map(({ of, word, means }) => <li key={of} className={choices[of] ? 'is-on' : undefined} title={`${means}: ${choices[of] ? 'shared' : 'not shared'}`} aria-label={`${word}: ${choices[of] ? 'shared' : 'not shared'}`}>
+        <Icon name={choices[of] ? 'check' : 'x'} size={11} stroke={2} />{word}
+      </li>)}
+    </ul>
+  </div>;
+}
+
 function MemberList({view: v, change, busy}: Props) {
   const [confirm, setConfirm] = useState('');
   const host = v.me === v.host;
@@ -268,6 +300,7 @@ function MemberList({view: v, change, busy}: Props) {
           else setConfirm(m.id);
         }}>{confirm === m.id ? 'Confirm removal' : 'Remove'}</Button>
       </> : m.comment ? 'Can comment' : 'Viewer'}
+      <Shares view={v} device={m.id} />
     </Row>;
   }
   return <>
@@ -275,7 +308,7 @@ function MemberList({view: v, change, busy}: Props) {
       const devices = computers(v, m.id);
       return devices.length === 1 ? computer(m, false) : <details key={m.id} className="ca-team-group">
         <summary className="ca-team-row"><Face view={v} id={m.id} presence /><strong>{m.name}{mine(v, m.id) && ' (you)'}</strong>
-          <span>{devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'}</span><Icon name="chevron-down" size={14} /></summary>
+          <span>{devices.length} computers · {online(v, m.id) ? 'Online' : 'Offline'} · {count(devices.reduce((n, d) => n + sharing(v, d.id).sessions, 0), 'session')} shared</span><Icon name="chevron-down" size={14} /></summary>
         {devices.map((d) => computer(d, true))}
         {host && <p>Automatically added computers follow this person’s permissions. Removing the person removes those computers too.</p>}
         {host && v.replicated && devices.some((d) => d.id !== m.id && !v.automatic?.[d.id]) && <p>Changing comment access unlinks manually linked computers.</p>}

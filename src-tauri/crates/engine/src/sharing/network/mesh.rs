@@ -41,7 +41,7 @@ impl State {
         // peer advertises support, before checking its queued private mail.
         batch.people = r.people_after(known.filter(|s| s.policy <= have.policy).and_then(|s| s.people));
         let claim = l.filter(|_| peer == r.host && seen.is_some()).and_then(|l| l.claim.clone());
-        Ok(Exchange { have, batch, claim, presence: l.map(|l| l.presence(now)).unwrap_or_default() })
+        Ok(Exchange { have, batch, claim, presence: l.map(|l| r.presence(l, now)).unwrap_or_default() })
     }
 
     fn apply_exchange(&mut self, room: &str, peer: &str, update: Exchange, now: i64, path: &std::path::Path) -> Result<()> {
@@ -912,6 +912,23 @@ mod tests {
         a.grant();
         withdraw(&mut a).unwrap();
         assert!(a.room().member(&who).is_ok());
+    }
+
+    #[test]
+    fn a_computer_says_what_it_shares_and_a_teammate_has_that_as_last_said_while_its_away() {
+        let (_, mut b, mut c) = team();
+        let (room, key) = (b.room().id.clone(), b.key.clone());
+        b.edit().publication.options = super::super::super::PublishOptions { activity: true, titles: true, helpers: true, agent_asks: true, ..Default::default() };
+        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "A task".into(), done: false }], prs: None };
+        b.edit().history.as_mut().unwrap().publish(&room, &key, feed).unwrap();
+        b.talk(&mut c);
+        let chose = Some(ShareChoices { activity: true, titles: true, helpers: true, ..Default::default() });
+        let online = c.room().view(&c.id(), &c.state.live[&room], 2);
+        assert_eq!(online.active.iter().find(|a| a.member == b.id()).map(|a| a.presence.shares), Some(chose));
+        assert_eq!((c.view().cached[0].member.clone(), c.view().cached[0].presence.shares), (b.id(), chose));
+        // One that shares nothing says so, which its work alone doesn't.
+        let nothing = b.room().view(&b.id(), &b.state.live[&room], 2);
+        assert_eq!(nothing.active.iter().find(|a| a.member == c.id()).map(|a| a.presence.shares), Some(Some(ShareChoices::default())));
     }
 
     #[test]
