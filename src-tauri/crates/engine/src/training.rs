@@ -199,13 +199,13 @@ fn fix_with(
                 stop_unverified = cloud.state == State::Unknown;
                 updated_cloud = Some(cloud.clone());
             }
-            Err(e) => errors.push(format!("Cloud training: {e}")),
+            Err(e) => errors.push(format!("Cloud training: {e:#}")),
         }
     }
 
     if level != PrivacyLevel::Off {
         if let Err(e) = fix_local(level) {
-            errors.push(format!("Local privacy settings: {e}"));
+            errors.push(format!("Local privacy settings: {e:#}"));
         }
     }
 
@@ -253,6 +253,7 @@ pub type TrainingPoll = crate::accountpoll::AccountPoll<Training>;
 mod tests {
     use super::*;
     use crate::accountpoll::{identity, AGAIN_AFTER, EVERY};
+    use anyhow::Context as _;
     use std::time::{Duration, Instant};
 
     fn account(name: &str) -> AccountCfg {
@@ -430,19 +431,20 @@ mod tests {
         assert!(cloud_err.updated_cloud.is_none());
         assert_eq!(cloud_err.errors, vec!["Cloud training: Sign-in expired."]);
 
-        // 2. Cloud stop succeeds, local fix fails -> updated_cloud is preserved and local error is reported.
+        // 2. Cloud stop succeeds, local fix fails -> updated_cloud is preserved and the full
+        // anyhow context chain is reported (not just the outermost context).
         let local_err = fix_with(
             &acc,
             &cfg,
             Some(&cached_on),
             || reading("claude", State::Off),
             || Ok(()),
-            |_| Err(anyhow!("settings.json doesn't parse")),
+            |_| Err(anyhow!("invalid JSON")).context("updating settings.json"),
             Vec::new,
         );
         assert_eq!(local_err.updated_cloud.as_ref().map(|t| t.state), Some(State::Off));
         assert!(!local_err.composed.stop_unverified);
-        assert_eq!(local_err.errors, vec!["Local privacy settings: settings.json doesn't parse"]);
+        assert_eq!(local_err.errors, vec!["Local privacy settings: updating settings.json: invalid JSON"]);
 
         // 3. Cloud stop succeeds, follow-up read returns Unknown -> stop_unverified is flagged.
         let unverified = fix_with(
