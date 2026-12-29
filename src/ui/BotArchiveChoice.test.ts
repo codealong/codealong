@@ -205,11 +205,40 @@ describe('a bot’s ask that archives idle sessions', () => {
     ]);
   });
 
-  it('leaves a linked machine’s bot’s archive card to that machine', async () => {
-    const ask = asking([{ key: 'claude:claude:s1', title: 'Cleanup', reason: 'Done', at: AT }]);
-    const host = show(ask, [], { id: '@9f8e7d6c5b:b-watch', name: 'Watch', asks: [ask] } as unknown as BotItem, null);
+  it('archives sessions from a linked machine’s bot’s ask card and checks their live remote state', async () => {
+    const dev = '9f8e7d6c5b';
+    const remoteIdle = fx.session({ key: `@${dev}:claude:claude:s1`, title: 'Disk cleanup', status: 'idle', lastActivity: AT });
+    const remoteBusy = fx.session({ key: `@${dev}:codex:codex:s2`, title: 'Active again', status: 'working', lastActivity: AT + 100 });
+    const ask = asking([
+      { key: 'claude:claude:s1', title: 'Disk cleanup', reason: 'Build moved', at: AT },
+      { key: 'codex:codex:s2', title: 'Active again', reason: 'Looked done', at: AT },
+    ]);
+    let fail = true;
+    engine.answer('bot_archive', () => {
+      if (fail) throw new Error('Update Codealong on Mac mini to archive sessions from a bot’s ask there.');
+      return { message: 'Archived “Disk cleanup”.', archived: ['claude:claude:s1'], already: [], kept: [] };
+    });
+
+    const host = show(ask, [remoteIdle, remoteBusy], { id: `@${dev}:b-watch`, name: 'Watch', asks: [ask] } as unknown as BotItem, null);
     await settle();
-    expect(host.querySelector('.ca-askarchive-note')?.textContent).toBe('Its machine archives them: pick it in Codealong there.');
+
+    // Live state resolves against the linked machine's board via BotWords (`ImagesFrom`).
+    expect([...host.querySelectorAll('.ca-askarchive-state')].map((el) => el.textContent)).toEqual(['Working now']);
+    expect(button(host)?.textContent).toBe('Archive session');
+    expect(button(host)?.disabled).toBe(false);
+
+    // An update-needed refusal from the remote machine surfaces on the card and leaves retry open.
+    act(() => button(host)!.click());
+    await settle();
+    expect(host.querySelector('.ca-askarchive-note.is-error')?.textContent).toBe('Update Codealong on Mac mini to archive sessions from a bot’s ask there.');
+    expect(engine.sent('bot_archive')).toEqual([{ bot: `@${dev}:b-watch`, ask: 'ask-a', keys: ['claude:claude:s1'] }]);
+    expect(button(host)?.disabled).toBe(false);
+
+    // Once the linked machine accepts it, the card settles cleanly.
+    fail = false;
+    act(() => button(host)!.click());
+    await settle();
+    expect(host.querySelector('.ca-askarchive-note')?.textContent).toBe('Archived “Disk cleanup”.');
     expect(button(host)).toBeNull();
   });
 });

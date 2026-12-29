@@ -272,7 +272,6 @@ function useAskLead(
       note={archived?.note ?? null}
       done={settled}
       compact={compact}
-      elsewhere={elsewhere}
       advance={leafAdvance}
       unchecked={unchecked}
       onToggle={onToggleUnchecked}

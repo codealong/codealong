@@ -28,8 +28,6 @@ interface Props {
   done: boolean;
   /** Compact card (notch, peek, desktop): terms move to the button tooltip. */
   compact?: boolean;
-  /** The bot runs on another machine, which archives them (`calls.rs` `bot_archive` refuses here). */
-  elsewhere?: boolean;
   /** Set when archiving settles the bot's last open ask in a queue (for the ⌘-click hint in Sessions). */
   advance?: Pick<QueueAdvance, 'hasNext' | 'promptsAdvance'>;
   /** Session keys unchecked by the user, persisted in the ask's draft across folds and switches. */
@@ -51,7 +49,7 @@ function useLiveStates(sessions: readonly AskArchiveSession[]): readonly (string
   return useMemo(() => sig.split('\u0000').map((x) => (x === '' ? null : x)), [sig]);
 }
 
-export function BotArchiveChoice({ archive, busy, archiving, note, done, compact = false, elsewhere = false, advance, unchecked, onToggle, onArchive }: Props) {
+export function BotArchiveChoice({ archive, busy, archiving, note, done, compact = false, advance, unchecked, onToggle, onArchive }: Props) {
   const sessions = archive.sessions;
   const states = useLiveStates(sessions);
   const excluded = useMemo(() => new Set(unchecked), [unchecked]);
@@ -61,8 +59,7 @@ export function BotArchiveChoice({ archive, busy, archiving, note, done, compact
   const selected = useMemo(() => chosen.map((s) => s.key), [chosen]);
 
   const stale = allStaleNote(states);
-  const there = elsewhere && !stale ? 'Its machine archives them: pick it in Codealong there.' : null;
-  const said = note?.text ?? stale ?? there;
+  const said = note?.text ?? stale;
   const multi = sessions.length > 1;
   const terms = archiveTerms(chosen, eligible.length > 1);
   const btnLabel = archiving ? 'Archiving…' : archiveButton(selected.length, eligible.length);
@@ -85,7 +82,7 @@ export function BotArchiveChoice({ archive, busy, archiving, note, done, compact
           const state = states[i];
           const label = s.title || s.key;
           const checked = state === null && !excluded.has(s.key);
-          const checkDisabled = busy || done || state !== null || elsewhere;
+          const checkDisabled = busy || done || state !== null;
           return (
             <li key={s.key} className={cx('ca-askarchive-row', state && 'is-stale')}>
               {multi && (
@@ -119,7 +116,7 @@ export function BotArchiveChoice({ archive, busy, archiving, note, done, compact
             {said}
           </span>
         )}
-        {!stale && !done && !there && (
+        {!stale && !done && (
           <Button
             variant="primary"
             size="sm"

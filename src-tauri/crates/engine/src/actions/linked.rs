@@ -6,6 +6,9 @@ use crate::bots::{self as local, Op};
 use crate::peerfeed::{remote_key, split_remote};
 
 pub(super) fn requires(params: &Value) -> Option<(&'static str, &'static str)> {
+    if params.get("archive_ask").is_some() {
+        return Some((codealong_peer::proto::BOT_ARCHIVE, "to archive sessions from a bot's ask there."));
+    }
     if params.get("register_helper").is_some() || params.get("start_helper").is_some() {
         return Some((codealong_peer::proto::BOT_START_UNDER, "to start sessions under a bot across machines."));
     }
@@ -182,6 +185,7 @@ fn desktop_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate:
     match c.read::<DesktopReq>()? {
         DesktopReq::RegisterHelper { register_helper: req } => register_helper_in(engine, support, cfg, &caller_device, req),
         DesktopReq::StartHelper { start_helper: req } => start_helper_in(engine, support, cfg, &caller_device, req),
+        DesktopReq::ArchiveAsk { archive_ask: req } => archive_ask_in(engine, c, support, cfg, req),
         DesktopReq::Conv(Desktop { mut op, live, now }) => desktop_conv_in(engine, c, support, cfg, &mut op, live, now),
     }
 }
@@ -274,6 +278,35 @@ fn start_helper_in(engine: &Handle, support: &std::path::Path, cfg: &crate::conf
     to_value(Reply::Started(started))
 }
 
+/// Archives idle sessions chosen on a local bot's ask from a linked Mac's window.
+/// Refuses bots or sessions inside a boundary (matching `desktop_conv_in`).
+fn archive_ask_in(engine: &Handle, c: &Call, support: &std::path::Path, cfg: &crate::config::Config, req: ArchiveAsk) -> Result<Value, String> {
+    let (board, archived) = engine.snapshot();
+    let reader = boundary_reader_for(cfg, &board, &archived, c.from);
+    let item = local::find_item(&board.bots, &req.bot_id).ok_or("That bot is gone.")?;
+    if reader.as_ref().is_some_and(|r| local::kept_out(cfg, r, item)) {
+        return Err("Open this bot on its home machine. It works inside a boundary.".into());
+    }
+    if let Some(r) = reader.as_ref() {
+        for key in &req.keys {
+            if let Some((_, s)) = engine.find_session(key) {
+                if !crate::boundary::may_read(cfg, Some(r), &s.account) {
+                    return Err("Open this bot on its home machine. One of these sessions works inside a boundary.".into());
+                }
+            }
+        }
+    }
+    let picked = local::archive::pick_in(support, engine, &item.bot.id, &req.ask, &req.keys, crate::util::now_ms())?;
+    to_value(Reply::Archived(picked))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ArchiveAsk {
+    bot_id: String,
+    ask: String,
+    keys: Vec<String>,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct RegisterHelper {
     bot_id: String,
@@ -294,6 +327,7 @@ struct StartHelper {
 enum DesktopReq {
     RegisterHelper { register_helper: RegisterHelper },
     StartHelper { start_helper: StartHelper },
+    ArchiveAsk { archive_ask: ArchiveAsk },
     Conv(Desktop),
 }
 
@@ -313,6 +347,7 @@ enum Reply {
     Said(local::voice::Entry),
     Registered,
     Started(crate::start::Started),
+    Archived(local::archive::Picked),
 }
 
 fn require_window(c: &crate::calls::Ctx) -> Result<(), String> {
@@ -356,12 +391,28 @@ pub(crate) fn remote_start_helper(c: &crate::calls::Ctx, device: &str, bot_id: S
     }
 }
 
+pub(crate) fn remote_archive(c: &crate::calls::Ctx, device: &str, bot_id: String, ask: String, keys: Vec<String>) -> Result<local::archive::Picked, String> {
+    require_window(c)?;
+    let keys: Vec<String> = keys
+        .into_iter()
+        .map(|k| match split_remote(&k) {
+            Some((d, own)) if d == device => own.to_string(),
+            _ => k,
+        })
+        .collect();
+    let req = DesktopReq::ArchiveAsk { archive_ask: ArchiveAsk { bot_id, ask, keys } };
+    match run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(device), req).and_then(typed)? {
+        Reply::Archived(picked) => Ok(picked),
+        _ => Err("Unexpected bot reply.".into()),
+    }
+}
+
 pub(crate) fn remote_send(c: &crate::calls::Ctx, id: String, text: String, now: bool) -> Result<api::Sent, String> {
     let mut op = Op::Send { id, text };
     match request(c, &mut op, true, now).ok_or("Missing bot device.")?? {
         Reply::Live(sent) => Ok(sent),
         Reply::Sent(_) => Ok(send::to_bot("Sent to the bot on its home machine.".into())),
-        Reply::Said(_) | Reply::Registered | Reply::Started(_) => Err("Unexpected bot reply.".into()),
+        Reply::Said(_) | Reply::Registered | Reply::Started(_) | Reply::Archived(_) => Err("Unexpected bot reply.".into()),
     }
 }
 
@@ -369,7 +420,7 @@ pub(crate) fn remote_op(c: &crate::calls::Ctx, op: &mut Op) -> Option<Result<loc
     Some(request(c, op, false, false)?.and_then(|reply| match reply {
         Reply::Sent(f) => Ok(local::OpResult::Sent(f)),
         Reply::Said(e) => Ok(local::OpResult::Said(e)),
-        Reply::Live(_) | Reply::Registered | Reply::Started(_) => Err("Unexpected bot reply.".into()),
+        Reply::Live(_) | Reply::Registered | Reply::Started(_) | Reply::Archived(_) => Err("Unexpected bot reply.".into()),
     }))
 }
 
@@ -571,5 +622,104 @@ mod tests {
         let mut cross = start_req;
         cross.as_object_mut().unwrap().insert("device".into(), json!("book"));
         assert!(desktop_in(&engine, &Call { key: "", params: &cross, from: &From::Device }, &dir, &cfg).unwrap_err().contains("boundary"));
+    }
+
+    #[test]
+    fn desktop_archive_ask_gates_on_capability_checks_boundaries_and_archives_checked_sessions() {
+        let arch_req = to_value(DesktopReq::ArchiveAsk {
+            archive_ask: ArchiveAsk { bot_id: "b-1".into(), ask: "ask-a".into(), keys: vec!["test:a:one".into()] },
+        }).unwrap();
+        assert_eq!(requires(&arch_req).unwrap().0, codealong_peer::proto::BOT_ARCHIVE);
+        assert!(matches!(typed::<DesktopReq>(arch_req.clone()).unwrap(), DesktopReq::ArchiveAsk { .. }));
+
+        let dir = crate::fixtures::scratch("linked-archive-ask");
+        let mut cfg = crate::config::Config::default();
+        cfg.accounts.push(crate::config::AccountCfg { name: "corp".into(), harness: "claude".into(), home: "/tmp/.corp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
+        cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, decisions: None, emblems: None, session_link: false });
+
+        let open_bot = local::save_in(&dir, local::Bot { id: "b-1".into(), name: "Watch".into(), prompt: "Watch.".into(), ..Default::default() }, None, &cfg, 1).unwrap();
+        let boundary_bot = local::save_in(&dir, local::Bot { id: "b-corp".into(), name: "Corp".into(), account: "corp".into(), prompt: "Watch.".into(), ..Default::default() }, None, &cfg, 2).unwrap();
+
+        let idle_at = 1_800_000_000_000i64;
+        let idle = |key: &str, title: &str, account: &str| crate::model::Session {
+            status: crate::model::Status::Idle,
+            live: false,
+            title: title.into(),
+            account: account.into(),
+            last_activity: idle_at - 10_000,
+            last_prompt_at: idle_at - 10_000,
+            ..crate::fixtures::session(key)
+        };
+        let s1 = idle("test:a:one", "Disk cleanup", "a");
+        let s2 = idle("test:a:two", "Keep open", "a");
+        let secret = idle("claude:corp:secret", "Corp secret", "corp");
+        let bot_sess = crate::model::Session {
+            status: crate::model::Status::Working,
+            live: true,
+            bot: Some(crate::model::SessionBot { id: open_bot.id.clone(), slug: open_bot.slug.clone(), name: open_bot.name.clone(), n: 1, current: true, ..Default::default() }),
+            ..crate::fixtures::session("claude:a:bot")
+        };
+        let board = crate::model::Board {
+            lanes: vec![crate::fixtures::lane("/p/app", vec![bot_sess, s1.clone(), s2.clone(), secret.clone()])],
+            bots: vec![
+                local::Item { bot: open_bot.clone(), session: Some("claude:a:bot".into()), ..Default::default() },
+                local::Item { bot: boundary_bot.clone(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+
+        let question = codealong_peer::api::Question {
+            question: "Archive idle sessions?".into(),
+            header: None,
+            options: vec![
+                codealong_peer::api::Choice { label: "Archive it".into(), description: None, recommended: true, preview: None },
+                codealong_peer::api::Choice { label: "Keep open".into(), description: None, recommended: false, preview: None },
+            ],
+            multi_select: false,
+            form: None,
+        };
+        let archive = codealong_peer::bots::AskArchive {
+            option: "Archive it".into(),
+            sessions: vec![
+                codealong_peer::bots::AskArchiveSession { key: s1.key.clone(), reason: "Finished".into(), ..Default::default() },
+                codealong_peer::bots::AskArchiveSession { key: s2.key.clone(), reason: "Finished".into(), ..Default::default() },
+            ],
+        };
+        let asked = match local::apply_op_in(
+            &dir,
+            Op::Ask { title: "Idle".into(), text: String::new(), question: String::new(), choices: vec![], questions: vec![question], about: vec![], merge: None, archive: Some(archive), helpers: vec![] },
+            Some("claude:a:bot"),
+            Some(&board),
+            &cfg,
+            idle_at,
+        ).unwrap() {
+            local::OpResult::Said(e) => e,
+            other => panic!("{other:?}"),
+        };
+
+        let engine = Handle::over(board);
+        // Non-device callers are rejected.
+        assert!(desktop_in(&engine, &Call { key: "", params: &arch_req, from: &From::Here }, &dir, &cfg).is_err());
+
+        // Boundary bot is refused.
+        let bnd_bot = json!({"device": "book", "archive_ask": {"bot_id": boundary_bot.id, "ask": asked.id, "keys": [s1.key]}});
+        assert!(desktop_in(&engine, &Call { key: "", params: &bnd_bot, from: &From::Device }, &dir, &cfg).unwrap_err().contains("boundary"));
+
+        // Boundary session is refused without leaking its title.
+        let bnd_sess = json!({"device": "book", "archive_ask": {"bot_id": open_bot.id, "ask": asked.id, "keys": [secret.key]}});
+        let err = desktop_in(&engine, &Call { key: "", params: &bnd_sess, from: &From::Device }, &dir, &cfg).unwrap_err();
+        assert!(err.contains("boundary") && !err.contains("Corp secret"), "{err}");
+
+        // Allowed non-boundary bot archives the checked session, closes the ask, and returns Reply::Archived.
+        let ok = json!({"device": "book", "archive_ask": {"bot_id": open_bot.id, "ask": asked.id, "keys": [s1.key]}});
+        let reply: Reply = typed(desktop_in(&engine, &Call { key: "", params: &ok, from: &From::Device }, &dir, &cfg).unwrap()).unwrap();
+        let Reply::Archived(picked) = reply else { panic!("expected Reply::Archived") };
+        assert_eq!(picked.archived, vec![s1.key.clone()]);
+        assert!(picked.message.contains("Disk cleanup"), "{}", picked.message);
+        assert!(local::voice::open_asks(&local::voice::read_in(&dir, &open_bot.id)).is_empty());
+
+        // Sending from a non-window caller (agent) is refused before reaching peers.
+        let agent_ctx = crate::calls::Ctx { engine, peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::Agent("claude:a:other".into()) };
+        assert_eq!(remote_archive(&agent_ctx, "mini", "b-1".into(), "ask-1".into(), vec![s1.key]).unwrap_err(), "Write to the bot in its window.");
     }
 }

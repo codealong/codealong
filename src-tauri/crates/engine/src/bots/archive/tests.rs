@@ -112,15 +112,15 @@ fn says_a_worktree_may_go_only_of_the_sessions_it_is_true_of() {
         described(&resolve(&a, &board, &Config::default(), None, NOW).unwrap())
     };
     for (key, title) in [("main", "In the main checkout"), ("notes", "In no repo"), ("hand", "Made by hand"), ("reused", "Reused"), ("gone", "Cleaned up")] {
-        assert_eq!(said(&[key]), format!("Codealong archives “{title}”, picked in Codealong on the bot's machine."));
+        assert_eq!(said(&[key]), format!("Codealong archives “{title}”, picked in Codealong."));
     }
-    assert_eq!(said(&["otter"]), "Codealong archives “Calm otter”, picked in Codealong on the bot's machine. Its worktree is removed only if nothing in it would be lost.");
-    assert_eq!(said(&["kestrel"]), "Codealong archives “Kestrel”, picked in Codealong on the bot's machine. Its worktree is removed only if nothing in it would be lost.");
+    assert_eq!(said(&["otter"]), "Codealong archives “Calm otter”, picked in Codealong. Its worktree is removed only if nothing in it would be lost.");
+    assert_eq!(said(&["kestrel"]), "Codealong archives “Kestrel”, picked in Codealong. Its worktree is removed only if nothing in it would be lost.");
     // Several: none, one of them, some and all.
-    assert_eq!(said(&["main", "reused"]), "Codealong archives 2 sessions (“In the main checkout”, “Reused”), picked in Codealong on the bot's machine.");
-    assert!(said(&["main", "otter"]).ends_with("machine. The worktree of “Calm otter” is removed only if nothing in it would be lost."), "{}", said(&["main", "otter"]));
-    assert!(said(&["main", "otter", "hand", "kestrel"]).ends_with(", and 1 more), picked in Codealong on the bot's machine. 2 of them have a worktree made for them, each removed only if nothing in it would be lost."), "{}", said(&["main", "otter", "hand", "kestrel"]));
-    assert!(said(&["otter", "kestrel"]).ends_with("machine. Each one's worktree is removed only if nothing in it would be lost."), "{}", said(&["otter", "kestrel"]));
+    assert_eq!(said(&["main", "reused"]), "Codealong archives 2 sessions (“In the main checkout”, “Reused”), picked in Codealong.");
+    assert!(said(&["main", "otter"]).ends_with("Codealong. The worktree of “Calm otter” is removed only if nothing in it would be lost."), "{}", said(&["main", "otter"]));
+    assert!(said(&["main", "otter", "hand", "kestrel"]).ends_with(", and 1 more), picked in Codealong. 2 of them have a worktree made for them, each removed only if nothing in it would be lost."), "{}", said(&["main", "otter", "hand", "kestrel"]));
+    assert!(said(&["otter", "kestrel"]).ends_with("Codealong. Each one's worktree is removed only if nothing in it would be lost."), "{}", said(&["otter", "kestrel"]));
 }
 
 #[test]
