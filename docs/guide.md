@@ -4766,7 +4766,9 @@ decisions = "jev"
   find it by what it said, and `session transcript`, `session pending` and a side question about
   it are turned down, as they are when an agent on another of your Macs asks for them. What was sent to a bot
   in the boundary, waiting for its session, is kept in too: `codealong bot list` and `bot show` give
-  an outside session how many wait and why each came, not their words. So is a reply such a bot
+  an outside session how many wait and why each came, not their words. So are its notes: `codealong
+  bot notes` turns an outside session down, for a bot that runs in the boundary or has run there, but
+  not the bot's own session, once you've let it start outside. So is a reply such a bot
   drafted for you (*A bot that drafts your replies*): `codealong pr show --json` gives an outside
   session the question, without the draft or its note to you. An orchestrator that may run outside the boundary (on an account outside it,
   a group that reaches outside it, or Auto) is told what such a session waits on but not its

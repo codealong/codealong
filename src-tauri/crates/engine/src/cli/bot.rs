@@ -68,7 +68,7 @@ pub(super) enum BotCmd {
     HandOvers(handovers::HandOversArgs),
     /// Put an existing session under a bot as its helper: its turns report to the bot as they finish, and it nests under the bot in Sessions. User-only (an agent can't adopt one of your sessions).
     Attach(BotAttachArgs),
-    /// Where a bot's folder and notes are, and what the notes say. The folder is its home for what it keeps between sessions, and moves with it (`bot move`); its conversation.jsonl, status.json, queued.json and crossing.json are Codealong's.
+    /// Where a bot's folder and notes are, and what the notes say. The folder is its home for what it keeps between sessions, and moves with it (`bot move`); its conversation.jsonl, status.json, queued.json and crossing.json are Codealong's. Turned down for a session outside a boundary the bot is in or has run in.
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
@@ -379,6 +379,12 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         }
         BotCmd::Notes { bot } => {
             let found = bots::load()?.find(&bot).cloned().ok_or_else(|| no_bot(&bot))?;
+            // Asked once the board has loaded, as `bot_items` does.
+            c.board()?;
+            let (reader, me) = c.reader_and_session()?.unzip();
+            if !bots::may_read_folder_in(&crate::config::support_dir(), &c.cfg()?.clone(), reader.as_ref(), me.flatten().as_deref(), &found)? {
+                bail!("{}", kept_in(&found));
+            }
             let path = bots::notes(&found.id);
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             if json {
@@ -700,6 +706,12 @@ fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
 
 fn no_bot(name: &str) -> anyhow::Error {
     anyhow!("There's no bot named {}. `codealong bot list` lists them.", name.trim())
+}
+
+/// What a session outside a bot's boundary is told when it asks for the bot's notes. Its files can
+/// be read from disk, which nothing here can stop, so it says that those are kept in too.
+fn kept_in(bot: &bots::Bot) -> String {
+    format!("“{}” is in a boundary the session asking isn't in (or whose sign-in doesn't qualify), so its notes and the rest of its folder stay there: don't read them from disk either. `codealong bot show {}` has what's there for you to see. When your user wants something from them, ask them, or start a helper on an account in the boundary (`codealong accounts --boundaries`).", bot.name.trim(), bot.slug)
 }
 
 /// The bots as the windows have them, worked out here from the files and the board, what was sent

@@ -891,6 +891,24 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     assert!(visible_asks_in(&bdir, &bcfg, Some(&outside), "b-sec").unwrap().is_empty(), "reader outside boundary is veiled");
     assert!(visible_asks_in(&bdir, &bcfg, Some(&unqual), "b-sec").unwrap().is_empty(), "unqualified reader is veiled");
 
+    // What it keeps in its folder, its notes among it, goes by the same boundary.
+    let notes = |bot: &Bot, reader: Option<&crate::boundary::Reader>, me: Option<&str>| may_read_folder_in(&bdir, &bcfg, reader, me, bot).unwrap();
+    let sec = load_in(&bdir).unwrap().bots[0].clone();
+    assert!(notes(&sec, None, None) && notes(&sec, Some(&inside), Some("claude:claude-work:s1")));
+    assert!(!notes(&sec, Some(&outside), Some("claude:claude:s1")) && !notes(&sec, Some(&unqual), None));
+    // An Auto bot that ran inside once keeps what it wrote then, but its own session now, outside,
+    // goes on from it.
+    let auto = Bot { id: "b-auto".into(), slug: "auto".into(), ..Bot::default() };
+    assert!(notes(&auto, Some(&outside), Some("claude:claude:s1")), "one that has run nowhere yet");
+    crate::schedules::change_runs_in(&bdir, |r| {
+        let t = r.of.entry(auto.id.clone()).or_default();
+        t.was.push(crate::schedules::PastSession { key: "claude:claude-work:s0".into(), n: 1, ..Default::default() });
+        t.thread = Some("claude:claude:s2".into());
+    })
+    .unwrap();
+    assert!(!notes(&auto, Some(&outside), Some("claude:claude:s1")));
+    assert!(notes(&auto, Some(&outside), Some("claude:claude:s2")));
+
     // Legacy asks (written without an id) keep legacy semantics and remain answerable by `at`.
     voice::append_in(&dir, "b-1", &[voice::Entry { kind: voice::Kind::Ask, at: 70, text: "Legacy question?".into(), choices: vec!["Yes".into()], ..Default::default() }]).unwrap();
     let legacy = voice::open_asks(&voice::read_in(&dir, "b-1"));

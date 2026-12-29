@@ -1324,6 +1324,16 @@ pub fn visible_asks_in(support: &std::path::Path, cfg: &Config, reader: Option<&
     Ok(item.asks)
 }
 
+/// Whether `reader`, whose session is `me`, may have what bot `bot` keeps between its sessions (its
+/// notes, and the rest of its folder): its sessions write there what they read and said, so a
+/// boundary group one of them ran in keeps it in (`kept_out`). The bot's session now has it wherever
+/// it runs, since it goes on from it: you were asked before one started across a boundary (cross.rs).
+pub fn may_read_folder_in(support: &std::path::Path, cfg: &Config, reader: Option<&crate::boundary::Reader>, me: Option<&str>, bot: &Bot) -> Result<bool> {
+    let Some(r) = reader else { return Ok(true) };
+    let item = saved_item(support, bot, &schedules::load_runs_in(support)?);
+    Ok(!kept_out(cfg, r, &item) || me.is_some_and(|me| item.session.as_deref() == Some(me)))
+}
+
 /// `bot` as its files alone have it, with what says who may read what it's at (`kept_out`): its
 /// sessions, status line and open asks.
 fn saved_item(support: &std::path::Path, bot: &Bot, runs: &Runs) -> Item {
