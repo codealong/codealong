@@ -1319,31 +1319,33 @@ pub fn mark_status(lanes: &mut [crate::model::Lane], bots: &[Item]) {
 pub fn visible_asks_in(support: &std::path::Path, cfg: &Config, reader: Option<&crate::boundary::Reader>, bot_id: &str) -> Result<Vec<voice::OpenAsk>> {
     let file = load_in(support)?;
     let Some(bot) = file.find(bot_id) else { bail!("There's no bot named {bot_id}. `codealong bot list` lists them.") };
-    let mut item = saved_item(support, bot, &schedules::load_runs_in(support)?);
+    let mut item = saved_item(support, bot, &schedules::load_runs_in(support)?, &voice::read_in(support, &bot.id));
     veil(cfg, reader, std::slice::from_mut(&mut item));
     Ok(item.asks)
 }
 
 /// Whether `reader`, whose session is `me`, may have what bot `bot` keeps between its sessions (its
 /// notes, and the rest of its folder): its sessions write there what they read and said, so a
-/// boundary group one of them ran in keeps it in (`kept_out`). The bot's session now has it wherever
-/// it runs, since it goes on from it: you were asked before one started across a boundary (cross.rs).
+/// boundary group one of them ran in keeps it in (`says_kept_out`). The bot's session now has it
+/// wherever it runs, since it goes on from it: you were asked before one started across a boundary
+/// (cross.rs).
 pub fn may_read_folder_in(support: &std::path::Path, cfg: &Config, reader: Option<&crate::boundary::Reader>, me: Option<&str>, bot: &Bot) -> Result<bool> {
     let Some(r) = reader else { return Ok(true) };
-    let item = saved_item(support, bot, &schedules::load_runs_in(support)?);
-    Ok(!kept_out(cfg, r, &item) || me.is_some_and(|me| item.session.as_deref() == Some(me)))
+    let log = voice::read_in(support, &bot.id);
+    let item = saved_item(support, bot, &schedules::load_runs_in(support)?, &log);
+    Ok(!says_kept_out(cfg, r, &item, &log) || me.is_some_and(|me| item.session.as_deref() == Some(me)))
 }
 
 /// `bot` as its files alone have it, with what says who may read what it's at (`kept_out`): its
-/// sessions, status line and open asks.
-fn saved_item(support: &std::path::Path, bot: &Bot, runs: &Runs) -> Item {
+/// sessions, status line and open asks. `log` is its conversation.
+fn saved_item(support: &std::path::Path, bot: &Bot, runs: &Runs, log: &[voice::Entry]) -> Item {
     let track = runs.of.get(&bot.id);
     Item {
         session: track.and_then(|t| t.thread.clone()),
         kept: track.and_then(|t| t.was.last().map(|p| p.key.clone())),
         past: track.map(|t| t.was.clone()).unwrap_or_default(),
         status: voice::status_in(support, &bot.id),
-        asks: voice::open_asks(&voice::read_in(support, &bot.id)),
+        asks: voice::open_asks(log),
         bot: bot.clone(),
         ..Item::default()
     }
@@ -1379,6 +1381,13 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
 /// whose question can still be open and whose notes its later sessions go on from.
 pub fn kept_out(cfg: &Config, r: &crate::boundary::Reader, i: &Item) -> bool {
     !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || ran_on(i).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
+}
+
+/// `kept_out`, for all a bot has said and written: any session of its that said something in `log`,
+/// its whole conversation, counts too. Only that still names one it had before the last `KEEP_PAST`,
+/// or one you moved to another account, whose copy took its place.
+pub fn says_kept_out(cfg: &Config, r: &crate::boundary::Reader, i: &Item, log: &[voice::Entry]) -> bool {
+    kept_out(cfg, r, i) || log.iter().filter_map(|e| crate::boundary::account_of_key(&e.session)).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
 }
 
 /// The accounts bot `i`'s sessions ran on, as far back as it's kept.

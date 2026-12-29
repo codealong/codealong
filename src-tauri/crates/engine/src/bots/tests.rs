@@ -908,6 +908,16 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     .unwrap();
     assert!(!notes(&auto, Some(&outside), Some("claude:claude:s1")));
     assert!(notes(&auto, Some(&outside), Some("claude:claude:s2")));
+    // One whose session inside is in none of its past sessions any more, only in what it asked then,
+    // answered since.
+    let moved = Bot { id: "b-moved".into(), slug: "moved".into(), ..Bot::default() };
+    crate::schedules::change_runs_in(&bdir, |r| r.of.entry(moved.id.clone()).or_default().thread = Some("claude:claude:s4".into())).unwrap();
+    assert!(notes(&moved, Some(&outside), Some("claude:claude:s1")));
+    let asked = voice::Entry { kind: voice::Kind::Ask, at: 100, session: "claude:claude-work:s3".into(), text: "Rotate now?".into(), choices: vec!["Yes".into()], ..Default::default() };
+    let answered = voice::Entry { kind: voice::Kind::You, at: 101, session: "claude:claude:s4".into(), text: "Yes".into(), ..Default::default() };
+    voice::append_in(&bdir, &moved.id, &[asked, answered]).unwrap();
+    assert!(!notes(&moved, Some(&outside), Some("claude:claude:s1")));
+    assert!(notes(&moved, Some(&outside), Some("claude:claude:s4")) && notes(&moved, Some(&inside), None));
 
     // Legacy asks (written without an id) keep legacy semantics and remain answerable by `at`.
     voice::append_in(&dir, "b-1", &[voice::Entry { kind: voice::Kind::Ask, at: 70, text: "Legacy question?".into(), choices: vec!["Yes".into()], ..Default::default() }]).unwrap();

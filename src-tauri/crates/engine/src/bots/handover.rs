@@ -538,7 +538,7 @@ pub fn shown_in(support: &Path, cfg: &Config, reader: Option<&Reader>, of: Optio
         (None, _) => true,
         (Some(_), Some(account)) => boundary::may_read(cfg, reader, account),
         (Some(r), None) => match bots.bots.iter().find(|b| b.id == to) {
-            Some(b) => !super::kept_out(cfg, r, &super::saved_item(support, b, &runs)),
+            Some(b) => !super::kept_out(cfg, r, &super::saved_item(support, b, &runs, &super::voice::read_in(support, &b.id))),
             None => !boundary::any(cfg),
         },
     };
