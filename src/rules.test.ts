@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import cases from './testing/ruleCases.json';
 import { bySession, helpsAnAgent, needOf, relaned, sessionHeadline, unattended, unfinished, waitsInBackground, waitsOnYou } from './lanes';
 import { ALL_PROJECTS, windowRows } from './quick';
-import type { BarTodo, Bay, Board, Lane, Session, Status } from './types';
+import { failingChecks } from './training';
+import type { BarTodo, Bay, Board, Lane, PrivacyLevel, Session, Status, Training, TrainingState } from './types';
 
 /** What the engine's own rules say of a session that it isn't sent with. */
 interface Says {
@@ -110,5 +111,25 @@ describe('what waits on you, in one order', () => {
     const sent = lanes.map((l) => ({ ...l, sessions: l.sessions.filter((s) => !s.paged || s.raised) }));
     const board = { lanes: sent, prs: [], todos: [], queue: q.queue, todoQueue: { due: q.due, ready: [] } } as unknown as Board;
     expect(windowRows(board, ALL_PROJECTS).map((r) => r.key)).toEqual(q.keys);
+  });
+});
+
+describe('privacy check levels agree between engine and windows', () => {
+  const privacy = cases.privacy as unknown as { effective: PrivacyLevel; checkLevel: PrivacyLevel; state: TrainingState; fails: boolean }[];
+  it('matches PrivacyCheck::fails_at across every level and state combination', () => {
+    expect(privacy.length).toBe(100);
+    for (const c of privacy) {
+      const reading: Training = {
+        account: 'acct',
+        state: 'off',
+        note: '',
+        canStop: false,
+        url: null,
+        asOf: null,
+        level: c.effective,
+        checks: [{ id: 'c', label: 'Check', level: c.checkLevel, state: c.state, note: '', canFix: false, local: true }],
+      };
+      expect(failingChecks(reading).length > 0, JSON.stringify(c)).toBe(c.fails);
+    }
   });
 });

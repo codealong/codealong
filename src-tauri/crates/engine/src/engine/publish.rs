@@ -201,7 +201,7 @@ impl Engine {
         if self.cfg.experimental.dashboards {
             board.notices.extend(crate::dashboards::stale_notices(now, &self.bots));
         }
-        board.training = training::compose_all(&self.training.list(&self.cfg.accounts), &self.cfg);
+        board.training = training::compose_all(&self.training.list(&self.cfg.accounts), &self.local_privacy.list(&self.cfg.accounts), &self.cfg);
         board.resets = crate::expiring::said(self.resets.list(&self.cfg.accounts), self.cfg.limits.use_expiring_resets);
         if self.cfg.updates.check {
             board.cli_versions = self.cli_versions.list(&self.cfg.accounts);
@@ -473,10 +473,12 @@ impl Engine {
         if !signed_in_now.is_empty() {
             for name in &signed_in_now {
                 self.training.reread(name);
+                self.local_privacy.reread(name);
                 self.resets.reread(name);
                 self.mcp.reread(name);
             }
             self.read_training();
+            self.read_local_privacy();
             self.read_resets();
             self.read_mcp();
         }

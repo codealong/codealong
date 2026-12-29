@@ -78,8 +78,12 @@ impl crate::harness::Training for ClaudeCode {
         stop(account)
     }
 
-    fn local_privacy(&self, account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
-        super::privacy::read_local(account)
+    fn privacy_env_vars(&self) -> &'static [&'static str] {
+        super::privacy::ENV_VARS
+    }
+
+    fn local_privacy(&self, account: &AccountCfg, shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
+        super::privacy::read_local(account, shell)
     }
 
     fn fix_local_privacy(&self, account: &AccountCfg, level: crate::config::PrivacyLevel) -> anyhow::Result<()> {

@@ -30,10 +30,16 @@ pub trait Training: Base {
         bail!("Codealong can't turn training off for {}; its provider's settings can.", account.name)
     }
 
-    /// Local privacy settings checked offline from the account's config files and environment
+    /// Environment variable names `local_privacy` checks in the user's login shell, batched by
+    /// `training::read_local_all` into a single shell invocation across all accounts.
+    fn privacy_env_vars(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Local privacy settings checked offline from the account's config files and `shell`
     /// (error reporting, feedback, analytics, sharing, update checks…). Fast; never makes network
-    /// calls.
-    fn local_privacy(&self, _account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+    /// calls or spawns login shells itself.
+    fn local_privacy(&self, _account: &AccountCfg, _shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
         Vec::new()
     }
 
