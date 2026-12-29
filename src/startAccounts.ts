@@ -5,10 +5,11 @@
 // way, for the box of a session that's on it.
 
 import { onReload, useReloads } from './reload';
-import { useEffect, useState } from 'react';
-import { deviceStartOptions, startOptions } from './api';
+import { useEffect, useMemo, useState } from 'react';
+import { deviceStartOptions, getConfig, startOptions } from './api';
+import { autoKeeps, type AutoKeeps } from './boundary';
 import { autoGroupIn, withLists } from './start';
-import type { RoutingGroup, Session, StartAccount, StartOptions } from './types';
+import type { Config, RoutingGroup, Session, SignIn, StartAccount, StartOptions } from './types';
 
 const FRESH_MS = 60_000;
 
@@ -128,6 +129,25 @@ export function useAutoGroupIn(project: string | null, wanted = true): string {
     };
   }, [wanted]);
   return autoGroupIn(options, project);
+}
+
+/** The boundary Auto keeps to where it goes by `autoGroup` (`useAutoGroupIn`), read from the settings
+ *  once; none till then. */
+export function useAutoKeeps(autoGroup: string, signIns: SignIn[] | undefined, wanted = true): AutoKeeps | null {
+  const [cfg, setCfg] = useState<Config | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    getConfig().then(
+      (v) => live && setCfg(v.config),
+      // Unread, a bot is put where what it needs is, as with no boundary, and the page shows where.
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return useMemo(() => (cfg && wanted ? autoKeeps(cfg, autoGroup, signIns ?? []) : null), [cfg, wanted, autoGroup, signIns]);
 }
 
 /** What another device starts sessions on: its accounts and its routing groups. */

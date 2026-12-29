@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { boundaryOf, boundaryOfGroup, boundaryWords, emblemsLabel, outsideMembers } from './boundary';
-import type { BoundaryCfg, RoutingGroupCfg, SignIn } from './types';
+import { autoKeeps, boundaryOf, boundaryOfGroup, boundaryWords, emblemsLabel, outsideMembers } from './boundary';
+import type { BoundaryCfg, RoutingCfg, RoutingGroupCfg, SignIn } from './types';
 
 const boundary = (name: string, accounts: string[], overrides: Partial<BoundaryCfg> = {}): BoundaryCfg => ({
   name,
@@ -60,6 +60,17 @@ describe('boundaryOf and boundaryOfGroup', () => {
     expect(boundaryOfGroup(all, group('northwind-claude', ['atlas-team', 'kestrel-team']))?.name).toBe('northwind');
     expect(boundaryOfGroup(all, group('mixed', ['atlas-team', 'solo']))).toBeUndefined();
     expect(boundaryOfGroup(all, group('empty', []))).toBeUndefined();
+  });
+
+  // As the engine has it (bots/draft.rs `on_auto_that_keeps_to_a_boundary_so_do_its_words`).
+  it('has Auto keep to the boundary its group is named for or wholly inside', () => {
+    const routing = { groups: [group('claude', ['atlas-team', 'kestrel-team']), group('mixed', ['atlas-team', 'solo']), group('everyone', []), group('personal', [])] } as unknown as RoutingCfg;
+    const keeps = (auto: string, signIns: SignIn[] = []) => autoKeeps({ boundaries: all, routing }, auto, signIns);
+    expect(keeps('claude')).toEqual({ boundary: 'northwind', inside: ['atlas-team', 'kestrel-team', 'orbit-team'] });
+    expect(keeps('personal')).toEqual({ boundary: 'personal', inside: ['solo'] });
+    expect(['mixed', 'everyone', 'gone', ''].map((auto) => keeps(auto))).toEqual([null, null, null, null]);
+    // A member signed in on a plan of its own is outside, where Auto won't start one.
+    expect(keeps('claude', [signIn('kestrel-team', 'max', false, true)])?.inside).toEqual(['atlas-team', 'orbit-team']);
   });
 
   it('formats the emblems policy label', () => {

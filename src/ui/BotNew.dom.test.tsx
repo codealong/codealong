@@ -34,14 +34,15 @@ function write(el: Element, text: string) {
   });
 }
 
-/** New bot's page as the window hosts it. */
-async function page(board: Partial<Board> = {}) {
-  engine.answer('get_config', () => new Promise(() => {}));
+/** New bot's page as the window hosts it, the settings read as `config` says: never, unless it does. */
+async function page(board: Partial<Board> = {}, config: unknown = () => new Promise(() => {})) {
+  engine.answer('get_config', config);
   engine.answer('bot_emoji', ['🛡️']);
   engine.answer('schedule_times', { words: 'Weekdays at 9:00', next: [fx.NOW] });
   engine.answer('bot_op', { id: 'b-new', slug: 'new' });
   // Kept a minute once read (startAccounts.ts), so the same for every test here.
-  engine.answer('start_options', { accounts: ['atlas', 'kestrel'].map((name) => fx.startAccount({ name, places: [{ place: 'codealong', label: 'Codealong' }] })), codexProjects: [], claudeModels: [] });
+  // Only what's in Sealed goes by a group of its own.
+  engine.answer('start_options', { projectDefaults: { Sealed: 'northwind' }, accounts: ['atlas', 'kestrel'].map((name) => fx.startAccount({ name, places: [{ place: 'codealong', label: 'Codealong' }] })), codexProjects: [], claudeModels: [] });
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
   roots.push(root);
@@ -193,6 +194,9 @@ describe('the rest worked out from your words', () => {
   const WORDS = 'every thursday at 4 write up what shipped in atlas and post it';
   const atlas = fx.lane({ path: '/Users/me/projects/atlas', project: 'Atlas', origin: 'main' });
   const mcp = [{ account: 'atlas', servers: [], asOf: fx.NOW }, { account: 'kestrel', servers: [{ name: 'Slack', from: 'connector' }], asOf: fx.NOW }];
+  // Its Auto starts everything in a boundary Slack is outside.
+  const sealed = fx.lane({ id: 's', path: '/Users/me/projects/sealed', project: 'Sealed', origin: 'main' });
+  const bounded = { config: { boundaries: [{ name: 'northwind', accounts: ['atlas'], require_commercial: false }], routing: { groups: [{ name: 'northwind', strategy: 'usage', members: [{ account: 'atlas' }] }] }, accounts: [], emblems: { account: '' } } };
   const fillIn = (el: Element) => byText(el, 'button', 'Fill in the rest') as HTMLButtonElement | undefined;
   const asked = () => engine.sent('draft_bot').map((a) => a.ask as BotDraftAsk);
 
@@ -396,6 +400,52 @@ describe('the rest worked out from your words', () => {
     await settle();
     expect(p.el.querySelector('.ca-botform-ask .ca-form-error')?.textContent).toBe('claude2 is at its limit.');
     expect(fillIn(p.el)).toBeDefined();
+  });
+
+  it('leaves it on Auto where that keeps to a boundary, and says which account outside has what it needs', async () => {
+    const p = await page({ lanes: [atlas, sealed], mcp }, bounded);
+    const needs = () => p.el.querySelector('.ca-botform-needs')?.textContent;
+    // Its own words say where it works, whose Auto keeps to the boundary Slack is outside.
+    engine.answer('draft_bot', { ...DRAFT, project: 'Sealed' });
+    write(p.box(), WORDS);
+    // What was on the page at any moment, as the bot goes there.
+    const shown: (string | undefined)[] = [];
+    onCommit = () => shown.push(needs());
+    click(fillIn(p.el));
+    await settle();
+    onCommit = () => {};
+    const outside = 'Slack is connected on kestrel, outside the boundary Auto keeps to (northwind). To run the bot there, pick it in the box above.';
+    expect([...new Set(shown.filter(Boolean))]).toEqual([outside]);
+    // Somewhere else, Auto may start it anywhere, so the page puts it on the one that has it.
+    click(byText(p.el, 'button', 'Back to your words'));
+    engine.answer('draft_bot', DRAFT);
+    click(fillIn(p.el));
+    await settle();
+    expect(needs()).toBe('Slack, on kestrel');
+    click(byText(p.el, 'button', 'Back to your words'));
+    engine.answer('draft_bot', { ...DRAFT, project: 'Sealed' });
+    click(fillIn(p.el));
+    await settle();
+    expect(needs()).toBe(outside);
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()[0].bot).toMatchObject({ folder: sealed.path, account: '' });
+  });
+
+  it('takes a bot it put on an account back to Auto, once the settings say Auto keeps to a boundary', async () => {
+    const reads: ((settings: unknown) => void)[] = [];
+    const p = await page({ lanes: [sealed], mcp }, () => new Promise((r) => reads.push(r)));
+    engine.answer('draft_bot', { ...DRAFT, project: 'Sealed' });
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    await settle();
+    expect(p.el.querySelector('.ca-botform-needs')?.textContent).toBe('Slack, on kestrel');
+    act(() => reads.forEach((r) => r(bounded)));
+    await settle();
+    expect(p.el.querySelector('.ca-botform-needs')?.textContent).toContain('outside the boundary Auto keeps to (northwind)');
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()[0].bot).toMatchObject({ account: '' });
   });
 
   it('ends with the box cleared, what it was put on with it', async () => {

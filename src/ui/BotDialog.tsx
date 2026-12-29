@@ -27,7 +27,7 @@ import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { refreshTeamBots, sharedWords, teamBotOf, toAdd, useBotTeams, useTeamBots } from '../teamBots';
 import { ALL_PROJECTS } from '../quick';
-import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
+import { useAutoGroupIn, useAutoKeeps, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
 import type { Board, Bot, BotHomePlan, BotItem, BotOp, DevicesView, DrawnFace, Heard, Lane, PendingMove, StartPlace, TeamBot } from '../types';
 import type { LinkedSettings } from './LinkedBot';
@@ -93,9 +93,10 @@ export function slugOf(name: string): string {
 }
 
 /** What a bot's settings offer it: the accounts and routing groups it can start on, the worktrees
- *  it can start in (with the one `folder` names), what Auto starts from in that one, and where its
- *  helpers can run (none to pick from while your machines aren't linked and it has no place for
- *  them). This machine's, or, for a bot on another (`linked`), that machine's. */
+ *  it can start in (with the one `folder` names), what Auto starts from in that one and the boundary
+ *  it keeps to there, and where its helpers can run (none to pick from while your machines aren't
+ *  linked and it has no place for them). This machine's, or, for a bot on another (`linked`), that
+ *  machine's. */
 function useBotChoices(board: Board, devices: DevicesView | null | undefined, draft: Bot, linked: LinkedSettings | undefined) {
   const accounts = useStartAccounts(!linked);
   const groups = useStartGroups(!linked);
@@ -107,9 +108,10 @@ function useBotChoices(board: Board, devices: DevicesView | null | undefined, dr
   }, [worktrees, board.pinnedWorktrees, folder]);
   const worktree = worktrees.find((l) => l.path === folder);
   const autoGroup = useAutoGroupIn(worktree?.project ?? null, !linked);
+  const keeps = useAutoKeeps(autoGroup, board.signIns, !linked);
   const helpers = devices?.enabled || draft.helperDevice ? helperPlaces(devices, draft.helperDevice) : null;
   const from = linked ?? { accounts, groups, lanes: board.lanes, usage: board.usage, helpers };
-  return { accounts: from.accounts, groups: from.groups, lanes: from.lanes, usage: from.usage, helpers: from.helpers, autoGroup: linked ? undefined : autoGroup, sections, worktree };
+  return { accounts: from.accounts, groups: from.groups, lanes: from.lanes, usage: from.usage, helpers: from.helpers, autoGroup: linked ? undefined : autoGroup, keeps, sections, worktree };
 }
 
 /** A move of the bot to another machine that's under way, read as its settings open. */
@@ -191,7 +193,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   const face = useBotFace(draft, setDraft, bot, choices.accounts, !!linked || !!adding);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
   const runs = useBotRuns(linked ? null : bot, board);
-  const made = useNewBot({ board, accounts: choices.accounts, draft, setDraft, blank: newBot, face, watch });
+  const made = useNewBot({ board, accounts: choices.accounts, keeps: choices.keeps, draft, setDraft, blank: newBot, face, watch });
   // A new one is told its job first, or made of a session, named; one there is takes the keyboard as
   // a page does.
   const first = from ? nameRef : made.box;
@@ -299,6 +301,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
               made={made}
               board={board}
               accounts={choices.accounts}
+              keeps={choices.keeps}
               draft={draft}
               ofSession={!!from}
               box={<BotPrompt box={made.box} label="What it should take care of" hint={NEW_HINT} text={draft.prompt} onText={made.write} draft={draft} setDraft={setDraft} choices={choices} now={now} />}
@@ -503,7 +506,7 @@ function SettingsTab({ bot, shared, linked, board, now, runs, watching, handle, 
           </CardRow>
         )}
         <CardRow label="Where"><BotFolder {...p} /></CardRow>
-        <UsesRow needs={needs} board={board} accounts={choices.accounts} account={draft.account} />
+        <UsesRow needs={needs} board={board} accounts={choices.accounts} account={draft.account} keeps={choices.keeps} />
         {/* A copy of the team's says it, as one that was told to ask does; its home's to change. */}
         {(shared || draft.asksFirst) && !linked && <CardRow label="May"><BotAccess draft={draft} setDraft={setDraft} /></CardRow>}
       </BotCard>

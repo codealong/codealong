@@ -4,6 +4,7 @@
 // settings, which stays as you left it.
 
 import type { ReactNode } from 'react';
+import type { AutoKeeps } from '../boundary';
 import { DAYS, needSays, OFTEN, ruleOf, takesTime, type JobWhen, type Need } from '../botJobs';
 import { flag, useStored } from '../stored';
 import type { Board, StartAccount } from '../types';
@@ -75,9 +76,10 @@ function WhenSays({ when, idle }: { when: JobWhen; idle: string }) {
   return <small>{[next != null && `Next: ${nextTime(next)}.`, how].filter(Boolean).join(' ') || 'While this machine is on.'}</small>;
 }
 
-/** The connectors its job needs, each there or missing for the account it starts on. */
-export function UsesRow({ needs, board, accounts, account }: { needs?: readonly Need[]; board: Board; accounts: readonly StartAccount[]; account: string }) {
-  const says = (needs ?? []).flatMap((n) => needSays(n, board.mcp, accounts, account) ?? []);
+/** The connectors its job needs, each there or missing for the account it starts on, or, on Auto, for
+ *  the boundary Auto keeps to (`keeps`). */
+export function UsesRow({ needs, board, accounts, account, keeps }: { needs?: readonly Need[]; board: Board; accounts: readonly StartAccount[]; account: string; keeps: AutoKeeps | null }) {
+  const says = (needs ?? []).flatMap((n) => needSays(n, board.mcp, accounts, account, keeps) ?? []);
   if (!says.length) return null;
   return (
     <CardRow label="Uses">

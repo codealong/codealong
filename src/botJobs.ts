@@ -7,6 +7,7 @@
 // by someone who has never written one. A job of your own is worked out from your words instead
 // (ui/useBotDraft.ts, the engine's bots/draft.rs), which names what it needs (`needOf`).
 
+import type { AutoKeeps } from './boundary';
 import type { Bot, BotOp, Lane, Mcp } from './types';
 
 /** How often it runs by itself. */
@@ -209,24 +210,32 @@ export function accountsWith(need: Need, mcp: readonly Mcp[] | undefined, accoun
 }
 
 /** The account to put a job on that needs these: the first with the most of them; none where no
- *  account has any. */
-export function accountFor(needs: readonly Need[], mcp: readonly Mcp[] | undefined, accounts: readonly { name: string }[]): string {
-  const has = needs.flatMap((n) => accountsWith(n, mcp, accounts).map((h) => h.account));
+ *  account has any, or none inside the boundary Auto keeps to (`keeps`): it's left on Auto then, and
+ *  taking it out of there is yours to do (`needSays`). */
+export function accountFor(needs: readonly Need[], mcp: readonly Mcp[] | undefined, accounts: readonly { name: string }[], keeps: AutoKeeps | null): string {
+  const within = keeps ? accounts.filter((a) => keeps.inside.includes(a.name)) : accounts;
+  const has = needs.flatMap((n) => accountsWith(n, mcp, within).map((h) => h.account));
   const count = (name: string) => has.filter((h) => h === name).length;
-  return accounts.map((a) => a.name).reduce((best, name) => (count(name) > count(best) ? name : best), '');
+  return within.map((a) => a.name).reduce((best, name) => (count(name) > count(best) ? name : best), '');
 }
 
 /** What the page says of a connector a job needs, for the account the bot starts on (none for Auto):
- *  that it's there, or what's missing. None while no account's connectors have been read. */
-export function needSays(need: Need, mcp: readonly Mcp[] | undefined, accounts: readonly { name: string }[], account: string): { ok: boolean; text: string } | null {
+ *  that it's there, or what's missing, and whether having it takes the bot out of the boundary Auto
+ *  keeps to (`keeps`). None while no account's connectors have been read. */
+export function needSays(need: Need, mcp: readonly Mcp[] | undefined, accounts: readonly { name: string }[], account: string, keeps: AutoKeeps | null): { ok: boolean; text: string } | null {
   if (!mcp?.some((m) => m.asOf != null)) return null;
   const have = accountsWith(need, mcp, accounts);
   const on = have.find((h) => h.account === account);
   if (on) return { ok: true, text: `${on.server}, on ${on.account}` };
   const what = need.what.charAt(0).toUpperCase() + need.what.slice(1);
   if (!have.length) return { ok: false, text: `${what} isn’t connected to any of your accounts yet. Connect it where you sign in to one (for Claude, claude.ai › Settings › Connectors).` };
-  const there = have.map((h) => h.account).join(' or ');
-  return { ok: false, text: `${what} is connected on ${there}: pick ${have.length > 1 ? 'one of them' : 'it'} in the box above.` };
+  // On Auto or an account inside, one inside does; one you put outside already may go to any.
+  const inside = keeps && (!account || keeps.inside.includes(account)) ? have.filter((h) => keeps.inside.includes(h.account)) : have;
+  const offered = inside.length ? inside : have;
+  const there = `${what} is connected on ${offered.map((h) => h.account).join(' or ')}`;
+  const pick = `pick ${offered.length > 1 ? 'one of them' : 'it'} in the box above`;
+  if (inside.length || !keeps) return { ok: false, text: `${there}: ${pick}.` };
+  return { ok: false, text: `${there}, outside the boundary Auto keeps to (${keeps.boundary}). To run the bot there, ${pick}.` };
 }
 
 /** Where a bot for `project` works: its main checkout here, the one worked in latest where it has
