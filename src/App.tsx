@@ -253,7 +253,7 @@ export function App() {
   const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
   // What each view lists, from the board, the filters and the search (boardLists.ts).
   const lists = useBoardLists({
-    sessionsOpen: view === 'sessions' && !loading,
+    teamShown: (view === 'sessions' || view === 'prs') && !loading,
     board,
     ahead,
     deviceLanes,
@@ -1050,6 +1050,7 @@ export function App() {
             todoStore={todoStore}
             todoLinks={lists.todoLinks}
             prRowOf={lists.prRowOf}
+            prSessions={lists.prSessions}
             pickedRows={todoView.pickedRows}
             picks={picks}
             todo={{

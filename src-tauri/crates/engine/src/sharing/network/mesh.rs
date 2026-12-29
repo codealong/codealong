@@ -882,7 +882,7 @@ mod tests {
     fn leaving_with_the_creator_asleep_withdraws_activity_and_retries_across_restart() {
         let (mut a, mut b, mut c) = team();
         let (room, who, key) = (b.room().id.clone(), b.id(), b.key.clone());
-        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "Details".into(), done: false }] };
+        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "Details".into(), done: false }], prs: None };
         b.edit().history.as_mut().unwrap().publish(&room, &key, feed).unwrap();
         b.say("public");
         b.talk(&mut c);
@@ -975,7 +975,7 @@ mod tests {
         c.say("Looks good");
         c.post(TeamTopic::Direct { to: b.id() }, "private").unwrap();
         let (id, key) = (b.room().id.clone(), b.key.clone());
-        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "A task".into(), done: false }] };
+        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "A task".into(), done: false }], prs: None };
         b.edit().history.as_mut().unwrap().publish(&id, &key, feed).unwrap();
         b.talk(&mut c);
         assert_eq!(b.view().messages.len(), 2);
@@ -1048,7 +1048,7 @@ mod tests {
     fn an_old_selection_does_not_reappear_after_a_clear_and_posts_keep_author_order() {
         let (mut a, mut b, mut c) = team();
         let (id, key) = (b.room().id.clone(), b.key.clone());
-        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "Task".into(), done: false }] };
+        let feed = ProjectFeed { worktrees: vec![], todos: vec![SharedTask { id: "t".into(), title: "Task".into(), done: false }], prs: None };
         b.edit().history.as_mut().unwrap().publish(&id, &key, feed).unwrap();
         b.talk(&mut c);
         b.edit().history.as_mut().unwrap().publish(&id, &key, ProjectFeed::default()).unwrap();

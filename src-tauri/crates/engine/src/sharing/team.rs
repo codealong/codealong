@@ -58,6 +58,9 @@ pub struct TeamSessions {
     pub name: String,
     pub offline: bool,
     pub worktrees: Vec<SharedWorktree>,
+    /// The PRs its sessions worked on, as it says (`ProjectFeed::prs`).
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub prs: Option<Vec<SharedWork>>,
 }
 
 /// Only this projection may go to an agent. Leave out membership keys,
@@ -604,6 +607,7 @@ impl Room {
             Some(TeamSessions {
                 project: project.into(), room: self.id.clone(), owner: m.id.clone(),
                 person: person.into(), name: name.clone(), offline: current.is_none(), worktrees,
+                prs: publisher.and_then(|a| a.feed.prs.clone()),
             })
         }).collect()
     }

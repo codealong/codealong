@@ -45,6 +45,20 @@ describe('the sessions behind a PR, a todo or a schedule', () => {
     expect(third.querySelector('.ca-sessinsp-lane')?.textContent).toBe('Mac mininorthwind-app');
   });
 
+  it('say whose a teammate’s is, and nothing of where or on what it runs', () => {
+    const theirs = fx.session({ key: 'team:r1:laptop:s1', account: '', title: 'Retry failed charges', status: 'idle', excerpt: 'Waiting on Sam', openTarget: '' });
+    const sams = fx.lane({ id: 'team:r1:laptop:w1', path: '', callsign: 'shop', project: 'Northwind', teammate: { name: 'Sam', person: 'sam', room: 'r1', owner: 'laptop', offline: false } });
+    const a = acts();
+    const el = render(<PanelSessions {...a} places={[{ lane: sams, sessions: [theirs], note: 'now on main' }]} label="Its sessions" now={fx.NOW} home={checkout.id} />);
+    const [line] = lines(el);
+    expect(line.querySelector('.ca-devbadge.is-teammate')?.textContent).toBe('Sam');
+    expect(line.querySelector('.ca-sessinsp-lane')).toBeNull();
+    const main = line.querySelector<HTMLButtonElement>('.ca-sessinsp-kin')!;
+    expect(main.title).toBe('Retry failed charges\nSam’s · Idle\nWaiting on Sam\nClick to show it');
+    act(() => main.click());
+    expect(a.onShowSession).toHaveBeenCalledWith(sams, theirs);
+  });
+
   it('fold what’s finished under a count, a click away and back', () => {
     const el = render(<PanelSessions {...acts()} places={places} label="Its sessions" now={fx.NOW} home={checkout.id} />);
     const fold = () => el.querySelector<HTMLButtonElement>('.ca-sessinsp-kids-more')!;

@@ -5,7 +5,7 @@
 import { useMemo, useRef, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
-import { facetsOn, labelPick, onlyPick, prSessionsOf, type Facets } from '../boardLists';
+import { facetsOn, labelPick, onlyPick, type Facets } from '../boardLists';
 import { openPrsBySession } from '../bots';
 import { columnsOf, takesAll } from '../boards/model';
 import { columnOf } from '../boards/rules';
@@ -335,8 +335,9 @@ export function MainBoardList(p: MainBoardListProps) {
   const { scheduleListed, shownHarnessSchedules, shownUnread, selectedKey, scheduleSessionShown, sessionTitle, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, prChipMenu } = prMenus;
   const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
-  // A session on another of your Macs has the PRs that Mac says it worked on, as the PRs view does.
-  const prsElsewhere = prSessionsOf(devices);
+  // A session on another of your Macs, or a teammate's, has the PRs that machine says it worked on,
+  // as the PRs view does.
+  const prsElsewhere = lists.prSessions;
   const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows, board?.bots ?? [], prsElsewhere), [board?.prs, board?.lanes, botFaceRows, board?.bots, prsElsewhere]);
   const prsByUrl = useMemo(() => new Map((board?.prs ?? []).map((p) => [p.url.toLowerCase(), p])), [board?.prs]);
 

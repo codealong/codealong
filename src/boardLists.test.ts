@@ -37,6 +37,7 @@ import {
   projectActions,
   projectsOf,
   prRowOf,
+  prSessionsWith,
   prRowsOf,
   prsRead,
   recentSessionCount,
@@ -1515,6 +1516,22 @@ describe('the PRs view’s lists', () => {
     const b = prRowOf({ ...pr, sessions: [] }, new Map(withBot.map((l) => [l.id, l])), sessionIndexOf(withBot), helped);
     expect(b.sessions).toEqual([{ lane: botLane, session: bot, viaHelper: true }]);
     expect(prIn(b, 'working')).toBe(false);
+  });
+
+  it('lists a teammate’s sessions on a PR after yours, their agent’s work not yours to wait on', () => {
+    const theirs = { ...session('team:r1:laptop:s1'), status: 'working' as const };
+    const sams = lane('team:r1:laptop:w1', [theirs], { teammate: { name: 'Sam', person: 'sam', room: 'r1', owner: 'laptop', offline: false } });
+    const mini = { 'acme/app#7': [{ lane: '@9f8e7d6c5b:/r/fix', key: '@9f8e7d6c5b:claude:claude:t', pushes: 0 }] };
+    const team = { 'acme/app#7': [{ lane: sams.id, key: theirs.key, pushes: 0 }], 'acme/app#8': [{ lane: sams.id, key: theirs.key, pushes: 0 }] };
+    const both = prSessionsWith(mini, team);
+    expect(both['acme/app#7'].map((x) => x.key)).toEqual(['@9f8e7d6c5b:claude:claude:t', theirs.key]);
+    expect(both['acme/app#8'].map((x) => x.key)).toEqual([theirs.key]);
+    expect(prSessionsWith(mini, {})).toBe(mini);
+    // Its worktrees are no lane a view here lists, so only the sessions' index has them.
+    const row = prRowOf(fx.prItem({ lanes: ['/r/feature'], sessions: [{ lane: '/r/feature', key: s.key }] }), laneById, sessionIndexOf([holder, sams]), both);
+    expect(row.sessions).toEqual([{ lane: holder, session: s }, { lane: sams, session: theirs }]);
+    expect(row.primary).toBeNull();
+    expect(prIn(row, 'working')).toBe(false);
   });
 
   it('takes this Mac’s primary session of a PR, else the one another machine says is its primary there', () => {

@@ -860,8 +860,8 @@ export function sessionIndexOf(lanes: Lane[]): Map<string, { lane: Lane; session
 }
 
 /** A PR as the PRs view lists it: with the worktrees that hold it and the sessions that worked on
- *  it, this Mac's and then those your other Macs say worked on it there (`elsewhere`, the devices
- *  view's `prSessions`), since what this Mac reads in the records it has can't see them. A session is
+ *  it, this Mac's and then those your other Macs and teammates' say worked on it there
+ *  (`elsewhere`: `prSessionsWith`), since what this Mac reads in the records it has can't see them. A session is
  *  looked up in the worktree it's listed under, which for one that made or worked in a worktree
  *  isn't its own; one in a worktree the views leave out (another Mac's, while the sidebar's
  *  Devices narrow them to this one) isn't listed. Its primary session is this Mac's, else the
@@ -891,7 +891,8 @@ export function prRowOf(
   return { kind: 'pr', key: `pr:${pr.key}`, pr, lane: holding[0] ?? null, sessions, places: prPlaces(holding, sessions), primary };
 }
 
-/** The sessions your other Macs say worked on each PR, by its key in lowercase (DevicesView `prSessions`). */
+/** The sessions other machines say worked on each PR, by its key in lowercase: your other Macs
+ *  (DevicesView `prSessions`), and where a window reads them, your teammates' (`prSessionsWith`). */
 export type PrSessionsElsewhere = Readonly<Record<string, readonly PrSession[]>>;
 export const NO_PR_SESSIONS: PrSessionsElsewhere = {};
 
@@ -899,6 +900,13 @@ export const NO_PR_SESSIONS: PrSessionsElsewhere = {};
  *  devices are off. */
 export function prSessionsOf(devices: Pick<DevicesView, 'enabled' | 'prSessions'> | null | undefined): PrSessionsElsewhere {
   return devices?.enabled ? devices.prSessions : NO_PR_SESSIONS;
+}
+
+/** Those, then the ones your teammates' computers say worked on each PR (useTeammates.ts `prs`). */
+export function prSessionsWith(yours: PrSessionsElsewhere, team: PrSessionsElsewhere): PrSessionsElsewhere {
+  const both: Record<string, readonly PrSession[]> = { ...yours };
+  for (const [pr, theirs] of Object.entries(team)) both[pr] = [...(yours[pr] ?? []), ...theirs];
+  return Object.keys(team).length === 0 ? yours : both;
 }
 
 /** A PR as a card in another window shows it (PrCard.tsx: the notch, the waiting window), from

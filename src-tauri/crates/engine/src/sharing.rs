@@ -24,7 +24,7 @@ pub mod teambots;
 pub mod network;
 pub mod teamlanes;
 pub mod overlaps;
-use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask};
+use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask, SharedWork};
 
 /// Whether a room's message is a record of a team todo or a shared bot, which shows where those do
 /// and never as something said.
@@ -182,6 +182,7 @@ impl Publication {
                 }),
             });
         }
+        out.feed.prs = Some(self.pull_work(board, &out.keys));
         // A todo assigned directly to the project needs no links. Every link it does have must be shared.
         if self.options.todos {
             let visible: BTreeSet<_> = out.keys.values().filter(|k| allowed.contains(k.as_str())).collect();
@@ -190,6 +191,23 @@ impl Publication {
                     && t.sessions.iter().all(|k| visible.contains(k)) && t.primary.as_ref().is_none_or(|p| visible.contains(&p.session))
             }).map(|t| SharedTask { id: self.id("todo", &t.id), title: crate::util::clip(&t.title, 180), done: t.done_at.is_some() }).collect();
         }
+        out
+    }
+
+    /// Which of the sessions listed (`keys`, by their ids) worked on each PR, as the board links them
+    /// (board/prs.rs `pr_items`), in the repos shared: a PR elsewhere isn't the team's to hear of.
+    /// Not a review of one, which reads its work.
+    fn pull_work(&self, board: &Board, keys: &BTreeMap<String, String>) -> Vec<SharedWork> {
+        let reviews: BTreeSet<&str> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.helper.as_ref().is_some_and(|h| h.pr.is_some())).map(|s| s.key.as_str()).collect();
+        let ids: BTreeMap<&str, &String> = keys.iter().filter(|(_, key)| !reviews.contains(key.as_str())).map(|(id, key)| (key.as_str(), id)).collect();
+        let mut out: Vec<SharedWork> = board.prs.iter().filter(|p| self.sources.contains(&format!("repo:{}", p.repo_slug))).filter_map(|p| {
+            let mut worked: Vec<_> = p.sessions.iter().filter_map(|s| Some((p.primary.as_ref() != Some(&s.key), *ids.get(s.key.as_str())?))).collect();
+            worked.sort_by_key(|(later, _)| *later);
+            (!worked.is_empty()).then(|| SharedWork { repo: p.repo_slug.clone(), number: p.number, sessions: worked.into_iter().map(|(_, id)| id.clone()).collect() })
+        }).collect();
+        // By name, since the board has the PRs in the order they last moved, and each new order
+        // would be a new feed to sign and send.
+        out.sort_by(|a, b| (&a.repo, a.number).cmp(&(&b.repo, b.number)));
         out
     }
 
@@ -395,8 +413,9 @@ mod tests {
         let mut bad = signed.clone();
         bad.feed.worktrees[0].sessions[1].parent = Some("wrong".into());
         assert!(peer.accept_activity(&room.id, bad).is_err());
+        // As a replica from before helper links passes it on, which can't read the PRs either.
         let mut flat = signed.clone();
-        flat.helpers = None;
+        (flat.helpers, flat.prs, flat.feed.prs) = (None, None, None);
         assert!(peer.accept_activity(&room.id, flat.clone()).is_err());
         for s in &mut flat.feed.worktrees[0].sessions { s.parent = None; }
         assert!(peer.accept_activity(&room.id, flat.clone()).unwrap());
@@ -407,10 +426,48 @@ mod tests {
         assert!(p.conversation(&cfg, &b, &sessions[1].id, None).is_err());
     }
 
+    /// A PR as the board lists it, with what a feed goes by.
+    fn pr(repo: &str, number: u64, sessions: &[&str], primary: Option<&str>) -> crate::model::PrItem {
+        let sessions: Vec<_> = sessions.iter().map(|k| serde_json::json!({ "key": k, "lane": "/r" })).collect();
+        serde_json::from_value(serde_json::json!({
+            "key": format!("{repo}#{number}"), "repoSlug": repo, "repo": "r", "project": "P", "number": number, "title": "Add teams", "url": "",
+            "state": "open", "author": "sam", "mine": true, "reviewRequested": false, "head": "teams", "base": "main",
+            "checks": { "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failing": [] }, "merge": "unknown", "additions": 0, "deletions": 0, "changedFiles": 0,
+            "createdAt": 0, "updatedAt": 0, "mergedAt": null, "closedAt": null, "lanes": [], "sessions": sessions, "primary": primary,
+        })).unwrap()
+    }
+
+    #[test]
+    fn a_feed_says_which_prs_its_own_sessions_worked_on_and_no_others() {
+        let (cfg, mut b, mut p) = example();
+        let mut review = session("review");
+        review.helper = Some(crate::model::Helper { pr: Some("test/r#7".into()), ..Default::default() });
+        b.lanes[0].sessions.extend([session("lead"), review, Session { archived: true, ..session("done") }]);
+        // Neither on a branch of the PR's nor in a worktree with it: the board's own word is enough.
+        b.prs = vec![
+            pr("test/r", 9, &["lead"], None),
+            pr("test/r", 7, &["private-key", "review", "done", "elsewhere", "lead"], Some("lead")),
+            pr("test/r", 8, &["done"], Some("done")),
+            pr("secret/r", 1, &["lead"], None),
+        ];
+        let view = p.project_view(&cfg, &b);
+        let said = |view: &Projection| view.feed.prs.clone().unwrap().into_iter()
+            .map(|w| (w.repo, w.number, w.sessions.iter().map(|id| view.keys[id].clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let is = |number: u64, keys: &[&str]| ("test/r".to_string(), number, keys.iter().map(|k| k.to_string()).collect::<Vec<_>>());
+        assert_eq!(said(&view), [is(7, &["lead", "private-key"]), is(9, &["lead"])], "the primary first; none of a review, one that's done or a repo not shared");
+        let told = serde_json::to_string(&view.feed).unwrap();
+        assert!(!told.contains("secret") && !told.contains("private-key") && !told.contains("done"));
+        // The board has them by when they last moved, which alone is nothing new to send.
+        b.prs.reverse();
+        assert_eq!(p.project_view(&cfg, &b).feed, view.feed);
+        p.options.activity = false;
+        assert_eq!(p.project_view(&cfg, &b).feed.prs, None);
+    }
+
     /// Each change to a feed has its own proof, so a replica from before it checks and passes on
     /// what it can read. A copy with what that one dropped takes its place.
     #[test]
-    fn replicas_from_before_emblems_or_helpers_still_carry_a_feed_with_them() {
+    fn replicas_from_before_prs_emblems_or_helpers_still_carry_a_feed_with_them() {
         use codealong_peer::sharing::replica::Activity;
         let (_, mut b, _) = example();
         let mut helper = session("child");
@@ -418,6 +475,7 @@ mod tests {
         helper.helper = Some(crate::model::Helper { parent: Some("private-key".into()), ..Default::default() });
         b.lanes[0].sessions.push(helper);
         b.lanes[0].sessions[0].emblem = Some(crate::model::Emblem { emoji: Some("🦖".into()), picture: None, name: "t rex".into() });
+        b.prs = vec![pr("test/r", 7, &["private-key"], None)];
         let (cfg, _, p) = example();
         let p = p.preview(&cfg, &b, PublishOptions { activity: true, titles: true, helpers: true, ..Default::default() }).unwrap();
 
@@ -430,27 +488,30 @@ mod tests {
         let fresh = history.clone();
         history.publish(&room.id, &secret, p.project_view(&cfg, &b).feed).unwrap();
         let signed = history.feeds[&me].clone();
-        assert!(signed.helpers.is_some() && signed.emblems.is_some());
+        assert!(signed.helpers.is_some() && signed.emblems.is_some() && signed.prs.is_some());
 
         // What a build that never heard of `fields` reads of it, and so passes on.
         let read_without = |fields: &[&str], proofs: &[&str]| -> Activity {
             let mut v = serde_json::to_value(&signed).unwrap();
             for f in proofs { v.as_object_mut().unwrap().remove(*f); }
+            v["feed"].as_object_mut().unwrap().remove("prs");
             for s in v["feed"]["worktrees"][0]["sessions"].as_array_mut().unwrap() {
                 for f in fields { s.as_object_mut().unwrap().remove(*f); }
             }
             serde_json::from_value(v).unwrap()
         };
-        let before_emblems = read_without(&["emblem"], &["emblems"]);
-        let before_helpers = read_without(&["emblem", "parent"], &["emblems", "helpers"]);
+        let before_prs = read_without(&[], &["prs"]);
+        let before_emblems = read_without(&["emblem"], &["prs", "emblems"]);
+        let before_helpers = read_without(&["emblem", "parent"], &["prs", "emblems", "helpers"]);
         // The hash each of those builds checks is of the feed as it reads it.
         let hash = |a: &Activity| codealong_peer::replication::digest(&serde_json::to_vec(&a.feed).unwrap());
+        assert_eq!(before_prs.emblems.as_ref().unwrap().hash, hash(&before_prs));
         assert_eq!(before_emblems.helpers.as_ref().unwrap().hash, hash(&before_emblems));
         assert_eq!(before_helpers.proof.hash, hash(&before_helpers));
 
         let mut peer = fresh.clone();
-        for a in [&before_helpers, &before_emblems, &signed] { assert!(peer.accept_activity(&room.id, a.clone()).unwrap()); }
-        for a in [&before_helpers, &before_emblems, &signed] { assert!(!peer.accept_activity(&room.id, a.clone()).unwrap()); }
+        for a in [&before_helpers, &before_emblems, &before_prs, &signed] { assert!(peer.accept_activity(&room.id, a.clone()).unwrap()); }
+        for a in [&before_helpers, &before_emblems, &before_prs, &signed] { assert!(!peer.accept_activity(&room.id, a.clone()).unwrap()); }
         assert_eq!(peer.feeds[&me].feed, signed.feed);
 
         // An emblem changed or added on the way is refused, with or without its proof.
@@ -459,6 +520,12 @@ mod tests {
         assert!(fresh.clone().accept_activity(&room.id, changed.clone()).is_err());
         changed.emblems = None;
         assert!(fresh.clone().accept_activity(&room.id, changed).is_err());
+        // Nor are the PRs a session worked on.
+        let mut claimed = signed.clone();
+        claimed.feed.prs.as_mut().unwrap()[0].number = 8;
+        assert!(fresh.clone().accept_activity(&room.id, claimed.clone()).is_err());
+        claimed.prs = None;
+        assert!(fresh.clone().accept_activity(&room.id, claimed).is_err());
     }
 
     #[test]

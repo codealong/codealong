@@ -1986,6 +1986,13 @@ machine has no primary of the PR (none of its sessions, or only an automatic rev
 panel tag the one another machine says is its primary there. That tag names the machine, which is
 the one that nudges it, and whose PR menu picks another.
 
+A teammate's sessions that worked on a PR are listed on it too, after yours, in **PRs** and its
+panel, each with their name: the ones they share with the project's team, whoever **Sessions** lists.
+A click shows one there, read only (*See a teammate’s sessions*). Their computer says which PRs each
+worked on, as yours works it out for your own; one on a Codealong before 0.66 says only the PR
+each worktree is on. None of theirs is the PR's primary session, nudged from here, or what puts a PR
+in Fixing or Working, which are about your own agents.
+
 An automatic review of the PR is never its primary session unless you pick it: it runs in the PR's
 worktree on its branch, but it reads the work rather than doing it. A conversation moved to
 another account goes on in its copy with the PRs it opened and the pushes it made before the move,
@@ -7897,7 +7904,8 @@ delivery, Codealong cancels the queued message when it learns of the change.
 ### What others can see
 
 By default, starting or joining a team shares repositories, branches, PR numbers and checks,
-session status, activity times, titles, emblems and conversation text from this computer. Sharing
+which of those PRs each shared session worked on, session status, activity times, titles, emblems
+and conversation text from this computer. Sharing
 begins on admission. You can choose activity, titles and text separately in **Sharing**;
 an emblem goes with its session’s title, since it's picked from the title and first prompt.
 Agents on teammates’ computers can read shared session summaries, including branch names
@@ -7971,7 +7979,8 @@ the session is read only for you.
 The list never loads conversation text: a session's turns are read from its computer only when
 you open it. An offline team keeps the last shared activity, and the conversation can open again
 once its computer reconnects. A session's discussion in **Team** (a link in a
-message, or Open session on a row's) opens the session in **Sessions**, its person picked too.
+message, or Open session on a row's) opens the session in **Sessions**, its person picked too, as a
+click on it in a PR's panel does. Its header lists the PRs it worked on, as yours do.
 
 ### Check for overlapping work
 

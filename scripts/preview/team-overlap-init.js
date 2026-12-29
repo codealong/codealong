@@ -50,7 +50,7 @@
     team_counts: function () { return { Northwind: 0 }; },
     team_lanes: function (args) {
       var here = !(args || {}).project || args.project === 'Northwind';
-      return { people: here ? [{ person: 'sam', name: 'Sam Reyes' }] : [], lanes: here && lane ? [lane] : [] };
+      return { people: here ? [{ person: 'sam', name: 'Sam Reyes' }] : [], lanes: here && lane ? [lane] : [], prs: {} };
     },
     team_named: function (args) { return args.id === window.teamOverlap.told ? { key: window.teamOverlap.key, project: 'Northwind', name: 'Sam Reyes', title: 'Back off between failed charges' } : null; },
     team_view: function (args) { return wait(400).then(function () { return args.project === 'Northwind' ? JSON.parse(JSON.stringify(room)) : null; }); },

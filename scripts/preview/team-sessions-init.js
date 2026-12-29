@@ -71,7 +71,7 @@
     team_lanes: function (args) {
       return read.then(function () {
         var shown = lanes.filter(function (l) { return !args.project || args.project === l.project; });
-        return {people: people, lanes: shown};
+        return {people: people, lanes: shown, prs: {}};
       });
     },
     team_view: function (args) { return views[args.project] || null; },

@@ -1998,6 +1998,7 @@ mod tests {
             project: "P".into(), room: "r".into(), owner: "o".into(), person: "p".into(), name: "Sam".into(), offline: false,
             worktrees: vec![SharedWorktree { id: "w".into(), repo: "northwind/shop".into(), branch: None, pr: None,
                 sessions: vec![SharedSession { id: "s".into(), title: Some("Checkout retry".into()), status: model::Status::Working, at: 1, parent: None, conversation: false, emblem: None }] }],
+            prs: None,
         }];
         assert_eq!(teammates_for(&c, running)[0].sessions[0].key, "team:r:o:s");
         // An agent, a process that can't be told, and one that's no window of Codealong's: nobody.

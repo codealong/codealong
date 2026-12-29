@@ -20,6 +20,7 @@ import {
   inPinOrder,
   pinsListed,
   prSessionsOf,
+  prSessionsWith,
   placeHelpers,
   prFacetOptions,
   prInFacets,
@@ -79,7 +80,8 @@ const AT_WORK: ReadonlySet<TodoSectionId> = new Set(['in-progress', 'review']);
 const onNoBoard = (): boolean => false;
 
 export interface ListsInput {
-  sessionsOpen?: boolean;
+  /** The view shows teammates' sessions, which are read while it does (useTeammates.ts). */
+  teamShown?: boolean;
   board: Board | null;
   /** Your changes on top of the board, which the lists show at once (`useHeldOrder`). */
   ahead?: readonly Ahead[];
@@ -158,7 +160,7 @@ export function useBoardLists(input: ListsInput) {
 
   // Teammates' shared sessions, listed in Sessions beside or instead of yours (teammates.ts): never
   // where what narrows the list goes by what only yours have.
-  const teammates = useTeammates(current, input.sessionsOpen, deviceFilter.length > 0 || facetsOn(facets, 'sessions').length > 0);
+  const teammates = useTeammates(current, input.teamShown, deviceFilter.length > 0 || facetsOn(facets, 'sessions').length > 0);
   // Your own, where they're listed (with only teammates picked, none of them is).
   const { yours } = teammates;
 
@@ -306,9 +308,11 @@ export function useBoardLists(input: ListsInput) {
 
   // The PRs view: the project's PRs with the worktrees that hold them and the sessions that
   // worked on them, archived ones too (including hydrated on-demand archived entries, filtered by
-  // `deviceFilter` and also indexed by key for archived sessions that worked in a visited worktree).
+  // `deviceFilter` and also indexed by key for archived sessions that worked in a visited worktree),
+  // and the ones teammates share, who are on none of your devices.
+  const teamLanes = deviceFilter.length > 0 ? NO_LANES : teammates.all;
   const { sessionIndex, archivedByKey } = useMemo(() => {
-    const m = sessionIndexOf(rawLanes);
+    const m = sessionIndexOf([...rawLanes, ...teamLanes]);
     const byKey = new Map<string, { lane: Lane; session: Session }>();
     for (const lane of rawLanes) {
       for (const session of lane.sessions) {
@@ -323,9 +327,10 @@ export function useBoardLists(input: ListsInput) {
       if (!byKey.has(r.session.key)) byKey.set(r.session.key, { lane: r.lane, session: r.session });
     }
     return { sessionIndex: m, archivedByKey: byKey };
-  }, [rawLanes, archived?.hydrated, archived?.items, deviceFilter]);
+  }, [rawLanes, teamLanes, archived?.hydrated, archived?.items, deviceFilter]);
   const laneById = useMemo(() => new Map(lanes.map((l) => [l.id, l])), [lanes]);
-  const elsewhere = prSessionsOf(devices);
+  const onYourMachines = prSessionsOf(devices);
+  const elsewhere = useMemo(() => prSessionsWith(onYourMachines, teammates.prs), [onYourMachines, teammates.prs]);
   const prRow = useCallback((pr: PrItem): PrRowItem => prRowOf(pr, laneById, sessionIndex, elsewhere, archivedByKey), [laneById, sessionIndex, elsewhere, archivedByKey]);
   const projectPrs = useMemo(() => (board?.prs ?? []).filter((p) => current === ALL_PROJECTS || p.project === current), [board?.prs, current]);
   const listedPrs = useMemo(() => prRowsOf(projectPrs, cutoff, prPins.set, query, filter, laneById, sessionIndex, said, elsewhere, archivedByKey), [projectPrs, cutoff, query, filter, laneById, sessionIndex, prPins.set, said, elsewhere, archivedByKey]);
@@ -510,6 +515,7 @@ export function useBoardLists(input: ListsInput) {
     hasSessions,
     waitingRows,
     laneById,
+    prSessions: elsewhere,
     prRowOf: prRow,
     prRows,
     pinnedPrRows,

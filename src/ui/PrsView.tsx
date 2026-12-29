@@ -145,10 +145,11 @@ export const PR_NONE = 'No worktree here';
 
 /** The sessions listed on a PR whose status it takes on (the status filters, Fixing and Working):
  *  as on the board, not one from another worktree, since one agent that made many worktrees would
- *  otherwise put all of their PRs in Working, nor an archived one. */
+ *  otherwise put all of their PRs in Working, nor an archived one, nor a teammate's, whose agent
+ *  works for them. */
 export function prSessionsNow(r: Pick<PrRowItem, 'pr' | 'sessions'>): Session[] {
-  return r.sessions.flatMap(({ session, viaHelper }) => {
-    if (session.visitor || session.archived) return [];
+  return r.sessions.flatMap(({ lane, session, viaHelper }) => {
+    if (session.visitor || session.archived || lane.teammate) return [];
     // A parent/bot listed only via a helper isn't working on this PR unless it took over as primary.
     if (viaHelper && !(r.pr.takenOver && r.pr.primary === session.key)) return [];
     return [session];
@@ -393,11 +394,11 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
               </span>
               {shown.length > 0 && (
                 <span className="ca-prrow-agents">
-                  {/* One on another of your Macs opens nowhere from here: its row shows it in the panel. */}
+                  {/* One on another of your Macs, or a teammate's, opens nowhere from here: its row shows it in the panel. */}
                   {shown.map(({ lane, session }) => (
-                    <HarnessChip key={session.key} session={session} named onOpen={session.openTarget ? () => onOpenSession(lane, session) : undefined} inRow />
+                    <HarnessChip key={session.key} session={session} named whose={lane.teammate?.name} onOpen={session.openTarget ? () => onOpenSession(lane, session) : undefined} inRow />
                   ))}
-                  <MoreChip names={sessions.slice(shown.length).map(({ session }) => `${session.title} · ${session.account}`)} />
+                  <MoreChip names={sessions.slice(shown.length).map(({ lane, session }) => `${session.title} · ${lane.teammate?.name ?? session.account}`)} />
                 </span>
               )}
               {item.lane && item.lane.reuse && item.lane.origin !== 'main' && under !== 'worktree' && (

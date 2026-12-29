@@ -29,7 +29,7 @@
   view.unread = ['answer'];
   window.teamFixture = view;
   mockInvoke({
-    team_lanes: function () { return { people: [], lanes: [] }; },
+    team_lanes: function () { return { people: [], lanes: [], prs: {} }; },
     team_view: function () { return JSON.parse(JSON.stringify(view)); },
     team_change: function (args) {
       var c = args.change;

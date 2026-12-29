@@ -1,6 +1,7 @@
 // Teammates' shared sessions for Sessions (teammates.ts): read from the team as lanes while
-// Sessions shows, in the project shown or all of them, and which of them are listed by whose are
-// picked. A late answer can't change another project's rows, and a failed read keeps the last.
+// Sessions or PRs shows, in the project shown or all of them, and which of them are listed by whose
+// are picked. PRs lists the ones that worked on a PR whoever is picked (`prs`, `all`). A late answer
+// can't change another project's rows, and a failed read keeps the last.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { teamLanes } from './api';
 import { ageListingChain, chainOf, revealing, sessionItemsOf } from './boardLists';
@@ -9,16 +10,15 @@ import { includePerson, listsMine, teammateLanes, toggleWhose, WHOSE_START, whos
 import { ALL_PROJECTS } from './quick';
 import { useLatest } from './latest';
 import { strings, useStored } from './stored';
-import type { Lane, Teammate } from './types';
+import type { Lane, TeamLanes } from './types';
 
-interface Read {
+interface Read extends TeamLanes {
   project: string;
-  people: Teammate[];
-  lanes: Lane[];
   error?: string;
 }
 
 const NO_LANES: Lane[] = [];
+const NO_PRS: TeamLanes['prs'] = {};
 
 /** `personalOnly`: what narrows Sessions goes by what only your own sessions have (a device, an
  *  agent, a label), so no teammate's is listed. */
@@ -34,9 +34,11 @@ export function useTeammates(project: string, open: boolean | undefined, persona
     async function again() {
       try {
         const got = await teamLanes(project === ALL_PROJECTS ? null : project);
-        if (!stopped) setRead({ project, people: got.people, lanes: got.lanes });
+        // What reads as the last did stays it, so nothing is drawn again for it.
+        const next: Read = { project, ...got };
+        if (!stopped) setRead((prior) => (JSON.stringify(prior) === JSON.stringify(next) ? prior : next));
       } catch (e) {
-        if (!stopped) setRead((prior) => (prior?.project === project ? { ...prior, error: String(e) } : { project, people: [], lanes: [], error: String(e) }));
+        if (!stopped) setRead((prior) => (prior?.project === project ? { ...prior, error: String(e) } : { project, people: [], lanes: [], prs: {}, error: String(e) }));
       }
       if (!stopped) timer = setTimeout(again, 6000);
     }
@@ -68,6 +70,10 @@ export function useTeammates(project: string, open: boolean | undefined, persona
     mine,
     yours,
     lanes,
+    /** Every teammate's worktree, whoever is picked. */
+    all,
+    /** The sessions of theirs that worked on each PR, by its key in lowercase. */
+    prs: current?.prs ?? NO_PRS,
     error: current?.error,
     /** A teammate's session shown from elsewhere, by its key, till it's listed or given up. */
     pending,

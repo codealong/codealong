@@ -7,9 +7,11 @@
 //! Only windows read these, through `team_caller` (calls.rs). None goes on the board, to another of
 //! your devices or to an agent, whose summary of teammates' work is `team_session_index`.
 
-use codealong_peer::sharing::{SharedPage, SharedSession, SharedWorktree};
+use std::collections::BTreeMap;
+
+use codealong_peer::sharing::{SharedPage, SharedSession, SharedWork, SharedWorktree};
 use serde::Serialize;
-use crate::model::{Checks, Emblem, Helper, Lane, Merge, Pr, Session, Status, TeammateTag};
+use crate::model::{Checks, Emblem, Helper, Lane, Merge, Pr, PrSession, Session, Status, TeammateTag};
 use crate::transcript::{WireItem, WirePage};
 use super::team::TeamSessions;
 
@@ -67,6 +69,9 @@ pub struct TeamLanes {
     /// Each person once, by their name, however many computers and projects they share from.
     pub people: Vec<Teammate>,
     pub lanes: Vec<Lane>,
+    /// Their sessions that worked on each PR (`worked`), by its key in lowercase, as the devices
+    /// view has your other machines' (`DevicesView::pr_sessions`).
+    pub prs: BTreeMap<String, Vec<PrSession>>,
 }
 
 /// A teammate's session by the id an agent has for it (`Key::told`): the key a window shows it by,
@@ -97,7 +102,38 @@ pub fn lanes(feeds: &[TeamSessions]) -> TeamLanes {
     }
     people.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.person.cmp(&b.person)));
     let lanes = feeds.iter().flat_map(|f| f.worktrees.iter().filter(|w| !w.sessions.is_empty()).map(move |w| lane(f, w))).collect();
-    TeamLanes { people, lanes }
+    let mut prs: BTreeMap<String, Vec<PrSession>> = BTreeMap::new();
+    for f in feeds {
+        for w in worked(f) {
+            for id in &w.sessions {
+                let Some(place) = listed_in(f, &w, id) else { continue };
+                let at = prs.entry(format!("{}#{}", w.repo, w.number).to_lowercase()).or_default();
+                let key = Key::of(&f.room, &f.owner, id);
+                // Two worktrees on one PR can both list it.
+                if at.iter().any(|s| s.key == key) { continue; }
+                at.push(PrSession { key, lane: Key::of(&f.room, &f.owner, &place.id), pushes: 0, primary: None, via_helper: false });
+            }
+        }
+    }
+    TeamLanes { people, lanes, prs }
+}
+
+/// The PRs a publisher's sessions worked on, as it says. One from a build that doesn't say goes by
+/// its worktrees: a session worked on the PR its worktree is on.
+/// Retire once every team's members run v0.66.0 or later, which says.
+fn worked(f: &TeamSessions) -> Vec<SharedWork> {
+    f.prs.clone().unwrap_or_else(|| f.worktrees.iter().filter(|w| w.repo.contains('/')).filter_map(|w| {
+        let sessions = w.sessions.iter().map(|s| s.id.clone()).collect();
+        w.pr.as_ref().map(|p| SharedWork { repo: w.repo.clone(), number: p.number, sessions })
+    }).collect())
+}
+
+/// The worktree a session that worked on a PR shows in: of those that list it, the one on the PR,
+/// else the first. None for one its publisher no longer lists.
+fn listed_in<'a>(f: &'a TeamSessions, pr: &SharedWork, id: &str) -> Option<&'a SharedWorktree> {
+    let on = |w: &SharedWorktree| w.repo == pr.repo && w.pr.as_ref().is_some_and(|p| p.number == pr.number);
+    let mut lists = f.worktrees.iter().filter(|w| w.sessions.iter().any(|s| s.id == id));
+    lists.clone().find(|w| on(w)).or_else(|| lists.next())
 }
 
 fn lane(f: &TeamSessions, w: &SharedWorktree) -> Lane {
@@ -211,6 +247,7 @@ mod tests {
             project: "Northwind".into(), room: "r1".into(), owner: owner.into(), person: person.into(), name: name.into(), offline: false,
             worktrees: vec![SharedWorktree { id: "w1".into(), repo: "northwind/shop".into(), branch: Some("billing".into()),
                 pr: Some(SharedPull { number: 7, state: PrState::Open, passed: 3, failed: 1, pending: 0 }), sessions }],
+            prs: None,
         }
     }
 
@@ -279,6 +316,30 @@ mod tests {
         let got = lanes(&[feed("m", "maya", "Maya", given.iter().enumerate().map(|(n, e)| SharedSession { emblem: e.clone(), ..shared(&format!("s{n}"), Status::Idle, 1) }).collect())]);
         let shown: Vec<_> = got.lanes[0].sessions.iter().map(|s| s.emblem.clone()).collect();
         assert_eq!(shown, [whole, emblem(Some("🦖"), None), emblem(None, Some("0123456789abcdef.png")), None, None]);
+    }
+
+    #[test]
+    fn a_pr_lists_the_sessions_a_teammate_says_worked_on_it_wherever_they_are_now() {
+        let work = |repo: &str, number: u64, sessions: &[&str]| SharedWork { repo: repo.into(), number, sessions: sessions.iter().map(|s| s.to_string()).collect() };
+        let mut f = feed("laptop", "sam", "Sam", vec![shared("on-it", Status::Working, 5), shared("looked-in", Status::Idle, 4)]);
+        let main = SharedWorktree { id: "main".into(), branch: Some("main".into()), pr: None, sessions: vec![shared("opened", Status::Idle, 3), shared("on-it", Status::Working, 5)], ..f.worktrees[0].clone() };
+        f.worktrees.insert(0, main);
+        // One no longer shared is listed nowhere, and a PR only it worked on isn't either.
+        f.prs = Some(vec![work("Northwind/Shop", 6, &["gone"]), work("northwind/shop", 7, &["opened", "on-it", "gone"])]);
+        let at = |f: &TeamSessions| lanes(std::slice::from_ref(f)).prs.into_iter().map(|(pr, s)| (pr, s.into_iter().map(|s| (s.key, s.lane)).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let is = |id: &str, lane: &str| (format!("team:r1:laptop:{id}"), format!("team:r1:laptop:{lane}"));
+        assert_eq!(at(&f), [("northwind/shop#7".to_string(), vec![is("opened", "main"), is("on-it", "w1")])], "in the worktree on the PR, where it's in two");
+        // Another person's sessions are beside them.
+        let both = lanes(&[f.clone(), feed("m", "maya", "Maya", vec![shared("a", Status::Idle, 1)])]);
+        assert_eq!(both.prs["northwind/shop#7"].iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["team:r1:laptop:opened", "team:r1:laptop:on-it", "team:r1:m:a"]);
+
+        // One from a build that doesn't say goes by the PR its worktree is on, each session once.
+        f.prs = None;
+        f.worktrees.push(SharedWorktree { id: "w2".into(), ..f.worktrees[1].clone() });
+        assert_eq!(at(&f), [("northwind/shop#7".to_string(), vec![is("on-it", "w1"), is("looked-in", "w1")])]);
+        // And one that says none has none.
+        f.prs = Some(vec![]);
+        assert!(at(&f).is_empty());
     }
 
     #[test]

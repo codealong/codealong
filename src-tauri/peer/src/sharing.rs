@@ -12,6 +12,21 @@ use crate::model::{Emblem, PrState, Status};
 pub struct ProjectFeed {
     pub worktrees: Vec<SharedWorktree>,
     pub todos: Vec<SharedTask>,
+    /// The PRs its sessions worked on, as the publisher's own board links them, whatever their
+    /// worktrees are on by now. None from a build that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub prs: Option<Vec<SharedWork>>,
+}
+
+/// A PR in a repo the publisher shares, and those of its shared sessions that worked on it, by their
+/// ids in its feed, the one its work goes on in first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct SharedWork {
+    pub repo: String,
+    pub number: u64,
+    pub sessions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

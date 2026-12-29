@@ -220,7 +220,7 @@ mod tests {
         };
         let feed = TeamSessions {
             owner: "private-endpoint".into(), person: "private-key".into(), room: "private-room".into(),
-            name: "Sam".into(), project: "Shop".into(), offline: false, worktrees: vec![lane.clone(), lane],
+            name: "Sam".into(), project: "Shop".into(), offline: false, worktrees: vec![lane.clone(), lane], prs: None,
         };
         let mut told = serde_json::to_value(summaries(vec![feed])).unwrap();
         // Its id tells it from other rows, and says nothing of where it's shared.
