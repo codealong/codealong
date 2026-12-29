@@ -125,6 +125,8 @@
       // the last on it, whose name runs back from its end.
       var line = document.querySelector('.ca-notch-body .ca-line');
       var openW = lastShape().w;
+      // What runs past the end of it.
+      var past = function (sel) { return all(sel).filter(function (el) { return el.getBoundingClientRect().right > line.getBoundingClientRect().right + 0.5; }); };
       var beads = all('.ca-notch-body .ca-line [data-key]');
       // The pointer going from one element to another, as React hears it: from the one it leaves.
       var body = document.querySelector('.ca-notch-body');
@@ -175,14 +177,13 @@
               var was = all('.ca-notch-body .ca-line-bead').length;
               window.__emit('bar-feed', Object.assign({}, feed, { loading: false, zoom: 50, projects: feed.projects.slice(0, 1), snoozed: [], recent: [], todos: [], reviews: feed.reviews.map(function (r, n) { return Object.assign({}, r, { first: n === 0 }); }) }));
               return until(function () { return says(feed.items[0].title)() && lastShape().w < openW && all('.ca-notch-body .ca-line-bead').length < was; }, 3000, 'the line zoomed out')
-                // It folds again once the page has measured it at its new width.
-                .then(function () { return wait(300); });
+                // It folds again once the page has measured it at its new width, however long that is.
+                .then(function () { return until(function () { return !notch().classList.contains('is-zooming') && past('.ca-notch-body .ca-line-bead').length === 0; }, 5000, 'the line folded to fit it'); });
             }).then(function () {
               var end = line.getBoundingClientRect().right;
-              var past = all('.ca-notch-body .ca-line-bead').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
-              var over = all('.ca-notch-names .ca-line-count').filter(function (c) { return c.getBoundingClientRect().right > end + 0.5; });
+              var over = past('.ca-notch-names .ca-line-count');
               check('zoomed out, all of what it counts is in sight, on as many rows as that takes', over.length === 0, over.map(function (c) { return c.textContent; }).join(', ') + ' past ' + Math.round(end));
-              check('zoomed out, a bit of everything still fits in it', past.length === 0 && all('.ca-notch-body .ca-line-kind, .ca-notch-body .ca-line-rings').length > 5, past.map(function (el) { return el.textContent; }).join(', ') + ' past ' + Math.round(end));
+              check('with a bit of everything on the line', all('.ca-notch-body .ca-line-kind, .ca-notch-body .ca-line-rings').length > 5);
               window.__emit('bar-feed', Object.assign({}, feed, { loading: false }));
               // And the shape back at its size, which it eases to.
               return until(function () { return lastShape().w === openW && Math.abs(inset() - (notch().getBoundingClientRect().width - lastShape().w) / 2) < 0.5; }, 5000, 'the line as it was');
