@@ -124,6 +124,12 @@ pub struct Training {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub checks: Vec<PrivacyCheck>,
+    /// True only on the return value of `fix_privacy` / `stop_training` when Codealong asked the
+    /// provider to turn training off and the follow-up read returned `State::Unknown` (so the UI
+    /// reports an unverified turn-off rather than silently treating `unknown` as success).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub stop_unverified: bool,
 }
 
 impl Training {
@@ -139,6 +145,7 @@ impl Training {
             level: PrivacyLevel::default(),
             boundary: None,
             checks: Vec::new(),
+            stop_unverified: false,
         }
     }
 

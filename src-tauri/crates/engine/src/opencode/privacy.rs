@@ -9,18 +9,17 @@
 //!   Sentry, or Statsig); `experimental.openTelemetry` is opt-in and off by default.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
 
 use crate::config::{AccountCfg, PrivacyLevel};
 use crate::jsonedit::{parse_jsonc, set_jsonc_top_level};
-use crate::training::{PrivacyCheck, State};
+use crate::training::{PrivacyCheck, ShellEnv, State};
 use crate::util::{tilde, write_whole};
 
 const FILES: [&str; 3] = ["config.json", "opencode.json", "opencode.jsonc"];
-const ENV_NO_UPDATE: &str = "OPENCODE_DISABLE_AUTOUPDATE";
+pub const ENV_NO_UPDATE: &str = "OPENCODE_DISABLE_AUTOUPDATE";
 
 fn config_dir() -> PathBuf {
     crate::util::home().join(".config/opencode")
@@ -31,26 +30,12 @@ pub fn paths(_account: &AccountCfg) -> Vec<PathBuf> {
     FILES.iter().map(|f| dir.join(f)).collect()
 }
 
-pub fn read_local(_account: &AccountCfg) -> Vec<PrivacyCheck> {
-    read_local_in(&config_dir(), shell_var)
+pub fn read_local(_account: &AccountCfg, shell: &ShellEnv) -> Vec<PrivacyCheck> {
+    read_local_in(&config_dir(), |name| shell.get(name).cloned())
 }
 
 pub fn fix_local(_account: &AccountCfg, level: PrivacyLevel) -> Result<()> {
     fix_local_in(&config_dir(), level)
-}
-
-fn shell_var(name: &str) -> Option<String> {
-    if crate::os::in_tests() {
-        return None;
-    }
-    static CACHE: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, val)) = guard.iter().find(|(k, _)| k == name) {
-        return val.clone();
-    }
-    let val = crate::procs::login_var(name);
-    guard.push((name.to_string(), val.clone()));
-    val
 }
 
 fn active_file(dir: &Path) -> PathBuf {
@@ -166,12 +151,21 @@ pub(crate) fn fix_local_in(dir: &Path, level: PrivacyLevel) -> Result<()> {
     if existing.is_empty() && level < PrivacyLevel::Private {
         return Ok(());
     }
-    // Check if any existing file has auto-sharing enabled when at NoTraining.
-    let has_auto_share = existing.iter().any(|p| {
-        std::fs::read_to_string(p).ok().and_then(|t| parse_jsonc(&t).ok()).is_some_and(|v| {
-            v.get("share").and_then(Value::as_str) == Some("auto") || v.get("autoshare").and_then(Value::as_bool) == Some(true)
-        })
-    });
+    // Check effective sharing across merged config files so at `NoTraining` we only stop
+    // automatic sharing (`"manual"` instead of `"disabled"`, and never weakening `"disabled"`).
+    let mut effective_share: Option<String> = None;
+    let mut has_autoshare = false;
+    for p in &existing {
+        if let Some(v) = std::fs::read_to_string(p).ok().and_then(|t| parse_jsonc(&t).ok()) {
+            if let Some(s) = v.get("share").and_then(Value::as_str) {
+                effective_share = Some(s.trim().to_string());
+            }
+            if v.get("autoshare").and_then(Value::as_bool) == Some(true) {
+                has_autoshare = true;
+            }
+        }
+    }
+    let has_auto_share = effective_share.as_deref() == Some("auto") || has_autoshare;
     let fix_share = level >= PrivacyLevel::Private || has_auto_share;
     let fix_update = level >= PrivacyLevel::Strict;
     if !fix_share && !fix_update {
@@ -197,8 +191,10 @@ pub(crate) fn fix_local_in(dir: &Path, level: PrivacyLevel) -> Result<()> {
         Err(e) => return Err(e).with_context(|| format!("reading {}", tilde(&target))),
     };
     let mut next = text.clone();
-    if fix_share {
+    if level >= PrivacyLevel::Private {
         next = set_jsonc_top_level(&next, "share", "\"disabled\"").with_context(|| format!("updating {}", tilde(&target)))?;
+    } else if has_auto_share && effective_share.as_deref() != Some("disabled") {
+        next = set_jsonc_top_level(&next, "share", "\"manual\"").with_context(|| format!("updating {}", tilde(&target)))?;
     }
     if fix_update {
         next = set_jsonc_top_level(&next, "update", "\"disable\"").with_context(|| format!("updating {}", tilde(&target)))?;
@@ -250,6 +246,23 @@ mod tests {
         let strict = read_local_in(&dir, |_| None);
         assert_eq!(strict[0].state, State::Off);
         assert_eq!(strict[1].state, State::Off);
+
+        // Fixing at NoTraining turns off auto-sharing ("manual") without disabling manual /share.
+        std::fs::write(&file, "{\n  \"share\": \"auto\"\n}\n").unwrap();
+        fix_local_in(&dir, PrivacyLevel::NoTraining).unwrap();
+        let v = parse_jsonc(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["share"], "manual");
+        let after_nt = read_local_in(&dir, |_| None);
+        assert!(!after_nt[0].fails_at(PrivacyLevel::NoTraining));
+        assert!(after_nt[0].fails_at(PrivacyLevel::Private));
+
+        // Fixing at NoTraining when share is already "disabled" (with legacy autoshare: true)
+        // clears autoshare without weakening "disabled" to "manual".
+        std::fs::write(&file, "{\n  \"share\": \"disabled\",\n  \"autoshare\": true\n}\n").unwrap();
+        fix_local_in(&dir, PrivacyLevel::NoTraining).unwrap();
+        let kept = parse_jsonc(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(kept["share"], "disabled");
+        assert_eq!(kept["autoshare"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

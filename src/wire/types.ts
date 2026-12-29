@@ -9394,7 +9394,13 @@ boundary?: string,
 /**
  * All privacy checks for this account (cloud model training + local harness settings).
  */
-checks?: Array<PrivacyCheck>, };
+checks?: Array<PrivacyCheck>, 
+/**
+ * True only on the return value of `fix_privacy` / `stop_training` when Codealong asked the
+ * provider to turn training off and the follow-up read returned `State::Unknown` (so the UI
+ * reports an unverified turn-off rather than silently treating `unknown` as success).
+ */
+stopUnverified?: boolean, };
 
 export type TrainingState = "on" | "off" | "unset" | "unknown";
 

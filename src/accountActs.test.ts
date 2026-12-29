@@ -94,6 +94,24 @@ describe('what’s asked for an account', () => {
     acts().fixAccountPrivacy('northwind');
     await settle();
     expect(did[1]).toBe('error: Some privacy settings for northwind still need attention (CLI auto-updates). Set AGY_CLI_DISABLE_AUTO_UPDATE=1.');
+
+    did = [];
+    engine.answer(
+      'fix_privacy',
+      training({
+        state: 'unknown',
+        note: 'Sign-in expired.',
+        level: 'private',
+        stopUnverified: true,
+        checks: [
+          { id: 'training', label: 'Model training', level: 'no-training', state: 'unknown', note: 'Sign-in expired.', canFix: false, local: false },
+          { id: 'error-reporting', label: 'Error reporting', level: 'private', state: 'off', note: 'Off.', canFix: true, local: true },
+        ],
+      }),
+    );
+    acts().fixAccountPrivacy('northwind');
+    await settle();
+    expect(did[1]).toBe("error: Training for northwind was asked to turn off, but Codealong couldn't read it back to check: Sign-in expired.");
   });
 
   it('updates an account’s command line, showing it’s under way, and says how it went', async () => {

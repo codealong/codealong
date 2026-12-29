@@ -2056,13 +2056,42 @@ mod tests {
             })
             .collect();
         assert!(queue[0]["keys"].as_array().is_some_and(|k| k.len() > 10), "a queue worth ordering: {queue:?}");
-        let made = serde_json::json!({ "lanes": lanes, "says": says, "without": without, "queue": queue });
+        // Privacy check failure matrix (`PrivacyCheck::fails_at` vs `src/training.ts` `failingChecks`):
+        // every (effective level, check level, check state) tuple so Rust and TS stay in lockstep.
+        let all_levels = [
+            crate::config::PrivacyLevel::Off,
+            crate::config::PrivacyLevel::NoTraining,
+            crate::config::PrivacyLevel::Private,
+            crate::config::PrivacyLevel::NoTelemetry,
+            crate::config::PrivacyLevel::Strict,
+        ];
+        let all_states = [
+            crate::training::State::On,
+            crate::training::State::Off,
+            crate::training::State::Unset,
+            crate::training::State::Unknown,
+        ];
+        let mut privacy = Vec::new();
+        for effective in all_levels {
+            for check_level in all_levels {
+                for state in all_states {
+                    let check = crate::training::PrivacyCheck::new("c", "Check", check_level, state, "");
+                    privacy.push(serde_json::json!({
+                        "effective": effective,
+                        "checkLevel": check_level,
+                        "state": state,
+                        "fails": check.fails_at(effective),
+                    }));
+                }
+            }
+        }
+        let made = serde_json::json!({ "lanes": lanes, "says": says, "without": without, "queue": queue, "privacy": privacy });
         let path = crate::fixtures::manifest_dir().join("../../../src/testing/ruleCases.json");
         if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
             // A worktree to a line, and a session left out to a line, so a rule that changes
             // shows as the lines it changed.
             let lines = |of: &str| made[of].as_array().unwrap().iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join(",\n");
-            let text = format!("{{\n  \"lanes\": [\n{}\n  ],\n  \"says\": {},\n  \"queue\": [\n{}\n  ],\n  \"without\": [\n{}\n  ]\n}}\n", lines("lanes"), made["says"], lines("queue"), lines("without"));
+            let text = format!("{{\n  \"lanes\": [\n{}\n  ],\n  \"says\": {},\n  \"queue\": [\n{}\n  ],\n  \"without\": [\n{}\n  ],\n  \"privacy\": [\n{}\n  ]\n}}\n", lines("lanes"), made["says"], lines("queue"), lines("without"), lines("privacy"));
             std::fs::write(&path, text).unwrap();
         }
         let kept: serde_json::Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();

@@ -721,7 +721,10 @@ fn training_off(_: &Args, rest: &[String]) -> Done {
     let cfg = config::current().map_err(failed)?;
     let a = cfg.accounts.iter().find(|a| &a.name == name).ok_or_else(|| Stop::Failed(format!("There's no account named {name}.")))?;
     let cloud = crate::training::stop(a).map_err(failed)?;
-    Ok(pretty(&crate::training::compose(cloud, a, &cfg)))
+    let stop_unverified = cloud.state == crate::training::State::Unknown;
+    let mut composed = crate::training::compose_with_local(cloud, a, &cfg, crate::training::read_local_one(a));
+    composed.stop_unverified = stop_unverified;
+    Ok(pretty(&composed))
 }
 
 /// `codealong --snapshot --privacy-fix <account>`: fixes every fixable privacy setting required by
@@ -731,8 +734,11 @@ fn privacy_fix(_: &Args, rest: &[String]) -> Done {
     let [name] = rest else { return Err(Stop::Usage) };
     let cfg = config::current().map_err(failed)?;
     let a = cfg.accounts.iter().find(|a| &a.name == name).ok_or_else(|| Stop::Failed(format!("There's no account named {name}.")))?;
-    let (_, after) = crate::training::fix(a, &cfg, None).map_err(failed)?;
-    Ok(pretty(&after))
+    let outcome = crate::training::fix(a, &cfg, None).map_err(failed)?;
+    if !outcome.errors.is_empty() {
+        return Err(Stop::Failed(outcome.errors.join(" ")));
+    }
+    Ok(pretty(&outcome.composed))
 }
 
 /// `codealong --snapshot --cli-update <account>`: brings the account's command line up to date, as

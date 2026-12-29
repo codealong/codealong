@@ -232,7 +232,7 @@ impl crate::harness::Training for Cursor {
         stop_privacy(account)
     }
 
-    fn local_privacy(&self, account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+    fn local_privacy(&self, account: &AccountCfg, _shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
         super::privacy::read_local(account)
     }
 

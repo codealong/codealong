@@ -151,7 +151,7 @@ impl crate::harness::Training for Codex {
         stop(account)
     }
 
-    fn local_privacy(&self, account: &crate::config::AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+    fn local_privacy(&self, account: &crate::config::AccountCfg, _shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
         super::privacy::read_local(account)
     }
 

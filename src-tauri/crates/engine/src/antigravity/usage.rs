@@ -375,21 +375,19 @@ impl crate::harness::Training for Antigravity {
         stop_telemetry(account)
     }
 
+    fn privacy_env_vars(&self) -> &'static [&'static str] {
+        &[ENV_NO_UPDATE]
+    }
+
     /// Antigravity centralizes telemetry on Google's servers (`telemetryEnabled`, covering both
     /// Antigravity.app and `agy`); the only local opt-out in `agy` is the env-only
     /// `AGY_CLI_DISABLE_AUTO_UPDATE` checked at `PrivacyLevel::Strict`.
-    fn local_privacy(&self, _account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
-        local_auto_update_check(antigravity_shell_no_update)
+    fn local_privacy(&self, _account: &AccountCfg, shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
+        local_auto_update_check(|| shell.get(ENV_NO_UPDATE).cloned())
     }
 }
 
-fn antigravity_shell_no_update() -> Option<String> {
-    if crate::os::in_tests() {
-        return None;
-    }
-    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| crate::procs::login_var("AGY_CLI_DISABLE_AUTO_UPDATE")).clone()
-}
+const ENV_NO_UPDATE: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
 
 pub(super) fn local_auto_update_check(env_lookup: impl FnOnce() -> Option<String>) -> Vec<crate::training::PrivacyCheck> {
     use crate::config::PrivacyLevel;

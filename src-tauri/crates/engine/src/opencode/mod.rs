@@ -1659,8 +1659,12 @@ impl crate::harness::Training for OpenCode {
         crate::training::Training::unknown(account, "OpenCode sends your work to the providers it's signed in to, and each one's own settings say whether it trains on it.")
     }
 
-    fn local_privacy(&self, account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
-        privacy::read_local(account)
+    fn privacy_env_vars(&self) -> &'static [&'static str] {
+        &[privacy::ENV_NO_UPDATE]
+    }
+
+    fn local_privacy(&self, account: &AccountCfg, shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
+        privacy::read_local(account, shell)
     }
 
     fn fix_local_privacy(&self, account: &AccountCfg, level: crate::config::PrivacyLevel) -> anyhow::Result<()> {

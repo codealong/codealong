@@ -82,6 +82,49 @@ pub fn login_var(name: &str) -> Option<String> {
     run_with_path(&shell, &["-lc", &format!("printf %s \"${name}\"")], None, Duration::from_secs(4), "/usr/bin:/bin", false).ok().filter(|v| !v.is_empty())
 }
 
+const LOGIN_VARS_START: &str = "__CODEALONG_VARS_START__";
+const LOGIN_VARS_END: &str = "__CODEALONG_VARS_END__";
+
+/// Reads several environment variables from the user's login shell in a single shell invocation,
+/// returning only non-empty variables whose names are in `names`. Never spawns a shell in unit
+/// tests (`os::in_tests()`) or when `names` is empty. On Windows, reads directly from the process
+/// environment (apps inherit the user's environment without a login shell).
+pub fn login_vars(names: &[&str]) -> HashMap<String, String> {
+    if names.is_empty() || crate::os::in_tests() {
+        return HashMap::new();
+    }
+    if crate::os::is_windows() {
+        return names.iter().filter_map(|&n| std::env::var(n).ok().filter(|v| !v.is_empty()).map(|v| (n.to_string(), v))).collect();
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let cmd = format!("echo {LOGIN_VARS_START}; env; echo {LOGIN_VARS_END}");
+    match run_with_path(&shell, &["-lc", &cmd], None, Duration::from_secs(4), "/usr/bin:/bin", false) {
+        Ok(out) => parse_login_vars(&out, names),
+        Err(_) => HashMap::new(),
+    }
+}
+
+/// Extracts only the requested `names` from `env` output framed between `LOGIN_VARS_START` and
+/// `LOGIN_VARS_END`, ignoring any startup banner printed by the user's shell profile.
+fn parse_login_vars(out: &str, names: &[&str]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let lines: Vec<&str> = out.lines().collect();
+    let Some(start) = lines.iter().rposition(|l| l.trim() == LOGIN_VARS_START) else {
+        return map;
+    };
+    for line in &lines[start + 1..] {
+        if line.trim() == LOGIN_VARS_END {
+            break;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if !v.is_empty() && names.contains(&k) {
+                map.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    map
+}
+
 /// The PATH of the user's login shell. Apps launched from Finder get a minimal PATH, so
 /// `git` and `gh` would otherwise not be found. A program run with it is started through
 /// `command`. On Windows the PATH Codealong was given, and `~/.local/bin`, where Claude Code's
@@ -2024,5 +2067,19 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1, "cloned Listing must share its OnceLock");
         assert_eq!(shared.made().as_deref().map(|l| l.at), Some(42));
+    }
+
+    #[test]
+    fn login_vars_parser_extracts_requested_keys_between_sentinels() {
+        use super::*;
+        let out = format!(
+            "Welcome to zsh!\nDISABLE_TELEMETRY=ignored-banner\n{LOGIN_VARS_START}\nDISABLE_TELEMETRY=1\nOTHER_SECRET=nope\nEMPTY_VAR=\nAGY_CLI_DISABLE_AUTO_UPDATE=true\n{LOGIN_VARS_END}\nDISABLE_ERROR_REPORTING=after-end\n"
+        );
+        let got = parse_login_vars(&out, &["DISABLE_TELEMETRY", "EMPTY_VAR", "AGY_CLI_DISABLE_AUTO_UPDATE", "DISABLE_ERROR_REPORTING"]);
+        assert_eq!(got.get("DISABLE_TELEMETRY").map(String::as_str), Some("1"));
+        assert_eq!(got.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("true"));
+        assert!(!got.contains_key("OTHER_SECRET"));
+        assert!(!got.contains_key("EMPTY_VAR"));
+        assert!(!got.contains_key("DISABLE_ERROR_REPORTING"));
     }
 }

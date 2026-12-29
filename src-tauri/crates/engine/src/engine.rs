@@ -279,8 +279,12 @@ pub enum Msg {
     /// One account's data setting, read again after Codealong turned training off, for the
     /// account the turn-off began on (`accountpoll::identity`).
     TrainingOne(String, training::Training),
-    /// Local privacy settings for an account changed (fixed by Codealong or edited on disk).
-    PrivacyChanged,
+    /// The background read of accounts' local privacy settings (config files + batched login-shell
+    /// env) finished.
+    LocalPrivacyRead(Option<Vec<training::LocalPrivacy>>),
+    /// One account's local privacy settings, read again after Codealong fixed them, for the
+    /// account the fix began on (`accountpoll::identity`).
+    LocalPrivacyOne(String, training::LocalPrivacy),
     /// `[privacy] level` was changed in Settings: apply immediately without waiting for the config
     /// watcher.
     SetPrivacyLevel(config::PrivacyLevel),
@@ -744,7 +748,9 @@ struct Engine {
     team_files: teamfile::TeamFiles,
     /// Whether each account's provider may train on it (training.rs).
     training: training::TrainingPoll,
-    /// Metadata stamp of accounts' local privacy files so hand-edits refresh the board.
+    /// Cached local privacy settings per account, read off this thread (training.rs).
+    local_privacy: training::LocalPrivacyPoll,
+    /// Metadata stamp of accounts' local privacy files so hand-edits schedule a background reread.
     privacy_stamp: training::LocalStamp,
     /// The limit resets each account holds (resets.rs).
     resets: crate::resets::ResetPoll,
@@ -910,7 +916,8 @@ impl Engine {
             terminal_use: None,
             team_files: teamfile::TeamFiles::default(),
             training: training::TrainingPoll::default(),
-            privacy_stamp: Vec::new(),
+            local_privacy: training::LocalPrivacyPoll::default(),
+            privacy_stamp: training::LocalStamp::default(),
             resets: crate::resets::ResetPoll::default(),
             cli_versions: crate::cliversion::CliPoll::default(),
             sign_ins: crate::signin::SignInPoll::default(),
@@ -1033,6 +1040,7 @@ impl Engine {
             self.usage.retain(|name, _| self.cfg.accounts.iter().any(|a| &a.name == name));
             self.usage_inflight = false;
             self.training.keep_only(&self.cfg.accounts);
+            self.local_privacy.keep_only(&self.cfg.accounts);
             self.resets.keep_only(&self.cfg.accounts);
             self.cli_versions.keep_only(&self.cfg.accounts);
             self.mcp.keep_only(&self.cfg.accounts);
@@ -1207,11 +1215,7 @@ impl Engine {
                     self.fetch_usage();
                     self.training.on_refresh();
                     self.read_training();
-                    let next_privacy = training::local_stamp(&self.cfg.accounts);
-                    if next_privacy != self.privacy_stamp {
-                        self.privacy_stamp = next_privacy;
-                        self.mark_dirty("privacy");
-                    }
+                    self.refresh_local_privacy();
                     self.resets.on_refresh();
                     self.read_resets();
                     self.cli_versions.on_refresh();
@@ -1377,9 +1381,14 @@ impl Engine {
                     let changed = self.training.on_changed(&asked_as, t);
                     self.dirty_if(changed, "training");
                 }
-                Ok(Msg::PrivacyChanged) => {
+                Ok(Msg::LocalPrivacyRead(list)) => {
+                    let changed = self.local_privacy.on_read(list);
+                    self.dirty_if(changed, "local privacy");
+                }
+                Ok(Msg::LocalPrivacyOne(asked_as, local)) => {
+                    let changed = self.local_privacy.on_changed(&asked_as, local);
                     self.privacy_stamp = training::local_stamp(&self.cfg.accounts);
-                    self.mark_dirty("privacy");
+                    self.dirty_if(changed, "local privacy");
                 }
                 Ok(Msg::SetPrivacyLevel(level)) => {
                     if self.cfg.privacy.level != level {
@@ -1802,11 +1811,7 @@ impl Engine {
         }
         self.read_team_files();
         self.read_training();
-        let next_privacy = training::local_stamp(&self.cfg.accounts);
-        if next_privacy != self.privacy_stamp {
-            self.privacy_stamp = next_privacy;
-            self.mark_dirty("privacy");
-        }
+        self.read_local_privacy();
         self.read_resets();
         self.read_cli_versions();
         self.read_sign_ins();

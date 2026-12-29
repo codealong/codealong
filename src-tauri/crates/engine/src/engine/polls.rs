@@ -86,6 +86,45 @@ impl Engine {
         });
     }
 
+    /// Forces a fresh background read of every enabled account's local privacy settings and
+    /// login-shell environment (used on explicit refresh, ⌘R).
+    pub(super) fn refresh_local_privacy(&mut self) {
+        for a in &self.cfg.accounts {
+            if !a.disabled {
+                self.local_privacy.reread(&a.name);
+            }
+        }
+        self.read_local_privacy();
+    }
+
+    /// Reads local privacy settings (config files + one batched login-shell env check) off the
+    /// engine thread when due (`LocalPrivacyPoll::due`), or when any watched local privacy file
+    /// changed on disk since the last check.
+    pub(super) fn read_local_privacy(&mut self) {
+        if self.passing {
+            return;
+        }
+        if !self.local_privacy.reading() {
+            let next = training::local_stamp(&self.cfg.accounts);
+            if !self.privacy_stamp.is_empty() && next != self.privacy_stamp {
+                for a in &self.cfg.accounts {
+                    if !a.disabled && self.privacy_stamp.get(&a.name) != next.get(&a.name) {
+                        self.local_privacy.reread(&a.name);
+                    }
+                }
+            }
+            self.privacy_stamp = next;
+        }
+        let asks = self.local_privacy.due(&self.cfg.accounts, Instant::now());
+        if asks.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        throttle::background("codealong-local-privacy", move || training::read_local_all(&asks), move |list| {
+            let _ = tx.send(Msg::LocalPrivacyRead(list));
+        });
+    }
+
     /// Reads the limit resets of the accounts that are due (`ResetPoll::due`), on a background
     /// thread.
     pub(super) fn read_resets(&mut self) {

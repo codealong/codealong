@@ -13,7 +13,6 @@
 //!   built-in `gh api` PR status checks (`PrivacyLevel::Strict`).
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use serde_json::value::RawValue;
@@ -21,7 +20,7 @@ use serde_json::Value;
 
 use crate::config::{AccountCfg, PrivacyLevel};
 use crate::jsonedit::Node;
-use crate::training::{PrivacyCheck, State};
+use crate::training::{PrivacyCheck, ShellEnv, State};
 use crate::util::{tilde, write_whole};
 
 const ENV_ERROR: &str = "DISABLE_ERROR_REPORTING";
@@ -40,6 +39,23 @@ const THIRD_PARTY_PROVIDERS: [&str; 4] = [
     "CLAUDE_CODE_USE_MANTLE",
 ];
 
+/// All Claude Code environment variables inspected by `read_local`, fetched once per refresh pass
+/// by `training::read_local_all`.
+pub const ENV_VARS: &[&str] = &[
+    ENV_ERROR,
+    ENV_SURVEY,
+    ENV_FEEDBACK,
+    ENV_BUG_ALIAS,
+    ENV_TELEMETRY,
+    ENV_DNT,
+    ENV_FEATURE_FLAGS,
+    ENV_NONESSENTIAL,
+    THIRD_PARTY_PROVIDERS[0],
+    THIRD_PARTY_PROVIDERS[1],
+    THIRD_PARTY_PROVIDERS[2],
+    THIRD_PARTY_PROVIDERS[3],
+];
+
 const TELEMETRY_SIDE_EFFECT: &str = "In Claude Code, turning off telemetry also disables live feature flags and Remote Control.";
 const NONESSENTIAL_SIDE_EFFECT: &str = "Also disables auto-updates, Remote Control, feature flags, Voice mode, remote plugin downloads, and built-in GitHub checks.";
 
@@ -50,11 +66,11 @@ pub fn paths(account: &AccountCfg) -> Vec<PathBuf> {
     vec![own, managed]
 }
 
-/// Reads all local Claude Code privacy checks for `account`.
-pub fn read_local(account: &AccountCfg) -> Vec<PrivacyCheck> {
+/// Reads all local Claude Code privacy checks for `account` using pre-fetched login-shell `shell`.
+pub fn read_local(account: &AccountCfg, shell: &ShellEnv) -> Vec<PrivacyCheck> {
     let home = account.home_path();
     let [own, _, _, managed] = super::mode::settings_files(&home, &home);
-    read_local_in(&own, &managed, shell_var)
+    read_local_in(&own, &managed, |name| shell.get(name).cloned())
 }
 
 /// Applies every fixable local privacy setting required up to `level` in `<home>/settings.json`.
@@ -62,21 +78,6 @@ pub fn read_local(account: &AccountCfg) -> Vec<PrivacyCheck> {
 pub fn fix_local(account: &AccountCfg, level: PrivacyLevel) -> Result<()> {
     let own = account.home_path().join("settings.json");
     fix_local_in(&own, level)
-}
-
-/// Cached login-shell lookup (skipped in unit tests so tests never read the host shell).
-fn shell_var(name: &str) -> Option<String> {
-    if crate::os::in_tests() {
-        return None;
-    }
-    static CACHE: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, val)) = guard.iter().find(|(k, _)| k == name) {
-        return val.clone();
-    }
-    let val = crate::procs::login_var(name);
-    guard.push((name.to_string(), val.clone()));
-    val
 }
 
 fn truthy(raw: &str) -> bool {
@@ -249,6 +250,12 @@ pub(crate) fn fix_local_in(own_path: &Path, level: PrivacyLevel) -> Result<()> {
     if vars.is_empty() {
         return Ok(());
     }
+    if let Some(parent) = own_path.parent() {
+        crate::os::files::dir_mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(parent).with_context(|| format!("making {}", tilde(parent)))?;
+    }
+    // Share Claude Code's per-file lock with `claude/held.rs` (`accept_inbound_in`) and Claude Code
+    // itself so concurrent settings edits never clobber each other.
+    let _lock = super::trust::StateLock::take(own_path).with_context(|| format!("locking {}", tilde(own_path)))?;
     let text = match std::fs::read_to_string(own_path) {
         Ok(t) if !t.trim().is_empty() => t,
         Ok(_) => "{}\n".to_string(),
@@ -258,9 +265,6 @@ pub(crate) fn fix_local_in(own_path: &Path, level: PrivacyLevel) -> Result<()> {
     let Some(next) = with_privacy_env(&text, vars).with_context(|| format!("updating {}", tilde(own_path)))? else {
         return Ok(());
     };
-    if let Some(parent) = own_path.parent() {
-        crate::os::files::dir_mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(parent).with_context(|| format!("making {}", tilde(parent)))?;
-    }
     write_whole(own_path, &next).with_context(|| format!("writing {}", tilde(own_path)))
 }
 

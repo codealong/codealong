@@ -136,5 +136,17 @@ describe('training', () => {
     expect(canFix(unfixable)).toBe(false);
     expect(afterFix(unfixable)).toBe('Some privacy settings for antigravity still need attention (CLI auto-updates). Set AGY_CLI_DISABLE_AUTO_UPDATE=1 in your shell.');
     expect(afterFix(opencodeOk)).toBeNull();
+
+    const unverifiedStop: Training = {
+      ...reading('unknown', 'claude'),
+      note: 'Sign-in expired.',
+      level: 'private',
+      stopUnverified: true,
+      checks: [
+        check({ id: 'training', label: 'Model training', level: 'no-training', state: 'unknown', canFix: false, local: false, note: 'Sign-in expired.' }),
+        check({ id: 'error-reporting', label: 'Error reporting', level: 'private', state: 'off' }),
+      ],
+    };
+    expect(afterFix(unverifiedStop)).toBe("Training for claude was asked to turn off, but Codealong couldn't read it back to check: Sign-in expired.");
   });
 });

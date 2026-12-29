@@ -190,14 +190,19 @@ export function afterStop(t: Training): string | null {
   }
 }
 
-/** How a full privacy fix went: null when no required checks still fail, else why not. */
+/** How a full privacy fix went: null when no required checks still fail and any attempted cloud
+ *  turn-off verified off, else why not. */
 export function afterFix(t: Training): string | null {
   if (!t.checks || t.checks.length === 0) return afterStop(t);
   const still = failingChecks(t);
-  if (still.length === 0) return null;
+  const unverified = t.stopUnverified
+    ? `Training for ${t.account} was asked to turn off, but Codealong couldn't read it back to check: ${t.note}`
+    : null;
+  if (still.length === 0) return unverified;
   const names = still.map((c) => c.label).join(', ');
   const detail = still.length === 1 ? ` ${still[0].note}` : '';
-  return `Some privacy settings for ${t.account} still need attention (${names}).${detail}`;
+  const msg = `Some privacy settings for ${t.account} still need attention (${names}).${detail}`;
+  return unverified ? `${unverified} ${msg}` : msg;
 }
 
 /** Success toast after fixing an account's privacy settings. */

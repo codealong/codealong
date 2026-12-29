@@ -1187,21 +1187,29 @@ impl Handle {
         let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?;
         let after = training::stop(a)?;
         let _ = self.tx.send(Msg::TrainingOne(crate::accountpoll::identity(a), after.clone()));
-        Ok(training::compose(after, a, &cfg))
+        let stop_unverified = after.state == training::State::Unknown;
+        let mut composed = training::compose_with_local(after, a, &cfg, training::read_local_one(a));
+        composed.stop_unverified = stop_unverified;
+        Ok(composed)
     }
 
     /// Fixes every fixable privacy setting required by `name`'s effective privacy level (cloud
-    /// training when on/unset, plus local harness settings), updating the board at once.
+    /// training when on/unset, plus local harness settings), always updating the board with any
+    /// step that succeeded even if the other step returned an error.
     pub fn fix_privacy(&self, name: &str) -> Result<training::Training> {
         let cfg = config::current()?;
         let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?;
         let cached = self.published.read().ok().and_then(|p| p.board.training.iter().find(|t| t.account == name).cloned());
-        let (updated_cloud, composed) = training::fix(a, &cfg, cached.as_ref())?;
-        if let Some(cloud) = updated_cloud {
-            let _ = self.tx.send(Msg::TrainingOne(crate::accountpoll::identity(a), cloud));
+        let outcome = training::fix(a, &cfg, cached.as_ref())?;
+        let id = crate::accountpoll::identity(a);
+        if let Some(cloud) = outcome.updated_cloud {
+            let _ = self.tx.send(Msg::TrainingOne(id.clone(), cloud));
         }
-        let _ = self.tx.send(Msg::PrivacyChanged);
-        Ok(composed)
+        let _ = self.tx.send(Msg::LocalPrivacyOne(id, training::LocalPrivacy { account: a.name.clone(), checks: outcome.local_checks }));
+        if !outcome.errors.is_empty() {
+            anyhow::bail!("{}", outcome.errors.join(" "));
+        }
+        Ok(outcome.composed)
     }
 
     /// Saves `[privacy] level` in config.toml and publishes it at once.
