@@ -2642,6 +2642,8 @@ a word doesn't answer them. After new commits or a reply from the author, the ne
 review lists only what still waits, so what you answered or put away isn't asked again unless it changed.
 Whichever of your linked machines reviewed the PR, they show on all of them, unless the account
 that reviewed it is in a boundary (*Boundaries*), whose sessions' words stay on their machine.
+The iPhone app shows them as the machine that has the PR would, and answers or puts them away
+there.
 
 One of your bots may ask you about the PR instead, and then its card shows in their place:
 
@@ -8579,7 +8581,8 @@ Sessions, and of those bots only the active ones' sessions are listed in rows un
 face opens the bot's page: its conversation, read from its Mac, what it said along a turn of yours
 folded into a line as on the Mac (from a Mac of 0.58 or later); its open asks, each answered
 question by question, as the Mac's tray answers them, or dismissed, which closes it with a quiet
-note to the bot; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
+note to the bot, one that offers to archive idle sessions with a check for each and a button that
+archives the ones you leave checked; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
 has no session), pauses or resumes its schedules, and opens its earlier sessions. Its oldest open
 ask also shows over the box of the session it keeps going, answered there as on its page. Reading a
 bot is any linked phone's; writing to it, answering or dismissing its asks, pausing it and starting

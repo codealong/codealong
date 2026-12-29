@@ -57,6 +57,9 @@ pub const START_WAIT: Duration = Duration::from_secs(60);
 /// How long being done with a session is given: removing a worktree its harness made can take
 /// most of a minute there, as the engine's actions.rs waits for it.
 const DONE_WAIT: Duration = Duration::from_secs(75);
+/// How long archiving what a bot's ask offers is given: a worktree made for each session can go with
+/// it, a repo's own teardown taking a minute or more.
+const ARCHIVE_WAIT: Duration = Duration::from_secs(300);
 /// How long a PR's detail, review or merge is given: each is GitHub requests on the Mac, one after
 /// another (a merge and then its branch's deletion, a review after looking for your draft), each
 /// allowed a minute there.
@@ -511,6 +514,12 @@ impl Client {
         self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::HEARD))
     }
 
+    /// Whether `device` takes your answers to what a PR asks you, and archives what a bot's ask offers,
+    /// from here (`proto::PHONE_ASKS`): not while it's away.
+    pub fn takes_asks(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_ASKS))
+    }
+
     /// Whether `device` can talk with you about everything that waits on you (`proto::QUEUE_TALK`): a
     /// call to `calls::QUEUE` there.
     pub fn talks_queue(&self, device: &str) -> bool {
@@ -898,6 +907,29 @@ impl Client {
         Ok(serde_json::from_value(asked).unwrap_or_default())
     }
 
+    /// Posts `text`, your answers to `questions` that `pr` (`owner/name#12`) asks you, as your comment
+    /// on it through `device`'s `gh`, and puts them away there.
+    pub fn pr_answer(&self, device: &str, pr: &str, questions: &[String], text: &str) -> std::result::Result<(), String> {
+        self.asks_taken(device, "to answer what a pull request asks from here")?;
+        self.ask(device, api::PR_ANSWER, of(params::PrAnswer { pr: pr.into(), questions: questions.to_vec(), text: text.into() }), PR_WAIT).map(|_| ())
+    }
+
+    /// Puts `questions` that `pr` asks you away on `device`, telling nobody.
+    pub fn pr_questions_away(&self, device: &str, pr: &str, questions: &[String]) -> std::result::Result<(), String> {
+        self.asks_taken(device, "to put a pull request's questions away from here")?;
+        self.ask(device, api::PR_QUESTIONS_AWAY, of(params::PrQuestionsAway { pr: pr.into(), questions: questions.to_vec() }), ACT_WAIT).map(|_| ())
+    }
+
+    /// Why a connected `device` isn't asked what takes `proto::PHONE_ASKS`: it's from before. One
+    /// that's away or not linked is left to `ask` to say so.
+    fn asks_taken(&self, device: &str, to: &str) -> std::result::Result<(), String> {
+        let st = self.0.lock();
+        match st.conns.iter().find(|(key, _)| *key == device || short_of(key) == device) {
+            Some((_, c)) if !c.knows.iter().any(|k| k == proto::PHONE_ASKS) => Err(format!("Update Codealong on {} {to}.", c.name)),
+            _ => Ok(()),
+        }
+    }
+
     /// Does what a PR's merge box does, as you on GitHub, through `device`'s `gh`.
     pub fn pr_merge(&self, device: &str, repo: &str, number: u64, id: &str, op: crate::pr::Op) -> std::result::Result<crate::pr::Merged, String> {
         read(self.ask(device, api::PR_MERGE, of(params::PrMerge { repo: repo.into(), number, id: id.into(), op }), PR_WAIT)?)
@@ -1198,6 +1230,13 @@ impl Client {
     pub fn bot_dismiss(&self, device: &str, bot: &str, ask_id: Option<&str>, at: i64, reason: &str) -> std::result::Result<api::BotChanged, String> {
         let p = params::BotDismiss { bot: bot.into(), ask_id: ask_id.map(str::to_string), at, reason: reason.into() };
         read(self.ask(device, api::BOT_DISMISS, of(p), ACT_WAIT)?)
+    }
+
+    /// Archives `keys` (sessions there) of those bot `bot`'s open ask `ask_id` on `device` offers, at
+    /// your tap. Says what was archived and what was kept open; refused when nothing could be.
+    pub fn bot_ask_archive(&self, device: &str, bot: &str, ask_id: &str, keys: &[String]) -> std::result::Result<api::BotChanged, String> {
+        self.asks_taken(device, "to archive what its bots offer from here")?;
+        read(self.ask(device, api::BOT_ASK_ARCHIVE, of(params::BotAskArchive { bot: bot.into(), ask_id: ask_id.into(), keys: keys.to_vec() }), ARCHIVE_WAIT)?)
     }
 
     fn side_told(&self, hex: &str, key: &str) -> u64 {
@@ -1701,7 +1740,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::PHONE_NOTICES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS | proto::BOT_ARCHIVE)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::PHONE_NOTICES | proto::PHONE_ASKS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS | proto::BOT_ARCHIVE)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1804,6 +1843,13 @@ mod tests {
         assert!(!client.takes_loud(&mini));
         on(proto::HEARD);
         assert!(client.takes_loud(&mini));
+        // Nor sent your answers to a PR, or what to archive of a bot's ask.
+        let refused = client.pr_answer(&mini, "northwind/web#12", &["Five retries?".into()], "Five.").unwrap_err();
+        assert!(!client.takes_asks(&mini) && refused == "Update Codealong on Mini to answer what a pull request asks from here.", "{refused}");
+        assert!(client.bot_ask_archive(&mini, "b-1", "ask-a", &["claude:claude:a".into()]).unwrap_err().starts_with("Update Codealong on Mini"));
+        assert!(client.pr_questions_away(&mini, "northwind/web#12", &[]).unwrap_err().starts_with("Update Codealong on Mini"));
+        on(proto::PHONE_ASKS);
+        assert!(client.takes_asks(&mini));
         on(proto::PHONE_EARS);
         assert!(client.takes_ears(&mini));
         assert!(!ask(api::EAR_START, "l-1", "claude:claude:a"), "it was never asked for");
@@ -1983,7 +2029,7 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
         assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
         assert!(!knows.iter().any(|k| k == proto::MAC_ACCEPT_ALL));
-        assert!(!knows.iter().any(|k| k == proto::BOT_ARCHIVE));
+        assert!(!knows.iter().any(|k| k == proto::BOT_ARCHIVE || k == proto::PHONE_ASKS));
         assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS || k == proto::MAC_CALLS), "a phone can't be called");
         assert!(!knows.iter().any(|k| k == proto::PHONE_NOTICES), "nor told where another takes notifications");
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));

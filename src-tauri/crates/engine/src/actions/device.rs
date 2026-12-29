@@ -85,6 +85,37 @@ pub(super) fn pr_review(engine: &Handle, c: &Call) -> Result<Value, String> {
     serde_json::to_value(codealong_peer::pr::Reviewed { draft: reviewed.draft.map(|n| n as u64) }).map_err(words)
 }
 
+/// What a PR asks you is yours to answer or put away, in your own words: at a window here or on your
+/// phone, which runs no agents. Not another machine, where an agent may have asked, nor the command.
+fn yours_to_answer(from: &From) -> Result<(), String> {
+    match from {
+        From::Here | From::Phone => Ok(()),
+        From::Device => Err("What a pull request asks you is answered in Codealong's own window or on your phone, not from another machine.".into()),
+        From::Command(_) => answers_are_yours(&Value::Null),
+    }
+}
+
+/// The command never answers what a PR asks you, nor puts it away.
+pub(super) fn answers_are_yours(_: &Value) -> Result<(), String> {
+    Err("Only your click in Codealong's own window or your tap on your phone answers what a pull request asks you.".into())
+}
+
+/// Posts your answers to what a PR asks you, as its card in a window does (calls.rs `answer_pr`).
+pub(super) fn pr_answer(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours_to_answer(c.from)?;
+    let p: params::PrAnswer = c.read()?;
+    crate::pranswers::answer(engine, &p.pr, &p.questions, &p.text).map_err(words)?;
+    Ok(Value::Null)
+}
+
+/// Puts what a PR asks you away, as Dismiss on that card does (calls.rs `dismiss_pr_questions`).
+pub(super) fn pr_questions_away(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours_to_answer(c.from)?;
+    let p: params::PrQuestionsAway = c.read()?;
+    crate::pranswers::put_away(engine, &p.pr, &p.questions).map_err(words)?;
+    Ok(Value::Null)
+}
+
 /// Whether a review may go: it submits your draft review of the PR (`found`: its stamp, how many
 /// comments it has and how many of them were read), so only when that's the one the asking device
 /// showed (`shown`, its stamp), unchanged, and it was shown whole: the stamp can't see comments
@@ -540,6 +571,19 @@ mod tests {
         for from in [From::Device, From::Command(Some("claude:claude:agent".into()))] {
             let refused = listen(&engine, &Call { key: "claude:claude:one", params: &serde_json::json!({ "on": false, "listening": "l-1" }), from: &from }).unwrap_err();
             assert!(refused.contains("Only a phone"), "{from:?}: {refused}");
+        }
+    }
+
+    #[test]
+    fn only_you_answer_what_a_pull_request_asks_you() {
+        // A phone's goes on to what's answered, which has nothing to post here.
+        let engine = Handle::for_tests();
+        let asked = serde_json::json!({ "pr": "northwind/web#12", "questions": ["Five retries?"], "text": " " });
+        assert_eq!(answer(&engine, api::PR_ANSWER, asked.clone(), true).unwrap_err(), "There's nothing to post.");
+        for name in [api::PR_ANSWER, api::PR_QUESTIONS_AWAY] {
+            assert!(answer(&engine, name, asked.clone(), false).unwrap_err().contains("not from another machine"), "{name}");
+            let command = local(&engine, &From::Command(Some("claude:claude:agent".into())), name, "", asked.clone());
+            assert!(command.unwrap_err().contains("your tap on your phone"), "{name}");
         }
     }
 
