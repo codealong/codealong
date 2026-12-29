@@ -13,7 +13,7 @@
   var ring = function (kind) { return document.querySelector('.ca-notch-body .ca-line-bead.is-' + kind); };
   var reviewsRing = function () { return ring('reviews'); };
   var mergesRing = function () { return ring('merges'); };
-  var words = function (kind) { var w = document.querySelector('.ca-notch-body .ca-line-kind.is-' + kind + ' .ca-line-words'); return w ? w.textContent.trim() : ''; };
+  var words = function (kind) { var w = document.querySelector('.ca-notch-names .ca-line-count.is-' + kind); return w ? w.textContent.trim() : ''; };
   var sessionTitle = function () { var t = document.querySelector('.ca-notch-session .ca-sessinsp-title'); return t ? t.textContent.trim() : ''; };
   var prNumber = function () { var t = document.querySelector('.ca-notch-session .ca-prreview .ca-insp-call'); return t ? t.textContent.trim() : ''; };
   var showsSession = function (item) { return function () { return is('session') && sessionTitle().indexOf(item.title.slice(0, 20)) === 0; }; };

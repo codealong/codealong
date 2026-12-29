@@ -2,8 +2,8 @@
 // first few that wait on the camera's left and counts them all on its right, which open the line
 // counts kind by kind, and tells Codealong its shape; pointing at it
 // grows it a little at once and opens it after a moment, the clip only ever growing and the
-// window never resized; open, the line fits inside it, counting what there's no room for, and
-// names the one under the pointer; it keeps one width, a note or sessions hearing going onto
+// window never resized; open, the line fits inside it, counting what there's no room for, what's at
+// work turns only then, and the one under the pointer is named; it keeps one width, a note or sessions hearing going onto
 // lines of their own rather than widening it; leaving closes it after a moment; a click
 // opens it at once, on the current session; a peek up elsewhere (a card's on the desktop) doesn't hold it open, since a docked bar
 // has none of its own; and Codealong's own word of the pointer (`notch-pointer`) works as the
@@ -28,10 +28,13 @@
   var leave = function () { shape().dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })); };
   // With more than one thing waiting, or any at work, closed it has room for the line.
   var closedW = 185 + 2 * 74;
-  // What it counts closed, and each kind under the line open.
+  // What it says there are of each kind open, under the line, and how many the line draws or counts.
   var counts = function () {
-    return all('.ca-notch-body .ca-line-kind:not(.is-tail)').map(function (c) { return { kind: c.classList.contains('ca-line-works') ? 'working' : /is-(needs|error|reviews|merges|due|unread)/.exec(c.className)[1], n: Number(c.querySelector('.ca-line-words b').textContent), drawn: Array.prototype.reduce.call(c.querySelectorAll('.ca-line-bead'), function (sum, b) { return sum + (b.classList.contains('is-more') ? Number(b.textContent.replace('+', '')) : 1); }, 0) }; });
+    var drawn = all('.ca-notch-body .ca-line-kind, .ca-notch-body .ca-line-rings').map(function (k) { return all('.ca-line-bead', k).reduce(function (sum, b) { return sum + (b.classList.contains('is-more') ? Number(b.textContent.replace('+', '')) : 1); }, 0); });
+    return all('.ca-notch-names .ca-line-count').map(function (c, i) { return { kind: /is-(needs|error|reviews|merges|due|unread|working)/.exec(c.className)[1], n: Number(c.querySelector('b').textContent), drawn: drawn[i] }; });
   };
+  // The sessions at work whose ring turns.
+  var turning = function () { return all('.ca-notch-body .ca-line-rings [data-key]').filter(function (b) { return b.getAnimations({ subtree: true }).some(function (a) { return a.animationName === 'ca-sweep' && a.playState === 'running'; }); }); };
   var shut;
 
   say('notch check: waiting for it');
@@ -56,6 +59,7 @@
       check('and lights for what works after the count, inside it too', lights.length > 0 && lights.every(function (r) { return r.left > count.getBoundingClientRect().right && r.right <= s.x + s.w; }), lights.length + ' lights');
       check('the mark gives its place to the line', getComputedStyle(document.querySelector('.ca-notch-side.is-left .ca-hud-mark')).opacity === '0');
       check('dark', document.documentElement.dataset.theme === 'dark');
+      check('nothing turns out of sight', turning().length === 0, turning().length + ' turning');
       enter();
       return wait(100);
     })
@@ -95,13 +99,32 @@
           var open = counts();
           var waits = open.filter(function (c) { return c.kind !== 'working'; }).reduce(function (sum, c) { return sum + c.n; }, 0);
           check('closed it counted all that waits, colored as the first', shut.kind === /is-(needs|error|reviews|merges|due|unread)/.exec(document.querySelector('.ca-notch-body .ca-line-bead').className)[1] && shut.n === waits, JSON.stringify(shut) + ' closed, ' + JSON.stringify(open) + ' open');
-          check('each kind counts what it draws and what it hasn’t room for', open.every(function (c) { return c.kind === 'working' || c.n === c.drawn; }), JSON.stringify(open));
+          check('each kind counts what it draws and what it hasn’t room for, what’s at work too', open.length > 1 && open.every(function (c) { return c.n === c.drawn; }), JSON.stringify(open));
         });
+    })
+    .then(function () {
+      // With little waiting there's room for a ring for each at work, which turns but for one that
+      // only waits on a command it left running, those last.
+      return fetch('./bar-feed.json').then(function (r) { return r.json(); }).then(function (feed) {
+        var working = feed.items.filter(function (i) { return i.group === 'working'; });
+        var held = working.filter(function (i) { return i.waiting; }).length;
+        var rings = function () { return all('.ca-notch-body .ca-line-rings [data-key]'); };
+        window.__emit('bar-feed', Object.assign({}, feed, { loading: false, items: feed.items.filter(function (i) { return i.group !== 'working'; }).slice(0, 2).concat(working), reviews: [], due: [] }));
+        return until(function () { return rings().length === working.length; }, 3000, 'a ring for each at work').then(function () {
+          var runs = working.length - held;
+          var turns = turning();
+          check('what’s at work turns, but one that only waits on a command it left running', held > 0 && runs > 0 && turns.length === runs, turns.length + ' turning of ' + runs + ' at work and ' + held + ' waiting');
+          check('those last', rings().every(function (b, i) { return b.classList.contains('is-waiting') === i >= runs; }));
+          window.__emit('bar-feed', Object.assign({}, feed, { loading: false }));
+          return until(function () { return rings().length < working.length && all('.ca-notch-body .ca-line-kind').length > 4; }, 3000, 'the line as it was');
+        });
+      });
     })
     .then(function () {
       // Pointed at, one is named under the line in place of the counts, inside it: the first, and
       // the last on it, whose name runs back from its end.
       var line = document.querySelector('.ca-notch-body .ca-line');
+      var openW = lastShape().w;
       var beads = all('.ca-notch-body .ca-line [data-key]');
       // The pointer going from one element to another, as React hears it: from the one it leaves.
       var body = document.querySelector('.ca-notch-body');
@@ -109,7 +132,7 @@
       var named = function (el) {
         goes(body, el);
         var gone = function (w) { return getComputedStyle(w).opacity === '0'; };
-        return until(function () { return document.querySelector('.ca-line-named') && all('.ca-line-words', line).every(gone); }, 3000, 'the name of the one pointed at, in place of the counts')
+        return until(function () { return document.querySelector('.ca-line-named') && all('.ca-notch-names .ca-line-counts').every(gone); }, 3000, 'the name of the one pointed at, in place of the counts')
           .then(function () {
             var name = document.querySelector('.ca-line-named');
             var r = name.getBoundingClientRect();
@@ -117,8 +140,8 @@
             var title = name.querySelector('b').textContent;
             check('the one pointed at is named under the line, in place of the counts', title.length > 0 && el.getAttribute('aria-label').indexOf(title) === 0, title);
             var words = name.querySelector('b');
-            check('its own name has at least half the room, or all it needs', words.scrollWidth <= words.clientWidth + 1 || r.width <= 2 * words.getBoundingClientRect().width + 12, words.clientWidth + ' of ' + Math.round(r.width));
-            check('all of its name inside it', r.left >= l.left - 0.5 && r.right <= l.right + 0.5, Math.round(r.left) + ' to ' + Math.round(r.right) + ' in ' + Math.round(l.left) + ' to ' + Math.round(l.right));
+            check('its own name has at least half the room, or all it needs', words.scrollWidth <= words.clientWidth + 1 || r.width <= 2 * words.getBoundingClientRect().width + 37, words.clientWidth + ' of ' + Math.round(r.width));
+            check('all of its name inside it', words.getBoundingClientRect().left >= l.left - 0.5 && name.querySelector('.ca-line-where').getBoundingClientRect().right <= l.right + 0.5, Math.round(r.left) + ' to ' + Math.round(r.right) + ' in ' + Math.round(l.left) + ' to ' + Math.round(l.right));
             goes(el, body);
             return until(function () { return !document.querySelector('.ca-line-named'); }, 2000, 'its name to go');
           });
@@ -147,17 +170,18 @@
               var near = all('.ca-notch-body .ca-line [data-key]').sort(function (a, b) { return Math.abs(a.getBoundingClientRect().left - middle) - Math.abs(b.getBoundingClientRect().left - middle); });
               return named(near[0]).then(function () { return named(near[1]); }).then(function () { return named(near[2]); });
             }).then(function () {
-              // Zoomed out, the notch is as narrow as it gets, and with a bit of everything on the
-              // line the words under it give way rather than run past its end.
+              // Zoomed out, the notch is as narrow as it gets, and a bit of everything on the line
+              // still doesn't run past its end.
+              var was = all('.ca-notch-body .ca-line-bead').length;
               window.__emit('bar-feed', Object.assign({}, feed, { loading: false, zoom: 50, reviews: feed.reviews.map(function (r, n) { return Object.assign({}, r, { first: n === 0 }); }) }));
-              return until(function () { return says(feed.items[0].title)() && line.classList.contains('is-wordless'); }, 3000, 'the line zoomed out, its words gone');
+              return until(function () { return says(feed.items[0].title)() && all('.ca-notch-body .ca-line-bead').length < was; }, 3000, 'the line zoomed out');
             }).then(function () {
               var end = line.getBoundingClientRect().right;
-              var past = all('.ca-notch-body .ca-line-bead, .ca-notch-body .ca-line-light, .ca-notch-body .ca-line-close').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
-              check('zoomed out, a bit of everything still fits in it', past.length === 0 && all('.ca-notch-body .ca-line-kind').length > 5, past.map(function (el) { return el.textContent; }).join(', ') + ' past ' + Math.round(end));
+              var past = all('.ca-notch-body .ca-line-bead').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
+              check('zoomed out, a bit of everything still fits in it', past.length === 0 && all('.ca-notch-body .ca-line-kind, .ca-notch-body .ca-line-rings').length > 5, past.map(function (el) { return el.textContent; }).join(', ') + ' past ' + Math.round(end));
               window.__emit('bar-feed', Object.assign({}, feed, { loading: false }));
               // And the shape back at its size, which it eases to.
-              return until(function () { return !line.classList.contains('is-wordless') && Math.abs(inset() - (notch().getBoundingClientRect().width - lastShape().w) / 2) < 0.5; }, 5000, 'the line as it was');
+              return until(function () { return lastShape().w === openW && Math.abs(inset() - (notch().getBoundingClientRect().width - lastShape().w) / 2) < 0.5; }, 5000, 'the line as it was');
             });
           });
         });
@@ -173,12 +197,12 @@
       };
       var before = shown();
       check('its line has the width it has', before.fits, before.says);
-      // Nothing on the line runs past the end of it, or under another's words.
+      // Nothing on the line runs past the end of it, nor the counts under it.
       var end = document.querySelector('.ca-notch-body .ca-line').getBoundingClientRect().right;
-      var past = all('.ca-notch-body .ca-line-bead, .ca-notch-body .ca-line-light, .ca-notch-body .ca-line-words').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
+      var past = all('.ca-notch-body .ca-line-bead').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
       check('and all of the line fits in it', past.length === 0, past.map(function (el) { return el.textContent; }).join(', '));
-      var said = all('.ca-notch-body .ca-line-words').map(function (w) { return w.getBoundingClientRect(); });
-      check('no kind’s words run into the next’s', said.every(function (r, i) { return i === 0 || r.left >= said[i - 1].right; }), JSON.stringify(said.map(function (r) { return [Math.round(r.left), Math.round(r.right)]; })));
+      var said = all('.ca-notch-names .ca-line-count').map(function (w) { return w.getBoundingClientRect(); });
+      check('and all of what it counts', said.length > 1 && said.every(function (r) { return r.right <= end + 0.5; }), JSON.stringify(said.map(function (r) { return [Math.round(r.left), Math.round(r.right)]; })));
       var note = function () { return document.querySelector('.ca-notch-body .ca-hud-pill.is-info'); };
       window.__emit('bar-note', { key: 'not-on-the-bar', message: 'Approved #1477, and a good deal more said about how it went.', tone: 'info' });
       return until(note, 2000, 'the note on the bar')

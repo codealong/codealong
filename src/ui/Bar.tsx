@@ -17,7 +17,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { barMode, dragToDesktop, fitBar, getBarFeed, onBarFeed, onDesktopDragEnd, onBarMode, onBarNote, onPeekShown, onWaitingShortcut, PEEK_AFTER_MS, peekHide, peekOpen, sessionAt, setBarMode, setNotchOpen, showMain, showQuick, showWaiting, type BarModeView, type PillRect } from '../api';
-import { BAR_PROJECT_KEY, CLICK_WAIT_MS, elsewhereWaits, floatingRoom, notchRows, projectWaits, todoRowKey, type Group, type NotchRow } from '../bar';
+import { atWork, BAR_PROJECT_KEY, CLICK_WAIT_MS, elsewhereWaits, floatingRoom, notchRows, projectWaits, todoRowKey, type Group, type NotchRow } from '../bar';
 import { showContextMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useEditorIcons, type Apps } from '../editors';
 import { ago } from '../format';
@@ -199,7 +199,7 @@ export function Bar() {
   const order = queueKinds(feed?.queueOrder);
   const waits = useMemo(() => projectWaits(allItems, projects), [allItems, projects]);
   const others = useMemo(() => elsewhereWaits(waits, projects, current), [waits, projects, current]);
-  const works = useMemo(() => items.filter((i) => i.group === 'working'), [items]);
+  const works = useMemo(() => atWork(items), [items]);
   const groups = useMemo(() => lineGroups(notchRows(items, prs, { due, ready: [] }, order, !!feed?.queueNewest)), [items, prs, due, order, feed?.queueNewest]);
 
   // Docked in the notch, the session shown under the line (NotchSession.tsx), in place of the
@@ -620,10 +620,10 @@ export function Bar() {
       else if (kind === 'reviews' || kind === 'firstReviews' || kind === 'merges') prsMenu(folded.flatMap((r) => (r.kind === 'review' ? [r.review] : [])))(e);
       else sessionsMenu(kind, folded.flatMap((r) => (r.kind === 'session' ? [r.item] : [])), e);
     },
-    works: (e) => {
+    works: (folded, e) => {
       e.preventDefault();
       e.stopPropagation();
-      sessionsMenu('working', works, e);
+      sessionsMenu('working', folded, e);
     },
   };
 
