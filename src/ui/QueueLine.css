@@ -213,10 +213,12 @@
 
 /* How many of each there are, under the line in the open notch with the names; and in their place
    the name of the one under the pointer. With a session there instead, that's on the rule over the
-   session, which it interrupts: the line needs no room for it. */
+   session, which it interrupts: the line needs no room for it. Zoomed out, the notch can be too
+   narrow for all of the counts: they go onto another row. */
 .ca-line-counts {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 2px 14px;
   margin: 2px 0 var(--space-1);
   padding: 0 2px;
   color: var(--ink-2);
