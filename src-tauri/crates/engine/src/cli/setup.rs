@@ -42,7 +42,7 @@ pub(super) enum ConfigCmd {
         #[arg(long, value_name = "ID")]
         key_id: Option<String>,
     },
-    /// Whether a config.toml parses and passes the app's checks: the live one, or FILE. With --repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working tree has them; they go for the team once merged into the branch its pull requests merge into).
+    /// Whether a config.toml parses and passes the app's checks: the live one, or FILE. It warns of each name no setting has, misspelt or in the wrong table, which does nothing. With --repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working tree has them; they go for the team once merged into the branch its pull requests merge into).
     Check {
         file: Option<String>,
         /// A checkout whose .codealong/config.toml to check.
@@ -335,6 +335,7 @@ pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
             let warnings = parsed.as_ref().map(|cfg| {
                 let mut w = crate::boundary::warnings(cfg, |a| crate::signin::current(a, now_ms(), crate::signin::Ask::IfStale));
                 w.extend(config::transcript_archive_warnings(cfg));
+                w.extend(config::unknown_name_warnings(&text));
                 w
             }).unwrap_or_default();
             let result = parsed.map(|_| ());

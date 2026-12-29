@@ -6975,9 +6975,10 @@ Commands:
             then set [notifications] asks_you = true and through = "codealong" in
             config.toml
   check     Whether a config.toml parses and passes the app's checks: the live one, or
-            FILE. With --repo, a repo's team settings instead (.codealong/config.toml,
-            as FOLDER's working tree has them; they go for the team once merged into the
-            branch its pull requests merge into)
+            FILE. It warns of each name no setting has, misspelt or in the wrong table,
+            which does nothing. With --repo, a repo's team settings instead
+            (.codealong/config.toml, as FOLDER's working tree has them; they go for the
+            team once merged into the branch its pull requests merge into)
   help      Print this message or the help of the given subcommand(s)
 
 Options:
@@ -7110,9 +7111,11 @@ Options:
 ## codealong config check
 
 ```
-Whether a config.toml parses and passes the app's checks: the live one, or FILE. With
---repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working tree
-has them; they go for the team once merged into the branch its pull requests merge into)
+Whether a config.toml parses and passes the app's checks: the live one, or FILE. It
+warns of each name no setting has, misspelt or in the wrong table, which does nothing.
+With --repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working
+tree has them; they go for the team once merged into the branch its pull requests merge
+into)
 
 Usage: codealong config check [OPTIONS] [FILE]
 

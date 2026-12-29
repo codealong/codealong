@@ -300,6 +300,45 @@ fn check_target_auth(name: &str, provider: ArchiveProvider, auth: ArchiveAuth, c
     Ok(())
 }
 
+/// A warning for each name in config.toml's text that no setting has, which reading it passes over:
+/// one misspelt or in the wrong table does nothing, and nothing else says so. Never an error: the
+/// file is shared by builds of Codealong of different ages, and one's new setting is another's
+/// unknown name. None for a text that doesn't read, whose error says why.
+pub fn unknown_name_warnings(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(de) = toml::Deserializer::parse(text) else { return out };
+    let read: Result<Config, _> = serde_ignored::deserialize(de, |path| {
+        let (names, nth) = written(&path);
+        // An old group's own, read beside the rest (`fold_legacy_boundaries`).
+        if let ["routing", "groups", "boundary" | "decisions"] = names[..] {
+            return;
+        }
+        let place = nth.map(|(table, n)| format!(", in [[{table}]] number {n},")).unwrap_or_default();
+        out.push(format!("{}{place} isn't a setting this Codealong knows, so it does nothing: it's misspelt, in the wrong table, or no longer a setting.", names.join(".")));
+    });
+    if read.is_ok() { out } else { Vec::new() }
+}
+
+/// Where a value is, as config.toml has it: the names down to it, and which one of the innermost
+/// list of tables it's in, if any, counted from 1.
+fn written<'a>(path: &'a serde_ignored::Path<'a>) -> (Vec<&'a str>, Option<(String, usize)>) {
+    use serde_ignored::Path;
+    match path {
+        Path::Root => (Vec::new(), None),
+        Path::Seq { parent, index } => {
+            let (names, _) = written(parent);
+            let table = names.join(".");
+            (names, Some((table, index + 1)))
+        }
+        Path::Map { parent, key } => {
+            let (mut names, nth) = written(parent);
+            names.push(key);
+            (names, nth)
+        }
+        Path::Some { parent } | Path::NewtypeStruct { parent } | Path::NewtypeVariant { parent } => written(parent),
+    }
+}
+
 /// Non-fatal warnings surfaced by `codealong config check` for transcript archiving.
 pub fn transcript_archive_warnings(cfg: &Config) -> Vec<String> {
     let mut out = Vec::new();
@@ -314,4 +353,38 @@ pub fn transcript_archive_warnings(cfg: &Config) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_no_setting_has_is_warned_of_where_it_is() {
+        let of = |text: &str| unknown_name_warnings(text).into_iter().map(|w| w.split(" isn't a setting").next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(of("[apearance]\ntheme = \"dark\"\n"), ["apearance"]);
+        assert_eq!(of("[appearance]\nthemee = \"dark\"\n"), ["appearance.themee"]);
+        // A setting's name in a table that hasn't got it.
+        assert_eq!(of("[appearance]\nperf_log = true\n[debug]\nperf_log = true\n"), ["appearance.perf_log"]);
+        assert_eq!(of("[[projects]]\nname = \"Northwind\"\n[[projects]]\nname = \"Atlas\"\nrepo = \"github.com/atlas/api\"\n"), ["projects.repo, in [[projects]] number 2,"]);
+        // One that doesn't read says why elsewhere.
+        assert!(of("[appearance\n").is_empty() && of("scan = 3\nscann = 3\n").is_empty());
+    }
+
+    /// What an older config.toml says, which is still read, is no unknown name.
+    #[test]
+    fn an_old_name_that_is_still_read_is_known() {
+        let old = "[router]\nenabled = true\n[jev]\nquick_panel = true\nemblems = true\n[experimental]\nglass = false\n[[reviews.reviewers]]\naccount = \"work\"\n[[routing.groups]]\nname = \"inside\"\nboundary = true\ndecisions = \"jev\"\nmembers = [{ account = \"work\" }]\n";
+        assert_eq!(unknown_name_warnings(old), Vec::<String>::new());
+    }
+
+    /// Everything the README's annotated config.toml shows is a setting.
+    #[test]
+    fn every_setting_the_readme_shows_is_known() {
+        let readme = std::fs::read_to_string(crate::fixtures::manifest_dir().join("../../../README.md")).unwrap();
+        let shown = readme.split("<summary>An annotated <code>config.toml</code></summary>").nth(1).unwrap();
+        let toml = shown.split("```toml\n").nth(1).unwrap().split("```").next().unwrap();
+        crate::config::from_text(toml).unwrap();
+        assert_eq!(unknown_name_warnings(toml), Vec::<String>::new());
+    }
 }

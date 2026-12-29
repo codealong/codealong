@@ -148,11 +148,10 @@ rather than guess it.
 2. Change just the lines for what was asked, in the file as it is now: Codealong and other sessions
    write to it too. Mind the table: `quick_panel` is a key in `[shortcuts]` and a switch in
    `[decisions]`. Keep its comments and order.
-3. `codealong config check`. If it fails, fix it at once or put your copy back. It passes a name it
-   doesn't know (a misspelt setting, or one in the wrong table), which then does nothing, so check
-   that `codealong config show --json` has what you set under `config` (one set to its default may
-   not show). Nor does it know which keys macOS or another app has: when you change a shortcut, say
-   so if you know it's taken, and have them press it.
+3. `codealong config check`. If it fails, fix it at once or put your copy back. Its `warnings` name
+   what no setting has (misspelt, or in the wrong table), which does nothing: put yours right, and
+   mention one that was there before. It doesn't know which keys macOS or another app has: when you
+   change a shortcut, say so if you know it's taken, and have them press it.
 4. Say what it was and what it is now.
 
 Some things aren't in the file. How a list is sorted, filtered or laid out is kept by the window, so
