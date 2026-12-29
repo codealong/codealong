@@ -1,6 +1,6 @@
 // What New bot's page (BotNew.tsx) and Bot settings (BotDialog.tsx) both ask of a bot, in the same
 // words and the same places: the box that says what it takes care of, then a card with a line for
-// when it runs, where it works and what it reads, and the rest of its settings put away under All
+// when it runs, where it works and what it uses, and the rest of its settings put away under All
 // settings, which stays as you left it.
 
 import type { ReactNode } from 'react';
@@ -75,16 +75,20 @@ function WhenSays({ when, idle }: { when: JobWhen; idle: string }) {
   return <small>{[next != null && `Next: ${nextTime(next)}.`, how].filter(Boolean).join(' ') || 'While this machine is on.'}</small>;
 }
 
-/** The connector its job reads through, there or missing, for the account it starts on. */
-export function ReadsRow({ need, board, accounts, account }: { need?: Need; board: Board; accounts: readonly StartAccount[]; account: string }) {
-  const says = need && needSays(need, board.mcp, accounts, account);
-  if (!says) return null;
+/** The connectors its job needs, each there or missing for the account it starts on. */
+export function UsesRow({ needs, board, accounts, account }: { needs?: readonly Need[]; board: Board; accounts: readonly StartAccount[]; account: string }) {
+  const says = (needs ?? []).flatMap((n) => needSays(n, board.mcp, accounts, account) ?? []);
+  if (!says.length) return null;
   return (
-    <CardRow label="Reads">
-      <p className={cx('ca-botform-needs', !says.ok && 'is-missing')}>
-        <Icon name={says.ok ? 'check' : 'alert'} size={13} />
-        {says.text}
-      </p>
+    <CardRow label="Uses">
+      <div className="ca-botform-uses">
+        {says.map((s) => (
+          <p key={s.text} className={cx('ca-botform-needs', !s.ok && 'is-missing')}>
+            <Icon name={s.ok ? 'check' : 'alert'} size={13} />
+            {s.text}
+          </p>
+        ))}
+      </div>
     </CardRow>
   );
 }

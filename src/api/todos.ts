@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotArchived, BotHomeChoice, BotHomePlan, PendingMove, Schedule, BotConversation, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, Profile, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotArchived, BotConversation, BotDraft, BotDraftAsk, BotHomeChoice, BotHomePlan, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, PendingMove, Profile, Schedule, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -112,6 +112,13 @@ export async function attachBotSession(
 export async function botConversation(bot: string, before: number | null, limit: number): Promise<BotConversation> {
   if (!inTauri) return { entries: [], start: 0 };
   return serverCall('bot_conversation', { bot, before, limit });
+}
+
+/** Works out a new bot from what you say it should take care of (calls.rs `draft_bot`): what New
+ *  bot's page fills in with, nothing made of it. Takes some seconds. */
+export async function draftBot(ask: BotDraftAsk): Promise<BotDraft> {
+  if (!inTauri) throw new Error('Codealong works it out.');
+  return serverCall('draft_bot', { ask });
 }
 
 /** Draws a bot's face now, from its name and standing prompt and what you ask for (`ask`), by the

@@ -8845,14 +8845,26 @@ or Keep watch, which makes an orchestrator (*An orchestrator*) and is offered wh
 watch over All projects. A job fills in its name, its face, its instructions and when it runs, and
 you change what you like. With words of your own in the box the jobs wait until you clear it.
 
+**Fill in the rest**, under words of your own, has an account of yours work the rest out from them: a
+name, a face, instructions, when it runs, the project it's for and the connectors it needs. It
+usually takes five to fifteen seconds and a little of that account's usage. Nothing is made of it: it all
+goes on the page, yours to change, and **Back to your words** has the page as you left it. What you
+set yourself first (a name, its times, where it works, its account) stays. Where a wrong guess would
+make it the wrong job, it asks a question or two, which you can skip (something only you know, such
+as a link, the bot asks for on its first run): it's written as if you'd picked
+what it recommends, and **Use my answers** has it worked out again. A Claude Code or Codex account
+does it, one the bot could start on or, for a bot in a boundary, another of the boundary's; with
+neither it isn't offered. It has your words, your projects' names and your connectors' names to go
+by, and no tools.
+
 - **Runs** is every weekday, day, week, month or hour, other times you write as a schedule's, or only
   when you write to it. The page says when it runs next.
 - **Do a first run now** has it start on its job as soon as it's made, so you see how it goes and can
   answer what it asks. It's ticked for a bot that runs by itself.
 - **Where** is a worktree, or a chat of its own, whose folder all its sessions share, so what
   you've let it do from then on (*don't ask again*) holds for its next session too.
-- **Reads** shows for a job that needs a connector (Inbox triage needs your mail). The bot goes on an
-  account that has it, unless you picked one, and the page says so where none has.
+- **Uses** shows the connectors its job needs (Inbox triage needs your mail). The bot goes on an
+  account that has them, unless you picked one, and the page says so where none has.
 - **All settings** has everything else a bot's settings do. It stays open or put away as you left it,
   for every bot.
 

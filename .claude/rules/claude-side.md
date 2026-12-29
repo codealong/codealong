@@ -66,6 +66,12 @@ before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/crates
   So it may run `gh`'s lookups (`claude/side.rs` `PR_LOOKUPS`), but no fetch, which a remote's
   configured refspecs can have move local refs.
 
+- A run that only writes (`claude/side.rs` `words_only`, for a bot worked out from your words,
+  `bots/draft.rs`): the same without its lookups, with `--tools ""`, which leaves it none of its own
+  tools, and `--strict-mcp-config`, none of the account's MCP servers. On 2.1.358 (2026-12-28) a
+  request of about 800 tokens came to some 6,000 of input, most of them read from the cache from
+  the second on, and answered in 5 to 9 seconds at `--effort low`, 14 at the account's usual effort.
+
 ## Elsewhere
 
 - `--resume <id> --fork-session`, which the copy is made with, is in `claude-start.md`.

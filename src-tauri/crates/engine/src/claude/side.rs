@@ -212,6 +212,19 @@ impl crate::harness::Sides for ClaudeCode {
         }
         Ok(headless(&ctx.account.home_path(), &args, SideCopy::told(&format!("{rules} {}", pr_lookups_said()))))
     }
+
+    /// With none of its own tools (`--tools ""`) and none of the account's MCP servers
+    /// (`--strict-mcp-config`), so it has nothing to do but answer, and starts sooner (2.1.358).
+    fn words_only(&self, ctx: &crate::harness::Ctx, _cwd: &Path, rules: &str, on: crate::side::RunsOn) -> anyhow::Result<crate::side::Recipe> {
+        let mut args = vec!["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--permission-mode", "default", "--tools", "", "--strict-mcp-config"];
+        if let Some(m) = on.model {
+            args.extend(["--model", m]);
+        }
+        if let Some(e) = on.effort {
+            args.extend(["--effort", e]);
+        }
+        Ok(headless(&ctx.account.home_path(), &args, SideCopy::told(rules)))
+    }
 }
 
 

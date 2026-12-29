@@ -26,6 +26,7 @@
 
 pub mod archive;
 pub mod cross;
+pub mod draft;
 pub mod handover;
 pub mod home;
 pub mod make;

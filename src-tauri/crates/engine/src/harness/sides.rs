@@ -1,5 +1,5 @@
 //! Throwaway conversations: a copy of a session's to ask things of on the side, or one of its own
-//! about a PR. Asked by side.rs, autoreview/verify.rs.
+//! about a PR. Asked by side.rs, autoreview/verify.rs, bots/draft.rs.
 //!
 //! A capability of every harness's adapter (`Adapter` extends it).
 
@@ -37,5 +37,12 @@ pub trait Sides: Base {
     /// `src/harness.ts` `FRESH_SIDES` lists the harnesses that have one.
     fn fresh_side(&self, _ctx: &Ctx, _cwd: &Path, _rules: &str, _reads: &Path, _on: crate::side::RunsOn) -> Result<crate::side::Recipe> {
         bail!("{} can't answer questions about a PR here.", self.harness().word())
+    }
+
+    /// A throwaway conversation that only writes, for something worked out from what it's told
+    /// alone (bots/draft.rs): as `fresh_side`, which it is where the harness has no way to go
+    /// without tools, and offered by the same harnesses. `cwd` is an empty folder.
+    fn words_only(&self, ctx: &Ctx, cwd: &Path, rules: &str, on: crate::side::RunsOn) -> Result<crate::side::Recipe> {
+        self.fresh_side(ctx, cwd, rules, cwd, on)
     }
 }
