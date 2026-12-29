@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
-import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, botHelperListed, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helpersAwayWord, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, rowPrsOf, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
+import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, botHelperListed, branchLabel, bySession, byStatusTime, holdsReusable, isFinished, waitsFinished, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helpersAwayWord, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, rowPrsOf, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
 import { raisedBy } from './raised';
 import { chipWord } from './prStatus';
 import * as fx from './testing/fixtures';
@@ -635,6 +635,25 @@ describe('branchLabel', () => {
 
   it('is nothing until git has said', () => {
     expect(branchLabel({ branch: null, detached: null })).toBeNull();
+  });
+});
+
+describe('holdsReusable', () => {
+  const own = fx.session({ ownWorktree: '/r/app/.claude/worktrees/brave-otter' });
+  const at = (path: string, over: Partial<Lane> = {}) => fx.lane({ id: path, path, reuse: 'free', ...over });
+
+  it('is a session whose own worktree is reused, as idle.rs has it', () => {
+    expect(holdsReusable([at('/r/app'), at(own.ownWorktree!)], own)).toBe(true);
+    expect(holdsReusable([at('/r/app'), at(own.ownWorktree!, { reuse: null })], own)).toBe(false);
+    // The main checkout is reusable by itself, which says nothing of a worktree's.
+    expect(holdsReusable([at('/r/app')], own)).toBe(false);
+    expect(holdsReusable([at('/r/app')], { ...own, ownWorktree: undefined })).toBe(false);
+  });
+
+  it('goes by the worktrees of the device the session is on', () => {
+    const mini = at(own.ownWorktree!, { device: { short: 'mini', name: 'Mini' } as Lane['device'] });
+    expect(holdsReusable([mini], own)).toBe(false);
+    expect(holdsReusable([mini], { ...own, key: '@mini:claude:claude:s1' })).toBe(true);
   });
 });
 

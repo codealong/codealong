@@ -553,6 +553,15 @@ export function exitsItsOwnWay(s: Session): boolean {
   return s.ownWorktree != null && s.harness === 'claude' && !s.ownWorktree.includes('/.codealong/worktrees/') && closable(s) && s.attachCommand == null && s.status !== 'working' && s.background == null && !s.agents?.length && !(s.status === 'needs' && !s.asks);
 }
 
+/** Whether the worktree made for `s` is one you reuse for new work, which stays however `s` ends:
+ *  idle.rs `holds_a_reusable` says the same. Found by its path among `lanes`, on the device `s`
+ *  is on, as `s` may be listed where it worked last. */
+export function holdsReusable(lanes: readonly Lane[], s: Pick<Session, 'key' | 'ownWorktree'>): boolean {
+  if (s.ownWorktree == null) return false;
+  const device = shortOf(s.key);
+  return lanes.some((l) => l.reuse != null && l.path === s.ownWorktree && (l.device?.short ?? null) === device);
+}
+
 /** A session and the worktree it's listed under as its own, not one it only visits. */
 export interface Placed {
   lane: Lane;

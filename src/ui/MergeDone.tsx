@@ -28,14 +28,14 @@ import { doneWords, METHOD, offers, opFor, pickMethod, rereads, standing, type M
 import { whatDoneDoes, type MergeDoneAsk } from '../menus';
 import { useReloads } from '../reload';
 import { errorText } from '../report';
-import type { MergeBox as Box, MergeMethod, Session } from '../types';
+import type { MergeBox as Box, MergeMethod } from '../types';
 import { CommitFields, MethodChip, RECHECK_MS, RECHECKS, TONE_ICON, useCommit, useMethod } from './MergeBox';
 import { Button, CheckBox, cx, Dialog, Icon } from './primitives';
 
 /** What the dialog says it does: merges the PR into its base, then marks the session done, and
  *  what that ends of it, the work under way first. */
-export function mergeDoneWords(ask: Pick<MergeDoneAsk, 'pr'> & { session: Session }): string {
-  const { pr, session: s } = ask;
+export function mergeDoneWords(ask: Pick<MergeDoneAsk, 'pr' | 'session' | 'reusable'>): string {
+  const { pr, session: s, reusable } = ask;
   const into = pr.base ? ` into ${pr.base}` : '';
   const background = s.background?.trim();
   const first =
@@ -44,7 +44,7 @@ export function mergeDoneWords(ask: Pick<MergeDoneAsk, 'pr'> & { session: Sessio
       : background != null
         ? ` ${background ? `\`${middleTruncate(background, 60)}\`, which it left running in the background,` : 'The command it left running in the background'} stops with it.`
         : '';
-  return `Merges #${pr.number}${into}, then marks “${s.title}” done: ${whatDoneDoes(s)}.${first}`;
+  return `Merges #${pr.number}${into}, then marks “${s.title}” done: ${whatDoneDoes(s, reusable)}.${first}`;
 }
 
 /** Merges GitHub refused whose dialog couldn't come back where it was asked, by session: the card

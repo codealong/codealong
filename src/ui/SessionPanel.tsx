@@ -42,7 +42,7 @@ import type { MenuGroup, MenuSpec } from '../contextMenu';
 import { replyUnavailable, shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
 import { asideable, seenable, waitsOnYou } from '../lanes';
-import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
+import { CHORDS, chordSigns, doneLabel, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, queueAdvance, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Sent, Session, TerminalGlance } from '../types';
@@ -234,7 +234,7 @@ function doneStripAction(session: Session | undefined, actions: SessionActions |
   const done = actions?.done;
   const doneAfter = actions?.doneAfter;
   const label = session ? doneLabel(session) : 'Done';
-  const title = done && session ? doneTitle(session) : 'It’s archived already';
+  const title = (done && actions?.doneSays) || 'It’s archived already';
   if (!done || !doneAfter) {
     return { label, chord: CHORDS.done, title, run: done && (() => done.run()) };
   }

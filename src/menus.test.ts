@@ -272,7 +272,7 @@ describe('sessionMenu', () => {
     expect(acts.pin).toBeUndefined();
     expect(acts.snooze).toBeUndefined();
     expect(acts.archive).toBeUndefined();
-    expect(doneTitle(o)).toMatch(/^Turn off the orchestrator/);
+    expect(doneTitle(o, false)).toMatch(/^Turn off the orchestrator/);
     // Picked with others, it's left to its own menu: neither marked done nor archived with them.
     const other = { lane: lane(), session: session({ key: 'claude:c:2', id: 'c2' }) };
     const picked = sessionsActions([{ lane: lane(), session: o }, other], { report });
@@ -299,7 +299,7 @@ describe('sessionMenu', () => {
     expect(acts.look?.label).toBe('Look now');
     expect(acts.archive?.label).toBe('Archive');
     expect(acts.pin).toBeUndefined();
-    expect(doneTitle(o)).toMatch(/^Mark as done/);
+    expect(doneTitle(o, false)).toMatch(/^Mark as done/);
     // The session strip's button says what it does: Done, not Turn off.
     expect(doneLabel(o)).toBe('Done');
     expect(doneLabel(session({ orchestrator: { schedule: 'orch-web', project: 'Web' } }))).toBe('Turn off');
@@ -1494,23 +1494,52 @@ describe('doneTitle', () => {
   const own = fx.session({ live: true, pid: 42, ownWorktree: '/r/app/.claude/worktrees/brave-otter' });
 
   it('says a session holding its own worktree exits its harness’s way, which cleans that up', () => {
-    expect(doneTitle(own)).toBe(
+    expect(doneTitle(own, false)).toBe(
       'Mark as done: Claude Code exits it, removing the worktree it made for it (brave-otter), or asking in its terminal whether to keep it if anything there would be lost. It’s marked seen and archived',
     );
   });
 
   it('says the worktree stays while its terminal can only close', () => {
-    expect(doneTitle({ ...own, status: 'working' })).toBe(
+    expect(doneTitle({ ...own, status: 'working' }, false)).toBe(
       'Mark as done: it closes where Codealong can close it, and is marked seen and archived. While it’s busy or waiting on you, its terminal just closes and the worktree Claude Code made for it (brave-otter) stays',
     );
   });
 
+  it('says a worktree you reuse stays, however the session ends', () => {
+    const stays = 'Mark as done: it closes where Codealong can close it, and is marked seen and archived. Its worktree (brave-otter) stays: you reuse it for new work';
+    expect(doneTitle(own, true)).toBe(stays);
+    expect(doneTitle({ ...own, status: 'working' }, true)).toBe(stays);
+    expect(doneTitle({ ...own, attachCommand: 'claude attach 1df9ebbd' }, true)).toBe(stays);
+    expect(doneTitle({ ...own, ownWorktree: '/r/app/.codealong/worktrees/brave-otter' }, true)).toBe(stays);
+  });
+
+  it('goes by the session’s own worktree on the board, wherever it’s listed, for its button and the merge’s dialog', () => {
+    const main = lane({ id: '/r/app', path: '/r/app', reuse: 'free' });
+    const at = (reuse: Lane['reuse']) => lane({ id: own.ownWorktree!, path: own.ownWorktree!, reuse });
+    const asked: MergeDoneAsk[] = [];
+    const pr = fx.prItem({ key: 'acme/api#7', number: 7, state: 'approved', merge: 'clean', primary: own.key });
+    const acts = (listed: Lane, lanes: Lane[]) => sessionActions(listed, own, { ...base, doneHelpers: { lanes, ask: noop }, mergeDone: { prs: [pr], ask: (a) => asked.push(a) > 0 } });
+    for (const [listed, lanes, stays] of [
+      [at('free'), [main, at('free')], true],
+      [main, [main, at('free')], true],
+      [at(null), [main, at(null)], false],
+      [main, [main, at(null)], false],
+    ] as const) {
+      const a = acts(listed, [...lanes]);
+      expect(a.doneSays).toBe(doneTitle(own, stays));
+      a.mergeDone?.run();
+      expect(asked.pop()?.reusable).toBe(stays);
+    }
+    // A window without the board's worktrees goes by the one it's listed under.
+    expect(sessionActions(at('free'), own, base).doneSays).toBe(doneTitle(own, true));
+  });
+
   it('says what it always did for any other', () => {
-    expect(doneTitle(fx.session({ live: true, pid: 42 }))).toBe('Mark as done: it closes where Codealong can close it, and is marked seen and archived');
+    expect(doneTitle(fx.session({ live: true, pid: 42 }), false)).toBe('Mark as done: it closes where Codealong can close it, and is marked seen and archived');
   });
 
   it('says a background job’s worktree goes after it unless something there would be lost', () => {
-    expect(doneTitle({ ...own, attachCommand: 'claude attach 1df9ebbd' })).toBe(
+    expect(doneTitle({ ...own, attachCommand: 'claude attach 1df9ebbd' }, false)).toBe(
       'Mark as done: its background job stops, and the worktree Claude Code made for it (brave-otter) goes too unless something there would be lost: uncommitted files, or commits on no remote. It’s marked seen and archived',
     );
   });
