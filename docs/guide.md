@@ -8875,7 +8875,10 @@ your projects' names and your connectors' names to go by, and no tools.
 - **Where** is a worktree, or a chat of its own, whose folder all its sessions share, so what
   you've let it do from then on (*don't ask again*) holds for its next session too.
 - **Uses** shows the connectors its job needs (Inbox triage needs your mail). The bot goes on an
-  account that has them, unless you picked one, and the page says so where none has.
+  account that has them, unless you picked one, and the page says so where none has. Where Auto keeps
+  to a boundary (its group there is named for one, or all in one: *Boundaries*), the page never takes
+  the bot out of it: with none inside that has them it stays on Auto, and the page says which account
+  outside does, for you to pick.
 - **All settings** has everything else a bot's settings do. It stays open or put away as you left it,
   for every bot.
 

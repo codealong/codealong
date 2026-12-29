@@ -84,22 +84,37 @@ describe('what a job needs', () => {
 
   it('puts it on the account with the most of it, else on none', () => {
     const mcp = [read('atlas', 'Gmail'), read('kestrel', 'Gmail', 'Slack')];
-    expect(accountFor([mail], mcp, accounts)).toBe('atlas');
-    expect(accountFor([mail, needOf('Slack')], mcp, accounts)).toBe('kestrel');
-    expect(accountFor([needOf('Linear')], mcp, accounts)).toBe('');
-    expect(accountFor([], mcp, accounts)).toBe('');
+    expect(accountFor([mail], mcp, accounts, null)).toBe('atlas');
+    expect(accountFor([mail, needOf('Slack')], mcp, accounts, null)).toBe('kestrel');
+    expect(accountFor([needOf('Linear')], mcp, accounts, null)).toBe('');
+    expect(accountFor([], mcp, accounts, null)).toBe('');
   });
 
   it('is said for the account the bot starts on', () => {
     const mcp = [read('atlas', 'Figma'), read('kestrel', 'claude.ai Gmail')];
-    expect(needSays(mail, mcp, accounts, 'kestrel')).toEqual({ ok: true, text: 'claude.ai Gmail, on kestrel' });
-    expect(needSays(mail, mcp, accounts, 'atlas')).toMatchObject({ ok: false, text: expect.stringContaining('Your mail is connected on kestrel') });
-    expect(needSays(needOf('Slack'), mcp, accounts, '')).toMatchObject({ ok: false, text: expect.stringContaining('Slack isn’t connected to any of your accounts yet') });
+    expect(needSays(mail, mcp, accounts, 'kestrel', null)).toEqual({ ok: true, text: 'claude.ai Gmail, on kestrel' });
+    expect(needSays(mail, mcp, accounts, 'atlas', null)).toMatchObject({ ok: false, text: expect.stringContaining('Your mail is connected on kestrel') });
+    expect(needSays(needOf('Slack'), mcp, accounts, '', null)).toMatchObject({ ok: false, text: expect.stringContaining('Slack isn’t connected to any of your accounts yet') });
+  });
+
+  it('stays inside the boundary Auto keeps to, and says which account outside has it', () => {
+    const three = [...accounts, { name: 'orbit' }];
+    const mcp = [read('atlas', 'Gmail'), read('kestrel', 'Gmail', 'Slack'), read('orbit', 'Figma')];
+    const slack = needOf('Slack');
+    const keeps = { boundary: 'northwind', inside: ['atlas', 'orbit'] };
+    expect(accountFor([slack], mcp, three, keeps), 'left on Auto').toBe('');
+    expect(accountFor([mail, slack], mcp, three, keeps), 'on what has some of it inside').toBe('atlas');
+    const outside = { ok: false, text: 'Slack is connected on kestrel, outside the boundary Auto keeps to (northwind). To run the bot there, pick it in the box above.' };
+    expect(needSays(slack, mcp, three, '', keeps)).toEqual(outside);
+    expect(needSays(slack, mcp, three, 'atlas', keeps)).toEqual(outside);
+    expect(needSays(slack, mcp, three, 'kestrel', keeps), 'once you’ve put it there').toEqual({ ok: true, text: 'Slack, on kestrel' });
+    // One inside has it, so none outside is offered.
+    expect(needSays(mail, mcp, three, '', keeps)?.text).toBe('Your mail is connected on atlas: pick it in the box above.');
   });
 
   it('isn’t said to be missing before anything was read', () => {
-    expect(needSays(mail, undefined, accounts, '')).toBeNull();
-    expect(needSays(mail, [{ ...read('atlas'), asOf: null }], accounts, '')).toBeNull();
+    expect(needSays(mail, undefined, accounts, '', null)).toBeNull();
+    expect(needSays(mail, [{ ...read('atlas'), asOf: null }], accounts, '', null)).toBeNull();
   });
 });
 

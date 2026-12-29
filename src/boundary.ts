@@ -1,8 +1,8 @@
 // Boundaries (`[[boundaries]]`, boundary.rs): disjoint sets of accounts whose sessions keep what
-// they say among themselves. Pure helpers for Settings › Boundaries, Settings › Routing, and
-// Settings › Decisions.
+// they say among themselves. Pure helpers for Settings › Boundaries, Settings › Routing, Settings ›
+// Decisions, and the account a bot's page picks (botJobs.ts).
 
-import type { BoundaryCfg, RoutingGroupCfg, SignIn } from './types';
+import type { BoundaryCfg, Config, RoutingGroupCfg, SignIn } from './types';
 
 /** Why each member of a commercial boundary is outside it now, in the boundary's account order;
  *  empty when `require_commercial` is off, or for accounts whose sign-in hasn't been read yet. */
@@ -40,6 +40,26 @@ export function boundaryOfGroup(boundaries: BoundaryCfg[], group: RoutingGroupCf
   return first && members.every((m) => lists(first, m.account) && boundaries.filter((b) => lists(b, m.account)).length === 1)
     ? first
     : undefined;
+}
+
+/** A boundary Auto keeps to, by name, and the accounts inside it now. */
+export interface AutoKeeps {
+  boundary: string;
+  inside: string[];
+}
+
+/** The boundary Auto starts everything in where it goes by routing group `autoGroup`, which is one's
+ *  name or wholly inside one (the engine's bots/draft.rs `auto_within`); none where it may start
+ *  outside any. A member whose sign-in doesn't let it in is outside, and Auto passes it by. */
+export function autoKeeps(cfg: Pick<Config, 'boundaries' | 'routing'>, autoGroup: string, signIns: SignIn[]): AutoKeeps | null {
+  const name = autoGroup.trim();
+  if (!name) return null;
+  const boundaries = cfg.boundaries ?? [];
+  const group = (cfg.routing?.groups ?? []).find((g) => g.name.trim() === name);
+  const b = boundaries.find((x) => x.name.trim() === name) ?? (group && boundaryOfGroup(boundaries, group));
+  if (!b) return null;
+  const out = outsideMembers(b, signIns).map((o) => o.account);
+  return { boundary: b.name.trim(), inside: (b.accounts ?? []).map((a) => a.trim()).filter((a) => !out.includes(a)) };
 }
 
 /** Short label for a boundary's `emblems` setting, shown on its card in Settings › Boundaries. */

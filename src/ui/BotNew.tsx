@@ -7,6 +7,7 @@
 // first run: it goes on with what it was doing.
 
 import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import type { AutoKeeps } from '../boundary';
 import { accountFor, BY_HAND, freeName, JOBS, jobOf, mainCheckout, makeOp, needOf, whenOf, type Job, type JobWhen, type Need } from '../botJobs';
 import { FRESH_SIDES } from '../harness';
 import { orchestratorFor } from '../orchestrators';
@@ -22,6 +23,8 @@ import { WorkingLine } from './Working';
 interface NewBotFrom {
   board: Board;
   accounts: readonly StartAccount[];
+  /** The boundary Auto keeps to where it works, which the page doesn't take it out of. */
+  keeps: AutoKeeps | null;
   draft: Bot;
   setDraft: Dispatch<SetStateAction<Bot>>;
   /** A new bot's draft with nothing said of it, for a job to fill in. */
@@ -46,7 +49,7 @@ const yoursIn = (value: string, lent: string) => (value.trim() && value !== lent
 
 /** What a new bot is made of beside its settings: the job it was started from, or what was worked out
  *  from your words (useBotDraft.ts); when it runs, and whether it does a first run as it's made. */
-export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch }: NewBotFrom) {
+export function useNewBot({ board, accounts, keeps, draft, setDraft, blank, face, watch }: NewBotFrom) {
   const [job, setJob] = useState<Job | null>(null);
   const [needs, setNeeds] = useState<Need[]>([]);
   const [when, setWhen] = useState<JobWhen>(BY_HAND);
@@ -59,12 +62,24 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch
   const watching = !!watch.value;
   // Its watch's first look is its first run (schedules/mod.rs `orchestrate_in`).
   const first = !watching && (ticked ?? when.often !== 'never');
-  // The account you picked, or one that has what the job needs.
+  // The account you picked, or one that has what the job needs, inside the boundary Auto keeps to.
   const onAccount = (d: Bot, for_: readonly Need[]) => {
     const yours = yoursIn(d.account, lent.account);
-    const has = yours ? '' : accountFor(for_, board.mcp, accounts);
+    const has = yours ? '' : accountFor(for_, board.mcp, accounts, keeps);
     return { has, on: { account: yours || has, model: yours ? d.model : null, effort: yours ? d.effort : null } };
   };
+  // That's its project's Auto, and is read after the page opens: what the page put it on follows, as
+  // it renders, so no account outside shows meanwhile. What you put it on, Auto too, stays.
+  const kept = JSON.stringify(keeps);
+  const [keptAt, setKeptAt] = useState(kept);
+  if (kept !== keptAt) {
+    setKeptAt(kept);
+    const has = draft.account === lent.account ? accountFor(needs, board.mcp, accounts, keeps) : draft.account;
+    if (has !== draft.account) {
+      setLent({ ...lent, account: has });
+      setDraft((d) => ({ ...d, account: has, model: null, effort: null }));
+    }
+  }
   const start = (from: Job) => {
     const { has, on } = onAccount(draft, from.needs ?? []);
     const name = from.watches ? '' : freeName(from.name, board.bots);
@@ -159,6 +174,7 @@ interface BotNewProps {
   made: NewBot;
   board: Board;
   accounts: readonly StartAccount[];
+  keeps: AutoKeeps | null;
   draft: Bot;
   /** It's made of a session of yours, which goes on as its first. */
   ofSession: boolean;
@@ -171,7 +187,7 @@ interface BotNewProps {
   settings: ReactNode;
 }
 
-export function BotNew({ made, board, accounts, draft, ofSession, box, who, where, settings }: BotNewProps) {
+export function BotNew({ made, board, accounts, keeps, draft, ofSession, box, who, where, settings }: BotNewProps) {
   return (
     <>
       <BotAsks title="What should it take care of?">
@@ -193,7 +209,7 @@ export function BotNew({ made, board, accounts, draft, ofSession, box, who, wher
           </CardRow>
         )}
         <CardRow label="Where">{where}</CardRow>
-        <UsesRow needs={made.needs} board={board} accounts={accounts} account={draft.account} />
+        <UsesRow needs={made.needs} board={board} accounts={accounts} account={draft.account} keeps={keeps} />
       </BotCard>
       <AllSettings>{settings}</AllSettings>
     </>
