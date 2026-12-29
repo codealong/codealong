@@ -326,6 +326,19 @@ mod tests {
         assert!(r.args.join(" ").ends_with(&format!("--add-dir=/support/pr/7 {looks} --model opus[1m] --effort xhigh")), "{:?}", r.args);
     }
 
+    /// One that only answers has nothing to act with: none of Claude Code's tools (the empty one
+    /// is an argument of its own), none of the account's MCP servers, and nothing allowed unasked.
+    #[test]
+    fn one_that_only_answers_has_no_tools() {
+        use crate::harness::Sides;
+        let other = crate::config::AccountCfg { name: "c2".into(), harness: "claude".into(), home: "/Users/me/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let on = crate::side::RunsOn { model: None, effort: Some("low") };
+        let mut r = ClaudeCode.words_only(&crate::harness::Ctx::of(&other), Path::new("/w"), "Answer in JSON.", on).unwrap();
+        assert_eq!(r.args, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--permission-mode", "default", "--tools", "", "--strict-mcp-config", "--effort", "low"]);
+        assert_eq!(r.env, [("CLAUDE_CONFIG_DIR".to_string(), "/Users/me/.claude2".to_string())]);
+        assert_eq!(r.dialect.ask("Why?")[0].pointer("/message/content").and_then(Value::as_str), Some("<system-reminder>\nAnswer in JSON.\n</system-reminder>\n\nWhy?"));
+    }
+
     /// A PR's conversation may look things up on GitHub, which it's told, and nothing it may run
     /// unasked writes: each rule is a `gh` subcommand that only reads, and the flag is one
     /// argument of `Bash(…)` rules.
