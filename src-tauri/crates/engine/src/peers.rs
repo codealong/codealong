@@ -2175,7 +2175,7 @@ mod tests {
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" | "terminal-watch" => Ok(Value::Null),
-                    "terminal-input" | codealong_peer::api::SESSION_RUN | codealong_peer::api::SESSION_ANSWER | codealong_peer::api::SESSION_ACCEPT_ALL => Ok(json!(true)),
+                    "terminal-input" | codealong_peer::api::SESSION_RUN | codealong_peer::api::SESSION_ANSWER | codealong_peer::api::SESSION_ACCEPT_ALL | codealong_peer::api::BOT_DESKTOP => Ok(json!(true)),
                     "call-plan" | "call-start" | "call-now" | "call-end" => Ok(json!({ "id": "c1", "with": "bot:b-1" })),
                     "session-emblem" => Ok(json!({ "emblem": { "emoji": params["emoji"], "name": "" }, "given": true })),
                     // As a Mac does that knows it, asked to end work under way; else as one from
@@ -2795,6 +2795,49 @@ mod tests {
         let pd = phone.devices().remove(0);
         until("the Mini's hello", || phone.knows_terminals(&pd.short));
         assert_eq!(phone.ask(&pd.short, codealong_peer::api::SESSION_ACCEPT_ALL, req, Duration::from_secs(5)).unwrap(), json!(true));
+    }
+
+    /// Another Mac's windows can archive sessions from a bot's ask (`BOT_DESKTOP` `archive_ask`)
+    /// only when both Macs advertise `proto::BOT_ARCHIVE` and remote control is on. An older Mac
+    /// without that word is refused on both sides (before sending on the sender, and before running
+    /// the handler on the receiver).
+    #[test]
+    fn another_macs_windows_archive_a_bots_ask_only_with_capability() {
+        let mini = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Idle)])]);
+        let book = device("Book", vec![]);
+        join(&book, &mini);
+        link(&book, &mini);
+        let short = short_of(&key_of(&mini)).to_string();
+        until("the Mini's hello", || book.peers.knows(&short, peerproto::BOT_ARCHIVE) == Some(true));
+
+        let req = json!({ "archive_ask": { "bot_id": "b-watch", "ask": "ask-a", "keys": ["claude:claude:s2"] } });
+        let engine = crate::engine::Handle::for_tests();
+        assert!(crate::actions::run_on(&engine, &book.peers, codealong_peer::api::BOT_DESKTOP, Some(&short), req.clone()).unwrap_err().contains("Remote control is off on Mini"));
+
+        let on = DevicesCfg { remote_control: true, ..mini.peers.0.lock().cfg.clone() };
+        mini.board.lock().unwrap().devices = on.clone();
+        mini.peers.configure(&on);
+        assert_eq!(crate::actions::run_on(&engine, &book.peers, codealong_peer::api::BOT_DESKTOP, Some(&short), req.clone()).unwrap(), json!(true));
+
+        // An older receiver (without `BOT_ARCHIVE`) is refused before sending.
+        book.peers.0.lock().conns.get_mut(&key_of(&mini)).unwrap().knows.retain(|w| w != peerproto::BOT_ARCHIVE);
+        let before = mini.asked.lock().unwrap().len();
+        let err = crate::actions::run_on(&engine, &book.peers, codealong_peer::api::BOT_DESKTOP, Some(&short), req.clone()).unwrap_err();
+        assert!(err.contains("Update Codealong on Mini to archive sessions from a bot's ask there."), "{err}");
+        assert_eq!(mini.asked.lock().unwrap().len(), before, "the Mini never ran it");
+
+        // An older sender (without `BOT_ARCHIVE`) is refused by `peers/answer.rs` before `mini.asked` runs.
+        let secret = "55667788990011223344".to_string();
+        mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mini.peers.0.me.get().unwrap().key, secret }.encode();
+        let older = codealong_peer::client::Client::new(mini.dir.with_extension("older-bot-archive"), SecretKey::generate(), "Studio".into(), "0.1.0".into(), peerproto::MAC, Box::new(|| {}));
+        assert_eq!(older.link_wire(&code, reconnect(&mini)).unwrap(), "Mini");
+        let d = older.devices().remove(0);
+        until("the Mini's hello", || older.knows_terminals(&d.short));
+        let before = mini.asked.lock().unwrap().len();
+        let err = older.ask(&d.short, codealong_peer::api::BOT_DESKTOP, req, Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("Update Codealong on Studio to archive sessions from Mini's bots from there."), "{err}");
+        assert_eq!(mini.asked.lock().unwrap().len(), before, "the Mini never ran it");
     }
 
     /// Another Mac's windows call this one's sessions as a phone does, each Mac saying it knows how

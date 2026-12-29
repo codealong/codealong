@@ -89,6 +89,11 @@ impl Inner {
         if method == codealong_peer::api::SESSION_ACCEPT_ALL && !watching && !knows.iter().any(|k| k == peerproto::MAC_ACCEPT_ALL) {
             return Err(format!("Update Codealong on {them} to toggle Accept all on {me} from there."));
         }
+        // Archiving idle sessions from a bot's ask via another Mac's windows needs
+        // `proto::BOT_ARCHIVE`, which promises its command never asks for it.
+        if method == codealong_peer::api::BOT_DESKTOP && params.get("archive_ask").is_some() && !watching && !knows.iter().any(|k| k == peerproto::BOT_ARCHIVE) {
+            return Err(format!("Update Codealong on {them} to archive sessions from {me}'s bots from there."));
+        }
         if method == codealong_peer::api::NOTIFY_ME {
             return self.notify_me(from, watching, params);
         }
@@ -102,7 +107,7 @@ impl Inner {
         }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
         // What devices.log says it was about: the session, or the bot a request about one names.
-        let about = if key.is_empty() { params.get("bot").and_then(Value::as_str).map(|b| format!("bot {b}")).unwrap_or_default() } else { key.clone() };
+        let about = if key.is_empty() { params.get("bot").or_else(|| params.pointer("/archive_ask/bot_id")).and_then(Value::as_str).map(|b| format!("bot {b}")).unwrap_or_default() } else { key.clone() };
         if follows_sides(method) && !key.is_empty() && knows.iter().any(|k| k == peerproto::SIDES) && self.may_read_session(yours, &key).is_ok() {
             let mut st = self.lock();
             if Self::is_linked(&st, from) {

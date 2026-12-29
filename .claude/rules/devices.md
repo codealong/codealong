@@ -107,6 +107,11 @@ The worker never imports the parent's board. `peerfeed.rs` qualifies bot cards a
 for windows. An already qualified parent keeps its own prefix. `devices.ts` resolves the address
 against both boards and the bot's current session for display only.
 
+`proto::BOT_ARCHIVE` gates archiving idle sessions from a linked bot's ask card (`ArchiveAsk` over
+`api::BOT_DESKTOP`, gated on both sides in `actions/linked.rs` `requires` and `peers/answer.rs`,
+and `app_only` / `require_window` on the sending window). Boundary bots and boundary sessions stay
+on their home machine.
+
 ## Terminals between Macs
 
 A Mac takes typing into its terminals, opening, sizing, reading and closing them

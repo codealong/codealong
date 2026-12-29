@@ -9,20 +9,21 @@
 //!   whether a worktree may go with it (`may_take_its_worktree`) come from the board (never the
 //!   bot's claim), and the choice's description becomes Codealong's words for what it does
 //!   (`described`), which older devices show in place of the card.
-//! - At your click (`pick_in`; calls.rs `bot_archive`, guarded by `app_only`), Codealong re-checks
+//! - At your click (`pick_in`; calls.rs `bot_archive`, guarded by `app_only`, locally or across a
+//!   linked desktop via `api::BOT_DESKTOP` / `proto::BOT_ARCHIVE`), Codealong re-checks
 //!   each selected session on the live board: still listed, still idle, still safe to archive, and
 //!   no new activity since the bot asked (`s.last_activity <= item.at`). Eligible ones are archived
 //!   in one batch (and cleaned up as Archive in a window does), the ask is answered in the bot's
 //!   conversation naming what was archived and what was kept, and the bot is told.
 //! - Nothing else picks it: answering the ask with the archive choice's label any other way (the
-//!   command, an agent, another device, or an older build) is refused (`refuses_answer`).
+//!   command, an agent, or an older build) is refused (`refuses_answer`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
 use codealong_peer::bots::{AskArchive, AskArchiveSession};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::voice;
@@ -182,7 +183,7 @@ pub fn described(a: &AskArchive) -> String {
         }
     };
     let worktrees = worktrees_said(&a.sessions).map(|w| format!(" {w}")).unwrap_or_default();
-    format!("Codealong archives {what}, picked in Codealong on the bot's machine.{worktrees}")
+    format!("Codealong archives {what}, picked in Codealong.{worktrees}")
 }
 
 /// What `described` says of the worktrees that may go with `sessions`, and of which sessions it's
@@ -243,14 +244,14 @@ pub fn refuses_answer(bot: &str, asked: &voice::OpenAsk, answers: &BTreeMap<Stri
         .values()
         .flatten()
         .any(|v| v.trim() == a.option)
-        .then(|| format!("“{}” archives sessions: it's picked on the ask's own card in Codealong on the bot's machine. Nothing else picks it.", a.option))
+        .then(|| format!("“{}” archives sessions: it's picked on the ask's own card in Codealong. Nothing else picks it.", a.option))
 }
 
 /// What a click on the archive card came to, as the window that asked shows it.
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "BotArchived"))]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Picked {
     /// One sentence to show on the card.
     pub message: String,

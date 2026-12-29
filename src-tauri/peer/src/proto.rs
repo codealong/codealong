@@ -244,6 +244,10 @@ pub const HEARD: &str = "heard-1";
 /// A Mac's word that its `api::BOT_DESKTOP` accepts starting or registering a quick-panel helper
 /// session under a bot across linked machines (`StartHelper`, `RegisterHelper`).
 pub const BOT_START_UNDER: &str = "bot-start-under-1";
+/// A Mac's word that its `api::BOT_DESKTOP` accepts archiving idle sessions offered on a bot's ask
+/// (`ArchiveAsk`, bots/archive.rs `pick_in`) at a linked window's click, and that its own
+/// `codealong` command never asks for it.
+pub const BOT_ARCHIVE: &str = "bot-archive-1";
 pub const REPLICA: &str = "desktop-replica-1";
 pub const DASHBOARDS: &str = "dashboard-replication-1";
 pub const TEAM_LINK: &str = "project-computer-1";
@@ -306,7 +310,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 54] = [PHONE_NOTICES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 55] = [PHONE_NOTICES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
