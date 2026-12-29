@@ -1,0 +1,126 @@
+/* Privacy checks card & per-account breakdown in Settings › Accounts, plus multi-check list in
+   the status bar's UsageCard hover popover. */
+
+.ca-privacy-intro,
+.ca-privacy-summary,
+.ca-privacy-status {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--ink-2);
+}
+
+.ca-privacy-fieldset {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ca-privacy-picker .ca-segctl {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.ca-privacy-tradeoff {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--attn-tint);
+  font: var(--type-meta);
+  color: var(--attn);
+}
+
+.ca-privacy-tradeoff > .ca-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ca-privacy-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--attn-tint);
+  font: var(--type-meta);
+  color: var(--attn);
+}
+
+.ca-privacy-status {
+  color: var(--pr-open);
+}
+
+.ca-kv dd.ca-acct-privacy {
+  display: grid;
+  gap: var(--space-1);
+  overflow: visible;
+  white-space: normal;
+}
+
+.ca-acct-privacy-head {
+  color: var(--ink-2);
+}
+
+.ca-privacy-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ca-privacy-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--ink-2);
+}
+
+.ca-privacy-item > .ca-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ca-privacy-item.is-ok > .ca-icon {
+  color: var(--pr-open);
+}
+
+.ca-privacy-item.is-attn {
+  color: var(--ink);
+}
+
+.ca-privacy-item.is-attn > .ca-icon {
+  color: var(--attn);
+}
+
+.ca-privacy-item.is-unknown > .ca-icon,
+.ca-privacy-item.is-opt,
+.ca-privacy-item.is-opt > .ca-icon {
+  color: var(--ink-3);
+}
+
+.ca-privacy-item-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ca-privacy-item-label {
+  font: var(--type-meta-strong);
+}
+
+.ca-training-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}

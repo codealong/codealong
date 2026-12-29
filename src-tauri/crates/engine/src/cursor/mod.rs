@@ -15,6 +15,7 @@ mod app;
 mod asks;
 mod cli_chats;
 mod export;
+mod privacy;
 pub mod session;
 mod usage;
 
@@ -82,6 +83,15 @@ pub fn app_db(home: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(crate::os::dirs::app_data(home.parent()?, "Cursor", "Cursor", "Roaming/Cursor").join("User/globalStorage").join(STATE_DB))
+}
+
+/// Cursor desktop's `User/settings.json` for the default `~/.cursor` account, or None for
+/// separate `CURSOR_CONFIG_DIR` CLI accounts.
+pub fn app_settings(home: &Path) -> Option<PathBuf> {
+    if file_name(home) != ".cursor" {
+        return None;
+    }
+    Some(crate::os::dirs::app_data(home.parent()?, "Cursor", "Cursor", "Roaming/Cursor").join("User/settings.json"))
 }
 
 /// The command that runs an account's command line: its own, when config.toml gives one.

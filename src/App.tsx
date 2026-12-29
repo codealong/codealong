@@ -155,7 +155,7 @@ export function App() {
   const boardRead = !!board && !board.loading;
 
   const chrome = useMainWindowChrome(board, toasts);
-  const { settings, openSettings, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, setDeleting, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, turnOffTraining, resetLimits, letExpire, updateCommandLine, openWindow } = chrome;
+  const { settings, openSettings, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, setDeleting, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, fixAccountPrivacy, resetLimits, letExpire, updateCommandLine, openWindow } = chrome;
   // Merge and done…'s dialog (ui/MergeDone.tsx), over whatever the window shows, so one GitHub
   // refused comes back in front of you.
   const mergingDone = useMergeDone(true);
@@ -1147,7 +1147,7 @@ export function App() {
         training={board?.training}
         load={board?.load}
         machines={devices?.enabled ? devices.devices : undefined}
-        onStopTraining={turnOffTraining}
+        onFixPrivacy={fixAccountPrivacy}
         resets={board?.resets} onUseReset={resetLimits} onLetExpire={letExpire}
         cliVersions={board?.cliVersions} onUpdateCli={updateCommandLine}
         onOpenUrl={(url) => openUrl(url).catch((e: unknown) => setToast(String(e)))}

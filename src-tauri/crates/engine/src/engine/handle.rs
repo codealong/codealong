@@ -1187,7 +1187,28 @@ impl Handle {
         let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?;
         let after = training::stop(a)?;
         let _ = self.tx.send(Msg::TrainingOne(crate::accountpoll::identity(a), after.clone()));
-        Ok(after)
+        Ok(training::compose(after, a, &cfg))
+    }
+
+    /// Fixes every fixable privacy setting required by `name`'s effective privacy level (cloud
+    /// training when on/unset, plus local harness settings), updating the board at once.
+    pub fn fix_privacy(&self, name: &str) -> Result<training::Training> {
+        let cfg = config::current()?;
+        let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?;
+        let cached = self.published.read().ok().and_then(|p| p.board.training.iter().find(|t| t.account == name).cloned());
+        let (updated_cloud, composed) = training::fix(a, &cfg, cached.as_ref())?;
+        if let Some(cloud) = updated_cloud {
+            let _ = self.tx.send(Msg::TrainingOne(crate::accountpoll::identity(a), cloud));
+        }
+        let _ = self.tx.send(Msg::PrivacyChanged);
+        Ok(composed)
+    }
+
+    /// Saves `[privacy] level` in config.toml and publishes it at once.
+    pub fn set_privacy_level(&self, level: config::PrivacyLevel) -> Result<()> {
+        config::save_privacy_level(level)?;
+        let _ = self.tx.send(Msg::SetPrivacyLevel(level));
+        Ok(())
     }
 
     /// Runs a one-click Chrome browser setup action for `name` (opening an extension listing,

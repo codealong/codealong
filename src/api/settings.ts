@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -251,6 +251,19 @@ export async function signIn(name: string): Promise<void> {
 export async function stopTraining(name: string): Promise<Training> {
   if (!inTauri) throw new Error('Turning training off needs the app.');
   return serverCall('stop_training', { name });
+}
+
+/** Fixes all fixable privacy settings for an account up to its effective privacy level,
+ *  answering where it stands after. */
+export async function fixPrivacy(name: string): Promise<Training> {
+  if (!inTauri) throw new Error('Fixing privacy settings needs the app.');
+  return serverCall('fix_privacy', { name });
+}
+
+/** Sets `[privacy] level` in config.toml without rewriting unrelated sections. */
+export async function setPrivacyLevel(level: PrivacyLevel): Promise<void> {
+  if (!inTauri) throw new Error('Saving privacy settings needs the app.');
+  await serverCall('set_privacy_level', { level });
 }
 
 /** Brings an account's command line up to date, answering how that went. It can take minutes. */

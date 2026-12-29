@@ -5,6 +5,7 @@
 //! from the service alone. See .claude/rules/opencode.md.
 
 mod export;
+mod privacy;
 pub mod session;
 
 use std::collections::{HashMap, HashSet};
@@ -1649,9 +1650,25 @@ impl crate::harness::Limits for OpenCode {
 }
 
 impl crate::harness::Training for OpenCode {
+    fn training_label(&self) -> &'static str {
+        "Provider training"
+    }
+
     /// The provider it sends your work to keeps that setting, not OpenCode.
     fn training(&self, account: &AccountCfg) -> crate::training::Training {
         crate::training::Training::unknown(account, "OpenCode sends your work to the providers it's signed in to, and each one's own settings say whether it trains on it.")
+    }
+
+    fn local_privacy(&self, account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+        privacy::read_local(account)
+    }
+
+    fn fix_local_privacy(&self, account: &AccountCfg, level: crate::config::PrivacyLevel) -> anyhow::Result<()> {
+        privacy::fix_local(account, level)
+    }
+
+    fn privacy_paths(&self, account: &AccountCfg) -> Vec<std::path::PathBuf> {
+        privacy::paths(account)
     }
 }
 
@@ -1879,56 +1896,10 @@ pub(crate) fn starts_skipping_in(account: &AccountCfg, cwd: &Path, user_home: &P
     allows_all
 }
 
-/// JSON with comments, as OpenCode takes its config (`opencode.jsonc`): `//` and `/* */` comments
-/// and commas before a closing bracket left out, strings as they are.
+/// JSON with comments, as OpenCode takes its config (`opencode.jsonc`): delegates to
+/// `jsonedit::strip_comments`.
 fn without_comments(text: &str) -> String {
-    // Each pass keeps strings whole: a `"` opens one outside a string, and a `\` in one keeps
-    // the character after it.
-    fn pass(text: &str, mut outside: impl FnMut(char, &mut std::iter::Peekable<std::str::Chars>, &mut String)) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut chars = text.chars().peekable();
-        let mut in_string = false;
-        while let Some(c) = chars.next() {
-            if in_string {
-                out.push(c);
-                match c {
-                    '\\' => out.extend(chars.next()),
-                    '"' => in_string = false,
-                    _ => {}
-                }
-            } else if c == '"' {
-                in_string = true;
-                out.push(c);
-            } else {
-                outside(c, &mut chars, &mut out);
-            }
-        }
-        out
-    }
-    let uncommented = pass(text, |c, chars, out| match (c, chars.peek()) {
-        ('/', Some('/')) => {
-            while chars.peek().is_some_and(|&n| n != '\n') {
-                chars.next();
-            }
-        }
-        ('/', Some('*')) => {
-            chars.next();
-            let mut last = ' ';
-            for n in chars.by_ref() {
-                if last == '*' && n == '/' {
-                    break;
-                }
-                last = n;
-            }
-        }
-        _ => out.push(c),
-    });
-    pass(&uncommented, |c, chars, out| {
-        let closes = || chars.clone().find(|n| !n.is_whitespace()).is_some_and(|n| n == '}' || n == ']');
-        if c != ',' || !closes() {
-            out.push(c);
-        }
-    })
+    crate::jsonedit::strip_comments(text)
 }
 
 #[cfg(test)]

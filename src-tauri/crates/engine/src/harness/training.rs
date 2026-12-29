@@ -1,15 +1,24 @@
-//! Whether the account's provider may train its models on what the account sends. Asked by
+//! Whether the account's provider may train its models on what the account sends, and its local
+//! privacy settings (error reporting, feedback, telemetry, sharing, update checks). Asked by
 //! training.rs.
 //!
 //! A capability of every harness's adapter (`Adapter` extends it).
 
+use std::path::PathBuf;
+
 use anyhow::{bail, Result};
 
 use super::Base;
-use crate::config::AccountCfg;
+use crate::config::{AccountCfg, PrivacyLevel};
 
-/// Whether the account's provider may train its models on what the account sends.
+/// Whether the account's provider may train its models on what the account sends, and its local
+/// privacy settings.
 pub trait Training: Base {
+    /// Short label for the account's cloud training check (`Model training`, `Privacy Mode`, …).
+    fn training_label(&self) -> &'static str {
+        "Model training"
+    }
+
     /// Whether the account's provider may train its models on what the account sends, as the
     /// provider says now (training.rs). It can take seconds.
     fn training(&self, account: &AccountCfg) -> crate::training::Training {
@@ -19,5 +28,24 @@ pub trait Training: Base {
     /// Turns training off for the account at its provider, where `training` says Codealong can.
     fn stop_training(&self, account: &AccountCfg) -> Result<()> {
         bail!("Codealong can't turn training off for {}; its provider's settings can.", account.name)
+    }
+
+    /// Local privacy settings checked offline from the account's config files and environment
+    /// (error reporting, feedback, analytics, sharing, update checks…). Fast; never makes network
+    /// calls.
+    fn local_privacy(&self, _account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+        Vec::new()
+    }
+
+    /// Applies every fixable local privacy setting required up to `level` for `account`.
+    /// Never weakens stricter settings the user already configured.
+    fn fix_local_privacy(&self, _account: &AccountCfg, _level: PrivacyLevel) -> Result<()> {
+        Ok(())
+    }
+
+    /// Local config files whose modification changes `local_privacy` for `account`, so the engine
+    /// detects manual edits on disk without re-polling providers.
+    fn privacy_paths(&self, _account: &AccountCfg) -> Vec<PathBuf> {
+        Vec::new()
     }
 }

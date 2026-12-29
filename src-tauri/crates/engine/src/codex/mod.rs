@@ -22,6 +22,7 @@ mod export;
 mod mcp;
 pub mod ipc;
 mod models;
+mod privacy;
 mod queue;
 mod reader;
 mod resets;

@@ -121,7 +121,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
 
   // What the usage bar, its notices and Settings ask for an account (accountActs.ts): each says how
   // it went in a toast.
-  const { editConfig, startSignIn, turnOffTraining, resetLimits, letExpire, updateCommandLine } = accountActsOf({ report, track });
+  const { editConfig, startSignIn, turnOffTraining, fixAccountPrivacy, resetLimits, letExpire, updateCommandLine } = accountActsOf({ report, track });
 
   const openWindow = useCallback(
     (name: string, another = false) => {
@@ -168,6 +168,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     editConfig,
     startSignIn,
     turnOffTraining,
+    fixAccountPrivacy,
     resetLimits,
     letExpire,
     updateCommandLine,

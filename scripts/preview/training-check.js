@@ -49,7 +49,7 @@
       return until(function () { return !card(); }, 3000);
     })
     .then(function () {
-      check('Turn off training asks for it and puts the card away', sent('stop_training').some(function (a) { return a.name === 'claude'; }), JSON.stringify(sent('stop_training')));
+      check('Turn off training asks for it and puts the card away', sent('fix_privacy').some(function (a) { return a.name === 'claude'; }), JSON.stringify(sent('fix_privacy')));
       return until(function () { return toast().indexOf('Training is off for claude.') >= 0; }, 3000);
     })
     .then(function () {

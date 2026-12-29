@@ -54,10 +54,13 @@ changed argument is written here in the same change.
 - `--snapshot --found`: accounts on this Mac that config.toml doesn't list.
 - `--snapshot --config`: the settings and config.toml, as Settings gets them.
 - `--snapshot --setup`: what the setup wizard offers (setup.rs).
-- `--snapshot --training`: whether each account's provider may train on it, asked of each
-  provider now (training.rs).
+- `--snapshot --training`: whether each account's provider may train on it and how its local
+  privacy settings stand against `[privacy] level` (and any boundary override) (training.rs).
 - `--snapshot --training-off <account>`: turns training off for the account at its provider, as
   the usage bar's flag does, and prints where it stands after. **Real.**
+- `--snapshot --privacy-fix <account>`: fixes every fixable privacy setting required by the
+  account's effective privacy level (cloud training and local harness settings) and prints where
+  it stands after. **Real.**
 - `--snapshot --resets`: the limit resets each account holds, read live (resets.rs).
 - `--snapshot --use-reset <account> [credit id]`: uses one of the account's limit resets, the one
   named or else the first to expire, as the usage bar's card does. **Real:** it spends the reset,

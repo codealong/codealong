@@ -77,6 +77,18 @@ impl crate::harness::Training for ClaudeCode {
     fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
         stop(account)
     }
+
+    fn local_privacy(&self, account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+        super::privacy::read_local(account)
+    }
+
+    fn fix_local_privacy(&self, account: &AccountCfg, level: crate::config::PrivacyLevel) -> anyhow::Result<()> {
+        super::privacy::fix_local(account, level)
+    }
+
+    fn privacy_paths(&self, account: &AccountCfg) -> Vec<std::path::PathBuf> {
+        super::privacy::paths(account)
+    }
 }
 
 

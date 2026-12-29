@@ -2186,6 +2186,11 @@ decisions?: string,
  */
 emblems?: string, 
 /**
+ * Privacy check level override for accounts in this boundary (`off`, `no-training`,
+ * `private`, `no-telemetry`, or `strict`); unset inherits `[privacy] level`.
+ */
+privacy?: PrivacyLevel, 
+/**
  * With `[paging] session_link` on, a page or a notification of one of its sessions links to
  * that session, which sends the session's key (harness, account name and id) to the paging
  * service. Off, the link opens Queue and names none. Never its title or words, either way.
@@ -2508,6 +2513,11 @@ export type Config = { scan: Array<string>, apps: AppsCfg, appearance: Appearanc
  * unless an account overrides them.
  */
 harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, 
+/**
+ * Account privacy check level (`[privacy]`, default `private`), inherited by every account
+ * unless its boundary sets a `privacy` override.
+ */
+privacy: PrivacyCfg, 
 /**
  * Trust boundaries (`[[boundaries]]`, boundary.rs): disjoint sets of accounts whose sessions
  * keep what they say among themselves and where their words may go (decision model, emblems).
@@ -5803,6 +5813,45 @@ cache_write?: number | null,
 cache_write_1h?: number | null, };
 
 export type PrimaryBy = "picked" | "pushed" | "opened" | "started" | "helper" | "other";
+
+export type PrivacyCfg = { level: PrivacyLevel, };
+
+export type PrivacyCheck = { 
+/**
+ * Stable identifier within an account (`training`, `error-reporting`, `feedback-survey`, …).
+ */
+id: string, 
+/**
+ * Plain-word label shown in Settings and the status-bar popover.
+ */
+label: string, 
+/**
+ * Lowest `PrivacyLevel` at which this check must be `State::Off`.
+ */
+level: PrivacyLevel, state: TrainingState, 
+/**
+ * Why it stands where it does and where the setting lives.
+ */
+note: string, 
+/**
+ * Notable side effect of turning this setting off (e.g. Claude `DISABLE_TELEMETRY` disabling
+ * Remote Control and live feature flags).
+ */
+sideEffect?: string, 
+/**
+ * True when Codealong can fix this setting itself.
+ */
+canFix: boolean, 
+/**
+ * Optional provider page where a person can change it by hand.
+ */
+url?: string, 
+/**
+ * True for local file/env checks (fast, offline); false for cloud provider checks.
+ */
+local: boolean, };
+
+export type PrivacyLevel = "off" | "no-training" | "private" | "no-telemetry" | "strict";
 
 export type Profile = { id: string, name: string, };
 
@@ -9306,7 +9355,12 @@ export type ToolOutput = { output: string,
  */
 clipped?: boolean, };
 
-export type Training = { account: string, state: TrainingState, 
+export type Training = { account: string, 
+/**
+ * Cloud model-training setting's own state (also represented as the `training` entry in
+ * `checks`).
+ */
+state: TrainingState, 
 /**
  * Why, in words: what the setting is called and where it is, or why the plan is never
  * trained on, or why it couldn't be read.
@@ -9321,14 +9375,26 @@ canStop: boolean,
  */
 url: string | null, 
 /**
- * When it was read. A read that couldn't tell keeps the last answer that could, and its
- * time, with why in `stale`.
+ * When the cloud setting was read. A read that couldn't tell keeps the last answer that
+ * could, and its time, with why in `stale`.
  */
 asOf: number | null, 
 /**
- * Why the latest read couldn't tell, when this is an older answer kept.
+ * Why the latest cloud read couldn't tell, when this is an older answer kept.
  */
-stale?: string | null, };
+stale?: string | null, 
+/**
+ * Effective privacy level applied to this account (`[privacy] level` or its boundary's).
+ */
+level?: PrivacyLevel, 
+/**
+ * Name of the boundary overriding `level`, if any.
+ */
+boundary?: string, 
+/**
+ * All privacy checks for this account (cloud model training + local harness settings).
+ */
+checks?: Array<PrivacyCheck>, };
 
 export type TrainingState = "on" | "off" | "unset" | "unknown";
 

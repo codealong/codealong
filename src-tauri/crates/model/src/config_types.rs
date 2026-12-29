@@ -15,6 +15,55 @@ pub use crate::transcript_archive::{
     ArchiveAction, ArchiveAuth, ArchiveOverview, ArchiveProjectStatus, ArchiveProvider, ArchiveRunSummary, ArchiveSessionResult, ArchiveTargetCfg, ArchiveTargetStatus, ProjectArchiveCfg, RedactMode, TranscriptArchiveCfg,
 };
 
+/// How strictly Codealong checks each account's provider and local privacy settings (`[privacy]
+/// level`, or per-boundary `privacy` on `[[boundaries]]`). Levels are ordered from least to most
+/// restrictive so a check required at `level` applies whenever `check.level <= effective_level`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum PrivacyLevel {
+    /// Don't flag privacy settings in the usage bar.
+    Off,
+    /// Only check that providers don't train models on your work (and don't auto-share sessions).
+    NoTraining,
+    /// No model training, error/crash reports, feedback/survey prompts, session sharing, or
+    /// zero-side-effect telemetry (keeps Claude Code Remote Control and feature flags working).
+    #[default]
+    Private,
+    /// Everything in `private` plus disable all usage telemetry (in Claude Code, this also
+    /// disables live feature flags and Remote Control).
+    NoTelemetry,
+    /// Cut off all non-essential background traffic: feature flags, update checks, and
+    /// non-essential services.
+    Strict,
+}
+
+impl PrivacyLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PrivacyLevel::Off => "off",
+            PrivacyLevel::NoTraining => "no-training",
+            PrivacyLevel::Private => "private",
+            PrivacyLevel::NoTelemetry => "no-telemetry",
+            PrivacyLevel::Strict => "strict",
+        }
+    }
+}
+
+/// Account privacy checks (`[privacy]` in config.toml).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct PrivacyCfg {
+    #[serde(default)]
+    pub level: PrivacyLevel,
+}
+
+impl Default for PrivacyCfg {
+    fn default() -> Self {
+        PrivacyCfg { level: PrivacyLevel::Private }
+    }
+}
+
 /// Where this machine stands for the automations your machines share (PR reviews, `RunsOn::One`
 /// schedules): a first choice runs them whenever it can (unless strained while another isn't), a
 /// backup runs them when no first choice can or a first choice is strained, and `never` never runs

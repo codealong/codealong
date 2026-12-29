@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { emblemsLabel, outsideMembers } from '../../boundary';
 import { choices, decisionsOf, forBoundary } from '../../decisions';
 import { draws } from '../../harness';
-import type { BoundaryCfg, Config, Profile, SignIn } from '../../types';
+import { PRIVACY_LEVELS, privacyLevelLabel } from '../../training';
+import type { BoundaryCfg, Config, PrivacyLevel, Profile, SignIn } from '../../types';
 import { Button, CheckBox, cx, Dialog } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
 import type { PaneProps } from './shared';
@@ -20,12 +21,14 @@ interface BoundaryDraft {
   decisions: string;
   /** Emblems policy: '' for auto inside boundary, an account name in `accounts`, 'emoji', or 'none'. */
   emblems: string;
+  /** Optional privacy check level override: '' inherits `[privacy] level`. */
+  privacy: '' | PrivacyLevel;
 }
 
 /** What's saved for `draft`. `was`, the boundary it edits, keeps what only config.toml sets
  *  (`session_link`). */
 function draftToEntry(draft: BoundaryDraft, was?: BoundaryCfg): BoundaryCfg {
-  return {
+  const entry: BoundaryCfg = {
     ...was,
     name: draft.name.trim(),
     accounts: draft.accounts,
@@ -33,6 +36,16 @@ function draftToEntry(draft: BoundaryDraft, was?: BoundaryCfg): BoundaryCfg {
     decisions: draft.decisions || undefined,
     emblems: draft.emblems || undefined,
   };
+  if (draft.privacy) entry.privacy = draft.privacy;
+  else delete entry.privacy;
+  return entry;
+}
+
+function privacyOptions(globalLevel: PrivacyLevel): Profile[] {
+  return [
+    { id: '', name: `Inherit default (${privacyLevelLabel(globalLevel)})` },
+    ...PRIVACY_LEVELS.map((l) => ({ id: l.id, name: l.label })),
+  ];
 }
 
 function emblemOptions(cfg: Config, accounts: string[]): Profile[] {
@@ -74,6 +87,8 @@ function BoundaryDialog({
   };
   const emblemProfiles = emblemOptions(cfg, draft.accounts);
   const emblemValue = emblemProfiles.some((p) => p.id === draft.emblems) ? draft.emblems : '';
+  const globalPrivacy: PrivacyLevel = cfg.privacy?.level ?? 'private';
+  const privacyProfiles = privacyOptions(globalPrivacy);
   return (
     <Dialog
       lifted
@@ -150,6 +165,11 @@ function BoundaryDialog({
             <ProfileSelect value={emblemValue} profiles={emblemProfiles} onChange={(emblems) => setDraft({ ...draft, emblems })} />
             <small>When Drawn emblems are on (Settings › Appearance), Auto picks a qualifying drawing account inside this boundary; or pin one here, switch this boundary to Emoji, or turn them off.</small>
           </label>
+          <label className="ca-field">
+            <span>Privacy checks</span>
+            <ProfileSelect value={draft.privacy} profiles={privacyProfiles} onChange={(p) => setDraft({ ...draft, privacy: p as '' | PrivacyLevel })} />
+            <small>Overrides the global privacy check level in Settings › Accounts for accounts in this boundary. Leave on Inherit to follow the global setting.</small>
+          </label>
         </fieldset>
       </div>
       {error && (
@@ -219,6 +239,12 @@ export function BoundariesPane({
                     <dd>{forBoundary(b) ?? 'none'}</dd>
                     <dt>Emblems</dt>
                     <dd>{emblemsLabel(b)}</dd>
+                    {b.privacy && (
+                      <>
+                        <dt>Privacy</dt>
+                        <dd>{privacyLevelLabel(b.privacy)}</dd>
+                      </>
+                    )}
                   </dl>
                   {outsideMembers(b, signIns).map((o) => (
                     <p key={o.account} className="ca-acct-note">
@@ -237,6 +263,7 @@ export function BoundariesPane({
                           require_commercial: b.require_commercial,
                           decisions: b.decisions?.trim() ?? '',
                           emblems: b.emblems?.trim() ?? '',
+                          privacy: b.privacy ?? '',
                         })
                       }
                     >
@@ -266,6 +293,7 @@ export function BoundariesPane({
                   require_commercial: true,
                   decisions: '',
                   emblems: '',
+                  privacy: '',
                 })
               }
             >

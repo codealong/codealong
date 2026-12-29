@@ -1184,7 +1184,7 @@ fn start_under_validates_boundaries_and_queues_non_waking_notice() {
     let dir = support("start-under-bot");
     let mut cfg = atlas();
     cfg.accounts.push(crate::config::AccountCfg { name: "corp".into(), ..cfg.accounts[0].clone() });
-    cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, decisions: None, emblems: None, session_link: false });
+    cfg.boundaries.push(crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["corp".into()], require_commercial: false, ..Default::default() });
     let active = crate::bots::Item { bot: Bot { account: "atlas".into(), ..bot("b-1", "coord") }, ..Default::default() };
     let archived = crate::bots::Item { bot: Bot { archived_at: Some(100), ..bot("b-2", "old") }, ..Default::default() };
     let board = Board { bots: vec![active, archived], ..Board::default() };

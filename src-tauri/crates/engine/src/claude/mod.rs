@@ -30,6 +30,7 @@ mod mode;
 mod names;
 pub mod peer;
 mod pending;
+mod privacy;
 mod reader;
 mod questions;
 mod registry;

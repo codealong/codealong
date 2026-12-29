@@ -48,7 +48,7 @@ fn resolve_populates_titles_and_rejects_active_bot_remote_or_boundary_veiled_ses
     let acct = |name: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/tmp/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
     cfg.accounts.push(acct("claude"));
     cfg.accounts.push(acct("work"));
-    cfg.boundaries.push(BoundaryCfg { name: "corp".into(), accounts: vec!["work".into()], require_commercial: false, decisions: None, emblems: None, session_link: false });
+    cfg.boundaries.push(BoundaryCfg { name: "corp".into(), accounts: vec!["work".into()], require_commercial: false, ..Default::default() });
 
     let caller = session("claude:claude:bot");
     let ready = idle_session("claude:claude:ready", "Cleanup task", NOW - 60_000);

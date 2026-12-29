@@ -1,0 +1,61 @@
+{
+  "training": [
+    {
+      "account": "claude",
+      "state": "off",
+      "note": "Help improve Claude is off.",
+      "canStop": false,
+      "url": "https://claude.ai/settings/data-privacy-controls",
+      "readAgo": 4,
+      "level": "private",
+      "boundary": "work",
+      "checks": [
+        { "id": "training", "label": "Model training", "level": "no-training", "state": "off", "note": "Help improve Claude is off.", "canFix": false, "url": "https://claude.ai/settings/data-privacy-controls", "local": false },
+        { "id": "error-reporting", "label": "Error reporting", "level": "private", "state": "on", "note": "DISABLE_ERROR_REPORTING is unset in ~/.claude/settings.json.", "canFix": true, "local": true },
+        { "id": "feedback-survey", "label": "Feedback surveys", "level": "private", "state": "on", "note": "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY is unset in ~/.claude/settings.json.", "canFix": true, "local": true },
+        { "id": "feedback-command", "label": "Feedback command", "level": "private", "state": "off", "note": "DISABLE_FEEDBACK_COMMAND=1 in ~/.claude/settings.json.", "canFix": true, "local": true },
+        { "id": "telemetry", "label": "Usage telemetry", "level": "no-telemetry", "state": "on", "note": "DISABLE_TELEMETRY is unset.", "sideEffect": "Disabling Claude Code telemetry also turns off live feature flags and Remote Control.", "canFix": true, "local": true }
+      ]
+    },
+    {
+      "account": "codex",
+      "state": "off",
+      "note": "Improve the model for everyone is off in ChatGPT's data controls.",
+      "canStop": false,
+      "url": "https://chatgpt.com/#settings/DataControls",
+      "readAgo": 4,
+      "level": "private",
+      "checks": [
+        { "id": "training", "label": "Model training", "level": "no-training", "state": "off", "note": "Improve the model for everyone is off in ChatGPT's data controls.", "canFix": false, "url": "https://chatgpt.com/#settings/DataControls", "local": false },
+        { "id": "analytics", "label": "Analytics", "level": "private", "state": "off", "note": "[analytics] enabled = false in ~/.codex/config.toml.", "canFix": true, "local": true },
+        { "id": "feedback", "label": "Feedback uploads", "level": "private", "state": "off", "note": "[feedback] enabled = false in ~/.codex/config.toml.", "canFix": true, "local": true },
+        { "id": "update-check", "label": "Startup update checks", "level": "strict", "state": "on", "note": "check_for_update_on_startup is unset in ~/.codex/config.toml.", "canFix": true, "local": true }
+      ]
+    },
+    {
+      "account": "cursor",
+      "state": "off",
+      "note": "Privacy Mode is on: Cursor doesn't train on your code.",
+      "canStop": false,
+      "url": "https://cursor.com/dashboard?tab=settings&openPrivacy=true",
+      "readAgo": 4,
+      "level": "private",
+      "checks": [
+        { "id": "training", "label": "Privacy Mode", "level": "no-training", "state": "off", "note": "Privacy Mode is on: Cursor doesn't train on your code.", "canFix": false, "url": "https://cursor.com/dashboard?tab=settings&openPrivacy=true", "local": false },
+        { "id": "desktop-telemetry", "label": "Desktop telemetry", "level": "private", "state": "on", "note": "telemetry.telemetryLevel is unset in Cursor User/settings.json.", "canFix": true, "local": true }
+      ]
+    },
+    {
+      "account": "opencode",
+      "state": "unknown",
+      "note": "OpenCode sends your work to the providers it's signed in to, and each one's own settings say whether it trains on it.",
+      "canStop": false,
+      "url": null,
+      "level": "private",
+      "checks": [
+        { "id": "training", "label": "Model training", "level": "no-training", "state": "unknown", "note": "OpenCode sends your work to the providers it's signed in to, and each one's own settings say whether it trains on it.", "canFix": false, "local": false },
+        { "id": "session-sharing", "label": "Session sharing", "level": "private", "state": "off", "note": "share is disabled in ~/.config/opencode/opencode.json.", "canFix": true, "local": true }
+      ]
+    }
+  ]
+}
