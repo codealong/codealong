@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
+import { Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { closeBotDialog, openBotDialog } from '../botDialog';
 import { FIRST_RUN, JOBS } from '../botJobs';
@@ -12,7 +13,11 @@ import { BotPageHost } from './MainDialogs';
 Element.prototype.scrollIntoView ??= () => {};
 
 const roots: Root[] = [];
+/** Called each time React has put a change on the page, before any effect of it runs: what a slow
+ *  machine can show, and take a key press in. */
+let onCommit = () => {};
 afterEach(() => {
+  onCommit = () => {};
   act(() => { closeBotDialog(); closeBotDialog(); });
   for (const r of roots.splice(0)) act(() => r.unmount());
 });
@@ -41,7 +46,7 @@ async function page(board: Partial<Board> = {}) {
   const root = createRoot(el);
   roots.push(root);
   const shown = vi.fn();
-  const draw = (over: Partial<Board> = board) => act(() => root.render(<BotPageHost board={fx.board({ bots: [], ...over })} devices={null} now={fx.NOW} back="Sessions" report={{ error: () => {}, info: () => {} }} onShowSchedule={() => {}} onShowBot={shown} onShowSession={() => {}} />));
+  const draw = (over: Partial<Board> = board) => act(() => root.render(<Profiler id="page" onRender={() => onCommit()}><BotPageHost board={fx.board({ bots: [], ...over })} devices={null} now={fx.NOW} back="Sessions" report={{ error: () => {}, info: () => {} }} onShowSchedule={() => {}} onShowBot={shown} onShowSession={() => {}} /></Profiler>));
   draw();
   act(() => openBotDialog('new'));
   await settle();
@@ -211,6 +216,36 @@ describe('the rest worked out from your words', () => {
     act(() => p.el.querySelector('form')!.requestSubmit());
     await settle();
     expect(p.made()).toMatchObject([{ bot: { name: 'Atlas updates', prompt: DRAFT.instructions, folder: atlas.path, account: 'kestrel' }, wakes: [{ rule: 'thu 16:00' }] }]);
+  });
+
+  it('shows its instructions as its name and face come, never those over the words you wrote', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    engine.answer('draft_bot', DRAFT);
+    write(p.box(), WORDS);
+    const seen = new Set<string>();
+    onCommit = () => seen.add([p.name().value, p.el.querySelector('.ca-botdlg-face .ca-emblem')?.textContent, p.box().value].join(' | '));
+    click(fillIn(p.el));
+    await settle();
+    const filled = `${DRAFT.name} | ${DRAFT.emoji} | ${DRAFT.instructions}`;
+    expect([...seen].filter((s) => s.startsWith(DRAFT.name))).toEqual([filled]);
+    seen.clear();
+    click(byText(p.el, 'button', 'Back to your words'));
+    expect([...seen].filter((s) => !s.endsWith(WORDS)), 'nor the other way round').toEqual([]);
+    expect(seen.size).toBeGreaterThan(0);
+  });
+
+  it('keeps its instructions where the box is left just as they come', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    engine.answer('draft_bot', DRAFT);
+    write(p.box(), WORDS);
+    onCommit = () => {
+      if (p.name().value !== DRAFT.name) return;
+      onCommit = () => {};
+      p.box().dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    };
+    click(fillIn(p.el));
+    await settle();
+    expect([p.name().value, p.box().value]).toEqual([DRAFT.name, DRAFT.instructions]);
   });
 
   it('leaves what you set yourself as you set it', async () => {
