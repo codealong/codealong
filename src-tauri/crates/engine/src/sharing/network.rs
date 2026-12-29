@@ -185,7 +185,7 @@ pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Op
         let own = r.publication.project_view(&cfg, &engine.board());
         view.local_keys = own.keys;
         view.active.retain(|a| a.member != local.me);
-        view.active.push(TeamActivity { member: local.me.clone(), feed: own.feed, presence: l.presence(now) });
+        view.active.push(TeamActivity { member: local.me.clone(), feed: own.feed, presence: r.presence(l, now) });
     }
     Ok(Some(view))
 }
@@ -717,7 +717,7 @@ impl Service {
                 let (feed, oversized) = self.activity(&publication)?;
                 return self.sync_replicated(project, room, &publication, feed, oversized);
             }
-            (local.me.clone(), r.clone(), l.presence(now_ms()), l.version.clone(), l.sent.clone())
+            (local.me.clone(), r.clone(), r.presence(l, now_ms()), l.version.clone(), l.sent.clone())
         };
         if let Some((name, secret)) = r.waiting {
             let req = if r.history.is_some() { ProjectRequest::Enroll { room: room.into(), name, secret } }

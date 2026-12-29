@@ -115,6 +115,17 @@ export function teamPresence(to: Destination, detail: 'members' | TeamTopic | un
   return { looking, typing: !!looking && topicKey(looking) === typing };
 }
 
+/** What a member's computer shares, for Members: what it says it chose (`shares`, none from a
+ *  Codealong that doesn't say), and how many sessions and dashboards that comes to. A computer
+ *  that's offline has them as it last shared them. */
+export function sharing(v: TeamView, device: string) {
+  const active = v.active.find((a) => a.member === device);
+  const from = active ?? v.cached?.find((a) => a.member === device);
+  // One that worked in two worktrees is in both.
+  const sessions = new Set(from?.feed.worktrees.flatMap((w) => w.sessions.map((s) => s.id))).size;
+  return { online: !!active, choices: from?.presence.shares, sessions, dashboards: from?.presence.dashboards?.length ?? 0 };
+}
+
 export function person(v: TeamView, id: string) {
   return v.members.find((m) => m.id === personId(v, id))?.name ?? v.identity?.former?.[id] ?? 'Former member';
 }

@@ -44,6 +44,7 @@
   message('update', 'one', general, 'The invoice change is ready to review.', null);
   view.unread = ['private', 'answer'];
   view.active[1].presence.looking = topic;
+  view.active[1].presence.shares = {activity: true, titles: true, conversations: true, files: false, helpers: false, titlesOnly: false, todos: false};
   window.teamFixture = view;
   // Sam's session as Sessions lists it beside yours (fake-tauri.js `teammateLane`), whose
   // discussion Team opens there.

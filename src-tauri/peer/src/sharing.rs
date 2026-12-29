@@ -169,6 +169,27 @@ pub struct TeamPresence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub dashboards: Option<Vec<SharedDashboard>>,
+    /// What this computer chose to share with the team, said while it's online as its bots are. None
+    /// from a build that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub shares: Option<ShareChoices>,
+}
+
+/// What a computer shares with the team, as its person chose in Sharing: whether, and never of what.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct ShareChoices {
+    /// Worktrees, PRs and sessions, which the rest goes with.
+    pub activity: bool,
+    pub titles: bool,
+    pub conversations: bool,
+    pub files: bool,
+    pub helpers: bool,
+    /// The work of its bots and protected accounts, by title alone.
+    pub titles_only: bool,
+    pub todos: bool,
 }
 
 /// A dashboard a computer shares with the team, for teammates to read: by an id that belongs to one

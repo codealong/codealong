@@ -7996,6 +7996,16 @@ folders: Array<SetupFolder>, };
 
 export type Severity = "normal" | "warning" | "critical";
 
+export type ShareChoices = { 
+/**
+ * Worktrees, PRs and sessions, which the rest goes with.
+ */
+activity: boolean, titles: boolean, conversations: boolean, files: boolean, helpers: boolean, 
+/**
+ * The work of its bots and protected accounts, by title alone.
+ */
+titlesOnly: boolean, todos: boolean, };
+
 export type SharePreview = { scope: string, feed: ProjectFeed, };
 
 export type SharedBot = { id: string, name: string, emoji?: string, };
@@ -8884,7 +8894,12 @@ bots?: Array<SharedBot>,
  * knows, and from a computer before 2026-12-23: a copy kept of one is let go only once its
  * computer says it isn't among these.
  */
-dashboards?: Array<SharedDashboard>, };
+dashboards?: Array<SharedDashboard>, 
+/**
+ * What this computer chose to share with the team, said while it's online as its bots are. None
+ * from a build that doesn't say.
+ */
+shares?: ShareChoices, };
 
 export type TeamSessionSummary = { id: string, project: string, person: string, repo: string, branch: string | null, pr: number | null, title: string | null, status: Status, lastActivity: number, offline: boolean, };
 
