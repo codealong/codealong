@@ -1098,7 +1098,7 @@ grows.
 - **After editing:** run `codealong config check`. It applies the app's own checks, which
   catch what TOML alone won't: duplicate names, a shared `home`, an unknown harness, empty
   entries, a shortcut that isn't one (it needs Control, Option or Command). `codealong config check <file>` checks a draft before you put it in place.
-  It passes a name it doesn't know, so see that `config show --json` has what you set.
+  Read its `warnings` too: a name no setting has (misspelt, or in the wrong table) does nothing.
 
 ## Don'ts
 
