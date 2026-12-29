@@ -588,7 +588,8 @@ export function WaitingWork({ engineBoard, board, devices, deviceLanes, project,
       ) : !board || board.loading ? (
         <Reading what="Reading sessions…" place="waiting" server />
       ) : (
-        end
+        // Said once: by the list, when there's one with no rows.
+        (!list || queue.length > 0) && end
       )}
       {askingHelpers.dialog}
     </div>
