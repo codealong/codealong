@@ -11,6 +11,7 @@ paths:
   - "src-tauri/crates/engine/src/claude/mcp.rs"
   - "src-tauri/crates/engine/src/claude/seed.rs"
   - "src-tauri/crates/engine/src/claude/training.rs"
+  - "src-tauri/crates/engine/src/claude/privacy.rs"
   - "src-tauri/crates/engine/src/claude/app.rs"
   - "src-tauri/crates/engine/src/claude/applog.rs"
 ---
