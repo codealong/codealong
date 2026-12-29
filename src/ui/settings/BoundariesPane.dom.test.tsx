@@ -220,4 +220,46 @@ describe('BoundariesPane', () => {
     expect(document.querySelector('.ca-routingdlg')).toBeNull();
     expect(onSettingsClose).not.toHaveBeenCalled();
   });
+
+  it('sets a per-boundary privacy override and clears it back to inherit default', async () => {
+    const saved: Config[] = [];
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    });
+    await settle();
+
+    // Inheriting global default hides the Privacy row on the boundary card.
+    expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Privacy');
+
+    act(() => button('Edit').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const privacySelect = modal.querySelectorAll<HTMLSelectElement>('select')[2];
+    expect(Array.from(privacySelect.options).map((o) => o.value)).toEqual(['', 'off', 'no-training', 'private', 'no-telemetry', 'strict']);
+    expect(privacySelect.options[0].textContent).toBe('Inherit default (Private)');
+
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(privacySelect, 'strict');
+      privacySelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => button('Save boundary', modal).click());
+    await settle();
+
+    expect(saved[0].boundaries?.[0]).toMatchObject({ name: 'authorized', privacy: 'strict' });
+    expect(document.querySelector('.ca-ucard')?.textContent).toContain('PrivacyStrict');
+
+    // Reset back to inherit default and verify the privacy key is dropped.
+    act(() => button('Edit').click());
+    const modal2 = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const privacySelect2 = modal2.querySelectorAll<HTMLSelectElement>('select')[2];
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(privacySelect2, '');
+      privacySelect2.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => button('Save boundary', modal2).click());
+    await settle();
+
+    expect(saved[1].boundaries?.[0]).not.toHaveProperty('privacy');
+    expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Privacy');
+  });
 });

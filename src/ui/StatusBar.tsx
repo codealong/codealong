@@ -43,8 +43,9 @@ import { alsoUpdated, behind, cliVersionOf, updateText, updateTitle, versionWord
 import { agoPhrase, resetsPhrase, untilShort } from '../format';
 import { usageNote } from '../harness';
 import { held, offered, resetsTitle, usable, USED_TITLE, usedLately } from '../resets';
-import { cardTitle, flagged, readNote, trainingOf } from '../training';
+import { cardTitle, flagged, flagSummary, trainingOf } from '../training';
 import type { CliVersion, DeviceView, Harness, Load, Meter, Resets, Severity, Training, Usage } from '../types';
+import { UsageCardPrivacy } from './AccountPrivacy';
 import { AccountResets, resetsLabel, useResetNews } from './AccountResets';
 import { Pulse } from './Pulse';
 import { Button, cx, Icon } from './primitives';
@@ -234,7 +235,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
       className={cx('ca-uchip', fit === 'tight' && 'is-tight', stale && 'is-stale', training && 'is-training', sort?.className)}
       style={sort?.style}
       title={measure || peeks ? undefined : `${about}. Show what it used and cost`}
-      aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${training.note}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}${usedReset ? `. ${USED_TITLE}` : ''}${updates ? `. ${runs}` : ''}`}
+      aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${flagSummary(training)}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}${usedReset ? `. ${USED_TITLE}` : ''}${updates ? `. ${runs}` : ''}`}
       onClick={onOpen}
       onPointerDown={sort?.onPointerDown}
       onMouseEnter={peeks ? (e) => onPeek?.(e.currentTarget) : undefined}
@@ -297,9 +298,9 @@ interface CardProps {
   anchor: HTMLElement;
   /** Its limits are shown: the chip shows only the one closest to running out. */
   meters: boolean;
-  /** Its provider may train on it: why, and what to do about it. */
+  /** Its provider may train on it, or local privacy checks fail: why, and what to do about it. */
   training?: Training;
-  onStopTraining?: (account: string) => void;
+  onFixPrivacy?: (account: string) => void;
   /** The limit resets it holds. */
   resets?: Resets;
   /** It's close to a limit (`offered`): the card offers Use a reset, and until then says it will. */
@@ -328,7 +329,7 @@ interface CardProps {
  *  may train on, why, with Turn off training and Open settings; for one holding limit resets,
  *  how many and when they run out, with Use a reset once a limit is close, which asks first since
  *  it spends one; and for one whose command line has a newer version out, that with Update. Its limits are only a picture: the chip's label already reads them out. */
-function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining, resets: r, offersReset = false, onUseReset, onLetExpire, usedReset, onClose, version, others = [], onUpdateCli, onOpenUrl, onEnter, onLeave }: CardProps) {
+function UsageCard({ usage: u, now, anchor, meters, training: t, onFixPrivacy, resets: r, offersReset = false, onUseReset, onLetExpire, usedReset, onClose, version, others = [], onUpdateCli, onOpenUrl, onEnter, onLeave }: CardProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Over the chip, as the bar is at the window's foot, kept inside the window: no taller than the
   // room over the chip, so it never covers the chip or runs off the window's foot.
@@ -344,7 +345,6 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining,
   const email = u.signedInAs?.email;
   const asOf = asOfPhrase(u, now);
   const runs = versionWords(u.harness, version);
-  const read = t && readNote(t, now);
   const newer = behind(version) ? version : undefined;
   const acts = !!t || (offersReset && usable(r)) || !!newer || !!onClose;
   return createPortal(
@@ -365,30 +365,7 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining,
         </div>
         {email && <div className="ca-ucard-email">{email}</div>}
       </div>
-      {t && (
-        <div className="ca-training">
-          <div className="ca-training-title">
-            <Icon name="shield-off" size={14} stroke={2} />
-            <span>{cardTitle(t)}</span>
-          </div>
-          <div className="ca-training-text">{t.note.replace(/`/g, '')}</div>
-          {read && <div className="ca-training-asof">{read}</div>}
-          {(t.url || t.canStop) && (
-            <div className="ca-training-foot">
-              {t.url && (
-                <Button size="sm" variant={t.canStop ? 'secondary' : 'primary'} icon="external" onClick={() => onOpenUrl?.(t.url as string)}>
-                  Open settings
-                </Button>
-              )}
-              {t.canStop && (
-                <Button size="sm" variant="primary" onClick={() => onStopTraining?.(t.account)}>
-                  Turn off training
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {t && <UsageCardPrivacy training={t} now={now} onFix={onFixPrivacy} onOpenUrl={onOpenUrl} />}
       {meters && (
         <div className="ca-ucard-meters">
           {u.meters.map((m) => (
@@ -479,8 +456,8 @@ interface StatusBarProps {
   onSignIn: (account: string) => void;
   /** Whether each account's provider may train on it, for the flags (training.ts). */
   training?: Training[];
-  /** Turns training off for an account; how it went is the caller's to say. */
-  onStopTraining?: (account: string) => void;
+  /** Fixes all fixable privacy checks (cloud and local) for an account; how it went is the caller's to say. */
+  onFixPrivacy?: (account: string) => void;
   /** The limit resets each account holds, for the marks and cards (resets.ts). */
   resets?: Resets[];
   /** Uses one of an account's resets; how it went is the caller's to say. */
@@ -509,7 +486,7 @@ interface StatusBarProps {
   machines?: readonly DeviceView[];
 }
 
-export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onStopTraining, resets, onUseReset, onLetExpire, cliVersions, onUpdateCli, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
+export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onFixPrivacy, resets, onUseReset, onLetExpire, cliVersions, onUpdateCli, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
   // The order a drag left the chips in, until the board lists them so.
   const [order, setOrder] = useState<string[] | null>(null);
   const usage = order ? inOrder(board, order) : board;
@@ -671,9 +648,9 @@ export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onSt
           resets={heldPeek}
           offersReset={offersPeek}
           onOpenUrl={onOpenUrl}
-          onStopTraining={(account) => {
+          onFixPrivacy={(account) => {
             hide(true);
-            onStopTraining?.(account);
+            onFixPrivacy?.(account);
           }}
           onUseReset={(account, credit) => {
             hide(true);

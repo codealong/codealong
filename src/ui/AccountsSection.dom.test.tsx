@@ -2,7 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
-import type { AccountInfo, Config } from '../types';
+import type { AccountInfo, Config, Training } from '../types';
 import { accountEffortWords, AccountsSection } from './AccountsSection';
 
 let unmount: (() => void) | null = null;
@@ -38,7 +38,7 @@ function acct(over: Partial<AccountInfo> = {}): AccountInfo {
   };
 }
 
-function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaved = vi.fn()) {
+function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaved = vi.fn(), training?: Training[]) {
   engine.answer('get_accounts', accounts);
   engine.answer('found_accounts', []);
   engine.answer('chrome_profiles', []);
@@ -46,6 +46,7 @@ function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaved = vi.fn())
   engine.answer('open_account_settings', undefined);
   engine.answer('save_accounts', undefined);
   engine.answer('set_harness_effort', undefined);
+  engine.answer('set_privacy_level', undefined);
 
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -54,6 +55,7 @@ function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaved = vi.fn())
       <AccountsSection
         focus={null}
         usage={[]}
+        training={training}
         terminal="Ghostty"
         editor="Zed"
         cfg={cfg}
@@ -144,5 +146,57 @@ describe('Settings › Accounts default effort and Open settings', () => {
     await settle();
     const saved = engine.sent('save_accounts') as Array<{ accounts: Array<{ name: string; effort: string | null }> }>;
     expect(saved[0].accounts[0].effort).toBe('max');
+  });
+
+  it('picks global privacy level, renders per-account check breakdowns, and fixes accounts in one click', async () => {
+    const cfg = { accounts: [], harnesses: {}, privacy: { level: 'private' } } as unknown as Config;
+    const training: Training[] = [
+      {
+        account: 'claude',
+        state: 'off',
+        note: 'Help improve Claude is off.',
+        canStop: false,
+        url: null,
+        asOf: 1_700_000_000_000 - 60_000,
+        level: 'private',
+        boundary: 'work',
+        checks: [
+          { id: 'training', label: 'Model training', level: 'no-training', state: 'off', note: 'Help improve Claude is off.', canFix: false, local: false },
+          { id: 'error-reporting', label: 'Error reporting', level: 'private', state: 'on', note: 'DISABLE_ERROR_REPORTING is unset in ~/.claude/settings.json.', canFix: true, local: true },
+          { id: 'telemetry', label: 'Usage telemetry', level: 'no-telemetry', state: 'on', note: 'DISABLE_TELEMETRY is unset.', sideEffect: 'Also disables Claude Remote Control and live feature flags.', canFix: true, local: true },
+        ],
+      },
+    ];
+    const fixed: Training = {
+      ...training[0],
+      checks: training[0].checks!.map((c) => (c.id === 'error-reporting' ? { ...c, state: 'off', note: 'DISABLE_ERROR_REPORTING=1.' } : c)),
+    };
+    engine.answer('fix_privacy', fixed);
+
+    const { host, onSaved } = renderAccounts([acct({ name: 'claude', harness: 'claude' })], cfg, vi.fn(), training);
+    await settle();
+
+    // Global card shows bulk fix for the failing account and changes level via set_privacy_level.
+    const privacyCard = host.querySelector('.ca-privacy-card')!;
+    expect(privacyCard.textContent).toContain('1 account falls short');
+    const noTelemetryBtn = Array.from(privacyCard.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'No telemetry')!;
+    act(() => noTelemetryBtn.click());
+    await settle();
+    expect(engine.sent('set_privacy_level')).toEqual([{ level: 'no-telemetry' }]);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+
+    // Account card shows boundary override, required checks, and optional telemetry tradeoff.
+    const cardText = host.querySelector('#ca-acct-claude')?.textContent ?? '';
+    expect(cardText).toContain('Level: Private (from work boundary)');
+    expect(cardText).toContain('Error reporting:');
+    expect(cardText).toContain('Usage telemetry (optional): Also disables Claude Remote Control');
+    expect(cardText).toContain('1 privacy issue');
+
+    // Bulk Fix button fixes the account via fix_privacy.
+    const bulkBtn = Array.from(privacyCard.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Fix 1 account')!;
+    act(() => bulkBtn.click());
+    await settle();
+    expect(engine.sent('fix_privacy')).toEqual([{ name: 'claude' }]);
+    expect(privacyCard.querySelector('.ca-privacy-status')?.textContent).toContain('Applied privacy settings to 1 account');
   });
 });

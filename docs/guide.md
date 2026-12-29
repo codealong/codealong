@@ -7378,33 +7378,73 @@ together come in one after another, so no beat appears partway along and the lin
 while a beat is on it. With reduced motion on in macOS, the line moves only as each reading comes
 in, every couple of seconds.
 
-#### Training on what you send
+#### Privacy checks and training on what you send
 
-Each account's provider may be allowed to train its models on what the account sends. Codealong
-asks every provider where it keeps that setting, at launch, every hour, when an account signs in
-and when you reload the main window (⌘R). An account whose provider may train on it, or where
-nothing's been chosen yet, has its chip in amber with a crossed-out shield. Its card, on hover,
-says which setting it is and when it was read, and stays up while the pointer is on it: **Turn off training** turns it off from
-Codealong and reads it back to check (a toast says how it went), and **Open settings** opens the
-provider's page for it. A click on the chip still opens the Analytics window. Settings › Accounts says
-where every account stands (*Not trained on*, *Training on*) and offers the same.
+Each account has provider settings (whether the provider may train its models on what you send) and
+local harness settings (error reporting, feedback surveys, session sharing, telemetry and update
+checks). Codealong checks both against `[privacy] level` (default `private`, in Settings › Accounts)
+or the account's boundary override (`[[boundaries]]` `privacy` in Settings › Boundaries; unset
+inherits the default). Cloud settings are read at launch, every hour, when an account signs in and
+when you reload the main window (⌘R); local config files are checked whenever they change. Codealong
+never rewrites your harness configs silently in the background.
+
+Levels, from least to most restrictive:
+
+- `off`: don't flag privacy settings in the usage bar.
+- `no-training`: check that providers don't train models on your work, and that OpenCode isn't set
+  to auto-share sessions.
+- `private` *(default)*: everything in `no-training`, plus no error/crash reports, feedback surveys
+  or `/feedback` commands, manual session sharing, Codex analytics, or Cursor desktop telemetry.
+  Keeps Claude Code Remote Control and live feature flags working.
+- `no-telemetry`: everything in `private`, plus turns off Claude Code usage telemetry
+  (`DISABLE_TELEMETRY=1`, which also disables live feature flags and Remote Control in Claude Code).
+- `strict`: everything in `no-telemetry`, plus disables non-essential traffic, feature flags, and
+  startup update checks (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+  `CLAUDE_CODE_DISABLE_FEATURE_FLAGS`, Codex `check_for_update_on_startup`, OpenCode
+  `update: "disable"`, and Antigravity `AGY_CLI_DISABLE_AUTO_UPDATE`).
+
+An account that falls short of its level has its chip in amber with a crossed-out shield. Its card,
+on hover, lists what's on and stays up while the pointer is on it: **Turn off training** (or **Fix
+privacy settings** when local settings need changing too) turns off everything Codealong can change
+and reads it back to check, and **Open settings** opens the provider's page for anything only its
+website can change. A click on the chip still opens the Analytics window. Settings › Accounts shows
+every check per account (including optional stricter checks like Claude telemetry with their
+tradeoffs), lets you change `[privacy] level`, and offers a 1-click **Fix N accounts** button for
+everything Codealong can apply locally or via API. Local config edits preserve comments and
+unmentioned settings, never overwrite unparseable files, and never weaken stricter settings you
+already set; restart running sessions for local harness changes to take effect.
 
 - Claude (Pro and Max): *Help improve Claude* in claude.ai's privacy settings, one setting for the
   account in claude.ai, the Claude app and Claude Code. On, Anthropic keeps chats and coding
   sessions for five years rather than 30 days. Team and Enterprise plans are under Anthropic's
-  commercial terms, which don't train on what you send.
+  commercial terms, which don't train on what you send. Locally, Codealong checks `<home>/settings.json`
+  `env` (plus managed policy and your login shell environment) for `DISABLE_ERROR_REPORTING`,
+  `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` (or `feedbackSurveyRate: 0`), `DISABLE_FEEDBACK_COMMAND`
+  (or `DISABLE_BUG_COMMAND`) at `private`; `DISABLE_TELEMETRY` (or `DO_NOT_TRACK`) at `no-telemetry`;
+  and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` at `strict`.
 - Codex: *Improve the model for everyone* in ChatGPT's data controls, and Codex's own training
   setting beside it. ChatGPT Business, Enterprise and Edu workspaces aren't trained on. An API
   key's calls aren't either unless its organization chose to share them, which only OpenAI's
-  dashboard says, so Codealong can't tell for one.
+  dashboard says, so Codealong can't tell for one. Locally, Codealong checks `<home>/config.toml`
+  for `[analytics] enabled = false` (covers both the CLI and `Codex.app` without disabling feature
+  flags) and `[feedback] enabled = false` at `private`, and `check_for_update_on_startup = false` at
+  `strict`.
 - Cursor: *Privacy Mode*; *Share Data* lets Cursor keep and train on your prompts, edits and code.
   When your team sets it for you, the flag says so, and it can't be changed from here. It's read
   with the same sign-in as usage, so with the app's encrypted it needs `cursor-agent login` too.
+  Locally, for the default `~/.cursor` account when Cursor's desktop `User/` folder exists, Codealong
+  checks `"telemetry.telemetryLevel": "off"` in Cursor's `User/settings.json` at `private`.
 - Antigravity: *Enable Telemetry* (its Settings › Account, and `/config` in `agy`), which lets
-  Google collect your interactions to improve Antigravity and the models behind it. Its sign-in is
-  refreshed as `agy` runs, so while that hasn't run for an hour it may not be read.
+  Google collect your interactions to improve Antigravity and the models behind it across both the
+  desktop app and `agy`. Its sign-in is refreshed as `agy` runs, so while that hasn't run for an
+  hour it may not be read. At `strict`, Codealong also checks `AGY_CLI_DISABLE_AUTO_UPDATE=1` in
+  your login shell environment (can't be set in a file).
 - OpenCode sends your work to whichever providers it's signed in to, and each one's own settings
-  say whether it trains on it; Codealong doesn't read them.
+  say whether it trains on it; Codealong doesn't read them. Locally, Codealong checks
+  `~/.config/opencode/{opencode.jsonc,opencode.json,config.json}` for `"share": "auto"` /
+  `"autoshare": true` at `no-training`, manual or unset sharing at `private` (fix writes
+  `"share": "disabled"`), and `"update": "disable"` (or `"autoupdate": false` /
+  `OPENCODE_DISABLE_AUTOUPDATE`) at `strict`.
 
 #### Limit resets
 

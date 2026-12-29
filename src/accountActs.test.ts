@@ -62,6 +62,40 @@ describe('what’s asked for an account', () => {
     expect(did[1]).toBe('error: Signed out.');
   });
 
+  it('fixes privacy settings for an account, hints to restart local sessions, and reports leftover issues', async () => {
+    engine.answer(
+      'fix_privacy',
+      training({
+        level: 'private',
+        checks: [
+          { id: 'training', label: 'Model training', level: 'no-training', state: 'off', note: 'Off.', canFix: false, local: false },
+          { id: 'error-reporting', label: 'Error reporting', level: 'private', state: 'off', note: 'Off.', canFix: true, local: true },
+        ],
+      }),
+    );
+    acts().fixAccountPrivacy('northwind');
+    await settle();
+    expect(engine.sent('fix_privacy')).toEqual([{ name: 'northwind' }]);
+    expect(did).toEqual([
+      'busy: Applying privacy settings for northwind…',
+      'info: Privacy settings applied for northwind. Restart running sessions for changes to take effect.',
+    ]);
+
+    did = [];
+    engine.answer(
+      'fix_privacy',
+      training({
+        level: 'strict',
+        checks: [
+          { id: 'auto-update', label: 'CLI auto-updates', level: 'strict', state: 'on', note: 'Set AGY_CLI_DISABLE_AUTO_UPDATE=1.', canFix: false, local: true },
+        ],
+      }),
+    );
+    acts().fixAccountPrivacy('northwind');
+    await settle();
+    expect(did[1]).toBe('error: Some privacy settings for northwind still need attention (CLI auto-updates). Set AGY_CLI_DISABLE_AUTO_UPDATE=1.');
+  });
+
   it('updates an account’s command line, showing it’s under way, and says how it went', async () => {
     engine.answer('update_cli', 'Codex is updated to 0.180.0.');
     acts().updateCommandLine('northwind', 'codex');

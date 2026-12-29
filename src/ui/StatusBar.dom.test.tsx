@@ -18,7 +18,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mountBar(usage: Usage[], training?: Training[], versions: { list?: CliVersion[]; onUpdate?: (account: string, harness: string) => void } = {}) {
+function mountBar(usage: Usage[], training?: Training[], versions: { list?: CliVersion[]; onUpdate?: (account: string, harness: string) => void; onFixPrivacy?: (account: string) => void } = {}) {
   if (typeof globalThis.ResizeObserver === 'undefined') {
     globalThis.ResizeObserver = class {
       observe() {}
@@ -38,6 +38,7 @@ function mountBar(usage: Usage[], training?: Training[], versions: { list?: CliV
         usage={usage}
         now={NOW}
         training={training}
+        onFixPrivacy={versions.onFixPrivacy}
         cliVersions={versions.list}
         onUpdateCli={versions.onUpdate}
         onUsage={() => {}}
@@ -222,5 +223,69 @@ describe('StatusBar resets about to expire', () => {
     mount([holding({ usesAt: null })]);
     expect(card()).toBeNull();
     expect(document.querySelector('.ca-statusbar-accts .ca-uchip-resets')).toBeTruthy();
+  });
+});
+
+describe('StatusBar privacy checks', () => {
+  it('lists failing privacy checks in the hover card, shows boundary override, and calls onFixPrivacy', () => {
+    vi.useFakeTimers();
+    const onFixPrivacy = vi.fn();
+    const claude = fx.usage({ account: 'claude', plan: 'Max', asOf: NOW - 60_000, meters: [fx.meter({ key: '5h', label: '5h', percent: 30 })] });
+    const codex = fx.usage({ account: 'codex', harness: 'codex', plan: 'Pro', asOf: NOW - 60_000, meters: [fx.meter({ key: '5h', label: '5h', percent: 20 })] });
+    const training: Training[] = [
+      {
+        account: 'claude',
+        state: 'off',
+        note: 'Help improve Claude is off.',
+        canStop: false,
+        url: null,
+        asOf: NOW - 60_000,
+        level: 'private',
+        boundary: 'authorized',
+        checks: [
+          { id: 'training', label: 'Model training', level: 'no-training', state: 'off', note: 'Off.', canFix: false, local: false },
+          { id: 'error-reporting', label: 'Error reporting', level: 'private', state: 'on', note: 'DISABLE_ERROR_REPORTING is unset.', canFix: true, local: true },
+          { id: 'feedback-survey', label: 'Feedback surveys', level: 'private', state: 'on', note: 'CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY is unset.', canFix: true, local: true },
+        ],
+      },
+      {
+        account: 'codex',
+        state: 'on',
+        note: 'Training is on.',
+        canStop: true,
+        url: null,
+        asOf: NOW - 60_000,
+        level: 'off',
+        checks: [{ id: 'training', label: 'Model training', level: 'no-training', state: 'on', note: 'Training is on.', canFix: true, local: false }],
+      },
+    ];
+
+    const host = mountBar([claude, codex], training, { onFixPrivacy });
+    const chipOf = (name: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.ca-statusbar-accts .ca-uchip')).find(
+        (c) => c.querySelector('.ca-uchip-name')?.textContent === name,
+      )!;
+
+    // Account with level 'off' is not flagged.
+    expect(chipOf('codex').classList.contains('is-training')).toBe(false);
+    expect(chipOf('claude').classList.contains('is-training')).toBe(true);
+    expect(chipOf('claude').getAttribute('aria-label')).toContain('2 privacy settings are on: Error reporting, Feedback surveys');
+
+    act(() => {
+      chipOf('claude').dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      vi.advanceTimersByTime(200);
+    });
+    const card = document.querySelector('.ca-usage-popover.has-buttons')!;
+    expect(card.querySelector('.ca-training-title')?.textContent).toBe('2 privacy settings are on');
+    expect(Array.from(card.querySelectorAll('.ca-training-list li')).map((el) => el.textContent)).toEqual([
+      'Error reporting: DISABLE_ERROR_REPORTING is unset.',
+      'Feedback surveys: CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY is unset.',
+    ]);
+    expect(card.textContent).toContain('Private level from authorized boundary');
+
+    const fixBtn = Array.from(card.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === 'Fix privacy settings')!;
+    act(() => fixBtn.click());
+    expect(onFixPrivacy).toHaveBeenCalledExactlyOnceWith('claude');
+    expect(document.querySelector('.ca-usage-popover')).toBeNull();
   });
 });

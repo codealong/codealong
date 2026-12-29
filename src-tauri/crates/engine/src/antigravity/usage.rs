@@ -361,6 +361,10 @@ impl crate::harness::Limits for Antigravity {
 }
 
 impl crate::harness::Training for Antigravity {
+    fn training_label(&self) -> &'static str {
+        "Enable Telemetry"
+    }
+
     /// Enable Telemetry, in the account's settings on Google's servers, which the app and `agy`
     /// share.
     fn training(&self, account: &AccountCfg) -> crate::training::Training {
@@ -369,6 +373,39 @@ impl crate::harness::Training for Antigravity {
 
     fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
         stop_telemetry(account)
+    }
+
+    /// Antigravity centralizes telemetry on Google's servers (`telemetryEnabled`, covering both
+    /// Antigravity.app and `agy`); the only local opt-out in `agy` is the env-only
+    /// `AGY_CLI_DISABLE_AUTO_UPDATE` checked at `PrivacyLevel::Strict`.
+    fn local_privacy(&self, _account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+        local_auto_update_check(antigravity_shell_no_update)
+    }
+}
+
+fn antigravity_shell_no_update() -> Option<String> {
+    if crate::os::in_tests() {
+        return None;
+    }
+    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| crate::procs::login_var("AGY_CLI_DISABLE_AUTO_UPDATE")).clone()
+}
+
+pub(super) fn local_auto_update_check(env_lookup: impl FnOnce() -> Option<String>) -> Vec<crate::training::PrivacyCheck> {
+    use crate::config::PrivacyLevel;
+    use crate::training::{PrivacyCheck, State};
+    let off = env_lookup().as_deref().is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"));
+    if off {
+        vec![PrivacyCheck::new("update-check", "CLI auto-update", PrivacyLevel::Strict, State::Off, "AGY_CLI_DISABLE_AUTO_UPDATE is set in your login shell.").local()]
+    } else {
+        vec![PrivacyCheck::new(
+            "update-check",
+            "CLI auto-update",
+            PrivacyLevel::Strict,
+            State::On,
+            "agy checks for updates on launch. Set AGY_CLI_DISABLE_AUTO_UPDATE=1 in your shell to disable (agy has no settings.json key for it).",
+        )
+        .local()]
     }
 }
 
@@ -602,6 +639,24 @@ mod tests {
         assert_eq!(signed_in_info_with(&app_dir, |_| panic!("should not check keychain")), (true, Some("ada@example.com".into())));
         assert_eq!(usage_email_with(&app_dir, |_| panic!("should not read keychain")).as_deref(), Some("ada@example.com"));
         assert_eq!(super::super::Antigravity.local_sign_in(&account).expect("local sign-in").identity, "ada@example.com");
+    }
+
+    #[test]
+    fn local_auto_update_check_flags_only_at_strict_when_env_unset() {
+        use crate::config::PrivacyLevel;
+        use crate::training::State;
+
+        let unset = local_auto_update_check(|| None);
+        assert_eq!(unset.len(), 1);
+        assert_eq!(unset[0].state, State::On);
+        assert!(!unset[0].can_fix);
+        assert!(!unset[0].fails_at(PrivacyLevel::Private));
+        assert!(!unset[0].fails_at(PrivacyLevel::NoTelemetry));
+        assert!(unset[0].fails_at(PrivacyLevel::Strict));
+
+        let off = local_auto_update_check(|| Some("1".into()));
+        assert_eq!(off[0].state, State::Off);
+        assert!(!off[0].fails_at(PrivacyLevel::Strict));
     }
 }
 

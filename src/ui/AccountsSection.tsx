@@ -11,15 +11,16 @@
 
 import { useEffect, useState } from 'react';
 import { installCliTask } from '../agentTasks';
-import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setHarnessEffort, setupChrome, signIn, stopTraining } from '../api';
+import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, fixPrivacy, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setHarnessEffort, setupChrome, signIn } from '../api';
 import { accountMacs } from '../deviceAccounts';
 import { agoPhrase } from '../format';
 import { ACCOUNT_HARNESSES, EFFORT_HARNESSES, HARNESS_EFFORTS, HARNESS_WORD } from '../harness';
 import { effortDefaultLabel, effortLabel } from '../start';
-import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
+import { afterFix, canFix, fixButtonLabel, fixUrl, flagged, trainingOf, trainingTag } from '../training';
 import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, Config, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
 import { useDevices } from '../useDevices';
 import { AccountOnMacs, OnOtherMacs } from './AccountDevices';
+import { AccountPrivacyRow, PrivacyLevelCard } from './AccountPrivacy';
 import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
 import { Button, CheckBox, Chip, cx, Icon, Rich, Seg } from './primitives';
 import { asOfPhrase, UsageMeter } from './StatusBar';
@@ -723,11 +724,11 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
   };
 
   // The board shows the reading after; one that didn't take says why here.
-  const turnOffTraining = async (name: string) => {
+  const applyPrivacy = async (name: string) => {
     setBusy(true);
     setError(null);
     try {
-      const why = afterStop(await stopTraining(name));
+      const why = afterFix(await fixPrivacy(name));
       if (why) setError(why);
     } catch (e) {
       setError(String(e));
@@ -887,6 +888,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
         <p>Each subscription has its own config folder. Codealong reads sessions and usage from every folder listed here.</p>
       </div>
       <div className="ca-settings-cards">
+      <PrivacyLevelCard cfg={cfg} training={training} disabled={cfgDisabled} onChanged={onSaved} onError={setError} />
       <HarnessEffortCard cfg={cfg} disabled={cfgDisabled} onChanged={onSaved} onError={setError} />
       {accounts === null && !error && <p className="ca-empty">Reading accounts…</p>}
       {(accounts ?? []).map((a) => {
@@ -964,15 +966,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
                   <McpServers mcp={servers} />
                 </>
               )}
-              {t && (
-                <>
-                  <dt>Training</dt>
-                  <dd className="ca-acct-training">
-                    {t.note.replace(/`/g, '')}
-                    {readNote(t, now) && <span className="ca-acct-training-read">{readNote(t, now)}</span>}
-                  </dd>
-                </>
-              )}
+              {t && <AccountPrivacyRow training={t} now={now} />}
               {(a.per_token || a.monthly != null) && (
                 <>
                   <dt>Pays</dt>
@@ -1017,13 +1011,13 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
                     Sign in with {terminal}
                   </Button>
                 )}
-                {flagged(t) && t.canStop && (
-                  <Button size="sm" icon="shield-off" disabled={busy} onClick={() => void turnOffTraining(a.name)}>
-                    Turn off training
+                {flagged(t) && canFix(t) && (
+                  <Button size="sm" icon="shield-off" disabled={busy} onClick={() => void applyPrivacy(a.name)}>
+                    {fixButtonLabel(t)}
                   </Button>
                 )}
-                {flagged(t) && t.url && (
-                  <Button variant="ghost" size="sm" icon="external" onClick={() => void openUrl(t.url as string).catch((e: unknown) => setError(String(e)))}>
+                {flagged(t) && fixUrl(t) && (
+                  <Button variant="ghost" size="sm" icon="external" onClick={() => void openUrl(fixUrl(t) as string).catch((e: unknown) => setError(String(e)))}>
                     Open settings
                   </Button>
                 )}

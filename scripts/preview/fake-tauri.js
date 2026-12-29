@@ -1409,13 +1409,24 @@ window.__TAURI_INTERNALS__ = {
         return v.updated;
       });
     }
-    // Training turned off at an account's provider (calls.rs `stop_training`): the reading after
-    // is off, or what the fixture's `stopsTo` says, for a turn-off that didn't take.
-    if (cmd === 'stop_training') {
+    // Training turned off at an account's provider (calls.rs `stop_training`), or full privacy fix
+    // (calls.rs `fix_privacy`): the reading after is off (and fixable checks flip to off), or what
+    // the fixture's `stopsTo` says, for a fix that didn't take.
+    if (cmd === 'stop_training' || cmd === 'fix_privacy') {
       return optionalJson('./training-fixture.json').then(function (f) {
         var t = ((f && f.training) || []).filter(function (x) { return x.account === args.name; })[0];
         if (!t) return Promise.reject('There\'s no account named ' + args.name + '.');
-        return Object.assign({ url: null }, t, { state: t.stopsTo || 'off', canStop: false, asOf: Date.now() });
+        var nextState = t.stopsTo || 'off';
+        var checks = Array.isArray(t.checks)
+          ? t.checks.map(function (c) {
+              if (!c.canFix) return c;
+              if (cmd === 'stop_training' && c.id !== 'training') return c;
+              return Object.assign({}, c, { state: nextState === 'off' ? 'off' : c.state });
+            })
+          : undefined;
+        var out = Object.assign({ url: null }, t, { state: nextState, canStop: false, asOf: Date.now() });
+        if (checks) out.checks = checks;
+        return out;
       });
     }
     // With a devices fixture, Settings reads `[devices]` from it.
@@ -1442,6 +1453,16 @@ window.__TAURI_INTERNALS__ = {
           if (args && args.effort) next[args.harness] = { effort: args.effort };
           else if (args) delete next[args.harness];
           window.__keptConfig = Object.assign({}, base, { harnesses: next });
+          return null;
+        });
+      }
+      return Promise.resolve(null);
+    }
+    if (cmd === 'set_privacy_level') {
+      if (window.__keepConfig) {
+        return fetch('./config.json').then(function (r) { return r.json(); }).then(function (view) {
+          var base = window.__keptConfig || view.config;
+          window.__keptConfig = Object.assign({}, base, { privacy: { level: (args && args.level) || 'private' } });
           return null;
         });
       }

@@ -67,6 +67,10 @@ pub struct Config {
     pub updates: UpdatesCfg,
     #[serde(default)]
     pub limits: LimitsCfg,
+    /// Account privacy check level (`[privacy]`, default `private`), inherited by every account
+    /// unless its boundary sets a `privacy` override.
+    #[serde(default)]
+    pub privacy: PrivacyCfg,
     /// Trust boundaries (`[[boundaries]]`, boundary.rs): disjoint sets of accounts whose sessions
     /// keep what they say among themselves and where their words may go (decision model, emblems).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -202,6 +206,7 @@ impl Default for Config {
             devices: DevicesCfg::default(),
             updates: UpdatesCfg::default(),
             limits: LimitsCfg::default(),
+            privacy: PrivacyCfg::default(),
             boundaries: Vec::new(),
             routing: RoutingCfg::default(),
             sessions: SessionsCfg::default(),
@@ -540,6 +545,11 @@ pub struct BoundaryCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub emblems: Option<String>,
+    /// Privacy check level override for accounts in this boundary (`off`, `no-training`,
+    /// `private`, `no-telemetry`, or `strict`); unset inherits `[privacy] level`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub privacy: Option<PrivacyLevel>,
     /// With `[paging] session_link` on, a page or a notification of one of its sessions links to
     /// that session, which sends the session's key (harness, account name and id) to the paging
     /// service. Off, the link opens Queue and names none. Never its title or words, either way.
@@ -551,7 +561,7 @@ pub struct BoundaryCfg {
 
 impl Default for BoundaryCfg {
     fn default() -> Self {
-        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, session_link: false }
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false }
     }
 }
 
@@ -1380,6 +1390,7 @@ pub fn full() -> Config {
         devices: DevicesCfg::default(),
         updates: UpdatesCfg::default(),
         limits: LimitsCfg::default(),
+        privacy: PrivacyCfg::default(),
         boundaries: Vec::new(),
         routing: RoutingCfg::default(),
         sessions: SessionsCfg::default(),
@@ -1462,12 +1473,14 @@ mod tests {
             devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, sync_todos: true, sync_dashboards: true, port: 47000, automations: AutomationsRank::Backup },
             updates: UpdatesCfg { check: false, hold: false },
             limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false, use_expiring_resets: false },
+            privacy: PrivacyCfg { level: PrivacyLevel::Strict },
             boundaries: vec![BoundaryCfg {
                 name: "authorized".into(),
                 accounts: vec!["claude".into()],
                 require_commercial: true,
                 decisions: Some("none".into()),
                 emblems: Some("emoji".into()),
+                privacy: Some(PrivacyLevel::NoTelemetry),
                 session_link: true,
             }],
             routing: RoutingCfg {
@@ -2303,5 +2316,27 @@ groups = [{ name = "work", boundary = true, decisions = "none", members = [{ acc
         assert!(from_text(&malformed_boundary).is_err());
         let malformed_decisions = format!("{text}\n[[routing.groups]]\nname = \"bad\"\nboundary = true\ndecisions = false\nmembers = [{{ account = \"claude-work\" }}]\n");
         assert!(from_text(&malformed_decisions).is_err());
+    }
+
+    #[test]
+    fn privacy_level_and_boundary_override_round_trip_in_place() {
+        let base = "scan = [\"~/projects\"]\n\n[[accounts]]\nname = \"claude\"\nharness = \"claude\"\nhome = \"~/.claude\"\n";
+        assert_eq!(from_text(base).unwrap().privacy.level, PrivacyLevel::Private);
+
+        let strict_text = with_privacy_level(base, PrivacyLevel::Strict).unwrap();
+        assert!(strict_text.contains("[privacy]"), "{strict_text}");
+        assert_eq!(from_text(&strict_text).unwrap().privacy.level, PrivacyLevel::Strict);
+
+        let mut cfg = from_text(&strict_text).unwrap();
+        cfg.boundaries.push(BoundaryCfg { name: "work".into(), accounts: vec!["claude".into()], privacy: Some(PrivacyLevel::NoTelemetry), ..Default::default() });
+        let saved = with_config(&strict_text, &cfg).unwrap();
+        let parsed = from_text(&saved).unwrap();
+        assert_eq!(parsed.privacy.level, PrivacyLevel::Strict);
+        assert_eq!(parsed.boundaries[0].privacy, Some(PrivacyLevel::NoTelemetry));
+
+        cfg.boundaries[0].privacy = None;
+        let cleared = with_config(&saved, &cfg).unwrap();
+        assert!(!cleared.contains("privacy = \"no-telemetry\""), "{cleared}");
+        assert_eq!(from_text(&cleared).unwrap().boundaries[0].privacy, None);
     }
 }

@@ -96,7 +96,8 @@ const MODES: &[Mode] = &[
     Mode { flag: "--found", takes: "", run: |_, _| Ok(pretty(&detect::unlisted().map_err(|e| Stop::Failed(format!("{e:#}")))?)) },
     Mode { flag: "--accounts", takes: "", run: accounts },
     Mode { flag: "--training-off", takes: "<account>", run: training_off },
-    Mode { flag: "--training", takes: "", run: |_, _| Ok(pretty(&crate::training::read_all(&config::current().map_err(failed)?.accounts))) },
+    Mode { flag: "--privacy-fix", takes: "<account>", run: privacy_fix },
+    Mode { flag: "--training", takes: "", run: |_, _| Ok(pretty(&crate::training::read_all_composed(config::current().map_err(failed)?.as_ref()))) },
     Mode { flag: "--use-reset", takes: "<account> [credit id]", run: use_reset },
     Mode { flag: "--resets", takes: "", run: |_, _| Ok(pretty(&crate::resets::read_all(&config::current().map_err(failed)?.accounts))) },
     Mode { flag: "--cli-versions", takes: "", run: |_, _| Ok(pretty(&crate::cliversion::read_all(&config::current().map_err(failed)?.accounts))) },
@@ -719,7 +720,19 @@ fn training_off(_: &Args, rest: &[String]) -> Done {
     let [name] = rest else { return Err(Stop::Usage) };
     let cfg = config::current().map_err(failed)?;
     let a = cfg.accounts.iter().find(|a| &a.name == name).ok_or_else(|| Stop::Failed(format!("There's no account named {name}.")))?;
-    Ok(pretty(&crate::training::stop(a).map_err(failed)?))
+    let cloud = crate::training::stop(a).map_err(failed)?;
+    Ok(pretty(&crate::training::compose(cloud, a, &cfg)))
+}
+
+/// `codealong --snapshot --privacy-fix <account>`: fixes every fixable privacy setting required by
+/// the account's effective privacy level (cloud training and local harness settings) and prints
+/// where it stands after. Real.
+fn privacy_fix(_: &Args, rest: &[String]) -> Done {
+    let [name] = rest else { return Err(Stop::Usage) };
+    let cfg = config::current().map_err(failed)?;
+    let a = cfg.accounts.iter().find(|a| &a.name == name).ok_or_else(|| Stop::Failed(format!("There's no account named {name}.")))?;
+    let (_, after) = crate::training::fix(a, &cfg, None).map_err(failed)?;
+    Ok(pretty(&after))
 }
 
 /// `codealong --snapshot --cli-update <account>`: brings the account's command line up to date, as

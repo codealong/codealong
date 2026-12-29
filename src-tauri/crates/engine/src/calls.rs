@@ -1061,6 +1061,16 @@ calls! {
         c.engine.stop_training(&name).map_err(words)
     }
 
+    /// Fixes all fixable privacy settings for an account up to its effective privacy level.
+    fn fix_privacy(c, name: String) -> Result<training::Training, String> {
+        c.engine.fix_privacy(&name).map_err(words)
+    }
+
+    /// Sets `[privacy] level` in config.toml without rewriting unrelated sections.
+    fn set_privacy_level(c, level: config::PrivacyLevel) -> Result<(), String> {
+        c.engine.set_privacy_level(level).map_err(words)
+    }
+
     /// Brings an account's command line up to date (cliversion.rs), and says how that went.
     fn update_cli(c, name: String) -> Result<String, String> {
         c.engine.update_cli(&name).map_err(words)

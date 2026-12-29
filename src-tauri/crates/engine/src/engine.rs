@@ -279,6 +279,11 @@ pub enum Msg {
     /// One account's data setting, read again after Codealong turned training off, for the
     /// account the turn-off began on (`accountpoll::identity`).
     TrainingOne(String, training::Training),
+    /// Local privacy settings for an account changed (fixed by Codealong or edited on disk).
+    PrivacyChanged,
+    /// `[privacy] level` was changed in Settings: apply immediately without waiting for the config
+    /// watcher.
+    SetPrivacyLevel(config::PrivacyLevel),
     /// The read of the accounts' limit resets is over (resets.rs): what it read, or none when it
     /// fell over or never started.
     ResetsRead(Option<Vec<crate::resets::Resets>>),
@@ -739,6 +744,8 @@ struct Engine {
     team_files: teamfile::TeamFiles,
     /// Whether each account's provider may train on it (training.rs).
     training: training::TrainingPoll,
+    /// Metadata stamp of accounts' local privacy files so hand-edits refresh the board.
+    privacy_stamp: training::LocalStamp,
     /// The limit resets each account holds (resets.rs).
     resets: crate::resets::ResetPoll,
     /// Whether each account's command line is the newest there is (cliversion.rs).
@@ -903,6 +910,7 @@ impl Engine {
             terminal_use: None,
             team_files: teamfile::TeamFiles::default(),
             training: training::TrainingPoll::default(),
+            privacy_stamp: Vec::new(),
             resets: crate::resets::ResetPoll::default(),
             cli_versions: crate::cliversion::CliPoll::default(),
             sign_ins: crate::signin::SignInPoll::default(),
@@ -1199,6 +1207,11 @@ impl Engine {
                     self.fetch_usage();
                     self.training.on_refresh();
                     self.read_training();
+                    let next_privacy = training::local_stamp(&self.cfg.accounts);
+                    if next_privacy != self.privacy_stamp {
+                        self.privacy_stamp = next_privacy;
+                        self.mark_dirty("privacy");
+                    }
                     self.resets.on_refresh();
                     self.read_resets();
                     self.cli_versions.on_refresh();
@@ -1363,6 +1376,16 @@ impl Engine {
                 Ok(Msg::TrainingOne(asked_as, t)) => {
                     let changed = self.training.on_changed(&asked_as, t);
                     self.dirty_if(changed, "training");
+                }
+                Ok(Msg::PrivacyChanged) => {
+                    self.privacy_stamp = training::local_stamp(&self.cfg.accounts);
+                    self.mark_dirty("privacy");
+                }
+                Ok(Msg::SetPrivacyLevel(level)) => {
+                    if self.cfg.privacy.level != level {
+                        self.cfg.privacy.level = level;
+                        self.mark_dirty("privacy");
+                    }
                 }
                 Ok(Msg::ResetsRead(list)) => {
                     let changed = self.resets.on_read(list);
@@ -1779,6 +1802,11 @@ impl Engine {
         }
         self.read_team_files();
         self.read_training();
+        let next_privacy = training::local_stamp(&self.cfg.accounts);
+        if next_privacy != self.privacy_stamp {
+            self.privacy_stamp = next_privacy;
+            self.mark_dirty("privacy");
+        }
         self.read_resets();
         self.read_cli_versions();
         self.read_sign_ins();

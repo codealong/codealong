@@ -977,12 +977,16 @@ env = {}                       # environment variables for every session Codealo
 # asks_you = false             # one when a session has asked you something for 30 seconds, or a Loud one has stopped that long
 # through = "paging"           # "paging": the service [paging] names while it's enabled, saying only what it allows; or "codealong": Codealong for iPhone, with [paging] on or off (needs your Apple push key, `codealong config apns`)
 
+[privacy]                      # Settings › Accounts › Privacy checks
+level = "private"              # "off", "no-training", "private" (default: no training, error reports, feedback surveys, session sharing, Codex analytics or Cursor desktop telemetry), "no-telemetry" (also disables Claude Code telemetry, breaking Remote Control & live feature flags), or "strict"
+
 [[boundaries]]                 # Settings › Boundaries (disjoint trust boundaries; legacy `[[routing.groups]]` with `boundary = true` are read as these too)
 name = "authorized"            # `codealong account check --boundary authorized` (or `--group authorized`) for a repo's guard hook
 accounts = ["claude-work", "codex-work"]  # accounts inside the boundary (disjoint across boundaries; empty matches none)
 require_commercial = true      # when true (the default), only members whose provider says they're on a commercial plan count as in it
 decisions = "jev"              # the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
 # emblems = ""                 # "" (default): follow [emblems], drawing with an account inside this boundary; or a drawing account in this boundary, "emoji", or "none"
+# privacy = ""                 # unset inherits [privacy] level; or "off", "no-training", "private", "no-telemetry", or "strict"
 # session_link = false         # with [paging] session_link on, let an alert link to one of its sessions, which sends that session's key (harness, account name, id) to the paging service (config.toml only)
 
 [routing]                      # Settings › Routing

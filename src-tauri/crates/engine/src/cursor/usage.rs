@@ -218,6 +218,10 @@ impl crate::harness::Limits for Cursor {
 }
 
 impl crate::harness::Training for Cursor {
+    fn training_label(&self) -> &'static str {
+        "Privacy Mode"
+    }
+
     /// Privacy Mode, in the account's settings on Cursor's servers.
     fn training(&self, account: &AccountCfg) -> crate::training::Training {
         read_privacy(account)
@@ -226,6 +230,18 @@ impl crate::harness::Training for Cursor {
     /// Turns Privacy Mode on, as Cursor's Settings does.
     fn stop_training(&self, account: &AccountCfg) -> anyhow::Result<()> {
         stop_privacy(account)
+    }
+
+    fn local_privacy(&self, account: &AccountCfg) -> Vec<crate::training::PrivacyCheck> {
+        super::privacy::read_local(account)
+    }
+
+    fn fix_local_privacy(&self, account: &AccountCfg, level: crate::config::PrivacyLevel) -> anyhow::Result<()> {
+        super::privacy::fix_local(account, level)
+    }
+
+    fn privacy_paths(&self, account: &AccountCfg) -> Vec<std::path::PathBuf> {
+        super::privacy::paths(account)
     }
 }
 

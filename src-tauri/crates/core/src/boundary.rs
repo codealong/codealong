@@ -39,7 +39,7 @@
 //! read another account's folder on disk reads its transcripts there. A guard hook that stops an
 //! outside agent from reading the members' folders closes that.
 
-use crate::config::{AccountCfg, BoundaryCfg, Config, EmblemKind, RoutingGroupCfg};
+use crate::config::{AccountCfg, BoundaryCfg, Config, EmblemKind, PrivacyLevel, RoutingGroupCfg};
 use crate::model::{PrItem, Session};
 
 /// What a session outside a boundary is told when it asks for what one of its sessions said.
@@ -80,6 +80,17 @@ pub fn group_of<'a>(cfg: &'a Config, account: &str) -> Option<&'a BoundaryCfg> {
         return Some(first);
     }
     Some(matches.find(|b| b.require_commercial).unwrap_or(first))
+}
+
+/// Effective privacy check level for `account`: its boundary's `privacy` override if set,
+/// else the global `[privacy] level`.
+pub fn privacy_of(cfg: &Config, account: &str) -> PrivacyLevel {
+    group_of(cfg, account).and_then(|b| b.privacy).unwrap_or(cfg.privacy.level)
+}
+
+/// Name of the boundary overriding `account`'s privacy level, if any.
+pub fn privacy_from(cfg: &Config, account: &str) -> Option<String> {
+    group_of(cfg, account).filter(|b| b.privacy.is_some()).map(|b| b.name.trim().to_string())
 }
 
 /// The single boundary every member of routing group `g` belongs to, if `g` lists at least one
@@ -513,7 +524,7 @@ mod tests {
             require_commercial: true,
             decisions: Some("none".into()),
             emblems: None,
-            session_link: false,
+            ..BoundaryCfg::default()
         }];
         cfg.routing.groups = vec![
             RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work"), member("codex-work")], ..RoutingGroupCfg::default() },
@@ -562,7 +573,7 @@ mod tests {
             require_commercial: false,
             decisions: Some("jev".into()),
             emblems: None,
-            session_link: false,
+            ..BoundaryCfg::default()
         });
         // Members of `personal` read/send each other even when commercial_verified is false.
         assert!(may_read(&c, Some(&reader("codex", false)), "claude"));
@@ -729,7 +740,7 @@ mod tests {
                 require_commercial: false,
                 decisions: None,
                 emblems: None,
-                session_link: false,
+                ..BoundaryCfg::default()
             },
             BoundaryCfg {
                 name: "strict".into(),
@@ -737,7 +748,7 @@ mod tests {
                 require_commercial: true,
                 decisions: Some("none".into()),
                 emblems: Some("none".into()),
-                session_link: false,
+                ..BoundaryCfg::default()
             },
         ];
         // `group_of` prefers the commercial boundary; `account_qualifies` requires verification.
@@ -765,6 +776,24 @@ mod tests {
         // Emblem kind and drawing fail closed across overlapping boundaries.
         assert_eq!(effective_emblem_kind(&c, "claude-work"), EmblemKind::Off);
         assert!(drawing_account_for_target_with(&c, "claude-work", |a| a.harness == "codex", |_| true).is_none());
+    }
+
+    #[test]
+    fn privacy_level_inherits_global_default_and_honors_boundary_override() {
+        let mut c = cfg();
+        assert_eq!(privacy_of(&c, "claude-work"), PrivacyLevel::Private);
+        assert_eq!(privacy_of(&c, "claude"), PrivacyLevel::Private);
+        assert_eq!(privacy_from(&c, "claude-work"), None);
+
+        c.privacy.level = PrivacyLevel::NoTraining;
+        assert_eq!(privacy_of(&c, "claude-work"), PrivacyLevel::NoTraining);
+        assert_eq!(privacy_of(&c, "claude"), PrivacyLevel::NoTraining);
+
+        c.boundaries[0].privacy = Some(PrivacyLevel::Strict);
+        assert_eq!(privacy_of(&c, "claude-work"), PrivacyLevel::Strict);
+        assert_eq!(privacy_from(&c, "claude-work").as_deref(), Some("authorized"));
+        assert_eq!(privacy_of(&c, "claude"), PrivacyLevel::NoTraining);
+        assert_eq!(privacy_from(&c, "claude"), None);
     }
 
     #[test]
