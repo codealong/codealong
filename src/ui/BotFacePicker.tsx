@@ -99,6 +99,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
       setPicked(false);
       setDraft((d) => ({ ...d, emoji }));
     },
+    /** Has one picked for its name again, as before you chose. */
+    letPick: () => setPicked(true),
     drawerWord: drawer ? (HARNESS_WORD[drawer.harness as Harness] ?? drawer.harness) : null,
     // One drawn already can go back to its emoji with none.
     canDraw: (drawer === undefined ? accounts.some((a) => draws(a.harness)) : !!drawer) || draft.drawn != null || bot?.drawn != null,

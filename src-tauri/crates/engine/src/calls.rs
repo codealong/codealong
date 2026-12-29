@@ -1842,6 +1842,15 @@ calls! {
         Ok(crate::emblems::DrawnFace { picture, name, asked: crate::emblems::bot_face_words(&bot, ask.as_deref()) })
     }
 
+    /// Works out a new bot from what you say it should take care of (bots/draft.rs), for New bot's
+    /// page to fill in: nothing is made of it. Takes as long as an account takes to write it, some
+    /// seconds, and a turn of its usage, so only your windows ask.
+    fn draft_bot(c, ask: crate::bots::draft::Ask) -> Result<crate::bots::draft::Draft, String> {
+        app_only(c, "A bot is worked out from your words in Codealong's New bot. `codealong bot add` makes one.")?;
+        let cfg = config::current().map_err(words)?;
+        crate::bots::draft::draft(&cfg, &c.engine.board(), &ask).map_err(words)
+    }
+
     /// A change to the bots (bots/mod.rs `Op`): what it came to. A bot saved with a picture drawn
     /// in its settings (`face`), or given it by `bot edit --picture` or `--draw`, wears it, and
     /// keeps the words it was drawn as: it's kept as its face before the bot is saved, a new bot

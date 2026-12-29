@@ -231,6 +231,11 @@ Starting is checked without starting one.
 - `--snapshot --bot-conversation <bot> [--last <n>]`: a bot's conversation as its log has it
   (`bots/voice.rs`: what you wrote, its replies and posts, notes of the turns you didn't start,
   where another session took over), the last `n` entries, with its status line. Reads only.
+- `--snapshot --bot-draft <what it should take care of> [--account <account or group>] [--answer-to <question> <answer>] [--made-up]`:
+  the bot New bot's *Fill in the rest* works out from those words (`bots/draft.rs`), as JSON, for a
+  bot on that account (Auto without one), and with your answer to a question it asked before. It
+  makes nothing, but **runs for real**: a turn on that account's usage. `--made-up` has it go by the
+  made-up Mac's projects, which saves reading this one's board.
 - `--snapshot --schedule-plan <schedule>`: what a run would start or send now, as Run now would,
   without doing it. For a schedule on spare usage, also what `--spare-plan` says of it.
 - `--snapshot --spare-plan <account | routing group | auto> [percent left] [how long before the reset]`:

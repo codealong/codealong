@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { closeBotDialog, openBotDialog } from '../botDialog';
 import { FIRST_RUN, JOBS } from '../botJobs';
 import * as fx from '../testing/fixtures';
-import type { Board } from '../types';
+import type { Board, BotDraft, BotDraftAsk, Question } from '../types';
 import { BotPageHost } from './MainDialogs';
 
 const roots: Root[] = [];
@@ -153,7 +153,7 @@ describe('New bot', () => {
     p.draw({ mcp: [has('atlas', 'Figma')] });
     await settle();
     click(byText(p.el, '.ca-botnew-job', 'Inbox triage'));
-    expect(p.el.querySelector('.ca-botform-needs.is-missing')?.textContent).toContain('None of your accounts can read your mail yet');
+    expect(p.el.querySelector('.ca-botform-needs.is-missing')?.textContent).toContain('Your mail isn’t connected to any of your accounts yet');
     expect(p.make().disabled).toBe(false);
   });
 
@@ -176,5 +176,113 @@ describe('New bot', () => {
     await settle();
     p.draw({ bots: [other, fx.bot({ id: 'b-new', name: 'Morning brief' })] });
     expect(p.shown).not.toHaveBeenCalled();
+  });
+});
+
+describe('the rest worked out from your words', () => {
+  const DRAFT: BotDraft = { name: 'Atlas updates', emoji: '🚢', instructions: 'Write up what shipped in Atlas and post it to #updates.', when: 'thu 16:00', project: 'Atlas', uses: ['Slack'], questions: [] };
+  const ASKS: Question = { question: 'Who reads it?', header: 'Readers', options: [{ label: 'The team', recommended: true }, { label: 'Customers' }] };
+  const WORDS = 'every thursday at 4 write up what shipped in atlas and post it';
+  const atlas = fx.lane({ path: '/Users/me/projects/atlas', project: 'Atlas', origin: 'main' });
+  const mcp = [{ account: 'atlas', servers: [], asOf: fx.NOW }, { account: 'kestrel', servers: [{ name: 'Slack', from: 'connector' }], asOf: fx.NOW }];
+  const fillIn = (el: Element) => byText(el, 'button', 'Fill in the rest') as HTMLButtonElement | undefined;
+  const asked = () => engine.sent('draft_bot').map((a) => a.ask as BotDraftAsk);
+
+  it('fills in all of it, to change or go back from, and makes nothing', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    expect(fillIn(p.el), 'nothing to work out yet').toBeUndefined();
+    engine.answer('draft_bot', DRAFT);
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    await settle();
+    expect(asked()).toEqual([{ words: WORDS, answers: [], account: '', folder: '' }]);
+    expect([p.name().value, p.box().value, p.often().value]).toEqual(['Atlas updates', DRAFT.instructions, 'weekly']);
+    expect(p.el.querySelector('.ca-botdlg-face')?.textContent).toContain('🚢');
+    expect(p.el.querySelector('.ca-botform-needs')?.textContent).toBe('Slack, on kestrel');
+    expect(p.made()).toEqual([]);
+    click(byText(p.el, 'button', 'Back to your words'));
+    expect([p.name().value, p.box().value, p.often().value]).toEqual(['', WORDS, 'never']);
+    expect(p.el.querySelector('.ca-botform-needs')).toBeNull();
+    click(fillIn(p.el));
+    await settle();
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()).toMatchObject([{ bot: { name: 'Atlas updates', prompt: DRAFT.instructions, folder: atlas.path, account: 'kestrel' }, wakes: [{ rule: 'thu 16:00' }] }]);
+  });
+
+  it('leaves what you set yourself as you set it', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    engine.answer('draft_bot', DRAFT);
+    write(p.box(), WORDS);
+    write(p.name(), 'Ship log');
+    write(p.often(), 'daily');
+    click(fillIn(p.el));
+    await settle();
+    expect([p.name().value, p.often().value, p.box().value]).toEqual(['Ship log', 'daily', DRAFT.instructions]);
+  });
+
+  it('goes by your answers, from your own words, and leaves them if you skip', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    engine.answer('draft_bot', { ...DRAFT, questions: [ASKS] });
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    await settle();
+    const own = p.el.querySelector<HTMLInputElement>('.ca-question-own')!;
+    // Return there would otherwise make the bot: the page is a form.
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    act(() => own.dispatchEvent(enter));
+    expect(enter.defaultPrevented).toBe(true);
+    engine.answer('draft_bot', { ...DRAFT, instructions: 'Write up what shipped, for customers.' });
+    click(byText(p.el, '.ca-question-choice', 'Customers'));
+    click(byText(p.el, 'button', 'Use my answer'));
+    await settle();
+    expect(asked()[1]).toMatchObject({ words: WORDS, answers: [{ question: 'Who reads it?', answer: 'Customers' }] });
+    expect(p.box().value).toBe('Write up what shipped, for customers.');
+    expect(p.el.querySelector('.ca-botnew-asks')).toBeNull();
+    // Still the words you wrote, not what was made of them the first time.
+    click(byText(p.el, 'button', 'Back to your words'));
+    expect(p.box().value).toBe(WORDS);
+    engine.answer('draft_bot', { ...DRAFT, questions: [ASKS] });
+    click(fillIn(p.el));
+    await settle();
+    click(byText(p.el, '.ca-botnew-asks button', 'Skip'));
+    expect([p.el.querySelector('.ca-botnew-asks'), p.box().value]).toEqual([null, DRAFT.instructions]);
+  });
+
+  it('never writes over words you changed or stopped it for, and says why it couldn’t', async () => {
+    const p = await page();
+    let answer = (_: BotDraft) => {};
+    engine.answer('draft_bot', () => new Promise<BotDraft>((done) => (answer = done)));
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    expect(p.el.textContent).toContain('Working out the rest');
+    write(p.box(), `${WORDS}, but only on fridays`);
+    act(() => answer(DRAFT));
+    await settle();
+    expect([p.box().value, p.name().value]).toEqual([`${WORDS}, but only on fridays`, '']);
+    click(fillIn(p.el));
+    click(byText(p.el, 'button', 'Stop'));
+    act(() => answer(DRAFT));
+    await settle();
+    expect(p.name().value).toBe('');
+    engine.answer('draft_bot', () => { throw 'claude2 is at its limit.'; });
+    click(fillIn(p.el));
+    await settle();
+    expect(p.el.querySelector('.ca-botform-ask .ca-form-error')?.textContent).toBe('claude2 is at its limit.');
+    expect(fillIn(p.el)).toBeDefined();
+  });
+
+  it('ends with the box cleared, what it was put on with it', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    engine.answer('draft_bot', DRAFT);
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    await settle();
+    write(p.box(), '');
+    write(p.box(), 'Tell me when the Kestrel build breaks.');
+    expect(p.el.querySelector('.ca-botform-needs')).toBeNull();
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()[0].bot).toMatchObject({ folder: '', account: '' });
   });
 });
