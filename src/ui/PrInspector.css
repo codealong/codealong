@@ -8,9 +8,13 @@
   padding: 0;
   overflow: hidden;
 }
+/* Its details give up their room before what else shrinks under them (a card of questions,
+   QuestionsCard.tsx) does, as a session's conversation does (SessionThread.css): at an equal factor
+   the two shrank by their sizes, and beside a long description the card was left at its least,
+   which a drag up couldn't make any taller. */
 .ca-prpanel-body {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1000000 0%;
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
