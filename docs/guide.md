@@ -8852,9 +8852,10 @@ goes on the page, yours to change, and **Back to your words** has the page as yo
 set yourself first (a name, its times, where it works, its account) stays. Where a wrong guess would
 make it the wrong job, it asks a question or two, which you can skip (something only you know, such
 as a link, the bot asks for on its first run): it's written as if you'd picked
-what it recommends, and **Use my answers** has it worked out again. A Claude Code or Codex account
-does it, one the bot could start on or, for a bot in a boundary, another of the boundary's; with
-neither it isn't offered. It has your words, your projects' names and your connectors' names to go
+what it recommends, and **Use my answers** has it worked out again. If that can't be done, or you
+stop it, the page stays as it was, with your answers there to use again. A Claude Code or Codex
+account does it, one the bot could start on or, for a bot in a boundary (or on Auto, where Auto's
+group is all in one), another of the boundary's; with neither it isn't offered. It has your words, your projects' names and your connectors' names to go
 by, and no tools.
 
 - **Runs** is every weekday, day, week, month or hour, other times you write as a schedule's, or only

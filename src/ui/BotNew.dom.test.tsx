@@ -8,6 +8,9 @@ import * as fx from '../testing/fixtures';
 import type { Board, BotDraft, BotDraftAsk, Question } from '../types';
 import { BotPageHost } from './MainDialogs';
 
+// jsdom lays nothing out, so it has no scrolling.
+Element.prototype.scrollIntoView ??= () => {};
+
 const roots: Root[] = [];
 afterEach(() => {
   act(() => { closeBotDialog(); closeBotDialog(); });
@@ -247,6 +250,77 @@ describe('the rest worked out from your words', () => {
     await settle();
     click(byText(p.el, '.ca-botnew-asks button', 'Skip'));
     expect([p.el.querySelector('.ca-botnew-asks'), p.box().value]).toEqual([null, DRAFT.instructions]);
+  });
+
+  /** Filled in, with a question answered by a press on *Customers*. */
+  const answered = async (p: Awaited<ReturnType<typeof page>>) => {
+    engine.answer('draft_bot', { ...DRAFT, questions: [ASKS] });
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    await settle();
+    click(byText(p.el, '.ca-question-choice', 'Customers'));
+  };
+  const workIn = async (p: Awaited<ReturnType<typeof page>>, project: string) => {
+    click(p.el.querySelector('[aria-label="Where its sessions start"]'));
+    await settle();
+    click(byText(p.el, '.ca-picker-section', project)?.querySelector('[role="option"]'));
+  };
+  const kestrel = fx.lane({ path: '/Users/me/projects/kestrel', project: 'Kestrel', origin: 'main' });
+
+  it('leaves what you set yourself through an answer too, and where it works with the box cleared', async () => {
+    const p = await page({ lanes: [atlas, kestrel], mcp });
+    write(p.name(), 'Ship log');
+    await workIn(p, 'Kestrel');
+    await answered(p);
+    click(byText(p.el, 'button', 'Use my answer'));
+    await settle();
+    expect(asked().map((a) => a.folder)).toEqual([kestrel.path, kestrel.path]);
+    expect(p.name().value).toBe('Ship log');
+    write(p.box(), '');
+    write(p.box(), 'Tell me when the Kestrel build breaks.');
+    act(() => p.el.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(p.made()).toMatchObject([{ bot: { name: 'Ship log', folder: kestrel.path } }]);
+  });
+
+  it('keeps your answer and the way back to your words when an answer can’t be gone by, or is stopped', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    await answered(p);
+    const use = () => byText(p.el, 'button', 'Use my answer') as HTMLButtonElement | undefined;
+    engine.answer('draft_bot', () => { throw 'claude2 is at its limit.'; });
+    click(use());
+    await settle();
+    expect(p.el.querySelector('.ca-botform-ask .ca-form-error')?.textContent).toBe('claude2 is at its limit.');
+    expect([use()?.disabled, fillIn(p.el)], 'the answer is there to use again').toEqual([false, undefined]);
+    let answer = (_: BotDraft) => {};
+    engine.answer('draft_bot', () => new Promise<BotDraft>((done) => (answer = done)));
+    click(use());
+    expect(p.el.textContent).toContain('Working out the rest');
+    expect([use(), p.el.querySelector('.ca-form-error')]).toEqual([undefined, null]);
+    click(byText(p.el, 'button', 'Stop'));
+    act(() => answer({ ...DRAFT, instructions: 'Too late.' }));
+    await settle();
+    expect([use()?.disabled, p.box().value]).toEqual([false, DRAFT.instructions]);
+    // Gone back from while it works, what comes of it is dropped as well.
+    click(use());
+    click(byText(p.el, 'button', 'Back to your words'));
+    act(() => answer({ ...DRAFT, instructions: 'Too late.' }));
+    await settle();
+    expect([p.box().value, p.name().value]).toEqual([WORDS, '']);
+    expect(asked().slice(1).every((a) => a.words === WORDS)).toBe(true);
+  });
+
+  it('works its times out again once you’ve gone back from ones you changed', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    engine.answer('draft_bot', DRAFT);
+    write(p.box(), WORDS);
+    click(fillIn(p.el));
+    await settle();
+    write(p.often(), 'daily');
+    click(byText(p.el, 'button', 'Back to your words'));
+    click(fillIn(p.el));
+    await settle();
+    expect(p.often().value).toBe('weekly');
   });
 
   it('never writes over words you changed or stopped it for, and says why it couldn’t', async () => {

@@ -11,7 +11,7 @@ import { accountFor, BY_HAND, freeName, JOBS, jobOf, mainCheckout, makeOp, needO
 import { FRESH_SIDES } from '../harness';
 import { orchestratorFor } from '../orchestrators';
 import { ALL_PROJECTS } from '../quick';
-import type { Board, Bot, BotDraft, BotDraftAnswer, Harness, Question, StartAccount } from '../types';
+import type { Board, Bot, BotDraft, Harness, StartAccount } from '../types';
 import { AllSettings, BotAsks, BotCard, CardRow, UsesRow, WhenFields } from './BotCard';
 import { Button, CheckBox, cx } from './primitives';
 import { QuestionSteps, useQuestionPicks } from './QuestionList';
@@ -41,6 +41,9 @@ interface Lent {
 }
 const NOTHING_LENT: Lent = { account: '', folder: '', name: '', emoji: '' };
 
+/** What's yours in a field the page fills in: nothing while it's empty or as the page left it. */
+const yoursIn = (value: string, lent: string) => (value.trim() && value !== lent ? value : '');
+
 /** What a new bot is made of beside its settings: the job it was started from, or what was worked out
  *  from your words (useBotDraft.ts); when it runs, and whether it does a first run as it's made. */
 export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch }: NewBotFrom) {
@@ -58,7 +61,7 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch
   const first = !watching && (ticked ?? when.often !== 'never');
   // The account you picked, or one that has what the job needs.
   const onAccount = (d: Bot, for_: readonly Need[]) => {
-    const yours = d.account === lent.account ? '' : d.account;
+    const yours = yoursIn(d.account, lent.account);
     const has = yours ? '' : accountFor(for_, board.mcp, accounts);
     return { has, on: { account: yours || has, model: yours ? d.model : null, effort: yours ? d.effort : null } };
   };
@@ -83,24 +86,27 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch
     });
   };
   // What the page held before words of yours were worked out, to go back to.
-  const [before, setBefore] = useState<{ draft: Bot; when: JobWhen; needs: Need[]; lent: Lent; auto: boolean } | null>(null);
+  const [before, setBefore] = useState<{ draft: Bot; when: JobWhen; timed: boolean; needs: Need[]; lent: Lent; auto: boolean } | null>(null);
   const fill = (d: BotDraft, again: boolean) => {
-    if (!again) setBefore({ draft, when, needs, lent, auto: face.auto });
+    if (!again) setBefore({ draft, when, timed, needs, lent, auto: face.auto });
     const uses = d.uses.map(needOf);
     const { has, on } = onAccount(draft, uses);
-    const name = draft.name.trim() && draft.name !== lent.name ? draft.name : freeName(d.name, board.bots);
-    const folder = draft.folder && draft.folder !== lent.folder ? draft.folder : mainCheckout(d.project, board.lanes);
+    const own = { name: yoursIn(draft.name, lent.name), folder: yoursIn(draft.folder, lent.folder) };
+    // Only what isn't yours is lent: filled in again, yours would be the page's to change.
+    const name = own.name ? '' : freeName(d.name, board.bots);
+    const folder = own.folder ? '' : mainCheckout(d.project, board.lanes);
     const faced = !!d.emoji && (face.auto || draft.emoji === lent.emoji);
     setNeeds(uses);
     if (!timed) setWhen(d.when ? whenOf(d.when) : BY_HAND);
     setLent({ account: has, folder, name, emoji: faced ? d.emoji : lent.emoji });
-    setDraft((now) => ({ ...now, ...on, name, folder, prompt: d.instructions }));
+    setDraft((now) => ({ ...now, ...on, name: own.name || name, folder: own.folder || folder, prompt: d.instructions }));
     if (faced) face.choose(d.emoji);
   };
   const back = () => {
     if (!before) return;
     setDraft(before.draft);
     setWhen(before.when);
+    setTimed(before.timed);
     setNeeds(before.needs);
     setLent(before.lent);
     if (before.auto) face.letPick();
@@ -113,8 +119,8 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch
     const over = !prompt.trim();
     const watched = over && !!job?.watches;
     setDraft((d) => {
-      const account = over && lent.account && d.account === lent.account ? '' : d.account;
-      const folder = over && lent.folder && d.folder === lent.folder ? '' : d.folder;
+      const account = over ? yoursIn(d.account, lent.account) : d.account;
+      const folder = over ? yoursIn(d.folder, lent.folder) : d.folder;
       return watched ? { ...blank(folder), name: d.name, account, model: d.model, effort: d.effort } : { ...d, account, folder, prompt };
     });
     if (!over) return;
@@ -220,18 +226,21 @@ function Starters({ made, board }: Pick<BotNewProps, 'made' | 'board'>) {
 
 type WorkingOut = ReturnType<typeof useBotDraft>;
 
+/** While it works, how long it has been and a way to stop it. */
+function Working({ since, onStop }: { since: number; onStop: () => void }) {
+  return (
+    <div className="ca-botnew-own">
+      <WorkingLine since={since} word="Working out the rest" />
+      <Button variant="ghost" size="sm" onClick={onStop}>
+        Stop
+      </Button>
+    </div>
+  );
+}
+
 /** Under words of your own: works the rest out from them. */
 function OwnWords({ working }: { working: WorkingOut }) {
-  if (working.since !== null) {
-    return (
-      <div className="ca-botnew-own">
-        <WorkingLine since={working.since} word="Working out the rest" />
-        <Button variant="ghost" size="sm" onClick={working.stop}>
-          Stop
-        </Button>
-      </div>
-    );
-  }
+  if (working.since !== null) return <Working since={working.since} onStop={working.stop} />;
   return (
     <>
       <div className="ca-botnew-own">
@@ -255,14 +264,16 @@ function Filled({ working }: { working: WorkingOut }) {
           Back to your words
         </button>
       </p>
-      {working.questions.length > 0 && <BotQuestions key={working.questions.map((q) => q.question).join('\n')} questions={working.questions} onAnswer={working.answer} onSkip={working.skip} />}
+      {working.questions.length > 0 && <BotQuestions key={working.questions.map((q) => q.question).join('\n')} working={working} />}
+      {working.error && <p role="alert" className="ca-form-error">{working.error}</p>}
     </>
   );
 }
 
 /** What it asks to get the job right, which can be left: it's written as if you'd picked the ones
- *  it recommends. */
-function BotQuestions({ questions, onAnswer, onSkip }: { questions: Question[]; onAnswer: (answers: BotDraftAnswer[]) => void; onSkip: () => void }) {
+ *  it recommends. Your answers stay while they're gone by, to use again where that fails. */
+function BotQuestions({ working }: { working: WorkingOut }) {
+  const { questions, since } = working;
   const p = useQuestionPicks(questions, () => ({ picks: {}, own: {}, at: 0 }));
   const given = questions.flatMap((q) => {
     const a = p.answers[q.question];
@@ -270,7 +281,7 @@ function BotQuestions({ questions, onAnswer, onSkip }: { questions: Question[]; 
   });
   const answer = () => {
     if (p.next !== null) p.go(p.next);
-    else if (given.length > 0) onAnswer(given);
+    else if (given.length > 0 && since === null) working.answer(given);
   };
   return (
     <section
@@ -279,20 +290,24 @@ function BotQuestions({ questions, onAnswer, onSkip }: { questions: Question[]; 
       // Return in an answer of your own answers nothing by itself, and never makes the bot.
       onKeyDown={(e) => e.key === 'Enter' && e.target instanceof HTMLInputElement && e.preventDefault()}
     >
-      <QuestionSteps questions={questions} picks={p} busy={false} onAnswer={answer} />
-      <div className="ca-botnew-asksfoot">
-        <Button variant="ghost" size="sm" onClick={onSkip}>
-          Skip
-        </Button>
-        {p.next !== null && (
-          <Button size="sm" onClick={() => p.next !== null && p.go(p.next)}>
-            Next
+      <QuestionSteps questions={questions} picks={p} busy={since !== null} onAnswer={answer} />
+      {since !== null ? (
+        <Working since={since} onStop={working.stop} />
+      ) : (
+        <div className="ca-botnew-asksfoot">
+          <Button variant="ghost" size="sm" onClick={working.skip}>
+            Skip
           </Button>
-        )}
-        <Button variant="primary" size="sm" disabled={!given.length} onClick={() => onAnswer(given)}>
-          Use my {given.length > 1 ? 'answers' : 'answer'}
-        </Button>
-      </div>
+          {p.next !== null && (
+            <Button size="sm" onClick={() => p.next !== null && p.go(p.next)}>
+              Next
+            </Button>
+          )}
+          <Button variant="primary" size="sm" disabled={!given.length} onClick={() => working.answer(given)}>
+            Use my {given.length > 1 ? 'answers' : 'answer'}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

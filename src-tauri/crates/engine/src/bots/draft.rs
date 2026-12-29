@@ -17,7 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use codealong_peer::api::{Choice, Question};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{AccountCfg, Config};
+use crate::config::{AccountCfg, BoundaryCfg, Config};
 use crate::model::Board;
 use crate::schedules::rule;
 use crate::side::RunsOn;
@@ -136,18 +136,20 @@ fn drafted(ask: &Ask, projects: &[String], runs: impl Fn(&str) -> Result<String>
 
 /// The account it runs on: the one picked for the bot, or of the ones Auto or its routing group may
 /// start on, one with room; each only where its harness can. Your words are the bot's, so for one on
-/// an account in a boundary they stay on the boundary's accounts, and go to none where none can.
+/// an account in a boundary they stay on the boundary's accounts, and go to none where none can; so
+/// too for one on Auto where Auto itself never leaves a boundary (`auto_within`).
 /// `qualifies` may ask a provider who's signed in, so it's asked only where that decides.
 fn account_for<'a>(cfg: &'a Config, board: &Board, ask: &Ask, now: i64, qualifies: impl Fn(&AccountCfg) -> bool) -> Result<&'a AccountCfg> {
     let on = ask.account.trim();
-    let reads = |a: &AccountCfg, qualifies: bool| crate::boundary::reads_for(cfg, on, &a.name, qualifies);
+    let folder = ask.folder.trim();
+    let project = board.lanes.iter().find(|l| !folder.is_empty() && l.path == folder).map(|l| l.project.as_str());
+    let within = if on.is_empty() { auto_within(cfg, project) } else { None };
+    let reads = |a: &AccountCfg, qualifies: bool| crate::boundary::reads_for(cfg, on, &a.name, qualifies) && within.is_none_or(|b| crate::boundary::in_boundary(b, &a.name, qualifies));
     let bound = |a: &AccountCfg| reads(a, false) || (reads(a, true) && qualifies(a));
     let can = |a: &AccountCfg| !a.disabled && crate::harness::of(a).is_some_and(|h| h.supports_fresh_side()) && bound(a);
     if let Some(a) = cfg.accounts.iter().find(|a| a.name == on && can(a)) {
         return Ok(a);
     }
-    let folder = ask.folder.trim();
-    let project = board.lanes.iter().find(|l| !folder.is_empty() && l.path == folder).map(|l| l.project.as_str());
     let roomy = |of: &str| crate::start::resolve_group(cfg, Some(board), of, project, &[], None, None, true, now, can)?.ok();
     // One that can't itself (another harness's) has another of yours do it.
     let picked = roomy(on).or_else(|| roomy("")).map(|p| p.account);
@@ -155,6 +157,14 @@ fn account_for<'a>(cfg: &'a Config, board: &Board, ask: &Ask, now: i64, qualifie
         .and_then(|name| cfg.accounts.iter().find(|a| a.name == name))
         .or_else(|| cfg.accounts.iter().find(|a| can(a)))
         .ok_or_else(|| anyhow!("None of the accounts that may read this can work it out: a Claude Code or Codex account does. Fill in the rest yourself."))
+}
+
+/// The boundary Auto starts every bot in, where the group it goes by in `project` is one's or wholly
+/// inside one. Auto carries no boundary of its own (`boundary::reads_for`), but an account outside
+/// that one is none it would start the bot on.
+fn auto_within<'a>(cfg: &'a Config, project: Option<&str>) -> Option<&'a BoundaryCfg> {
+    let name = Some(crate::config::auto_group(cfg, project)).filter(|n| !n.is_empty())?;
+    crate::boundary::named(cfg, name).or_else(|| cfg.routing.groups.iter().find(|g| g.name.trim() == name).and_then(|g| crate::boundary::of_group(cfg, g)))
 }
 
 /// A folder of its own with nothing in it to read.
@@ -346,5 +356,20 @@ mod tests {
         cfg.boundaries[0].require_commercial = false;
         cfg.accounts.retain(|a| a.name != "sealed");
         assert!(on(&cfg, "sealed-cursor").unwrap_err().contains("None of the accounts that may read this"));
+    }
+
+    #[test]
+    fn on_auto_that_keeps_to_a_boundary_so_do_its_words() {
+        let member = |name: &str| crate::config::GroupMemberCfg { account: name.into(), ..Default::default() };
+        let mut cfg = Config { accounts: vec![account("atlas", "claude"), account("sealed", "claude"), account("sealed-cursor", "cursor")], ..Config::default() };
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "Northwind".into(), accounts: names(&["sealed", "sealed-cursor"]), require_commercial: true, ..Default::default() }];
+        cfg.routing.groups = vec![crate::config::RoutingGroupCfg { name: "northwind".into(), members: vec![member("sealed-cursor")], ..Default::default() }];
+        cfg.routing.auto = "northwind".into();
+        let on = |cfg: &Config, signed: bool| account_for(cfg, &Board::default(), &ask("x"), 0, |_| signed).map(|a| a.name.clone());
+        assert_eq!(on(&cfg, true).unwrap(), "sealed", "another of the boundary's, where Auto's own can't");
+        assert!(on(&cfg, false).is_err(), "and none outside it");
+        // With one of its members outside, Auto may start the bot there, and its words may go there.
+        cfg.routing.groups[0].members.push(member("atlas"));
+        assert_eq!(on(&cfg, false).unwrap(), "atlas");
     }
 }
