@@ -126,3 +126,19 @@ it('finds what a bot on another of your Macs names on the Mac it means', async (
   expect(hrefs(before.querySelector('.ca-thread-agent'))).toEqual([botLink('patrol')]);
   talk.off();
 });
+
+it('says a worktree reused on another of your Macs stays as its session is marked done, wherever that’s listed', async () => {
+  const own = '/r/app/.codealong/worktrees/brave-otter';
+  const says = async (reuse: 'free' | null) => {
+    linkedMac(linked());
+    const at = { ...thereLane, sessions: [{ ...there, live: false, ownWorktree: own }] };
+    engine.answer('devices', () => fx.devicesView({ devices: [fx.deviceView({ short: 'mini', online: true })], lanes: [at, { ...thereLane, id: `@mini:${own}`, path: own, reuse, sessions: [] }] }));
+    // With its head, as the notch shows it.
+    const { el, off } = await mount((live) => <SessionCard {...around} lane={live.lane!} session={live.session!} board={live.board} device={live.device} there={live.there} hotkeys={{}} />);
+    const title = [...el.querySelectorAll('button')].find((b) => b.title.startsWith('Mark as done:'))?.title;
+    off();
+    return title;
+  };
+  expect(await says('free')).toContain('Its worktree (brave-otter) stays: you reuse it for new work');
+  expect(await says(null)).toContain('its worktree (brave-otter) goes too unless something there would be lost');
+});

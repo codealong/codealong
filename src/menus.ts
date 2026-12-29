@@ -20,7 +20,7 @@ import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
 import { DELETES, EDITS, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
-import { asideable, canBeLoud, closable, endedOnApiError, endedSignedOut, helpsAnAgent, holdsReusable, madeQuiet, seenable, stoppable, unreadable, waitsOnYou } from './lanes';
+import { asideable, canBeLoud, closable, endedOnApiError, endedSignedOut, helpsAnAgent, madeQuiet, seenable, stoppable, unreadable, waitsOnYou } from './lanes';
 import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './snooze';
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
@@ -38,7 +38,7 @@ import { keptByOrchestrator, orchestratorActions } from './orchestrators';
 import { revealWords, copyItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections, sessionDesktopItem } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
-import { again, askingOfHelpers, doneTitle, finishSession, held, heldByWork, helpersChosen, hold, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
+import { again, askingOfHelpers, doneTitle, finishSession, held, heldByWork, helpersChosen, hold, reusesItsOwn, unfinishedHelpers, type DoneHelpersCan } from './menus/done';
 
 export * from './menus/shared';
 export * from './menus/chords';
@@ -566,8 +566,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   // Archive ends it as Mark as done does (`finishSession`); this takes it out of the archive.
   const unarchive = can.archive ? () => can.archive?.(false) : () => void archiveAhead(s.key, false).catch((e: unknown) => report.error(errorText(e)));
   const done = () => finishSession(s, can);
-  const lanes = can.doneHelpers?.lanes ?? [];
-  const reusable = holdsReusable([lane, ...lanes], s);
+  const reusable = reusesItsOwn(lane, s, can.doneHelpers);
   // Merged from the window's dialog and marked done with it, ahead of GitHub: the session has left
   // as the dialog goes, and the window goes on, as from Mark as done. How it went is said as Mark
   // as done says it, so a floating window says only what didn't go as asked. A merge GitHub
@@ -575,6 +574,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   // `useMergeDone` says where), the session as it was and round again (`failed`); where the
   // dialog isn't surely in front of you, the window says why too.
   const askMerge = (pr: PrItem, refused?: MergeDoneAsk['refused']): boolean => {
+    const lanes = can.doneHelpers?.lanes ?? [];
     const helpers = unfinishedHelpers(lanes, [s.key]);
     return can.mergeDone?.ask({ lane, session: s, pr, refused, reusable, helpers, choose: (end) => helpersChosen(lanes, helpers, end), then: afterMerge(pr) }) ?? false;
   };
