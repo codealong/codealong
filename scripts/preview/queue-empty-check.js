@@ -43,9 +43,9 @@
   var working = function () { return Number((q('.ca-queue-end-working b') || {}).textContent); };
 
   say('queue empty check: waiting for the page');
-  until(function () { return end() && q('.ca-queue-end .ca-tip') && asker; }, 20000, 'the end of what waits, with its tip')
-    // The rings come in from smaller.
-    .then(function () { return wait(900); })
+  /** The rings have come in: only what goes round for good is still running. */
+  var settled = function () { return all('.ca-orbit').every(function (o) { return getComputedStyle(o).opacity === '1' && getComputedStyle(o).scale === 'none'; }); };
+  until(function () { return end() && q('.ca-queue-end .ca-tip') && asker && settled(); }, 20000, 'the end of what waits, with its tip and its rings')
     .then(function () {
       check('nothing waits, so no row and no card', rows().length === 0 && !q('.ca-waiting') && all('.ca-queue-end').length === 1, rows().length + ' rows');
       check('it says so', q('.ca-queue-end-title').textContent === 'Nothing waits on you', q('.ca-queue-end-title').textContent);
@@ -54,8 +54,9 @@
       check('the page has the card’s room too', Math.abs(page.right - (innerWidth - 8)) <= 1 && getComputedStyle(q('.ca-queue')).borderTopRightRadius !== '0px', page.right + ' of ' + innerWidth);
       check('it’s in the middle of it', Math.abs((at.left + at.right) / 2 - (page.left + page.right) / 2) <= 8, at.left + '–' + at.right + ' in ' + page.left + '–' + page.right);
       var body = q('.ca-queue .ca-board-body');
-      check('all of it shows, with nothing to scroll', body.scrollHeight <= body.clientHeight + 1, body.scrollHeight + ' in ' + body.clientHeight);
-      check('the sessions at work are counted, a light for each', working() > 1 && all('.ca-orbit > i').length === working(), working() + ' at work, ' + all('.ca-orbit > i').length + ' lights');
+      check('all of it shows, with nothing to scroll', [body, end()].every(function (e) { return e.scrollHeight <= e.clientHeight + 1; }), body.scrollHeight + ' in ' + body.clientHeight + ', ' + end().scrollHeight + ' in ' + end().clientHeight);
+      // The rings hold 12 (QueueEnd.tsx `RINGS`).
+      check('the sessions at work are counted, a light for each', working() > 1 && all('.ca-orbit > i').length === Math.min(working(), 12), working() + ' at work, ' + all('.ca-orbit > i').length + ' lights');
       check('the foot leaves that count to it', !/working/.test((q('.ca-queue-foot') || {}).textContent || ''), (q('.ca-queue-foot') || {}).textContent);
       put('needs');
       return until(function () { return rows().length === 1 && q('.ca-waiting .ca-sessinsp-title, .ca-waiting .ca-panelhead-name'); }, 5000, 'the one that asks, and its card');
