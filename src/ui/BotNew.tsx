@@ -112,7 +112,7 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch
     if (before.auto) face.letPick();
     setBefore(null);
   };
-  const working = useBotDraft({ prompt: draft.prompt, on: { account: draft.account, folder: draft.folder }, onDraft: fill, onBack: back });
+  const working = useBotDraft({ prompt: draft.prompt, on: { account: draft.account, folder: draft.folder, lent: !!draft.account && draft.account === lent.account }, onDraft: fill, onBack: back });
   // Clearing the box ends what it was started from, and what came with it but the name: what's
   // written next is a job of its own.
   const write = (prompt: string) => {

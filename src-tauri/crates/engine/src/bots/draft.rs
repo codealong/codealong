@@ -41,6 +41,8 @@ pub struct Ask {
     /// empty for none yet.
     pub account: String,
     pub folder: String,
+    /// The page put it on that account for a connector it needs; you didn't pick it.
+    pub lent: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -137,17 +139,18 @@ fn drafted(ask: &Ask, projects: &[String], runs: impl Fn(&str) -> Result<String>
 /// The account it runs on: the one picked for the bot, or of the ones Auto or its routing group may
 /// start on, one with room; each only where its harness can. Your words are the bot's, so for one on
 /// an account in a boundary they stay on the boundary's accounts, and go to none where none can; so
-/// too for one on Auto where Auto itself never leaves a boundary (`auto_within`).
+/// too for one on Auto where Auto itself never leaves a boundary (`auto_within`). An account the page
+/// put it on (`Ask::lent`) is still Auto's to you: Auto picks, held to both.
 /// `qualifies` may ask a provider who's signed in, so it's asked only where that decides.
 fn account_for<'a>(cfg: &'a Config, board: &Board, ask: &Ask, now: i64, qualifies: impl Fn(&AccountCfg) -> bool) -> Result<&'a AccountCfg> {
     let on = ask.account.trim();
     let folder = ask.folder.trim();
     let project = board.lanes.iter().find(|l| !folder.is_empty() && l.path == folder).map(|l| l.project.as_str());
-    let within = if on.is_empty() { auto_within(cfg, project) } else { None };
+    let within = if on.is_empty() || ask.lent { auto_within(cfg, project) } else { None };
     let reads = |a: &AccountCfg, qualifies: bool| crate::boundary::reads_for(cfg, on, &a.name, qualifies) && within.is_none_or(|b| crate::boundary::in_boundary(b, &a.name, qualifies));
     let bound = |a: &AccountCfg| reads(a, false) || (reads(a, true) && qualifies(a));
     let can = |a: &AccountCfg| !a.disabled && crate::harness::of(a).is_some_and(|h| h.supports_fresh_side()) && bound(a);
-    if let Some(a) = cfg.accounts.iter().find(|a| a.name == on && can(a)) {
+    if let Some(a) = cfg.accounts.iter().find(|a| !ask.lent && a.name == on && can(a)) {
         return Ok(a);
     }
     let roomy = |of: &str| crate::start::resolve_group(cfg, Some(board), of, project, &[], None, None, true, now, can)?.ok();
@@ -368,6 +371,13 @@ mod tests {
         let on = |cfg: &Config, signed: bool| account_for(cfg, &Board::default(), &ask("x"), 0, |_| signed).map(|a| a.name.clone());
         assert_eq!(on(&cfg, true).unwrap(), "sealed", "another of the boundary's, where Auto's own can't");
         assert!(on(&cfg, false).is_err(), "and none outside it");
+        // An account the page put it on isn't your pick, so it doesn't take your words out of there,
+        // where one you picked does.
+        let put = |cfg: &Config, account: &str, lent: bool| account_for(cfg, &Board::default(), &Ask { account: account.into(), lent, ..ask("x") }, 0, |_| true).map(|a| a.name.clone());
+        assert_eq!((put(&cfg, "atlas", true).unwrap(), put(&cfg, "atlas", false).unwrap()), ("sealed".into(), "atlas".into()));
+        // Nor does Auto take them out of the boundary of the account the page put it on.
+        let anywhere = Config { routing: Default::default(), ..cfg.clone() };
+        assert_eq!(put(&anywhere, "sealed-cursor", true).unwrap(), "sealed");
         // With one of its members outside, Auto may start the bot there, and its words may go there.
         cfg.routing.groups[0].members.push(member("atlas"));
         assert_eq!(on(&cfg, false).unwrap(), "atlas");

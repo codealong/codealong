@@ -429,6 +429,7 @@ fn bot_draft(args: &Args, rest: &[String]) -> Done {
         answers: answers.into_iter().map(|(question, answer)| crate::bots::draft::Answer { question, answer }).collect(),
         account: args.option("--account").unwrap_or_default().to_string(),
         folder: String::new(),
+        lent: false,
     };
     let cfg = config::current().map_err(failed)?;
     let drafted = crate::bots::draft::draft(&cfg, &board_or_made_up(args)?, &ask).map_err(failed)?;

@@ -1784,7 +1784,11 @@ export type BotDraftAsk = { words: string, answers: Array<BotDraftAnswer>,
  * The account or routing group picked for the bot, empty for Auto, and the folder it works in,
  * empty for none yet.
  */
-account: string, folder: string, };
+account: string, folder: string, 
+/**
+ * The page put it on that account for a connector it needs; you didn't pick it.
+ */
+lent: boolean, };
 
 export type BotEntry = { kind: BotEntryKind, 
 /**
