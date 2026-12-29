@@ -110,6 +110,16 @@
       check('a click opens the notch on the session', is('session') && is('open'), title());
       check('takes the keyboard', keysCalls().join() === 'true', keysCalls().join());
       check('the cursor is in its box', document.activeElement && document.activeElement.tagName === 'TEXTAREA');
+      // With a session up, the one pointed at is named on the rule between them, over nothing else.
+      pill(items[3].key).dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+      return until(function () { return document.querySelector('.ca-line-named'); }, 2000, 'the name of the one pointed at');
+    })
+    .then(function () {
+      var name = document.querySelector('.ca-line-named').getBoundingClientRect();
+      var rule = document.querySelector('.ca-notch-session').getBoundingClientRect().top + 0.5;
+      check('one pointed at is named on the rule over the session', Math.abs(name.top + name.height / 2 - rule) < 1 && name.bottom <= document.querySelector('.ca-notch-session .ca-sessinsp-title').getBoundingClientRect().top, Math.round(name.top) + ' to ' + Math.round(name.bottom) + ', the rule at ' + rule);
+      check('and the counts are out of sight, with the names', getComputedStyle(document.querySelector('.ca-notch-names')).visibility === 'hidden');
+      pill(items[3].key).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
       check('its pill is marked', pill(items[0].key).classList.contains('is-shown') && pill(items[0].key).getAttribute('aria-pressed') === 'true');
       check('never resizes its window', fits().slice(fitsAtStart).every(function (f) { return f === windowAtStart; }), windowAtStart + ' then ' + fits().slice(fitsAtStart).join(' '));
       var s = lastShape();

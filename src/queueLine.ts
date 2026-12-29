@@ -1,8 +1,8 @@
 // What waits on you as a line coming toward you, as the iPhone's lock screen draws it (codealong-ios
 // Widgets/QueueLine.swift): the first the queue goes to nearest and largest, the rest behind it by
-// kind in the queue's order, and what's still working as lights further back. The floating bar and
-// the notch draw it (ui/QueueLine.tsx); what of it there's room for is worked out here, from what
-// the page measures.
+// kind in the queue's order, and what's still working further back, as lights, or across the open
+// notch, which has the room, as rings of their own. The floating bar and the notch draw it
+// (ui/QueueLine.tsx); what of it there's room for is worked out here, from what the page measures.
 
 import { ROW_READS, waitingRows, type NotchRow } from './bar';
 import type { Waits } from './queue';
@@ -37,7 +37,7 @@ export function lineGroups(rows: NotchRow[]): LineGroup[] {
   return groups;
 }
 
-/** How many of a kind wait, in the words under them. */
+/** How many of a kind wait, in words. */
 export function lineWords(kind: LineKind, n: number): string {
   switch (kind) {
     case 'top':
@@ -90,27 +90,28 @@ export interface LineSize {
   space: number;
   gap: number;
   most: { needs: number; rest: number };
+  /** The ring of a session at work, and the space between two; without it they're lights. */
+  work?: { side: number; space: number };
 }
 
 /** On the floating bar the line is one row as tall as the bar, its first named, and kept short;
- *  across the open notch it has the notch's width, with how many of each under it. */
+ *  across the open notch it has the notch's width, and what's at work has rings of its own. */
 export type LineLook = 'row' | 'open';
 export const LINE: Record<LineLook, LineSize> = {
   row: { first: 24, near: 22, far: 20, space: 3, gap: 11, most: { needs: 4, rest: 3 } },
-  open: { first: 36, near: 31, far: 27, space: 6, gap: 16, most: { needs: Infinity, rest: Infinity } },
+  open: { first: 32, near: 28, far: 26, space: 6, gap: 14, most: { needs: Infinity, rest: Infinity }, work: { side: 24, space: 4 } },
 };
 
 /** The size of a kind's on the line, but for the first of all. */
 export const lineSide = (kind: LineKind, s: LineSize): number => (kind === 'needs' || kind === 'top' ? s.near : s.far);
 
 /** What the page measures of the line: how wide the first is (it's named on the floating bar), the
- *  words under each kind, and what's working at the end, 0 for none: with its words, and its
- *  `lights` alone. */
+ *  lights of what's working at its end, and what's said in its place with nothing waiting; 0 for
+ *  none. */
 export interface LineMeasures {
   first: number;
-  words: Partial<Record<LineKind, number>>;
-  works: number;
   lights: number;
+  none: number;
 }
 
 /** A kind on the line: its first `shown`, then one place counting the other `folded`. */
@@ -119,37 +120,51 @@ export interface LineFit {
   folded: number;
 }
 
+/** What of the line shows: each kind that waits on you, and what's at work. */
+export interface LineFits {
+  kinds: LineFit[];
+  works: LineFit;
+}
+
 type Kinds = readonly { kind: LineKind; n: number }[];
 
-/** How wide the line is with its kinds as `fits` say. */
-export function lineWidth(kinds: Kinds, fits: readonly LineFit[], s: LineSize, m: LineMeasures): number {
-  const widths = kinds.map(({ kind }, i) => {
-    const places = fits[i].shown + (fits[i].folded > 0 ? 1 : 0);
-    const first = i === 0 ? m.first : lineSide(kind, s);
-    return Math.max(first + (places - 1) * (lineSide(kind, s) + s.space), m.words[kind] ?? 0);
-  });
-  if (m.works > 0) widths.push(m.works);
+/** How wide a count is at most, `+12`, its type and padding as QueueLine.css has them. */
+const countWidth = ({ shown, folded }: LineFit): number => 11 + 7 * (String(folded).length + (shown ? 1 : 0));
+
+/** How wide `fit` is of things `side` across and `space` apart, the first of them `first`. */
+function fitWidth(fit: LineFit, side: number, space: number, first = side): number {
+  const shown = fit.shown > 0 ? first + (fit.shown - 1) * (side + space) : 0;
+  const count = fit.folded > 0 ? Math.max(side, countWidth(fit)) : 0;
+  return shown + count + (shown && count ? space : 0);
+}
+
+/** How wide the line is with its kinds and what's at work as `fits` say. */
+export function lineWidth(kinds: Kinds, fits: LineFits, s: LineSize, m: LineMeasures): number {
+  const widths = kinds.map(({ kind }, i) => fitWidth(fits.kinds[i], lineSide(kind, s), s.space, i === 0 ? m.first : undefined));
+  if (kinds.length === 0 && m.none > 0) widths.push(m.none);
+  if (s.work && fits.works.shown + fits.works.folded > 0) {
+    // The line fades out after the last that waits, clear of the first at work.
+    if (kinds.length > 0) widths.push(0);
+    widths.push(fitWidth(fits.works, s.work.side, s.work.space));
+  }
+  if (!s.work && m.lights > 0) widths.push(m.lights);
   return widths.reduce((a, b) => a + b, 0) + Math.max(0, widths.length - 1) * s.gap;
 }
 
 const fitIn = (n: number, places: number): LineFit => (n <= places ? { shown: n, folded: 0 } : { shown: places - 1, folded: n - places + 1 });
 
-/** Folds the line until it fits in `room`: a place at a time from the kind that has the most, the
+/** Folds the line until it fits in `room`: the `works` sessions at work first, down to their count,
+ *  since none of them waits on you; then a place at a time from the kind that has the most, the
  *  furthest back of those with as many, so a long tail of finished turns gives way before what
- *  needs you. The first of all always shows; any other kind can come down to its count alone. Where
- *  even that is too wide, zoomed out with a bit of everything waiting, it's folded as if there were
- *  no words under it, which then give way (`wordless`). */
-export function fitLine(kinds: Kinds, s: LineSize, m: LineMeasures, room: number): { fits: LineFit[]; wordless: boolean } {
-  const worded = foldLine(kinds, s, m, room);
-  if (lineWidth(kinds, worded, s, m) <= room || Object.keys(m.words).length === 0) return { fits: worded, wordless: false };
-  return { fits: foldLine(kinds, s, { ...m, words: {}, works: m.lights }, room), wordless: true };
-}
-
-function foldLine(kinds: Kinds, s: LineSize, m: LineMeasures, room: number): LineFit[] {
+ *  needs you. The first of all always shows; any other kind can come down to its count alone. */
+export function fitLine(kinds: Kinds, works: number, s: LineSize, m: LineMeasures, room: number): LineFits {
   const places = kinds.map(({ kind, n }) => Math.min(n, kind === 'needs' || kind === 'top' ? s.most.needs : s.most.rest));
   const least = kinds.map(({ n }, i) => (i === 0 ? Math.min(n, 2) : 1));
-  const fits = () => kinds.map(({ n }, i) => fitIn(n, places[i]));
-  while (lineWidth(kinds, fits(), s, m) > room) {
+  let working = works;
+  const fits = (): LineFits => ({ kinds: kinds.map(({ n }, i) => fitIn(n, places[i])), works: fitIn(works, working) });
+  const over = () => lineWidth(kinds, fits(), s, m) > room;
+  while (s.work && working > 1 && over()) working -= 1;
+  while (over()) {
     let from = -1;
     places.forEach((p, i) => {
       if (p > least[i] && (from < 0 || p >= places[from])) from = i;

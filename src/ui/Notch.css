@@ -216,6 +216,7 @@ html.is-notch body {
 .ca-notch-body {
   position: absolute;
   top: var(--notch-h);
+  z-index: var(--z-notch-line);
   display: flex;
   flex-direction: column;
   align-items: center;

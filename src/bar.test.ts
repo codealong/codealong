@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 // @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { closedWing, currentRow, elsewhereWaits, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchDragged, notchLineRoom, notchReach, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type NotchHolds, type NotchRow } from './bar';
+import { atWork, closedWing, currentRow, elsewhereWaits, FLOATING_MAX_WIDTH, FLOATING_SCREEN_ROOM, floatingRoom, NOTCH, notchClip, notchDragged, notchLineRoom, notchReach, notchRows, notchSizes, plain, projectWaits, ROW_READS, waitingRow, waitingRows, type NotchHolds, type NotchRow } from './bar';
 import { inQueueOrder, leftAfter, placeOf, queueKinds, stepTo, WAITS } from './queue';
 import { ALL_PROJECTS, QUEUE_READS, queueRows } from './quick';
 import * as fx from './testing/fixtures';
@@ -262,6 +262,12 @@ describe('what the notch works through', () => {
     expect(keys(rows)).toEqual(['n1', 'n2', 'o/r#7', 'o/r#8', 'u1', 'w1']);
     expect(rows.map((r) => r.kind)).toEqual(['session', 'session', 'review', 'review', 'session', 'session']);
     expect(keys(notchRows(items, []))).toEqual(['n1', 'n2', 'u1', 'w1']);
+  });
+
+  it('has the ones that only wait on a command they left running after the ones at work, as the line draws them', () => {
+    const held = { ...item('held', 'working', 1), waiting: true };
+    expect(keys(notchRows([held, ...items], []))).toEqual(['n1', 'n2', 'u1', 'w1', 'held']);
+    expect(atWork([held, ...items]).map((i) => i.key)).toEqual(['w1', 'held']);
   });
 
   it('lists the reviews of a repo that puts them first ahead of everything, as the queue goes to them', () => {

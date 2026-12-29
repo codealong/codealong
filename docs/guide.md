@@ -5809,7 +5809,13 @@ mark stays there too while a session listens, its center red. Your other Macs' s
 them while those Macs are connected, each with its Mac's color (*Your other devices*). Rest the
 pointer on it for a moment, or click it, and it opens down into the whole line, how many there are
 of each kind under it and then the first three by name, with what each asks of you, or with nothing
-waiting what's running; point at one on the line and its name, place and age take the counts' place.
+waiting what's running. There's room there for every agent at work to be on it as itself, off the
+line's end: its emblem in a gray ring that turns while it works (with Reduce motion on, it doesn't),
+which closes in its color as it comes to wait on you. One that only waits on a command it left in the
+background is after those, dim, its ring still. When there isn't room for everything, the ones at
+work are counted first (*+19*, a click on which lists them), before any that waits on you is. Point
+at one on the line and its name, place and age take the counts' place, or with a session open, go on
+the rule over it.
 The mark and the project are beside the camera, with how many sessions are snoozed and recent and
 how many todos are ready to start. It closes a moment after
 the pointer leaves, and stays open while one of its menus is up. Open, it's one width whatever it

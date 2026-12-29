@@ -242,6 +242,13 @@ export function reviewTitle(r: Pick<BarReview, 'number' | 'title'>): string {
   return `#${r.number} ${r.title}`;
 }
 
+/** The sessions at work as the line has them: those whose turn is running, then those whose turn is
+ *  over and only wait on a command they left running, each in the bar's order. */
+export function atWork(items: readonly BarItem[]): BarItem[] {
+  const working = items.filter((i) => i.group === 'working');
+  return [...working.filter((i) => !i.waiting), ...working.filter((i) => i.waiting)];
+}
+
 /** Everything the notch can show: what waits on you in the order the queue goes to it (queue.ts
  *  `byPlace`: the ones moved to the top, then by kind in your order, `order`: by default the
  *  sessions that need you, the PRs waiting on your review, the PRs ready to merge, the todos due,
@@ -253,7 +260,7 @@ export function notchRows(items: BarItem[], reviews: BarReview[], todos: { due: 
   const review = (r: BarReview): NotchRow => ({ kind: 'review', key: r.key, review: r });
   const todo = (waits: 'due' | 'ready') => (t: BarTodo): NotchRow => ({ kind: 'todo', key: todoRowKey(t.id), todo: t, waits });
   const waiting = [...items.filter((i) => i.group !== 'working').map(session), ...reviews.map(review), ...todos.due.map(todo('due')), ...todos.ready.map(todo('ready'))];
-  return [...inQueueOrder(waiting, inOrder(ROW_READS, order, newestFirst)), ...items.filter((i) => i.group === 'working').map(session)];
+  return [...inQueueOrder(waiting, inOrder(ROW_READS, order, newestFirst)), ...atWork(items).map(session)];
 }
 
 /** What the notch works through, as a session's panel in Sessions does: the rows that wait on

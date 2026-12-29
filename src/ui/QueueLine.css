@@ -1,6 +1,7 @@
 /* What waits on you as a line coming toward you (QueueLine.tsx), on the floating bar and in the
    notch: rings on a track that takes the color of each kind in turn, the first nearest and largest,
-   and what's working as lights where it fades. */
+   and what's working as lights where it fades, or across the open notch as gray rings off its end,
+   turning. */
 
 .ca-line,
 .ca-notch-top {
@@ -11,6 +12,8 @@
   --line-due: var(--ink-2);
   --line-unread: var(--unread-solid);
   --line-working: var(--ink-3);
+  /* Where the line fades out. */
+  --line-none: transparent;
 }
 .ca-line {
   position: relative;
@@ -22,69 +25,66 @@
   align-items: center;
 }
 .ca-line.is-open {
+  /* The name of the one pointed at goes under all of what's over the names (`.ca-line-named`). */
+  position: static;
   align-self: stretch;
 }
 
 /* What each kind is colored: its ring and stretch of the line, the fill of the ring, and what's
    drawn or written in it. */
-.is-needs:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+.is-needs:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-line-count, .ca-notch-count, .ca-notch-cam) {
   --bead: var(--line-needs);
   --bead-tint: var(--attn-tint);
   --line-ink: var(--attn);
 }
-.is-error:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+.is-error:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-line-count, .ca-notch-count, .ca-notch-cam) {
   --bead: var(--line-error);
   --bead-tint: var(--alert-tint);
   --line-ink: var(--alert);
 }
-.is-reviews:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+.is-reviews:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-line-count, .ca-notch-count, .ca-notch-cam) {
   --bead: var(--line-reviews);
   --bead-tint: var(--attn-tint);
   --line-ink: var(--attn);
 }
-.is-merges:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+.is-merges:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-line-count, .ca-notch-count, .ca-notch-cam) {
   --bead: var(--line-merges);
   --bead-tint: var(--pr-open-tint);
   --line-ink: var(--pr-open);
 }
-.is-due:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+.is-due:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-line-count, .ca-notch-count, .ca-notch-cam) {
   --bead: var(--line-due);
   --bead-tint: var(--neutral-tint);
   --line-ink: var(--ink);
 }
-.is-unread:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-notch-count, .ca-notch-cam) {
+.is-unread:is(.ca-line-kind, .ca-line-bead, .ca-line-ahead, .ca-line-count, .ca-notch-count, .ca-notch-cam) {
   --bead: var(--line-unread);
   --bead-tint: var(--unread-tint);
   --line-ink: var(--unread);
 }
 
+/* A kind's rings, and the line between them, which runs on from the last to the next kind. It's
+   drawn between them rather than behind, so a ring lets through what the bar does (glass.css). */
 .ca-line-kind {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-/* The rings, and the line between them, which runs on from the last to the next kind. It's drawn
-   between them rather than behind, so a ring lets through what the bar does (glass.css). */
-.ca-line-beads {
   position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--line-space);
   height: var(--line-first);
 }
-.ca-line-beads::after {
+.ca-line-kind::after {
   content: '';
-  flex: 1 0 var(--line-gap);
+  width: var(--line-gap);
   height: 2px;
   margin-right: calc(-1 * var(--line-gap));
   margin-left: calc(-1 * var(--line-space));
   background: linear-gradient(90deg, var(--bead), var(--behind));
 }
-.ca-line-kind:last-child > .ca-line-beads::after {
+.ca-line.is-row > .ca-line-kind:last-child::after {
   display: none;
 }
-.ca-line-beads > .ca-line-bead + .ca-line-bead::before {
+.ca-line-kind > .ca-line-bead + .ca-line-bead::before {
   content: '';
   position: absolute;
   top: calc(50% - 1px);
@@ -121,6 +121,39 @@
 }
 .ca-line-bead:hover:not(.is-named) {
   transform: scale(1.12);
+}
+/* At work: a gray ring, its bright end going round while the notch is open, each a little behind the
+   one before, fifteen of them a whole turn. The ring is drawn apart from the emblem in it, which
+   stays still. */
+.ca-line-bead.is-working {
+  --track: color-mix(in srgb, var(--ink) 17%, transparent);
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+}
+.ca-line-bead.is-working::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(var(--track) 30%, color-mix(in srgb, var(--ink) 80%, transparent));
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 1.75px), black calc(100% - 1.25px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 1.75px), black calc(100% - 1.25px));
+}
+.ca-notch.is-open .ca-line-bead.is-working:not(.is-waiting)::before {
+  animation: ca-sweep calc(2 * var(--dur-sweep)) linear infinite;
+  animation-delay: calc(-2 / 15 * var(--turn, 0) * var(--dur-sweep));
+}
+/* Its turn is over and it waits on a command it left running: the ring stands still. */
+.ca-line-bead.is-working.is-waiting::before {
+  background: var(--track);
+}
+.ca-line-bead.is-working.is-waiting > :is(.ca-emblem, .ca-line-letter) {
+  opacity: 0.42;
+}
+/* How many more are at work isn't one of them, and has no ring; with no room for any it has theirs. */
+.ca-line-bead + .ca-line-bead.is-working.is-more::before {
+  display: none;
 }
 /* The one the peek shows, or the notch under the line. */
 .ca-line-bead.is-shown {
@@ -178,43 +211,41 @@
   outline: none;
 }
 
-/* How many of each there are, under them, and in their place the name of the one under the
-   pointer. */
-.ca-line-words {
-  align-self: flex-start;
+/* How many of each there are, under the line in the open notch with the names; and in their place
+   the name of the one under the pointer. With a session there instead, that's on the rule over the
+   session, which it interrupts: the line needs no room for it. */
+.ca-line-counts {
+  display: flex;
+  gap: 14px;
+  margin: 2px 0 var(--space-1);
+  padding: 0 2px;
   color: var(--ink-2);
   font: var(--type-meta);
   white-space: nowrap;
   transition: opacity var(--dur-fast) ease-out;
 }
-.ca-line-words > b {
+.ca-line-count > b {
   color: var(--line-ink, var(--ink));
   font: var(--type-meta-strong);
   font-variant-numeric: tabular-nums;
 }
-.ca-line:is(.is-naming, .is-wordless) .ca-line-words {
+.ca-notch-body:has(.ca-line.is-naming) ~ .ca-notch-names > .ca-line-counts {
   opacity: 0;
-}
-/* Too many kinds for their words side by side: they take no room, but the name of the one pointed
-   at still has their line. */
-.ca-line.is-wordless .ca-line-words {
-  width: 0;
-  overflow: hidden;
 }
 .ca-line-named {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  top: calc(100% + 2px);
   display: flex;
   gap: 6px;
+  box-sizing: border-box;
+  max-width: var(--room);
+  margin: 0 -6px;
+  padding: 0 6px;
+  background: var(--line-ground, var(--surface-raised));
   color: var(--ink-3);
   font: var(--type-meta);
   white-space: nowrap;
   pointer-events: none;
-}
-.ca-line-named.is-back {
-  justify-content: flex-end;
 }
 /* A long name is cut short for the room there is, and so is a long place, which takes no more than
    half of it; how long it's been there keeps its own. */
@@ -228,7 +259,7 @@
 .ca-line-where {
   display: flex;
   min-width: 0;
-  max-width: 50%;
+  max-width: calc(var(--room) / 2);
   white-space: pre;
 }
 .ca-line-where > span:first-child {
@@ -248,29 +279,35 @@
   white-space: nowrap;
 }
 
-/* What's working, as lights further back, on the line where it fades out. */
-.ca-line-works > .ca-line-beads::before {
+/* What's working on the floating bar, as lights further back, on the line where it fades out. */
+.ca-line-lights {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.ca-line-lights::before {
   content: '';
   position: absolute;
   top: calc(50% - 1px);
   right: 0;
   left: 0;
   height: 2px;
-  background: linear-gradient(90deg, var(--bead), transparent);
+  background: linear-gradient(90deg, var(--line-working), transparent);
 }
-.ca-line-works {
-  --bead: var(--line-working);
-}
-/* With nothing working, the line fades out in the last kind's color. */
-.ca-line-works.is-tail {
-  --bead: var(--behind);
-}
-.ca-line.is-open > .ca-line-works {
-  flex: 1 0 auto;
-}
-.ca-line-works-in {
+.ca-line-lights > button {
   position: relative;
-  display: inline-flex;
+}
+/* And across the open notch as rings, clear of where the line has faded out. */
+.ca-line-rings {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--line-work-space);
+  height: var(--line-first);
+}
+.ca-line-kind + .ca-line-rings {
+  margin-left: var(--line-gap);
 }
 .ca-line-light {
   appearance: none;
@@ -284,9 +321,6 @@
   border-radius: var(--radius-xs);
   background: none;
   cursor: default;
-}
-.ca-line.is-open .ca-line-light {
-  width: 16px;
 }
 .ca-line-dot {
   flex: none;
@@ -354,9 +388,6 @@
   font: var(--type-meta-strong);
   text-align: left;
   cursor: default;
-}
-.ca-line-row:first-child {
-  margin-top: var(--space-2);
 }
 .ca-line-row:hover {
   background: var(--surface-hover);
@@ -440,5 +471,8 @@
   .ca-line-bead,
   .ca-line-dot {
     transition: none;
+  }
+  .ca-notch.is-open .ca-line-bead.is-working:not(.is-waiting)::before {
+    animation: none;
   }
 }

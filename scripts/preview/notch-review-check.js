@@ -81,7 +81,7 @@
     })
     .then(function () { return wait(500); })
     .then(function () {
-      var words = document.querySelector('.ca-notch-body .ca-line-kind.is-reviews .ca-line-words').textContent.trim();
+      var words = document.querySelector('.ca-notch-names .ca-line-count.is-reviews').textContent.trim();
       check('the line has both reviews, and counts them', words === '2 reviews' && !reviewRing(2), words);
       reviewRing(0).click();
       return until(showsReview(prs[0]), 4000, 'the first review');

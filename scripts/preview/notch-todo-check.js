@@ -65,7 +65,7 @@
     })
     .then(function () { return wait(400); })
     .then(function () {
-      var words = document.querySelector('.ca-notch-body .ca-line-kind.is-due .ca-line-words').textContent.trim();
+      var words = document.querySelector('.ca-notch-names .ca-line-count.is-due').textContent.trim();
       var readyCount = document.querySelector('.ca-notch-side.is-right .ca-hud-aside.is-ready');
       check('the todo due is on the line, and the ready one counted beside the camera', words === '1 due' && !!readyCount && readyCount.textContent.trim() === '1', words + ' / ' + (readyCount && readyCount.textContent));
       document.querySelector('.ca-notch-body .ca-line-bead.is-due').click();
