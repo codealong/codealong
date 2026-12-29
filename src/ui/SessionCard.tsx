@@ -130,7 +130,7 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
       desktop: onDesktop,
       pin: pinItem(board, s, report),
       mergeDone: board ? { prs: board.prs, ask: mergingDone.ask } : undefined,
-      doneHelpers: board ? { lanes: board.lanes, ask: askingHelpers.ask } : undefined,
+      doneHelpers: board ? { lanes: board.lanes, there, ask: askingHelpers.ask } : undefined,
       labels: board?.labels,
       // Its terminal under its box, for the session shown; another the header names opens its
       // folder in your terminal app, as it has no drawer here. The terminal it runs in isn't in a

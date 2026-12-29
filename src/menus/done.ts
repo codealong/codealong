@@ -9,7 +9,7 @@
 import { doneAhead } from '../ahead';
 import { NONE_CHOSEN, sessionDone, type HelpersChosen } from '../api';
 import { HARNESS_WORD } from '../harness';
-import { closable, exitsItsOwnWay, stuckMidTurn, unfinished, waitsInBackground } from '../lanes';
+import { closable, exitsItsOwnWay, holdsReusable, stuckMidTurn, unfinished, waitsInBackground } from '../lanes';
 import type { SessionCan } from '../menus';
 import { keptByOrchestrator } from '../orchestrators';
 import { errorText } from '../report';
@@ -19,7 +19,16 @@ import type { Lane, Session } from '../types';
  *  (`SessionCan.doneHelpers`): the board's worktrees, and its dialog. */
 export interface DoneHelpersCan {
   lanes: readonly Lane[];
+  /** Your other Macs' worktrees, where `lanes` hasn't them: only whether the session's own is one
+   *  you reuse goes by these (lanes.ts `holdsReusable`), not what's asked of helpers. */
+  there?: readonly Lane[];
   ask: (ask: DoneHelpersAsk) => void;
+}
+
+/** Whether the worktree made for `s`, listed in `lane`, is one you reuse for new work, by all the
+ *  worktrees the window has. */
+export function reusesItsOwn(lane: Lane, s: Session, has: DoneHelpersCan | undefined): boolean {
+  return holdsReusable([lane, ...(has?.lanes ?? []), ...(has?.there ?? [])], s);
 }
 
 /** What the dialog asks about: the sessions being marked done, their helpers whose work isn't
