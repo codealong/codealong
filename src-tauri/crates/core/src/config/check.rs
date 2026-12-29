@@ -306,17 +306,41 @@ fn check_target_auth(name: &str, provider: ArchiveProvider, auth: ArchiveAuth, c
 /// unknown name. None for a text that doesn't read, whose error says why.
 pub fn unknown_name_warnings(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let Ok(de) = toml::Deserializer::parse(text) else { return out };
+    let (Ok(de), Ok(raw)) = (toml::Deserializer::parse(text), text.parse::<toml::Table>()) else { return out };
+    let mut warn = |names: &[&str], nth: Option<(String, usize)>| {
+        let name = names.iter().map(|n| toml_edit::Key::new(*n).to_string()).collect::<Vec<_>>().join(".");
+        let place = nth.map(|(table, n)| format!(", in [[{table}]] number {n},")).unwrap_or_default();
+        out.push(format!("{name}{place} isn't a setting this Codealong knows, so it does nothing: it's misspelt, in the wrong table, or no longer a setting."));
+    };
+    // A routing group that says it's a boundary is an old one, whose decision model is read with it
+    // (`fold_legacy_boundaries`).
+    let boundary = |n: usize| raw.get("routing").and_then(|r| r.get("groups")?.get(n - 1)?.get("boundary")?.as_bool()) == Some(true);
     let read: Result<Config, _> = serde_ignored::deserialize(de, |path| {
         let (names, nth) = written(&path);
-        // An old group's own, read beside the rest (`fold_legacy_boundaries`).
-        if let ["routing", "groups", "boundary" | "decisions"] = names[..] {
-            return;
+        match (&names[..], &nth) {
+            (["routing", "groups", "boundary"], _) => {}
+            (["routing", "groups", "decisions"], Some((_, n))) if boundary(*n) => {}
+            _ => warn(&names, nth),
         }
-        let place = nth.map(|(table, n)| format!(", in [[{table}]] number {n},")).unwrap_or_default();
-        out.push(format!("{}{place} isn't a setting this Codealong knows, so it does nothing: it's misspelt, in the wrong table, or no longer a setting.", names.join(".")));
     });
-    if read.is_ok() { out } else { Vec::new() }
+    let Ok(cfg) = read else { return Vec::new() };
+    // A price's rates are flattened into its table, which hides the names it passes over: they're
+    // the ones it doesn't have once it's written again.
+    for (model, price) in &cfg.prices {
+        let (Some(said), Ok(has)) = (raw.get("prices").and_then(|p| p.get(model)), toml::Table::try_from(price)) else { continue };
+        for above in [None, Some("above")] {
+            let (said, has) = match above {
+                None => (said.as_table(), Some(&has)),
+                Some(t) => (said.get(t).and_then(toml::Value::as_table), has.get(t).and_then(toml::Value::as_table)),
+            };
+            let (Some(said), Some(has)) = (said, has) else { continue };
+            for key in said.keys().filter(|k| !has.contains_key(*k)) {
+                let names: Vec<&str> = ["prices", model.as_str()].into_iter().chain(above).chain([key.as_str()]).collect();
+                warn(&names, None);
+            }
+        }
+    }
+    out
 }
 
 /// Where a value is, as config.toml has it: the names down to it, and which one of the innermost
@@ -367,6 +391,13 @@ mod tests {
         // A setting's name in a table that hasn't got it.
         assert_eq!(of("[appearance]\nperf_log = true\n[debug]\nperf_log = true\n"), ["appearance.perf_log"]);
         assert_eq!(of("[[projects]]\nname = \"Northwind\"\n[[projects]]\nname = \"Atlas\"\nrepo = \"github.com/atlas/api\"\n"), ["projects.repo, in [[projects]] number 2,"]);
+        // A price's, whose rates and the rest are one table; what's right in it is no name of its.
+        let price = "[prices.\"kestrel-2.1\"]\ninput = 3\ncahce_read = 0.3\ncontexts = 1000000\nabove = { tokens = 200000, input = 6, ouput = 9 }\npriority = { inptu = 5 }\n";
+        let mut names = of(price);
+        names.sort();
+        assert_eq!(names, ["prices.\"kestrel-2.1\".above.ouput", "prices.\"kestrel-2.1\".cahce_read", "prices.\"kestrel-2.1\".contexts", "prices.\"kestrel-2.1\".priority.inptu"]);
+        // Which model reads a session is its boundary's to say, no plain routing group's.
+        assert_eq!(of("[[routing.groups]]\nname = \"pool\"\ndecisions = \"none\"\nmembers = [{ account = \"work\" }]\n"), ["routing.groups.decisions, in [[routing.groups]] number 1,"]);
         // One that doesn't read says why elsewhere.
         assert!(of("[appearance\n").is_empty() && of("scan = 3\nscann = 3\n").is_empty());
     }
