@@ -36,7 +36,7 @@ async function page(board: Partial<Board> = {}) {
   engine.answer('schedule_times', { words: 'Weekdays at 9:00', next: [fx.NOW] });
   engine.answer('bot_op', { id: 'b-new', slug: 'new' });
   // Kept a minute once read (startAccounts.ts), so the same for every test here.
-  engine.answer('start_options', { accounts: ['atlas', 'kestrel'].map((name) => fx.startAccount({ name })), codexProjects: [], claudeModels: [] });
+  engine.answer('start_options', { accounts: ['atlas', 'kestrel'].map((name) => fx.startAccount({ name, places: [{ place: 'codealong', label: 'Codealong' }] })), codexProjects: [], claudeModels: [] });
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
   roots.push(root);
@@ -198,7 +198,7 @@ describe('the rest worked out from your words', () => {
     write(p.box(), WORDS);
     click(fillIn(p.el));
     await settle();
-    expect(asked()).toEqual([{ words: WORDS, answers: [], account: '', folder: '' }]);
+    expect(asked()).toEqual([{ words: WORDS, answers: [], account: '', folder: '', lent: false }]);
     expect([p.name().value, p.box().value, p.often().value]).toEqual(['Atlas updates', DRAFT.instructions, 'weekly']);
     expect(p.el.querySelector('.ca-botdlg-face')?.textContent).toContain('🚢');
     expect(p.el.querySelector('.ca-botform-needs')?.textContent).toBe('Slack, on kestrel');
@@ -240,6 +240,7 @@ describe('the rest worked out from your words', () => {
     click(byText(p.el, 'button', 'Use my answer'));
     await settle();
     expect(asked()[1]).toMatchObject({ words: WORDS, answers: [{ question: 'Who reads it?', answer: 'Customers' }] });
+    expect(asked()[1], 'on the one with Slack, which you didn’t pick').toMatchObject({ account: 'kestrel', lent: true });
     expect(p.box().value).toBe('Write up what shipped, for customers.');
     expect(p.el.querySelector('.ca-botnew-asks')).toBeNull();
     // Still the words you wrote, not what was made of them the first time.
@@ -310,6 +311,20 @@ describe('the rest worked out from your words', () => {
     expect(asked().slice(1).every((a) => a.words === WORDS)).toBe(true);
   });
 
+  it('goes by an account you picked, which no connector it needs takes it off', async () => {
+    const p = await page({ lanes: [atlas], mcp });
+    click(p.el.querySelector('.ca-agentbox [data-picker-trigger]'));
+    await settle();
+    // Auto's own line, ahead of it, says it would start on it.
+    const line = [...p.el.querySelectorAll('.ca-agentbox [role="option"]')].find((o) => !o.textContent!.startsWith('Auto') && o.textContent!.includes('atlas'));
+    expect(line).toBeDefined();
+    click(line);
+    await answered(p);
+    click(byText(p.el, 'button', 'Use my answer'));
+    await settle();
+    expect(asked().map((a) => [a.account, a.lent])).toEqual([['atlas', false], ['atlas', false]]);
+  });
+
   it('works its times out again once you’ve gone back from ones you changed', async () => {
     const p = await page({ lanes: [atlas], mcp });
     engine.answer('draft_bot', DRAFT);
@@ -331,6 +346,8 @@ describe('the rest worked out from your words', () => {
     click(fillIn(p.el));
     expect(p.el.textContent).toContain('Working out the rest');
     write(p.box(), `${WORDS}, but only on fridays`);
+    expect(fillIn(p.el), 'nothing to wait for').toBeDefined();
+    expect(p.el.textContent).not.toContain('Working out the rest');
     act(() => answer(DRAFT));
     await settle();
     expect([p.box().value, p.name().value]).toEqual([`${WORDS}, but only on fridays`, '']);
