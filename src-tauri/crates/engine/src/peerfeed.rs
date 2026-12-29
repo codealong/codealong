@@ -2073,7 +2073,7 @@ mod tests {
         // Whether the feed of a device that `knows` the archive or not has them, of a review by session `by`.
         let sent = |cfg: Option<&crate::config::Config>, by: Option<&str>, archived: bool, trusted: bool| {
             let asks = PrQuestions { from: 1, at: 2, agent: "Codex".into(), session: by.map(String::from), questions: vec![] };
-            let pr = PrItem { shared_review: SharedReview { last_done: Some(2), asks: Some(asks), ..SharedReview::default() }, ..pr(1, crate::model::PrState::Open, true, None) };
+            let pr = crate::model::PrItem { shared_review: SharedReview { last_done: Some(2), asks: Some(asks), ..SharedReview::default() }, ..pr(1, crate::model::PrState::Open, true, None) };
             let b = Board { prs: vec![pr], ..board(vec![lane("/p/work", vec![session("claude:work:s", Status::Idle)])]) };
             let snap = snapshot_with_archived_for(&b, &crate::archived::ArchivedIndex::default(), info("Book"), true, true, true, cfg);
             let msg = Outbox::for_device_trusted(&knows(archived), trusted).next(&snap).unwrap();

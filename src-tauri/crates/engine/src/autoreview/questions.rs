@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn the_next_review_is_told_only_the_questions_its_account_may_read() {
         let mut cfg = Config::default();
-        cfg.boundaries = vec![toml::from_str("name = \"inside\"\naccounts = [\"kestrel\", \"atlas\"]\nrequire_commercial = false").unwrap()];
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "inside".into(), accounts: vec!["kestrel".into(), "atlas".into()], require_commercial: false, ..Default::default() }];
         let told = |cfg: &Config, account: &str, by: Option<&str>| {
             let mut kept = crate::pranswers::Kept::default();
             let p = PrItem { shared_review: SharedReview { last_done: Some(NOW), asks: Some(PrQuestions { from: NOW, at: NOW, agent: "Codex".into(), session: by.map(String::from), questions: asked(&["Waiting?"]) }), ..SharedReview::default() }, ..pr(7, HEAD) };
