@@ -170,14 +170,18 @@
               var near = all('.ca-notch-body .ca-line [data-key]').sort(function (a, b) { return Math.abs(a.getBoundingClientRect().left - middle) - Math.abs(b.getBoundingClientRect().left - middle); });
               return named(near[0]).then(function () { return named(near[1]); }).then(function () { return named(near[2]); });
             }).then(function () {
-              // Zoomed out, the notch is as narrow as it gets, and a bit of everything on the line
-              // still doesn't run past its end.
+              // Zoomed out, with one project and nothing counted beside the camera, the notch is as
+              // narrow as it gets, and a bit of everything on the line still doesn't run past its end.
               var was = all('.ca-notch-body .ca-line-bead').length;
-              window.__emit('bar-feed', Object.assign({}, feed, { loading: false, zoom: 50, reviews: feed.reviews.map(function (r, n) { return Object.assign({}, r, { first: n === 0 }); }) }));
-              return until(function () { return says(feed.items[0].title)() && all('.ca-notch-body .ca-line-bead').length < was; }, 3000, 'the line zoomed out');
+              window.__emit('bar-feed', Object.assign({}, feed, { loading: false, zoom: 50, projects: feed.projects.slice(0, 1), snoozed: [], recent: [], todos: [], reviews: feed.reviews.map(function (r, n) { return Object.assign({}, r, { first: n === 0 }); }) }));
+              return until(function () { return says(feed.items[0].title)() && lastShape().w < openW && all('.ca-notch-body .ca-line-bead').length < was; }, 3000, 'the line zoomed out')
+                // It folds again once the page has measured it at its new width.
+                .then(function () { return wait(300); });
             }).then(function () {
               var end = line.getBoundingClientRect().right;
               var past = all('.ca-notch-body .ca-line-bead').filter(function (el) { return el.getBoundingClientRect().right > end + 0.5; });
+              var over = all('.ca-notch-names .ca-line-count').filter(function (c) { return c.getBoundingClientRect().right > end + 0.5; });
+              check('zoomed out, all of what it counts is in sight, on as many rows as that takes', over.length === 0, over.map(function (c) { return c.textContent; }).join(', ') + ' past ' + Math.round(end));
               check('zoomed out, a bit of everything still fits in it', past.length === 0 && all('.ca-notch-body .ca-line-kind, .ca-notch-body .ca-line-rings').length > 5, past.map(function (el) { return el.textContent; }).join(', ') + ' past ' + Math.round(end));
               window.__emit('bar-feed', Object.assign({}, feed, { loading: false }));
               // And the shape back at its size, which it eases to.
