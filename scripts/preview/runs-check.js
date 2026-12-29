@@ -3,11 +3,11 @@
 // counted on its row (LaneRow.tsx `RunsChip`), with the working glyph while any is at work;
 // resting on it brings up the helpers' card for them (HelpersCard.tsx), a row for each saying where
 // it stands and what it runs on, whose click lists that run under it and selects it; a
-// double-click lists them all under it, set in, and remembers that apart from its helpers, and
-// another takes them away; one a window asks to show (App.tsx `reveal`) is listed under it and
-// selected; a run no session on the board started is listed as a session of its own, with a chip
-// saying it's a headless run; and none of them counts as an agent at work, in the Working filter
-// or on this Mac's line.
+// double-click lists them all under it, set in, fills its chip, and remembers that apart from its
+// helpers, and another takes them away; one a window asks to show (App.tsx `reveal`) is listed
+// under it and selected; a run no session on the board started is listed as a session of its own,
+// with a chip saying it's a headless run; and none of them counts as an agent at work, in the
+// Working filter or on this Mac's line.
 // @fixture-run: PREVIEW_INIT=scripts/preview/runs-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/runs-check.js
 (function () {
   // By id: another device's copy of the worktree (PREVIEW_DEVICES) has rows with the same titles.
@@ -53,6 +53,15 @@
       dblclick(chip);
       var listed = await until(function () { var rows = r.runs.map(function (x) { return rowOf(x.title); }); return rows.every(Boolean) && rows; }, 5000, 'its runs listed after a double-click');
       check('a double-click lists them all under it, set in', listed.every(function (row) { return row.classList.contains('is-nested'); }) && q('.ca-runschip', rowOf(r.boss.title)).classList.contains('is-shown'));
+      // On, it's a filled pill with room at both ends (LaneRow.css .is-shown), though a one-line
+      // row's chips are bare till then (RowEnd.css).
+      var on = q('.ca-runschip', rowOf(r.boss.title));
+      var words = document.createRange();
+      words.selectNodeContents(on);
+      var pill = on.getBoundingClientRect();
+      var inner = words.getBoundingClientRect();
+      var fill = getComputedStyle(on).backgroundColor;
+      check('on, its chip is filled, with room between its ends and what it says', !!on.closest('.ca-rowend') && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(fill) && inner.left - pill.left >= 5 && pill.right - inner.right >= 5, [fill, inner.left - pill.left, pill.right - inner.right].join(' '));
       var stored = localStorage.getItem('codealong.helpersShown') || '';
       check('and remembers it apart from its helpers', stored.indexOf('runs:' + r.boss.key) >= 0 && JSON.parse(stored).indexOf(r.boss.key) < 0, stored);
       check('a listed run has no chip of its own', listed.every(function (row) { return !q('.ca-helperchip', row); }));
