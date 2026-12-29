@@ -2626,8 +2626,10 @@ taken out of its review before that goes anywhere, and nobody on the PR sees the
 
 They show over the PR's box, in its panel, the notch and the waiting window, one at a time: what's
 asked, in plain words, two to four answers with what each means, the one the agent would pick marked
-**Recommended**, and what it couldn't check. Pick one, or write your own. Your picks make one
-reply, which shows as it will be posted:
+**Recommended**, and what it couldn't check. The card takes the room its question needs, the PR's
+details scrolling in what's left, and its top edge drags to make it shorter or taller, as a
+session's own questions' does. Pick one, or write your own. Your picks make one reply, which shows
+as it will be posted:
 
 - **Post reply** posts it on the PR as your comment. Nothing is posted before that.
 - **Approve with reply**, in the box, approves the PR with the reply as your review's text, ahead of

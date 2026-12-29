@@ -7,10 +7,11 @@
   flex-direction: column;
   min-height: 0;
 }
-/* The details, as the PR panel lays them out (PrInspector.css), scrolling between the head and the box. */
+/* The details, as the PR panel lays them out (PrInspector.css), scrolling between the head and the
+   box, and giving up their room before a card of questions over the box does. */
 .ca-prreview-body {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1000000 0%;
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
