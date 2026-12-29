@@ -243,6 +243,10 @@ opening a discussion always uses the original project, room, publisher and sessi
 `Lane::teammate`, keyed `team:<room>:<publisher>:<id>`, which no action resolves.
 `session_page` and `session_newer` read such a key's turns through `team_caller` and the same
 `page`, never through `actions::run`. None of these lanes goes on a board or to a device.
+Which PRs a session worked on goes in the feed too (`ProjectFeed::prs`), cut from the board's own
+links to the sessions the feed lists and the repos it shares (`Publication::pull_work`), so it shares
+no session more. The main window's PRs show them as your other devices' (`TeamLanes::prs`,
+boardLists.ts `prSessionsWith`), never as a PR's primary or as an agent of yours at work.
 A session's emblem goes in the feed with its title (`SharedSession::emblem`). Its picture is asked
 of its publisher by the session's id (`ProjectRequest::Picture`), which reads the picture's name off
 its own board, and is kept here as another device's is (`actions::fetched_image`).

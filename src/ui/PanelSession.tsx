@@ -10,7 +10,8 @@
 // window button does (a schedule's, in Schedules, in its schedule's panel's place), and a
 // double-click opens it where it runs, as it does in every list, a click waiting a moment for the
 // second, but for one on another Mac, which has nowhere here to open. A click on a worktree shows
-// it in Worktrees; a right-click on either gives its menu.
+// it in Worktrees; a right-click on either gives its menu. A teammate's session (a PR's) says whose
+// it is where another's worktree would be, since theirs is no place here, and no peek shows it.
 //
 // `PanelSession` is one session on two lines, who runs it and what it's doing under its title: the
 // card of a link to it (SessionLink.tsx) or to its PR (PrLink.tsx), where nothing else says so.
@@ -23,6 +24,7 @@ import { sessionWhy } from '../lanes';
 import { useLatest } from '../latest';
 import { kinWaits, originWord, workTree, type WorkRow } from '../lineage';
 import type { Lane, Session } from '../types';
+import { TeammateBadge } from './DeviceBadge';
 import { FlagChip } from './InsightBits';
 import { FinishedFold, KinIcon, KinList } from './KinList';
 import { LaneName } from './LaneName';
@@ -188,6 +190,10 @@ function SessionLine({ row, under, goesOn, note, now, home, primary, acts }: { r
   const hover = usePeekOnHover();
   const main = s.key === primary?.key;
   const from = row.from ? `${originWord(row.from.how)} “${row.from.session.title}”\n` : '';
+  const theirs = lane.teammate;
+  const about = theirs
+    ? `${theirs.name}’s · ${STATUS_WORD[s.status]}${s.excerpt ? `\n${s.excerpt}` : ''}`
+    : `${s.account} (${HARNESS_WORD[s.harness]}) · ${s.archived ? 'Archived' : STATUS_WORD[s.status]}\n${s.visitor ?? sessionWhy(s.detail, s.headline, now)}`;
   return (
     <div
       role="listitem"
@@ -200,7 +206,7 @@ function SessionLine({ row, under, goesOn, note, now, home, primary, acts }: { r
       <button
         type="button"
         className="ca-sessinsp-kin"
-        title={`${s.title}\n${s.account} (${HARNESS_WORD[s.harness]}) · ${s.archived ? 'Archived' : STATUS_WORD[s.status]}\n${s.visitor ?? sessionWhy(s.detail, s.headline, now)}\n${from}${main ? `Primary: ${primary?.means}\n` : ''}Click to show it${opens ? ', double-click to open it where it runs' : ''}`}
+        title={`${s.title}\n${about}\n${from}${main ? `Primary: ${primary?.means}\n` : ''}Click to show it${opens ? ', double-click to open it where it runs' : ''}`}
         {...hover(lane, s)}
         {...chipHandlers(() => acts.onShowSession(lane, s), false, opens ? { run: () => acts.onOpenSession(lane, s), wait } : undefined)}
       >
@@ -212,7 +218,7 @@ function SessionLine({ row, under, goesOn, note, now, home, primary, acts }: { r
         {kinWaits(s) && <FlagChip session={s} />}
         {main && <span className="ca-psline-primary">primary</span>}
       </button>
-      {lane.id !== home && <LaneName lane={lane} withDevice note={note} onShow={() => acts.onShowLane(lane)} onMenu={() => acts.onLaneMenu(lane)} />}
+      {theirs ? <TeammateBadge teammate={theirs} /> : lane.id !== home && <LaneName lane={lane} withDevice note={note} onShow={() => acts.onShowLane(lane)} onMenu={() => acts.onLaneMenu(lane)} />}
       <span className="ca-sessinsp-kin-age" title={absolute(s.lastActivity)}>
         {s.status === 'working' && s.statusSince ? duration(s.statusSince, now) : ago(s.lastActivity, now)}
       </span>

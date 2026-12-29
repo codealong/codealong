@@ -523,6 +523,7 @@ export function useMainActions(deps: MainActionsDeps) {
   };
   const showSessionFromPanel = (lane: Lane, session: Session) => {
     if (hasSpatial('session', session.key)) focusCanvasIds([refId('session', session.key)]);
+    else if (lane.teammate) reveal.current({ kind: 'teammate', key: session.key, project: lane.project });
     else reveal.current({ kind: 'session', laneId: lane.id, key: session.key });
   };
   const showTodoFromPanel = (t: Todo) => {

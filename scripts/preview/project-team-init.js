@@ -69,7 +69,7 @@
     {id: 'turn-two', agent: true, text: 'I added a check for an existing payment before creating a new one. The test now verifies that both requests return the same receipt.'}
   ];
   mockInvoke({
-    team_lanes: function () { return read.then(function () { return {people: [{person: 'two', name: 'Sam'}], lanes: lanes}; }); },
+    team_lanes: function () { return read.then(function () { return {people: [{person: 'two', name: 'Sam'}], lanes: lanes, prs: {}}; }); },
     session_page: function (args, next) {
       if (args.key.indexOf('team:') !== 0) return next();
       var at = Date.now() - 600000;

@@ -31,7 +31,7 @@ import { repoReviews } from '../repoSettings';
 import { errorText, type Report } from '../report';
 import { scheduleBySession, waitingRunsFor } from '../schedules';
 import type * as menus from '../menus';
-import { prSessionsOf, sessionItemOf, unarchived, type ListRow } from '../boardLists';
+import { sessionItemOf, unarchived, type ListRow, type PrSessionsElsewhere } from '../boardLists';
 import { onlyNamed } from '../teamPrs';
 import type { TodoItem, useTodoStore } from '../todos';
 import type { Board, DevicesView, Lane, Pr, PrItem, ScheduleItem, Session, Starting, TerminalGlance, Todo, Usage } from '../types';
@@ -189,6 +189,8 @@ export interface MainPanelProps {
   todoStore: Pick<ReturnType<typeof useTodoStore>, 'todos' | 'labels' | 'run'>;
   todoLinks: { bySession: Map<string, Todo[]>; byLane: Map<string, Todo[]> };
   prRowOf: (pr: PrItem) => PrRowItem;
+  /** The sessions other machines say worked on each PR (useBoardLists.ts `prSessions`). */
+  prSessions: PrSessionsElsewhere;
   pickedRows: TodoItem[];
   todo: Pick<TodoView, 'startForTodo' | 'startForTodos' | 'todoMenu' | 'todoLinkMenu' | 'todoMoreMenu' | 'labelMenu' | 'projectsForTodos' | 'duePick' | 'duePicked' | 'selectTodoRow' | 'pickMenu' | 'todoEdit' | 'pickDueHere'>;
   /** Rows picked together in Sessions (sessions, or worktrees' headings) and in PRs
@@ -255,7 +257,7 @@ export interface MainPanelProps {
 }
 
 export function MainPanel(props: MainPanelProps) {
-  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, boardSchedulePanel, onShowBoardSchedule, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
+  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, prRowOf, prSessions, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, boardSchedulePanel, onShowBoardSchedule, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
   const { startForTodo, startForTodos, todoMenu, todoLinkMenu, todoMoreMenu, labelMenu, projectsForTodos, duePick, duePicked, selectTodoRow, pickMenu, todoEdit, pickDueHere } = props.todo;
   // What the strip's Next goes by in this view, or why it goes nowhere.
   const viewQueue = views.strip(view);
@@ -274,7 +276,9 @@ export function MainPanel(props: MainPanelProps) {
    *  the words a search found it by. The PR or todo stays where it was; a click in the peek gives
    *  it the keyboard, and its Main window button shows the session in Sessions, as a click on it
    *  in the panel does (`showFromPanel`). */
-  const peekFromPanel: PeekSession = (_lane, session, at) => {
+  const peekFromPanel: PeekSession = (lane, session, at) => {
+    // The peek has your own sessions: a teammate's shows with a click.
+    if (lane.teammate) return;
     const row = at.getBoundingClientRect();
     const panel = (at.closest('.ca-insp') ?? at).getBoundingClientRect();
     peekBeside(session.key, { x: panel.left, y: row.top, w: panel.width, h: row.height }, findIn(session.key)?.words).catch((e: unknown) => setToast(errorText(e)));
@@ -463,7 +467,7 @@ export function MainPanel(props: MainPanelProps) {
         now={now}
         onOpen={(id) => open(lane, id)}
         onShowLane={showLaneFromPanel}
-        prs={sessionPanelPrs(board?.prs ?? [], board?.lanes ?? NO_LANES, lane, session, sessionBot, prSessionsOf(devices))}
+        prs={sessionPanelPrs(board?.prs ?? [], board?.lanes ?? NO_LANES, lane, session, sessionBot, prSessions)}
         onShowPr={showPr}
         onOpenPr={(p) => openUrl(p.url).catch((e: unknown) => setToast(String(e)))}
         onPrMenu={(p) => prChipMenu(lane, p)}

@@ -162,11 +162,13 @@ export function MoreChip({ names, className }: { names: string[]; className?: st
 /** A session's account and where it runs. With `onOpen`, a click opens it where it runs; with
  *  `inRow` too, it's on a list's row, where a click selects the row, so a double-click opens it.
  *  `named` says its title instead, with the account on hover, where the chip stands for the
- *  session: on a PR's or a todo's row, where nothing else names it. */
-export function HarnessChip({ session, withStatus = true, named = false, onOpen, inRow = false }: { session: Session; withStatus?: boolean; named?: boolean; onOpen?: () => void; inRow?: boolean }) {
+ *  session: on a PR's or a todo's row, where nothing else names it. `whose` names the teammate
+ *  whose session it is, of which no account or place is known. */
+export function HarnessChip({ session, withStatus = true, named = false, whose, onOpen, inRow = false }: { session: Session; withStatus?: boolean; named?: boolean; whose?: string; onOpen?: () => void; inRow?: boolean }) {
   const status = archivedShows(session) ? 'Archived' : STATUS_WORD[session.status];
-  const said = named ? `${session.title}\n${session.account} (${HARNESS_WORD[session.harness]}) · ${status}` : `${session.account} · ${session.title} · ${status}`;
-  const surfaceIcon = session.hostApp ? 'app' : SURFACE_ICON[session.surface];
+  const by = whose ? `${whose}’s, shared with the team` : `${session.account} (${HARNESS_WORD[session.harness]})`;
+  const said = named ? `${session.title}\n${by} · ${status}` : `${session.account} · ${session.title} · ${status}`;
+  const surfaceIcon = whose ? 'user' : session.hostApp ? 'app' : SURFACE_ICON[session.surface];
   const canOpen = !session.hostApp || session.hostApp.openable;
   return (
     <Chip className={cx(named && 'ca-sesschip')} title={said} does={!canOpen ? undefined : session.hosted ? 'show it in the main window' : `open in ${sessionPlace(session, 'terminal')}`} act={canOpen ? onOpen : undefined} inRow={inRow}>

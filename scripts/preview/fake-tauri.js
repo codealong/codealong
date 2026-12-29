@@ -1658,7 +1658,7 @@ window.__TAURI_INTERNALS__ = {
     // Your other devices from devices-fixture.json (PREVIEW_DEVICES in preview.sh): its view, with
     // some of the board's own worktrees shown as if they were on those devices (`lanesFromBoard`,
     // device short id → how many), their ids, keys and tags made the way the engine makes them.
-    if (cmd === 'team_lanes') return Promise.resolve({ people: [], lanes: [] });
+    if (cmd === 'team_lanes') return Promise.resolve({ people: [], lanes: [], prs: {} });
     if (cmd === 'team_counts') return Promise.resolve({});
     if (cmd === 'team_bots') return Promise.resolve({ teams: [], bots: [] });
     if (cmd === 'team_view') return Promise.resolve(null);

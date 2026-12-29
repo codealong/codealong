@@ -5913,7 +5913,12 @@ env?: { [key in string]: string },
  */
 archive?: ProjectArchiveCfg | null, };
 
-export type ProjectFeed = { worktrees: Array<SharedWorktree>, todos: Array<SharedTask>, };
+export type ProjectFeed = { worktrees: Array<SharedWorktree>, todos: Array<SharedTask>, 
+/**
+ * The PRs its sessions worked on, as the publisher's own board links them, whatever their
+ * worktrees are on by now. None from a build that doesn't say.
+ */
+prs?: Array<SharedWork>, };
 
 export type ProjectIcon = ProjectPicture | string;
 
@@ -8008,6 +8013,8 @@ emblem?: Emblem, };
 
 export type SharedTask = { id: string, title: string, done: boolean, };
 
+export type SharedWork = { repo: string, number: number, sessions: Array<string>, };
+
 export type SharedWorktree = { id: string, repo: string, branch: string | null, pr: SharedPull | null, sessions: Array<SharedSession>, };
 
 export type ShortcutKeys = "quick" | "chat" | "waiting" | "improve" | "main" | "talk" | "talkorchestrator" | "listen";
@@ -8847,7 +8854,12 @@ export type TeamLanes = {
 /**
  * Each person once, by their name, however many computers and projects they share from.
  */
-people: Array<Teammate>, lanes: Array<Lane>, };
+people: Array<Teammate>, lanes: Array<Lane>, 
+/**
+ * Their sessions that worked on each PR (`worked`), by its key in lowercase, as the devices
+ * view has your other machines' (`DevicesView::pr_sessions`).
+ */
+prs: { [key in string]: Array<PrSession> }, };
 
 export type TeamMemory = { id: string, text: string, from: string, 
 /**
