@@ -92,22 +92,46 @@ describe('when a bot there is runs, on its card', () => {
   it('lists several, or one that isn’t at set times, each a click from Schedules', async () => {
     const many = await settings([wakes('s-1'), wakes('s-2'), wakes('s-old', { finished: fx.NOW - 1 })]);
     expect(many.often()).toBeNull();
-    const rows = [...many.el.querySelectorAll('.ca-botcard .ca-botface-trigger')];
+    const rows = [...many.el.querySelectorAll('.ca-botform .ca-botface-trigger')];
     expect(rows.map((r) => r.querySelector('.ca-sessinsp-kin-title')?.textContent)).toEqual(['s-1', 's-2']);
     click(rows[1]);
     expect(many.shown).toHaveBeenCalledWith('s-2');
     const watch = await settings([wakes('s-3', { when: { kind: 'watch', command: 'gh api x', every: '5m', mode: 'lines' } })]);
     expect(watch.often()).toBeNull();
-    expect(watch.el.querySelectorAll('.ca-botcard .ca-botface-trigger')).toHaveLength(1);
+    expect(watch.el.querySelectorAll('.ca-botform .ca-botface-trigger')).toHaveLength(1);
+  });
+
+  it('leaves a follow-up that runs once as it is, listed under its times', async () => {
+    const once = wakes('s-once', { once: true, whenWords: 'Every 5 minutes, once', when: { kind: 'time', rule: 'every 5m' } });
+    const dated = wakes('s-dated', { when: { kind: 'time', rule: 'once 2027-01-04 15:00' } });
+    const alone = await settings([once, dated]);
+    expect(alone.often()!.value, 'neither is when it runs').toBe('never');
+    expect(alone.el.querySelectorAll('.ca-botform .ca-botface-trigger')).toHaveLength(2);
+    write(alone.often()!, 'weekdays');
+    await alone.save();
+    expect(alone.asked()).toMatchObject([{ op: 'save', schedule: { id: '', once: false, onlyIf: '', when: { rule: 'weekdays 9:00' }, run: { prompt: EACH_RUN } } }]);
+    // Beside a schedule that goes on, whose times are still the card's.
+    const both = await settings([once, wakes('s-1', { when: { kind: 'time', rule: 'fri 16:00' } })]);
+    expect(both.often()!.value).toBe('weekly');
+    write(both.often()!, 'never');
+    await both.save();
+    expect(both.asked().slice(1)).toEqual([{ op: 'pause', id: 's-1', paused: true }]);
+  });
+
+  it('says a first schedule would be skipped while the bot’s are paused, before it’s saved', async () => {
+    const p = await settings([], { paused: true });
+    expect(p.el.querySelector('.ca-botform')?.textContent).not.toContain('Its schedules are paused.');
+    write(p.often()!, 'daily');
+    expect(p.el.querySelector('.ca-botform')?.textContent).toContain('Its schedules are paused.');
   });
 
   it('counts as a change to lose, and says when all its schedules are paused', async () => {
     const p = await settings([wakes('s-1')], { paused: true });
-    expect(p.el.querySelector('.ca-botcard')?.textContent).toContain('Its schedules are paused.');
-    click(byText(p.el, '.ca-botcard button', 'Resume'));
-    expect(p.el.querySelector('.ca-botcard')?.textContent).not.toContain('Its schedules are paused.');
+    expect(p.el.querySelector('.ca-botform')?.textContent).toContain('Its schedules are paused.');
+    click(byText(p.el, '.ca-botform button', 'Resume'));
+    expect(p.el.querySelector('.ca-botform')?.textContent).not.toContain('Its schedules are paused.');
     write(p.often()!, 'daily');
-    click(byText(p.el, '.ca-botcard button', 'Open in Schedules'));
+    click(byText(p.el, '.ca-botform button', 'Open in Schedules'));
     expect(p.shown).not.toHaveBeenCalled();
     expect(p.el.querySelector('.ca-form-error')?.textContent).toContain('Save or cancel');
   });
