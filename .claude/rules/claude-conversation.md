@@ -18,6 +18,7 @@ before changing how a conversation reads (`claude/conversation.rs`) or what's ke
 - Escape before the agent has written anything back, with the input box empty, takes the prompt
   back instead of interrupting the turn, and nothing in the transcript says so (2.1.285's
   `auto_restore_cancel`): `claude/conversation.rs` (the comment above `fate_of`, and `fate_of`).
+  A second message put in before anything came back isn't that: the agent gets both (there too).
 - A PR a session made or changed, from `toolUseResult.gitOperation.pr` or a `pr-link` line:
   `claude/transcript.rs` (`pr_made`); `prlinks.rs` links the session to it, subagents' logs
   included (`engine/records.rs`). `gitOperation` also has `push`, `commit` and `branch`; `push.branch`,

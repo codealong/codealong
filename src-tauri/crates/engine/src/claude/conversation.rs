@@ -302,6 +302,13 @@ fn peer_item(at: i64, peer: &Peer) -> Item {
 // the agent never sees it. Nothing in the transcript says so. The next line written goes on
 // from the line before the prompt (its `parentUuid` is outside the prompt's own lines), and
 // until one is, the session's registry says idle since after the prompt, with nothing back.
+//
+// A prompt that goes on from another's lines is no sign of it. A message put in (Send now, another
+// session's report) before anything has come back for the last one stops that request and makes it
+// again with both: each is its own `user` line, the second going on from the first, with an
+// `api-request` line after each and the texts of both in the second's `api-request-blob`, and the
+// reply goes on from the last (2.1.333 under claude-agent-acp, 2.1.358 in a terminal). Read as
+// taken back until 2026-12-29: 11 prompts in the two weeks before, and the agent had every one.
 
 /// How far past a prompt the lines that settle it are read: its attachments (a session's first
 /// prompt carries the whole system prompt), then a reply or whatever went on without it.
@@ -326,6 +333,9 @@ fn fate_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<(Fate, i64)> 
         return None;
     }
     typed_text(&first)?;
+    // With no line before it, a prompt taken back leaves the next one nothing else to go on from.
+    // Only Claude Code's own screen takes one back.
+    let opens = first.get("parentUuid").is_none_or(Value::is_null) && matches!(first.get("entrypoint").and_then(Value::as_str), None | Some("cli"));
     let at = first.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
     let mut ours: HashSet<String> = HashSet::from([first.get("uuid")?.as_str()?.to_string()]);
     for line in lines {
@@ -348,9 +358,9 @@ fn fate_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<(Fate, i64)> 
             Some("assistant") if !is_synthetic_placeholder(&v) => return Some((Fate::Kept, at)),
             // Escape with text in the box interrupts instead, keeping the prompt.
             Some("user") if text_of(v.pointer("/message/content").unwrap_or(&Value::Null)).trim_start().starts_with(INTERRUPTED) => return Some((Fate::Kept, at)),
-            // A session's first prompt taken back leaves nothing before it to go on from, so the
-            // next prompt follows on from its lines, often with its text again.
-            Some("user") if typed_text(&v).is_some() => return Some((Fate::TakenBack, at)),
+            // After a session's first prompt was taken back, the next follows on from its lines,
+            // often with its text again. After any other, it's one the agent gets with it.
+            Some("user") if opens && typed_text(&v).is_some() => return Some((Fate::TakenBack, at)),
             _ => {}
         }
         ours.insert(id.to_string());
@@ -534,25 +544,44 @@ pub(super) fn name_commands(path: &Path, items: &mut [Item]) {
     }
 }
 
+/// Whether an item is the agent's own, so that what came just before it was answered.
+fn from_agent(it: &Item) -> bool {
+    matches!(it.kind, "agent" | "tool")
+}
+
 /// Marks the prompts among `items` that Claude Code took back. Only a prompt with nothing from
-/// the agent after it can have been, so the others aren't read again.
+/// the agent before the next message can have been, so the others aren't read again. A reply
+/// after another session's message may be to that one alone, which the record's lines tell.
 pub(super) fn mark_taken_back(path: &Path, items: &mut [Item], idle_since: Option<i64>) {
     for i in 0..items.len() {
         if items[i].kind != "you" {
             continue;
         }
-        let answered = items[i + 1..].iter().take_while(|it| it.kind != "you").any(|it| matches!(it.kind, "agent" | "tool"));
+        let answered = items[i + 1..].iter().take_while(|it| !matches!(it.kind, "you" | "peer" | "codealong")).any(from_agent);
         if !answered && taken_back(path, items[i].cursor, idle_since) {
             items[i].withdrawn = true;
         }
     }
 }
 
-/// Where the last prompt before `after` starts, when nothing has come back for it before
-/// `after`: it may have been taken back since, so a read of what's newer starts there again.
+/// How many lines back `open_prompt_before` looks for a prompt nothing has come back for.
+const OPEN_BACK: usize = 20;
+
+/// Where the first prompt before `after` that nothing has come back for starts, whatever came
+/// after it (another session's message, a second prompt): whether it was taken back may be told
+/// only by what's written since, so a read of what's newer starts there again.
 pub(super) fn open_prompt_before(path: &Path, after: u64) -> Option<u64> {
-    let page = crate::transcript::file_page(path, conversation_items, Some(after), 1).ok()?;
-    page.items.last().filter(|it| it.kind == "you").map(|it| it.cursor)
+    let (mut before, mut open) = (after, None);
+    for _ in 0..OPEN_BACK {
+        let Ok(page) = crate::transcript::file_page(path, conversation_items, Some(before), 1) else { break };
+        if page.items.iter().any(from_agent) {
+            break;
+        }
+        open = page.items.iter().find(|it| it.kind == "you").map(|it| it.cursor).or(open);
+        let Some(earlier) = page.before else { break };
+        before = earlier;
+    }
+    open
 }
 
 /// Whether a live terminal session's latest prompt was taken back and nothing was sent since,
@@ -1091,6 +1120,53 @@ mod tests {
         // A session's first prompt has nothing before it to go on from: the next prompt follows
         // its lines, with its text put back in front.
         assert_eq!(fate(&[prompt("p", None, "Write an essay."), attachment("p1", "p"), prompt("q", Some("p1"), "Write an essay.Just say OK.")]), Some(Fate::TakenBack));
+    }
+
+    #[test]
+    fn a_prompt_handed_over_with_the_next_one_was_kept() {
+        // Sent now, then a helper's report before anything came back for it: a line each, the second
+        // going on from the first, and one reply to both (2026-12-29).
+        let both = [prompt("p", Some("a1"), "Have a helper check the build"), prompt("q", Some("p"), "The lint run is clean.")];
+        assert_eq!(fate(&both), Some(Fate::Open));
+        assert_eq!(fate(&[both.as_slice(), &[reply("x", "q", "Yes to both.")]].concat()), Some(Fate::Kept));
+        // Both taken back: what's next goes on from before them.
+        assert_eq!(fate(&[both.as_slice(), &[prompt("r", Some("a1"), "Never mind.")]].concat()), Some(Fate::TakenBack));
+        // A session Codealong runs has no screen to take its first prompt back.
+        let hosted = |line: String| line.replacen('{', r#"{"entrypoint":"sdk-ts","#, 1);
+        let first = [hosted(prompt("p", None, "Fix the parser")), hosted(prompt("q", Some("p"), "And its tests")), reply("x", "q", "Doing both.")];
+        assert_eq!(fate(&first), Some(Fate::Kept));
+        assert_eq!(fate(&first[..2]), Some(Fate::Open));
+    }
+
+    #[test]
+    fn a_prompt_with_another_sessions_message_after_it_is_read_again_until_its_answered() {
+        let dir = crate::fixtures::scratch("open-prompt");
+        let path = dir.join("t.jsonl");
+        let peer = |uuid: &str, parent: &str| chained("user", uuid, Some(parent), "2026-09-30T00:15:52.000Z", serde_json::json!({ "isMeta": true, "origin": { "kind": "peer", "name": "Lint run", "body": "The lint run is clean." }, "message": { "role": "user", "content": "The lint run is clean." } }));
+        let write = |lines: &[String]| {
+            std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+            std::fs::metadata(&path).unwrap().len()
+        };
+        let marked = || {
+            let mut page = crate::transcript::file_page(&path, conversation_items, None, 100).unwrap();
+            mark_taken_back(&path, &mut page.items, None);
+            page.items.iter().map(|i| (i.kind, i.withdrawn)).collect::<Vec<_>>()
+        };
+        let earlier = [prompt("o", Some("z"), "Earlier question"), reply("a0", "o", "Earlier answer.")];
+        let start = write(&earlier);
+        // Yours, a second of yours, then another session's: the read starts at the first again.
+        let waiting = [earlier.as_slice(), &[prompt("p", Some("a0"), "Have a helper check the build"), prompt("q", Some("p"), "And the docs"), peer("r", "q")]].concat();
+        let end = write(&waiting);
+        assert_eq!(open_prompt_before(&path, end), Some(start));
+        assert_eq!(marked()[2..], [("you", false), ("you", false), ("peer", false)]);
+        // Answered together, none was taken back, and there's nothing to read again.
+        let end = write(&[waiting.as_slice(), &[reply("x", "r", "Yes to all.")]].concat());
+        assert_eq!(open_prompt_before(&path, end), None);
+        assert_eq!(marked()[2..], [("you", false), ("you", false), ("peer", false), ("agent", false)]);
+        // Taken back before the other session's message came: the reply is to that one alone.
+        write(&[earlier.as_slice(), &[prompt("p", Some("a0"), "Have a helper check the build"), peer("r", "a0"), reply("x", "r", "Good to know.")]].concat());
+        assert_eq!(marked()[2..], [("you", true), ("peer", false), ("agent", false)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
