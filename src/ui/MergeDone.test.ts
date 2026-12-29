@@ -8,17 +8,23 @@ describe('mergeDoneWords', () => {
   const session = fx.session({ title: 'Fix login', live: true, pid: 42 });
 
   it('says it merges into the base, then what Mark as done does', () => {
-    expect(mergeDoneWords({ pr, session })).toBe('Merges #7 into main, then marks “Fix login” done: it closes where Codealong can close it, and is marked seen and archived.');
+    expect(mergeDoneWords({ pr, session, reusable: false })).toBe('Merges #7 into main, then marks “Fix login” done: it closes where Codealong can close it, and is marked seen and archived.');
   });
 
   it('says work under way ends with it', () => {
-    expect(mergeDoneWords({ pr, session: { ...session, status: 'working' } })).toMatch(/ Its turn is stopped first\.$/);
-    expect(mergeDoneWords({ pr, session: { ...session, background: 'gh pr checks 7 --watch' } })).toMatch(/ `gh pr checks 7 --watch`, which it left running in the background, stops with it\.$/);
-    expect(mergeDoneWords({ pr, session: { ...session, background: ' ' } })).toMatch(/ The command it left running in the background stops with it\.$/);
+    expect(mergeDoneWords({ pr, session: { ...session, status: 'working' }, reusable: false })).toMatch(/ Its turn is stopped first\.$/);
+    expect(mergeDoneWords({ pr, session: { ...session, background: 'gh pr checks 7 --watch' }, reusable: false })).toMatch(/ `gh pr checks 7 --watch`, which it left running in the background, stops with it\.$/);
+    expect(mergeDoneWords({ pr, session: { ...session, background: ' ' }, reusable: false })).toMatch(/ The command it left running in the background stops with it\.$/);
+  });
+
+  it('says a worktree you reuse stays', () => {
+    const own = { ...session, ownWorktree: '/r/app/.claude/worktrees/brave-otter' };
+    expect(mergeDoneWords({ pr, session: own, reusable: true })).toBe('Merges #7 into main, then marks “Fix login” done: it closes where Codealong can close it, and is marked seen and archived. Its worktree (brave-otter) stays: you reuse it for new work.');
+    expect(mergeDoneWords({ pr, session: own, reusable: false })).toContain('removing the worktree it made for it (brave-otter)');
   });
 
   it('leaves out a base it doesn’t know', () => {
-    expect(mergeDoneWords({ pr: { ...pr, base: null }, session })).toMatch(/^Merges #7, then/);
+    expect(mergeDoneWords({ pr: { ...pr, base: null }, session, reusable: false })).toMatch(/^Merges #7, then/);
   });
 });
 
@@ -38,7 +44,7 @@ describe('comesBack', () => {
 
 describe('freshAsk', () => {
   const session = fx.session({ key: 'claude:c:1', title: 'Fix login' });
-  const ask = (number: number, refused?: MergeDoneAsk['refused']): MergeDoneAsk => ({ lane: fx.lane(), session, pr: fx.prItem({ key: `acme/api#${number}`, number }), refused, then: () => {} });
+  const ask = (number: number, refused?: MergeDoneAsk['refused']): MergeDoneAsk => ({ lane: fx.lane(), session, pr: fx.prItem({ key: `acme/api#${number}`, number }), refused, reusable: false, then: () => {} });
   const refused = { commit: { method: 'squash' as const, title: 'Add login (#7)', body: '', email: null, deleteBranch: false }, why: 'Couldn’t merge #7: Head branch was modified.' };
 
   it('opens on what a refused merge of the same PR left, once', () => {

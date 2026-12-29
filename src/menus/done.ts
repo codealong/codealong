@@ -84,21 +84,23 @@ export function doneLabel(s: Session): string {
 }
 
 /** What Mark as done does to `s`, for the tooltip of a button that runs it: for an orchestrator's
- *  session, turning the orchestrator off. */
-export function doneTitle(s: Session): string {
+ *  session, turning the orchestrator off. `reusable` as `whatDoneDoes` has it. */
+export function doneTitle(s: Session, reusable: boolean): string {
   if (keptByOrchestrator(s)) return 'Turn off the orchestrator: it stops keeping watch, and its session is marked done. Its notes are kept for when it’s started again.';
-  return `Mark as done: ${whatDoneDoes(s)}`;
+  return `Mark as done: ${whatDoneDoes(s, reusable)}`;
 }
 
 /** What Mark as done does to `s` (idle.rs `ending`), as the rest of a sentence: Merge and done…
  *  says it too. A session holding a worktree its harness made for it exits its harness's way,
  *  which removes the worktree or asks you about it; while that can't be, its tab closes and the
- *  worktree stays. */
-export function whatDoneDoes(s: Session): string {
+ *  worktree stays, as one you reuse for new work always does (`reusable`, lanes.ts
+ *  `holdsReusable`). */
+export function whatDoneDoes(s: Session, reusable: boolean): string {
   const plain = 'it closes where Codealong can close it, and is marked seen and archived';
   if (!s.ownWorktree) return plain;
   const harness = HARNESS_WORD[s.harness];
   const worktree = s.ownWorktree.split('/').filter(Boolean).pop() ?? s.ownWorktree;
+  if (reusable) return `${plain}. Its worktree (${worktree}) stays: you reuse it for new work`;
   if (exitsItsOwnWay(s)) {
     return `${harness} exits it, removing the worktree it made for it (${worktree}), or asking in its terminal whether to keep it if anything there would be lost. It’s marked seen and archived`;
   }
