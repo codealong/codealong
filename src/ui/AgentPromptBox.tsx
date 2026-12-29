@@ -9,7 +9,7 @@
 // box loses the keyboard, or as it's written where the page around the box goes by it (`live`, New
 // bot's); the agent as it's picked.
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useMemo, useRef, useState, type RefObject } from 'react';
 import { AUTO, isAuto } from '../start';
 import type { Lane, RoutingGroup, StartAccount, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
@@ -60,8 +60,14 @@ export function AgentPromptBox({ accounts, groups = [], autoGroup, lanes = [], u
   const shown = prompt.trim() ? prompt : defaultPrompt;
   const [draft, setDraft] = useState(shown);
   // What's saved, or gone back to the default, shows; what's being written stays until it's kept.
-  // Kept as it's written, what shows has the spaces that are only on their way to a word.
-  useEffect(() => setDraft((d) => (d.trim() === shown.trim() ? d : shown)), [shown]);
+  // Kept as it's written, what shows has the spaces that are only on their way to a word. Followed
+  // as it renders: an effect runs after the page shows, so on a busy machine the box still had the
+  // old words under what New bot had just filled in, and leaving it then kept them instead.
+  const [followed, setFollowed] = useState(shown);
+  if (followed !== shown) {
+    setFollowed(shown);
+    if (draft.trim() !== shown.trim()) setDraft(shown);
+  }
   const keep = (text = draft) => {
     const written = text.trim();
     const next = written === defaultPrompt.trim() || written === '' ? '' : written;
