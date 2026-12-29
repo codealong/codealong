@@ -135,8 +135,7 @@ pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &B
 /// (`conversation_in`).
 fn may_read(cfg: &Config, item: &Item, all: &[BotEntry], reader: Option<&crate::boundary::Reader>) -> Result<(), String> {
     let Some(r) = reader else { return Ok(()) };
-    let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
-    if bots::kept_out(cfg, r, item) || all.iter().any(inside) {
+    if bots::says_kept_out(cfg, r, item, all) {
         return Err(format!("{} runs in a boundary, or did, so what it says is read on its own machine or your phone.", item.bot.name));
     }
     Ok(())
