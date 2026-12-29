@@ -986,7 +986,7 @@ accounts = ["claude-work", "codex-work"]  # accounts inside the boundary (disjoi
 require_commercial = true      # when true (the default), only members whose provider says they're on a commercial plan count as in it
 decisions = "jev"              # the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
 # emblems = ""                 # "" (default): follow [emblems], drawing with an account inside this boundary; or a drawing account in this boundary, "emoji", or "none"
-# privacy = ""                 # unset inherits [privacy] level; or "off", "no-training", "private", "no-telemetry", or "strict"
+# privacy = "strict"           # omit to inherit [privacy] level; or "off", "no-training", "private", "no-telemetry", or "strict"
 # session_link = false         # with [paging] session_link on, let an alert link to one of its sessions, which sends that session's key (harness, account name, id) to the paging service (config.toml only)
 
 [routing]                      # Settings › Routing
