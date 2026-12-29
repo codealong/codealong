@@ -929,6 +929,16 @@ mod tests {
         // One that shares nothing says so, which its work alone doesn't.
         let nothing = b.room().view(&b.id(), &b.state.live[&room], 2);
         assert_eq!(nothing.active.iter().find(|a| a.member == c.id()).map(|a| a.presence.shares), Some(Some(ShareChoices::default())));
+        // Away, that's still what's known of it, though the work it last published is none.
+        let key = c.key.clone();
+        c.edit().history.as_mut().unwrap().publish(&room, &key, ProjectFeed::default()).unwrap();
+        c.state.live.entry(room.clone()).or_default().dashboards = Some(vec![SharedDashboard { id: "d".repeat(32), hash: "a".repeat(64) }]);
+        c.talk(&mut b);
+        let away = b.view().cached.into_iter().find(|a| a.member == c.id()).unwrap();
+        assert_eq!((away.presence.shares, away.presence.dashboards.map(|d| d.len())), (Some(ShareChoices::default()), Some(1)));
+        // One not heard from since Codealong started, whose last published work is none, isn't listed.
+        b.state.live.clear();
+        assert!(b.view().cached.iter().all(|a| a.member != c.id()));
     }
 
     #[test]

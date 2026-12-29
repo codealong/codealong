@@ -587,12 +587,14 @@ impl Room {
                 if let Some(current) = active.iter_mut().find(|p| p.member == *k) {
                     current.feed = a.feed.clone();
                 } else {
-                    if a.feed == ProjectFeed::default() { continue; }
+                    // What it chose to share, and its dashboards, are as it last said, as its work
+                    // is: one that shares nothing said so, though the work it published is none.
+                    let said = live.present.get(k).map(|(_, a)| &a.presence);
+                    if said.is_none() && a.feed == ProjectFeed::default() { continue; }
+                    let presence = said.map(|p| TeamPresence { shares: p.shares, dashboards: p.dashboards.clone(), ..Default::default() });
                     let mut feed = a.feed.clone();
                     for s in feed.worktrees.iter_mut().flat_map(|w| &mut w.sessions) { s.conversation = false; }
-                    // What it chose to share is as it last said, as its work is.
-                    let shares = live.present.get(k).and_then(|(_, a)| a.presence.shares);
-                    cached.push(TeamActivity { member: k.clone(), feed, presence: TeamPresence { shares, ..Default::default() } });
+                    cached.push(TeamActivity { member: k.clone(), feed, presence: presence.unwrap_or_default() });
                 }
             }
         } else if !online { active.clear(); }

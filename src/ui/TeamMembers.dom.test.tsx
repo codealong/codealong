@@ -57,6 +57,10 @@ describe('what each member shares, in Team settings', () => {
 
   it('says what it can of a computer that’s away, or whose Codealong doesn’t say', () => {
     expect(members({ cached: [at('sam', [tree('a', 's1')], { shares: choices })] }).querySelector('span')?.textContent).toBe('Shares 1 session when last online');
+    expect(members({ cached: [at('sam', [], { shares: choices })] }).querySelector('span')?.textContent).toBe('Shares sessions, none when last online');
+    const none = { ...choices, activity: false };
+    expect(members({ cached: [at('sam', [], { shares: none })] }).textContent).toBe('Shares nothing when last online.');
+    expect(members({ cached: [at('sam', [], { shares: none, dashboards: [{ id: 'd', hash: 'h' }] })] }).textContent).toBe('Shares 1 dashboard when last online, and no sessions.');
     expect(members({}).textContent).toBe('Offline. What they share shows once they’re back.');
     expect(members({ active: [at('sam', [tree('a', 's1')])] }).textContent).toBe('Shares 1 session. Their Codealong needs an update to say what else.');
   });
