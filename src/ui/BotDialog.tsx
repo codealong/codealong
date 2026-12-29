@@ -18,7 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { botHome, botMoveStatus, botOp, cancelBotMove, teamBotOp } from '../api';
-import { jobOf } from '../botJobs';
+import { jobOf, mainCheckout } from '../botJobs';
 import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem, botOfSession, botUnsaved } from '../bots';
 import { closeBotDialog, holdBotPage, leaveBotPage, openingTab, openTeamBot, stayOnBotPage, useLeavingBotPage, type BotOfSession, type BotTab } from '../botDialog';
 import { tildePath } from '../format';
@@ -34,7 +34,7 @@ import type { LinkedSettings } from './LinkedBot';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotDeleteDialog } from './BotDelete';
 import { BotWork, type BotPause } from './BotFace';
-import { AllSettings, BotAsks, BotCard, CardRow, ReadsRow } from './BotCard';
+import { AllSettings, BotAsks, BotCard, CardRow, UsesRow } from './BotCard';
 import { BotNew, useNewBot, type NewBot } from './BotNew';
 import { BotRuns, useBotRuns } from './BotRuns';
 import { FaceButton, useBotFace } from './BotFacePicker';
@@ -136,9 +136,7 @@ function newBotOf({ session, lane }: BotOfSession['of'], lanes: readonly Lane[])
 /** A copy of a team's bot to add: who it is comes from the team, and it asks before it changes
  *  anything until you say otherwise. It starts in the project's main checkout, where it has one. */
 function newCopy(of: TeamBot, lanes: readonly Lane[]): Bot {
-  const here = lanes.filter((l) => l.project === of.project && l.origin === 'main' && !l.device && !!l.path);
-  const main = here.reduce<Lane | undefined>((a, l) => (a && a.lastActivity >= l.lastActivity ? a : l), undefined);
-  return { ...newBot(main?.path ?? ''), name: of.name, emoji: of.emoji, prompt: of.prompt, slug: slugOf(of.name), asksFirst: true };
+  return { ...newBot(mainCheckout(of.project, lanes)), name: of.name, emoji: of.emoji, prompt: of.prompt, slug: slugOf(of.name), asksFirst: true };
 }
 
 /** Where the page's way back goes, by name, and showing its bot's conversation. */
@@ -193,7 +191,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
   const face = useBotFace(draft, setDraft, bot, choices.accounts, !!linked || !!adding);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
   const runs = useBotRuns(linked ? null : bot, board);
-  const made = useNewBot({ board, accounts: choices.accounts, draft, setDraft, blank: newBot, chooseFace: face.choose, watch });
+  const made = useNewBot({ board, accounts: choices.accounts, draft, setDraft, blank: newBot, face, watch });
   // A new one is told its job first, or made of a session, named; one there is takes the keyboard as
   // a page does.
   const first = from ? nameRef : made.box;
@@ -490,7 +488,7 @@ interface SettingsTabProps extends SettingProps, Pick<BotDialogProps, 'bot' | 'l
 function SettingsTab({ bot, shared, linked, board, now, runs, watching, handle, rest, onItsWork, onShowSchedule, ...p }: SettingsTabProps) {
   const { draft, setDraft, choices } = p;
   // A copy's instructions are the team's, and another machine's connectors aren't read here.
-  const need = shared || linked ? undefined : jobOf(draft.prompt)?.needs;
+  const needs = shared || linked ? undefined : jobOf(draft.prompt)?.needs;
   return (
     <>
       <StandingPrompt {...p} shared={shared} now={now} />
@@ -505,7 +503,7 @@ function SettingsTab({ bot, shared, linked, board, now, runs, watching, handle, 
           </CardRow>
         )}
         <CardRow label="Where"><BotFolder {...p} /></CardRow>
-        <ReadsRow need={need} board={board} accounts={choices.accounts} account={draft.account} />
+        <UsesRow needs={needs} board={board} accounts={choices.accounts} account={draft.account} />
         {/* A copy of the team's says it, as one that was told to ask does; its home's to change. */}
         {(shared || draft.asksFirst) && !linked && <CardRow label="May"><BotAccess draft={draft} setDraft={setDraft} /></CardRow>}
       </BotCard>

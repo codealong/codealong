@@ -1,19 +1,23 @@
 // New bot's page (BotDialog.tsx), for someone who has never made one: one box that asks what it
-// should take care of, starter jobs that fill it in (botJobs.ts), then what comes of it, a line
-// each to change, on the card Bot settings has too (BotCard.tsx), the rest of its settings under
-// All settings. Made, it has the schedule
-// that wakes it and does a first run while you're there. A session of yours made a bot
+// should take care of, starter jobs that fill it in (botJobs.ts) or, from words of your own, an
+// account that works the rest out (useBotDraft.ts), then what comes of it, a line each to change, on
+// the card Bot settings has too (BotCard.tsx), the rest of its settings under All settings. Made, it
+// has the schedule that wakes it and does a first run while you're there. A session of yours made a bot
 // (botDialog.ts `openBotOf`) has the page too, filled in from it, with nothing to start from and no
 // first run: it goes on with what it was doing.
 
 import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { accountsWith, BY_HAND, freeName, JOBS, jobOf, makeOp, type Job, type JobWhen } from '../botJobs';
+import { accountFor, BY_HAND, freeName, JOBS, jobOf, mainCheckout, makeOp, needOf, whenOf, type Job, type JobWhen, type Need } from '../botJobs';
+import { FRESH_SIDES } from '../harness';
 import { orchestratorFor } from '../orchestrators';
 import { ALL_PROJECTS } from '../quick';
-import type { Board, Bot, StartAccount } from '../types';
-import { AllSettings, BotAsks, BotCard, CardRow, ReadsRow, WhenFields } from './BotCard';
-import { CheckBox, cx } from './primitives';
+import type { Board, Bot, BotDraft, BotDraftAnswer, Harness, Question, StartAccount } from '../types';
+import { AllSettings, BotAsks, BotCard, CardRow, UsesRow, WhenFields } from './BotCard';
+import { Button, CheckBox, cx } from './primitives';
+import { QuestionSteps, useQuestionPicks } from './QuestionList';
+import { useBotDraft } from './useBotDraft';
 import type { useBotWatch } from './useBotWatch';
+import { WorkingLine } from './Working';
 
 interface NewBotFrom {
   board: Board;
@@ -22,35 +26,53 @@ interface NewBotFrom {
   setDraft: Dispatch<SetStateAction<Bot>>;
   /** A new bot's draft with nothing said of it, for a job to fill in. */
   blank: (folder: string) => Bot;
-  /** Wears an emoji that a new name leaves alone (BotFacePicker.tsx). */
-  chooseFace: (emoji: string) => void;
+  /** Its face (BotFacePicker.tsx): one chosen here is left alone by a new name. */
+  face: { auto: boolean; choose: (emoji: string) => void; letPick: () => void };
   watch: ReturnType<typeof useBotWatch>;
 }
 
-/** What a new bot is made of beside its settings: the job it was started from, when it runs, and
- *  whether it does a first run as it's made. */
-export function useNewBot({ board, accounts, draft, setDraft, blank, chooseFace, watch }: NewBotFrom) {
+/** What the page filled in that isn't yours: another job, or words worked out again, may change it,
+ *  where what you picked or typed over it stays. */
+interface Lent {
+  account: string;
+  folder: string;
+  name: string;
+  emoji: string;
+}
+const NOTHING_LENT: Lent = { account: '', folder: '', name: '', emoji: '' };
+
+/** What a new bot is made of beside its settings: the job it was started from, or what was worked out
+ *  from your words (useBotDraft.ts); when it runs, and whether it does a first run as it's made. */
+export function useNewBot({ board, accounts, draft, setDraft, blank, face, watch }: NewBotFrom) {
   const [job, setJob] = useState<Job | null>(null);
+  const [needs, setNeeds] = useState<Need[]>([]);
   const [when, setWhen] = useState<JobWhen>(BY_HAND);
+  // Its times are as you set them, which words worked out again leave be.
+  const [timed, setTimed] = useState(false);
   // As the checkbox was left; until it's touched, one that runs by itself does a first run.
   const [ticked, setTicked] = useState<boolean | null>(null);
-  // The account a job put it on, which goes with the job.
-  const [lent, setLent] = useState('');
+  const [lent, setLent] = useState(NOTHING_LENT);
   const box = useRef<HTMLTextAreaElement>(null);
   const watching = !!watch.value;
   // Its watch's first look is its first run (schedules/mod.rs `orchestrate_in`).
   const first = !watching && (ticked ?? when.often !== 'never');
+  // The account you picked, or one that has what the job needs.
+  const onAccount = (d: Bot, for_: readonly Need[]) => {
+    const yours = d.account === lent.account ? '' : d.account;
+    const has = yours ? '' : accountFor(for_, board.mcp, accounts);
+    return { has, on: { account: yours || has, model: yours ? d.model : null, effort: yours ? d.effort : null } };
+  };
   const start = (from: Job) => {
+    const { has, on } = onAccount(draft, from.needs ?? []);
+    const name = from.watches ? '' : freeName(from.name, board.bots);
     setJob(from);
+    setNeeds(from.needs ?? []);
     setWhen(from.when);
+    setTimed(false);
     setTicked(null);
-    // What you picked stays: where it works, and on what. Without an account of yours, a job that
-    // reads something goes on one that can.
-    const yours = draft.account === lent ? '' : draft.account;
-    const reads = (from.needs && !yours && accountsWith(from.needs, board.mcp, accounts)[0]?.account) || '';
-    setLent(reads);
-    setDraft((d) => ({ ...blank(d.folder), account: yours || reads, model: yours ? d.model : null, effort: yours ? d.effort : null, name: from.watches ? '' : freeName(from.name, board.bots), prompt: from.prompt }));
-    chooseFace(from.emoji);
+    setLent({ account: has, folder: '', name, emoji: from.emoji });
+    setDraft((d) => ({ ...blank(d.folder), ...on, name, prompt: from.prompt }));
+    face.choose(from.emoji);
     // Its instructions and the rest are the watch's own, filled in as they come (useBotWatch.ts).
     watch.pick(from.watches ? ALL_PROJECTS : '');
     // At the end of what's filled in, where one that asks for something (a page's link) asks for it.
@@ -60,30 +82,64 @@ export function useNewBot({ board, accounts, draft, setDraft, blank, chooseFace,
       el?.setSelectionRange(el.value.length, el.value.length);
     });
   };
-  // Clearing the box ends the job it was started from, and what came with it but the name: what's
+  // What the page held before words of yours were worked out, to go back to.
+  const [before, setBefore] = useState<{ draft: Bot; when: JobWhen; needs: Need[]; lent: Lent; auto: boolean } | null>(null);
+  const fill = (d: BotDraft, again: boolean) => {
+    if (!again) setBefore({ draft, when, needs, lent, auto: face.auto });
+    const uses = d.uses.map(needOf);
+    const { has, on } = onAccount(draft, uses);
+    const name = draft.name.trim() && draft.name !== lent.name ? draft.name : freeName(d.name, board.bots);
+    const folder = draft.folder && draft.folder !== lent.folder ? draft.folder : mainCheckout(d.project, board.lanes);
+    const faced = !!d.emoji && (face.auto || draft.emoji === lent.emoji);
+    setNeeds(uses);
+    if (!timed) setWhen(d.when ? whenOf(d.when) : BY_HAND);
+    setLent({ account: has, folder, name, emoji: faced ? d.emoji : lent.emoji });
+    setDraft((now) => ({ ...now, ...on, name, folder, prompt: d.instructions }));
+    if (faced) face.choose(d.emoji);
+  };
+  const back = () => {
+    if (!before) return;
+    setDraft(before.draft);
+    setWhen(before.when);
+    setNeeds(before.needs);
+    setLent(before.lent);
+    if (before.auto) face.letPick();
+    setBefore(null);
+  };
+  const working = useBotDraft({ prompt: draft.prompt, on: { account: draft.account, folder: draft.folder }, onDraft: fill, onBack: back });
+  // Clearing the box ends what it was started from, and what came with it but the name: what's
   // written next is a job of its own.
   const write = (prompt: string) => {
-    const over = !prompt.trim() && !!job;
+    const over = !prompt.trim();
     const watched = over && !!job?.watches;
     setDraft((d) => {
-      const account = over && lent && d.account === lent ? '' : d.account;
-      return watched ? { ...blank(d.folder), name: d.name, account, model: d.model, effort: d.effort } : { ...d, account, prompt };
+      const account = over && lent.account && d.account === lent.account ? '' : d.account;
+      const folder = over && lent.folder && d.folder === lent.folder ? '' : d.folder;
+      return watched ? { ...blank(folder), name: d.name, account, model: d.model, effort: d.effort } : { ...d, account, folder, prompt };
     });
     if (!over) return;
     setJob(null);
-    setLent('');
+    setNeeds([]);
+    setLent((l) => ({ ...l, account: '', folder: '' }));
     if (watched) watch.pick('');
   };
   return {
     box,
     /** The job it was started from, till the box is cleared. */
     job,
+    /** The connectors what it was started from needs. */
+    needs,
     start,
     write,
     /** The box has words of your own in it, which a press on a job would lose. */
     written: !!draft.prompt.trim() && !jobOf(draft.prompt) && !watch.wrote(draft.prompt),
+    /** Working the rest out from them; none where no account here can. */
+    working: accounts.some((a) => FRESH_SIDES.includes(a.harness as Harness)) ? working : null,
     when,
-    setWhen,
+    setWhen: (w: JobWhen) => {
+      setTimed(true);
+      setWhen(w);
+    },
     watching,
     first,
     setFirst: setTicked,
@@ -131,7 +187,7 @@ export function BotNew({ made, board, accounts, draft, ofSession, box, who, wher
           </CardRow>
         )}
         <CardRow label="Where">{where}</CardRow>
-        <ReadsRow need={made.job?.needs} board={board} accounts={accounts} account={draft.account} />
+        <UsesRow needs={made.needs} board={board} accounts={accounts} account={draft.account} />
       </BotCard>
       <AllSettings>{settings}</AllSettings>
     </>
@@ -139,13 +195,15 @@ export function BotNew({ made, board, accounts, draft, ofSession, box, who, wher
 }
 
 /** The jobs to start from, each a press that fills the page in. With words of your own in the box
- *  they wait, so none is lost to a press. */
+ *  they wait, so none is lost to a press, and the rest can be worked out from the words instead. */
 function Starters({ made, board }: Pick<BotNewProps, 'made' | 'board'>) {
-  const { written } = made;
+  const { written, working } = made;
   // Kept by another bot already, a watch over everything would be taken from it.
   const jobs = JOBS.filter((j) => !j.watches || !orchestratorFor(board.schedules, null));
+  if (written && working?.done) return <Filled working={working} />;
   return (
     <>
+      {written && working && <OwnWords working={working} />}
       <p className="ca-botnew-or">{written ? 'Clear the box to start from one of these instead.' : 'Say it in your own words, or start from one of these.'}</p>
       <div className="ca-botnew-jobs" role="group" aria-label="Start from">
         {jobs.map((j) => (
@@ -157,5 +215,84 @@ function Starters({ made, board }: Pick<BotNewProps, 'made' | 'board'>) {
         ))}
       </div>
     </>
+  );
+}
+
+type WorkingOut = ReturnType<typeof useBotDraft>;
+
+/** Under words of your own: works the rest out from them. */
+function OwnWords({ working }: { working: WorkingOut }) {
+  if (working.since !== null) {
+    return (
+      <div className="ca-botnew-own">
+        <WorkingLine since={working.since} word="Working out the rest" />
+        <Button variant="ghost" size="sm" onClick={working.stop}>
+          Stop
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="ca-botnew-own">
+        <Button size="sm" icon="sparkles" title="An account of yours writes them, on its usage. Nothing is made until you press Make bot." onClick={working.run}>
+          Fill in the rest
+        </Button>
+        <span>Its name, instructions and times, from what you said.</span>
+      </div>
+      {working.error && <p role="alert" className="ca-form-error">{working.error}</p>}
+    </>
+  );
+}
+
+/** Under what was written from your words: the way back to them, and what it asks. */
+function Filled({ working }: { working: WorkingOut }) {
+  return (
+    <>
+      <p className="ca-botnew-or">
+        Written from what you said. Change anything you like.{' '}
+        <button type="button" className="ca-linkbtn" onClick={working.back}>
+          Back to your words
+        </button>
+      </p>
+      {working.questions.length > 0 && <BotQuestions key={working.questions.map((q) => q.question).join('\n')} questions={working.questions} onAnswer={working.answer} onSkip={working.skip} />}
+    </>
+  );
+}
+
+/** What it asks to get the job right, which can be left: it's written as if you'd picked the ones
+ *  it recommends. */
+function BotQuestions({ questions, onAnswer, onSkip }: { questions: Question[]; onAnswer: (answers: BotDraftAnswer[]) => void; onSkip: () => void }) {
+  const p = useQuestionPicks(questions, () => ({ picks: {}, own: {}, at: 0 }));
+  const given = questions.flatMap((q) => {
+    const a = p.answers[q.question];
+    return a === undefined ? [] : [{ question: q.question, answer: [a].flat().join(', ') }];
+  });
+  const answer = () => {
+    if (p.next !== null) p.go(p.next);
+    else if (given.length > 0) onAnswer(given);
+  };
+  return (
+    <section
+      className="ca-botnew-asks"
+      aria-label={questions.length > 1 ? 'Questions, if you like' : 'A question, if you like'}
+      // Return in an answer of your own answers nothing by itself, and never makes the bot.
+      onKeyDown={(e) => e.key === 'Enter' && e.target instanceof HTMLInputElement && e.preventDefault()}
+    >
+      <QuestionSteps questions={questions} picks={p} busy={false} onAnswer={answer} />
+      <div className="ca-botnew-asksfoot">
+        <Button variant="ghost" size="sm" onClick={onSkip}>
+          Skip
+        </Button>
+        {p.next !== null && (
+          <Button size="sm" onClick={() => p.next !== null && p.go(p.next)}>
+            Next
+          </Button>
+        )}
+        <Button variant="primary" size="sm" disabled={!given.length} onClick={() => onAnswer(given)}>
+          Use my {given.length > 1 ? 'answers' : 'answer'}
+        </Button>
+      </div>
+    </section>
   );
 }

@@ -3,7 +3,8 @@
 // and Make bot makes it with the schedule that wakes it and a first run, in one operation
 // (bots/make.rs). Words of your own hold the jobs off until the box is cleared, a bot with no
 // schedule says it does nothing by itself, the time offered follows how often, and Keep watch
-// makes an orchestrator, whose watch is what wakes it. The rest of its settings are put away under
+// makes an orchestrator, whose watch is what wakes it. From words of your own, Fill in the rest works
+// it all out (bots/draft.rs), and a question it asks has it worked out again by your answer. The rest of its settings are put away under
 // All settings.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-new-check.js
 (function () {
@@ -16,6 +17,8 @@
   var often = function () { return q('select[aria-label="When it runs"]', dialog()); };
   var shows = function () { var e = q('.ca-botdlg-face .ca-emblem', dialog()); return e ? e.textContent : ''; };
   var firstRun = function () { return all('.ca-botform-when input[type="checkbox"]', dialog())[0]; };
+  var button = function (said) { return all('button', dialog()).filter(function (b) { return b.textContent.trim() === said; })[0]; };
+  var asks = function () { return q('.ca-botnew-asks', dialog()); };
   var make = function () { return all('button[type="submit"]', dialog()).filter(function (b) { return b.textContent.trim() === 'Make bot'; })[0]; };
   var made = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'make'; }); };
   var write = function (el, text) {
@@ -79,6 +82,31 @@
       }).then(function () {
         check('nothing of the watch is left', q('select[aria-label="What it keeps watch over"]', dialog()).value === '' && /The page: $/.test(box().value), box().value.slice(-30));
       });
+    })
+    .then(function () {
+      // Words of your own have the rest worked out from them, a question with it.
+      write(box(), '');
+      write(box(), 'keep an eye on our pricing vs competitors');
+      return until(function () { return button('Fill in the rest'); }, 3000, 'Fill in the rest under words of your own');
+    })
+    .then(function () {
+      button('Fill in the rest').click();
+      return until(function () { return name().value === 'Pricing watch' && often().value === 'weekdays'; }, 5000, 'the rest filled in');
+    })
+    .then(function () {
+      check('its instructions are in the box, its face on it', /closest competitors/.test(box().value) && shows() === '🏷️', [shows(), box().value.slice(0, 80)].join(' | '));
+      check('it asks which competitors, its best guess marked', /Which competitors/.test(asks().textContent) && /Recommended/.test(q('.ca-question-choice', asks()).textContent), asks().textContent);
+      write(q('.ca-question-own', asks()), 'Atlas and Kestrel');
+      return until(function () { return !button('Use my answer').disabled; }, 3000, 'an answer to use');
+    })
+    .then(function () {
+      button('Use my answer').click();
+      return until(function () { return /Atlas and Kestrel/.test(box().value) && !asks(); }, 5000, 'worked out again by it');
+    })
+    .then(function () {
+      check('from your own words', sent('draft_bot')[1].ask.words === 'keep an eye on our pricing vs competitors' && sent('draft_bot')[1].ask.answers[0].answer === 'Atlas and Kestrel', JSON.stringify(sent('draft_bot')[1]));
+      button('Back to your words').click();
+      return until(function () { return box().value === 'keep an eye on our pricing vs competitors'; }, 3000, 'your words back');
     })
     .then(function () { done(); }, stopped);
 })();

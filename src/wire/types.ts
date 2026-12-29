@@ -1758,6 +1758,34 @@ export type BotCopyOf = { room: string, id: string, version: string,
  */
 passed?: string | null, };
 
+export type BotDraft = { name: string, 
+/**
+ * One emoji, or empty where it gave none that is.
+ */
+emoji: string, instructions: string, 
+/**
+ * When it runs by itself, as a schedule's time is written (rule.rs); empty for only when you
+ * write to it.
+ */
+when: string, 
+/**
+ * One of your projects, by name, or empty.
+ */
+project: string, 
+/**
+ * The services it can't do without, by name: Gmail, Slack.
+ */
+uses: Array<string>, questions: Array<Question>, };
+
+export type BotDraftAnswer = { question: string, answer: string, };
+
+export type BotDraftAsk = { words: string, answers: Array<BotDraftAnswer>, 
+/**
+ * The account or routing group picked for the bot, empty for Auto, and the folder it works in,
+ * empty for none yet.
+ */
+account: string, folder: string, };
+
 export type BotEntry = { kind: BotEntryKind, 
 /**
  * When (ms): when it was sent or said, or when the turn it closes ended.

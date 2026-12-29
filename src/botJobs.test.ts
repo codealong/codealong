@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { accountsWith, BY_HAND, FIRST_RUN, freeName, JOBS, jobOf, makeOp, needSays, ruleOf, whenOf } from './botJobs';
+import { accountFor, accountsWith, BY_HAND, FIRST_RUN, freeName, JOBS, jobOf, mainCheckout, makeOp, needOf, needSays, ruleOf, whenOf } from './botJobs';
 import * as fx from './testing/fixtures';
 import type { Mcp } from './types';
 import { newBot } from './ui/BotDialog';
 
-const mail = JOBS.find((j) => j.id === 'inbox')!.needs!;
+const mail = JOBS.find((j) => j.id === 'inbox')!.needs![0];
 const read = (account: string, ...names: string[]): Mcp => ({ account, servers: names.map((name) => ({ name, from: 'connector' })), asOf: fx.NOW });
 
 describe('a new bot’s times', () => {
@@ -72,23 +72,43 @@ describe('the jobs to start from', () => {
   });
 });
 
-describe('what a job reads', () => {
+describe('what a job needs', () => {
   const accounts = [{ name: 'atlas' }, { name: 'kestrel' }];
 
   it('is found on the accounts with a connector for it, whatever it’s called', () => {
     const mcp = [read('atlas', 'Figma', 'Google Calendar'), read('kestrel', 'Microsoft 365'), read('gone', 'Gmail')];
     expect(accountsWith(mail, mcp, accounts)).toEqual([{ account: 'kestrel', server: 'Microsoft 365' }]);
+    expect(accountsWith(needOf('google-calendar'), mcp, accounts)).toEqual([{ account: 'atlas', server: 'Google Calendar' }]);
+    expect(needOf('Email')).toBe(mail);
+  });
+
+  it('puts it on the account with the most of it, else on none', () => {
+    const mcp = [read('atlas', 'Gmail'), read('kestrel', 'Gmail', 'Slack')];
+    expect(accountFor([mail], mcp, accounts)).toBe('atlas');
+    expect(accountFor([mail, needOf('Slack')], mcp, accounts)).toBe('kestrel');
+    expect(accountFor([needOf('Linear')], mcp, accounts)).toBe('');
+    expect(accountFor([], mcp, accounts)).toBe('');
   });
 
   it('is said for the account the bot starts on', () => {
     const mcp = [read('atlas', 'Figma'), read('kestrel', 'claude.ai Gmail')];
     expect(needSays(mail, mcp, accounts, 'kestrel')).toEqual({ ok: true, text: 'claude.ai Gmail, on kestrel' });
-    expect(needSays(mail, mcp, accounts, 'atlas')).toMatchObject({ ok: false, text: expect.stringContaining('connected on kestrel') });
-    expect(needSays(mail, [read('atlas', 'Figma')], accounts, '')).toMatchObject({ ok: false, text: expect.stringContaining('None of your accounts') });
+    expect(needSays(mail, mcp, accounts, 'atlas')).toMatchObject({ ok: false, text: expect.stringContaining('Your mail is connected on kestrel') });
+    expect(needSays(needOf('Slack'), mcp, accounts, '')).toMatchObject({ ok: false, text: expect.stringContaining('Slack isn’t connected to any of your accounts yet') });
   });
 
   it('isn’t said to be missing before anything was read', () => {
     expect(needSays(mail, undefined, accounts, '')).toBeNull();
     expect(needSays(mail, [{ ...read('atlas'), asOf: null }], accounts, '')).toBeNull();
+  });
+});
+
+describe('where a bot for a project works', () => {
+  it('is its main checkout here, the one worked in latest', () => {
+    const at = (path: string, over = {}) => fx.lane({ id: path, path, project: 'Atlas', origin: 'main', ...over });
+    const lanes = [at('/a', { lastActivity: 1 }), at('/b', { lastActivity: 2 }), at('/c', { lastActivity: 3, origin: 'script' }), at('/d', { lastActivity: 4, project: 'Kestrel' })];
+    expect(mainCheckout('Atlas', lanes)).toBe('/b');
+    expect(mainCheckout('Northwind', lanes)).toBe('');
+    expect(mainCheckout('', lanes)).toBe('');
   });
 });

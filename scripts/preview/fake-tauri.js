@@ -1614,6 +1614,11 @@ window.__TAURI_INTERNALS__ = {
     // `window.__BOT_EMOJI_DELAY__` (ms) holds the answer back, as a decision model takes its time.
     // A bot's face drawn now (calls.rs `draw_bot_face`): one of the pictures PREVIEW_EMBLEMS=drawn
     // keeps, a different one each time, after `__BOT_DRAW_DELAY__`.
+    // A bot worked out from your words (bots/draft.rs), after `__BOT_DRAFT_DELAY__` (ms).
+    if (cmd === 'draft_bot') {
+      var saidOfIt = ((args || {}).ask || {}).answers || [];
+      return new Promise(function (done) { setTimeout(function () { done({ name: 'Pricing watch', emoji: '🏷️', instructions: 'Keep an eye on our pricing page and the pricing pages of ' + (saidOfIt.length ? 'Atlas and Kestrel' : 'our closest competitors') + '. Keep notes on each one’s plans, prices and limits, so you can tell what has really changed.\n\nWhen someone changes something, tell me who it was, what it said before and what it says now, with a link. Skip wording and design tweaks. If nothing changed, say nothing.', when: 'weekdays 9:00', project: '', uses: ['Slack'], questions: saidOfIt.length ? [] : [{ question: 'Which competitors should it watch?', header: 'Competitors', options: [{ label: 'The closest few', description: 'It works out who you compete with and shows you the list to correct', recommended: true }, { label: 'Everyone in our market', description: 'Big and small, which means more news' }] }] }); }, window.__BOT_DRAFT_DELAY__ || 0); });
+    }
     if (cmd === 'draw_bot_face') {
       window.__BOT_DRAWN__ = (window.__BOT_DRAWN__ || 0) + 1;
       var drawnPics = ['moon.png', 'spool.png', 'tree.png'];

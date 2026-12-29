@@ -133,6 +133,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--schedule-plan", takes: "<schedule>", run: schedule_plan },
     Mode { flag: "--spare-plan", takes: "<account | routing group | auto> [percent left] [how long before the reset]", run: spare_plan },
     Mode { flag: "--bot-conversation", takes: "<bot> [--last <n>]", run: bot_conversation },
+    Mode { flag: "--bot-draft", takes: "<what it should take care of> [--account <account or group>] [--answer-to <question> <answer>] [--made-up]", run: bot_draft },
     Mode { flag: "--call-plan", takes: "<session key | bot | queue[:<project>]>", run: call_plan },
     Mode { flag: "--talk-plan", takes: "<row, from 1> <something you'd say>… [--made-up]", run: talk_plan },
     Mode { flag: "--listen-plan", takes: "[what you'd type] [--in <worktree folder>]", run: listen_plan },
@@ -405,6 +406,34 @@ fn bot_conversation(args: &Args, rest: &[String]) -> Done {
     Ok(pretty(&serde_json::json!({ "bot": bot.id, "status": crate::bots::voice::status_in(&support, &bot.id), "entries": shown })))
 }
 
+/// The board a mode asks over: this Mac's, read once, which can take minutes on a busy one, or with
+/// `--made-up` the made-up Mac's (fixture.rs).
+fn board_or_made_up(args: &Args) -> Result<model::Board, Stop> {
+    #[cfg(debug_assertions)]
+    let made_up = args.has("--made-up").then(|| crate::fixture::board(util::now_ms()));
+    #[cfg(not(debug_assertions))]
+    let made_up = if args.has("--made-up") { return Err(Stop::Failed("This build has no made-up board: that's a debug build's, which scripts/engine.sh builds.".into())) } else { None };
+    Ok(made_up.unwrap_or_else(|| (*board_now().board()).clone()))
+}
+
+/// `codealong --snapshot --bot-draft <what it should take care of> [--account <account or group>]
+/// [--answer-to <question> <answer>] [--made-up]`: the bot New bot's *Fill in the rest* works out from those words
+/// (bots/draft.rs), for a bot on that account, and with your answer to a question it asked before.
+/// Nothing is made of it; it's a turn of that account's usage.
+fn bot_draft(args: &Args, rest: &[String]) -> Done {
+    let [words, ..] = rest else { return Err(Stop::Usage) };
+    let answers = args.0.iter().position(|a| a == "--answer-to").map(|i| args.0.get(i + 1).cloned().zip(args.0.get(i + 2).cloned()).ok_or(Stop::Usage)).transpose()?;
+    let ask = crate::bots::draft::Ask {
+        words: words.clone(),
+        answers: answers.into_iter().map(|(question, answer)| crate::bots::draft::Answer { question, answer }).collect(),
+        account: args.option("--account").unwrap_or_default().to_string(),
+        folder: String::new(),
+    };
+    let cfg = config::current().map_err(failed)?;
+    let drafted = crate::bots::draft::draft(&cfg, &board_or_made_up(args)?, &ask).map_err(failed)?;
+    Ok(pretty(&drafted))
+}
+
 /// `codealong --snapshot --talk-plan <row> <something you'd say>… [--made-up]`: what each thing said on
 /// a talk with your queue, on that row of it (0 for none yet), would come to, doing none of it. Asks the
 /// decision model, as the talk does. `--made-up` has it on the made-up Mac's queue (fixture.rs).
@@ -412,11 +441,7 @@ fn talk_plan(args: &Args, rest: &[String]) -> Done {
     let [row, said @ ..] = rest else { return Err(Stop::Usage) };
     let row = row.parse().map_err(|_| Stop::Usage)?;
     let cfg = config::current().map_err(failed)?;
-    #[cfg(debug_assertions)]
-    let made_up = args.has("--made-up").then(|| crate::fixture::board(util::now_ms()));
-    #[cfg(not(debug_assertions))]
-    let made_up = if args.has("--made-up") { return Err(Stop::Failed("This build has no made-up board: that's a debug build's, which scripts/engine.sh builds.".into())) } else { None };
-    let board = made_up.unwrap_or_else(|| (*board_now().board()).clone());
+    let board = board_or_made_up(args)?;
     let said: Vec<String> = said.iter().filter(|s| *s != "--made-up").cloned().collect();
     crate::call::queue::rehearse(&board, &cfg, row, &said).map(|lines| lines.join("\n")).map_err(failed)
 }
