@@ -263,9 +263,9 @@ function Shares({ view: v, device }: { view: TeamView; device: string }) {
     return <p className="ca-team-shares">{says}</p>;
   }
   const { choices } = s;
-  if (!choices.activity) return <p className="ca-team-shares">{has ? `Shares ${has}${when}, and no sessions.` : 'Shares nothing.'}</p>;
+  if (!choices.activity) return <p className="ca-team-shares">{has ? `Shares ${has}${when}, and no sessions.` : `Shares nothing${when}.`}</p>;
   return <div className="ca-team-shares">
-    <span>Shares {has || 'sessions, none now'}{when}</span>
+    <span>Shares {has || (s.online ? 'sessions, none now' : 'sessions, none')}{when}</span>
     <ul aria-label="What they share">
       {CHOICES.map(({ of, word, means }) => <li key={of} className={choices[of] ? 'is-on' : undefined} title={`${means}: ${choices[of] ? 'shared' : 'not shared'}`} aria-label={`${word}: ${choices[of] ? 'shared' : 'not shared'}`}>
         <Icon name={choices[of] ? 'check' : 'x'} size={11} stroke={2} />{word}
