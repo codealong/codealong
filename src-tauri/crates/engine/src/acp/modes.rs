@@ -22,7 +22,7 @@ use serde_json::Value;
 use super::options::{set_config_for, ConfigApply, SwitchGate, SwitchSlotKind};
 use super::remember::{hosted_file_of, Remembered, WHAT};
 use super::{current_option, key_of, lock_turn_sync, offered_option, release, slot, state, Agent, Hosted, State, REQUEST_TIMEOUT};
-use crate::model::{ModeKind, Session};
+use crate::model::{Harness, ModeKind, Session, SessionMode};
 use crate::store;
 use crate::util::now_ms;
 
@@ -66,12 +66,19 @@ impl Drop for Pick<'_> {
     fn drop(&mut self) {
         let mut st = state();
         // One picked since stays.
-        if st.modes.get(self.key) == Some(&self.ours) {
-            match self.was.take() {
-                Some(was) => st.modes.insert(self.key.to_string(), was),
-                None => st.modes.remove(self.key),
-            };
+        if st.modes.get(self.key) != Some(&self.ours) {
+            return;
         }
+        let Some(was) = self.was.take() else {
+            st.modes.remove(self.key);
+            return;
+        };
+        // A session picked up for a switch that then failed is in neither: picked up again by its
+        // next prompt, it's put back in the one it was in first.
+        if let Some(h) = st.sessions.get_mut(self.key).filter(|h| !h.running && current_option(&h.options, "mode").is_some_and(|now| now != was.mode)) {
+            h.loaded = false;
+        }
+        st.modes.insert(self.key.to_string(), was);
     }
 }
 
@@ -98,13 +105,17 @@ pub(super) fn prompted(st: &mut State, s: &Session) -> bool {
 /// Has the board say the mode a session its agent doesn't hold will be picked up in.
 pub(super) fn overlay(picked: &Picked, s: &mut Session, home: Option<&Path>) {
     let id = picked.mode.as_str();
-    let named = s.modes.iter().find(|m| m.id == id).cloned().or_else(|| {
-        let own = home.and_then(|p| slot::above().acp(s.harness)?.mode(p, id));
-        own.or_else(|| slot::above().mode(s.harness, id)).map(|m| m.with_id(id))
-    });
+    let named = s.modes.iter().find(|m| m.id == id).cloned().or_else(|| named(s.harness, home, id));
     if named.is_some() {
         s.mode = named;
     }
+}
+
+/// A harness's mode by its agent's id for it, as the settings of the account in `home` have it:
+/// Antigravity's `default` skips prompts where they say it always proceeds.
+fn named(harness: Harness, home: Option<&Path>, id: &str) -> Option<SessionMode> {
+    let own = home.and_then(|p| slot::above().acp(harness)?.mode(p, id));
+    own.or_else(|| slot::above().mode(harness, id)).map(|m| m.with_id(id))
 }
 
 /// Puts session `key` (`id`), just picked up (`answer`) and its options published, back in the mode
@@ -123,12 +134,12 @@ pub(super) fn put_back(ag: &Agent, key: &str, id: &str, answer: &Value) -> Resul
         let as_it_is = Ok(Some((answer.clone(), None)));
         let Some(now) = current_option(&options, "mode").filter(|now| *now != mode) else { return as_it_is };
         let Some(config_id) = offered_option(&options, "mode", &mode) else {
-            goes_on_in(key, &now, &mode)?;
+            goes_on_in(ag, key, &now, &mode)?;
             return as_it_is;
         };
         match set_config_for(ag, key, id, options, &config_id, &mode, &SwitchGate::StartupMode { owner: &owner, snap_mode_gen }, SwitchSlotKind::ModeRefresh)? {
             ConfigApply::Applied(options, seq) => {
-                goes_on_in(key, &current_option(&options, "mode").unwrap_or_default(), &mode)?;
+                goes_on_in(ag, key, &current_option(&options, "mode").unwrap_or_default(), &mode)?;
                 let mut answer = answer.clone();
                 if let Some(o) = answer.as_object_mut() {
                     o.insert("configOptions".into(), options);
@@ -146,8 +157,9 @@ pub(super) fn put_back(ag: &Agent, key: &str, id: &str, answer: &Value) -> Resul
 /// Whether session `key` may go on in `now`, the mode its agent has it in, when it was in `mode`:
 /// an agent stops offering one (Auto, on a model that doesn't take it) and has another in its
 /// place, which is no reason to hold the session up unless it would skip your permission prompts.
-fn goes_on_in(key: &str, now: &str, mode: &str) -> Result<()> {
-    let kind = release::harness_of(key).and_then(|h| slot::above().mode(h, now)).map(|m| m.kind);
+fn goes_on_in(ag: &Agent, key: &str, now: &str, mode: &str) -> Result<()> {
+    let home = ag.who.as_ref().map(|(_, home)| home.as_path());
+    let kind = release::harness_of(key).and_then(|h| named(h, home, now)).map(|m| m.kind);
     if now != mode && kind == Some(ModeKind::Skips) {
         bail!("Its agent doesn't go back into the mode it was in ({mode}), and would run everything without asking. Pick a mode for it, then send again.");
     }
@@ -172,7 +184,7 @@ fn write(key: &str) {
 /// `write` on a thread of its own, for a caller reading the agent's output or composing the board.
 pub(super) fn write_soon(key: &str) {
     let key = key.to_string();
-    std::thread::spawn(move || write(&key));
+    crate::throttle::spawn_worker("acp-mode-note", move || write(&key));
 }
 
 /// Takes in hosted.json's sessions (`rows`) as the server starts: each as it was left, and the mode
@@ -196,7 +208,6 @@ mod tests {
     use super::super::tests::{cleanup_session, stand_in, test_account, wait_until};
     use super::super::{close, on_update, overlay_at, switch_mode};
     use super::*;
-    use crate::model::Harness;
 
     fn mode_of(key: &str) -> Option<String> {
         current_option(&state().sessions[key].options, "mode")
@@ -305,6 +316,48 @@ mod tests {
         assert!(switch_mode(&test_account(account, "claude"), &key, "nonesuch", None).is_err());
         assert_eq!(noted(&key).as_deref(), Some("plan"));
         cleanup_session(account, &key, &dir);
+    }
+
+    /// One that fails once the session was picked up for it, as its agent doesn't offer that mode any
+    /// more, leaves it to be picked up again: the next prompt goes in the mode it was in.
+    #[test]
+    fn a_switch_that_fails_as_its_picked_up_leaves_it_to_go_back() {
+        let account = "test-mode-refused-closed";
+        let (dir, key) = switched(account);
+        assert!(close(&key, Harness::Claude).unwrap());
+        // It comes back in a mode that asks, or it'd be held up there.
+        let script = adapter(true, &picks_up_in("default"));
+        state().agents.remove(account).unwrap().client.abort();
+        let ag = stand_in(account, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let before = asked(&dir).len();
+        assert!(switch_mode(&test_account(account, "claude"), &key, "nonesuch", None).is_err());
+        assert_eq!((noted(&key).as_deref(), state().sessions[&key].loaded), (Some("plan"), false));
+        say(account, &key, "go on");
+        assert_eq!(ends(&key).error, None);
+        assert_eq!(asked(&dir)[before..], ["resume", "resume", "set_config_option", "prompt go on"]);
+        cleanup_session(account, &key, &dir);
+    }
+
+    /// Antigravity's own default runs everything without asking where its settings say it always
+    /// proceeds, so a session isn't left to go on in it either.
+    #[test]
+    fn a_default_that_always_proceeds_holds_it_up_too() {
+        let root = store::test_dir("test-mode-proceeds");
+        let (app, cli) = (root.join("antigravity"), root.join("antigravity-cli"));
+        for d in [&app, &cli] { std::fs::create_dir_all(d).unwrap(); }
+        let account = "test-mode-proceeds";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        let mut cmd = super::super::tests::stand_in_sh("cat >/dev/null");
+        cmd.arg(root.join("heard"));
+        let ag = super::super::connect_as(account, Some((Harness::Antigravity, app)), None, cmd, std::fs::File::create(root.join("log")).unwrap()).unwrap();
+        let goes_on = |permission: &str| {
+            std::fs::write(cli.join("settings.json"), json!({ "toolPermission": permission }).to_string()).unwrap();
+            goes_on_in(&ag, &key, "default", "auto").is_ok()
+        };
+        assert!(goes_on("request-review") && !goes_on("always-proceed"));
+        ag.client.abort();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// One its agent no longer offers holds the session up only where it would skip your prompts.
