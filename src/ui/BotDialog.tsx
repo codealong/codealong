@@ -498,7 +498,7 @@ function SettingsTab({ bot, shared, linked, board, now, runs, watching, handle, 
         {bot && (
           <CardRow label="Runs">
             {linked ? (
-              <button type="button" className="ca-linkbtn ca-botcard-more" onClick={onItsWork}>See its schedules on {linked.machine}</button>
+              <button type="button" className="ca-linkbtn ca-botform-more" onClick={onItsWork}>See its schedules on {linked.machine}</button>
             ) : (
               <BotRuns runs={runs} watching={watching} now={now} paused={draft.paused} onResume={() => setDraft({ ...draft, paused: false })} onShowSchedule={onShowSchedule} />
             )}

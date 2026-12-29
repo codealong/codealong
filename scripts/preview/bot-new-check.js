@@ -15,7 +15,7 @@
   var job = function (said) { return all('.ca-botnew-job', dialog()).filter(function (b) { return q('strong', b).textContent === said; })[0]; };
   var often = function () { return q('select[aria-label="When it runs"]', dialog()); };
   var shows = function () { var e = q('.ca-botdlg-face .ca-emblem', dialog()); return e ? e.textContent : ''; };
-  var firstRun = function () { return all('.ca-botcard-when input[type="checkbox"]', dialog())[0]; };
+  var firstRun = function () { return all('.ca-botform-when input[type="checkbox"]', dialog())[0]; };
   var make = function () { return all('button[type="submit"]', dialog()).filter(function (b) { return b.textContent.trim() === 'Make bot'; })[0]; };
   var made = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'make'; }); };
   var write = function (el, text) {
@@ -33,7 +33,7 @@
     .then(function () {
       check('it asks for the job first', document.activeElement === box() && /What should it take care of/.test(dialog().textContent));
       check('nothing to make yet', make().disabled);
-      check('the rest of its settings are put away', !q('.ca-botcard-all', dialog()).open && !!q('.ca-botcard-all .ca-botdlg-takes', dialog()));
+      check('the rest of its settings are put away', !q('.ca-botform-all', dialog()).open && !!q('.ca-botform-all .ca-botdlg-takes', dialog()));
       job('Morning brief').click();
       return until(function () { return name().value === 'Morning brief'; }, 3000, 'the job filled in');
     })

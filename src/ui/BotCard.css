@@ -1,11 +1,11 @@
 /* What a bot takes care of, and a card of the rest a line each, as New bot's page and Bot settings
    both have them (BotCard.tsx), with the jobs New bot starts from (BotNew.tsx). */
 
-.ca-botcard-ask {
+.ca-botform-ask {
   display: grid;
   gap: var(--space-2);
 }
-.ca-botcard-ask h3 {
+.ca-botform-ask h3 {
   margin: 0;
   font: var(--type-heading-lg);
   color: var(--ink);
@@ -60,47 +60,47 @@
   opacity: 0.5;
 }
 
-.ca-botcard {
+.ca-botform {
   display: grid;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
 }
-.ca-botcard-row {
+.ca-botform-row {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
 }
-.ca-botcard-row + .ca-botcard-row {
+.ca-botform-row + .ca-botform-row {
   border-top: 1px solid var(--line);
 }
-.ca-botcard-row > span {
+.ca-botform-row > span {
   font: var(--type-meta-strong);
   color: var(--ink-3);
 }
-.ca-botcard-when {
+.ca-botform-when {
   display: grid;
   gap: var(--space-2);
 }
-.ca-botcard-when small {
+.ca-botform-when small {
   font: var(--type-meta);
   color: var(--ink-3);
 }
 /* A link under a line's own words. */
-.ca-botcard-more {
+.ca-botform-more {
   justify-self: start;
 }
-.ca-botcard-times {
+.ca-botform-times {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-.ca-botcard-times > .ca-start-select {
+.ca-botform-times > .ca-start-select {
   flex: none;
 }
-.ca-botcard-field {
+.ca-botform-field {
   box-sizing: border-box;
   height: 30px;
   padding: 0 var(--space-2);
@@ -111,16 +111,16 @@
   font: var(--type-body);
   outline: none;
 }
-.ca-botcard-field.is-rule {
+.ca-botform-field.is-rule {
   flex: 1 1 160px;
   min-width: 0;
   font: var(--type-code);
 }
-.ca-botcard-field:focus {
+.ca-botform-field:focus {
   border-color: var(--focus);
   box-shadow: var(--shadow-focus);
 }
-.ca-botcard-needs {
+.ca-botform-needs {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
@@ -128,21 +128,21 @@
   font: var(--type-body);
   color: var(--ink-2);
 }
-.ca-botcard-needs svg {
+.ca-botform-needs svg {
   flex: none;
   margin-top: 2px;
 }
-.ca-botcard-needs.is-missing svg {
+.ca-botform-needs.is-missing svg {
   color: var(--attn);
 }
 
-.ca-botcard-all > summary {
+.ca-botform-all > summary {
   width: fit-content;
   font: var(--type-meta-strong);
   color: var(--ink-2);
   cursor: pointer;
 }
-.ca-botcard-settings {
+.ca-botform-settings {
   display: grid;
   gap: var(--space-3);
   padding-top: var(--space-3);

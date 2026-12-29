@@ -13,7 +13,7 @@ import { cx, Icon, Select } from './primitives';
 /** The box that says what it takes care of, under the words that ask. */
 export function BotAsks({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="ca-botcard-ask">
+    <section className="ca-botform-ask">
       <h3>{title}</h3>
       {children}
     </section>
@@ -22,7 +22,7 @@ export function BotAsks({ title, children }: { title: string; children: ReactNod
 
 export function BotCard({ children }: { children: ReactNode }) {
   return (
-    <section className="ca-botcard" aria-label="The bot">
+    <section className="ca-botform" aria-label="The bot">
       {children}
     </section>
   );
@@ -30,7 +30,7 @@ export function BotCard({ children }: { children: ReactNode }) {
 
 export function CardRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="ca-botcard-row">
+    <div className="ca-botform-row">
       <span>{label}</span>
       {children}
     </div>
@@ -52,12 +52,12 @@ interface WhenFieldsProps {
 export function WhenFields({ when, setWhen, watching, idle, children }: WhenFieldsProps) {
   const often = watching ? OFTEN.map((o) => (o.id === 'never' ? { ...o, label: 'When something needs a look' } : o)) : OFTEN;
   return (
-    <div className="ca-botcard-when">
-      <div className="ca-botcard-times">
+    <div className="ca-botform-when">
+      <div className="ca-botform-times">
         <Select label="When it runs" value={when.often} options={often} onPick={(o) => setWhen({ ...when, often: o })} />
         {when.often === 'weekly' && <Select label="On which day" value={when.day} options={DAYS} onPick={(day) => setWhen({ ...when, day })} />}
-        {takesTime(when.often) && <input type="time" className="ca-botcard-field" aria-label="At what time" value={when.at} onChange={(e) => setWhen({ ...when, at: e.target.value })} />}
-        {when.often === 'other' && <input className="ca-botcard-field is-rule" aria-label="Times" value={when.rule} spellCheck={false} onChange={(e) => setWhen({ ...when, rule: e.target.value })} />}
+        {takesTime(when.often) && <input type="time" className="ca-botform-field" aria-label="At what time" value={when.at} onChange={(e) => setWhen({ ...when, at: e.target.value })} />}
+        {when.often === 'other' && <input className="ca-botform-field is-rule" aria-label="Times" value={when.rule} spellCheck={false} onChange={(e) => setWhen({ ...when, rule: e.target.value })} />}
       </div>
       <WhenSays when={when} idle={watching ? 'A session waiting on you, a pull request that’s stuck, two agents in one place.' : idle} />
       {children}
@@ -81,7 +81,7 @@ export function ReadsRow({ need, board, accounts, account }: { need?: Need; boar
   if (!says) return null;
   return (
     <CardRow label="Reads">
-      <p className={cx('ca-botcard-needs', !says.ok && 'is-missing')}>
+      <p className={cx('ca-botform-needs', !says.ok && 'is-missing')}>
         <Icon name={says.ok ? 'check' : 'alert'} size={13} />
         {says.text}
       </p>
@@ -94,9 +94,9 @@ export function ReadsRow({ need, board, accounts, account }: { need?: Need; boar
 export function AllSettings({ children }: { children: ReactNode }) {
   const [open, setOpen] = useStored('codealong.botAllSettings', flag, false);
   return (
-    <details className="ca-botcard-all" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="ca-botform-all" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>All settings</summary>
-      <div className="ca-botcard-settings">{children}</div>
+      <div className="ca-botform-settings">{children}</div>
     </details>
   );
 }

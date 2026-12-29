@@ -3,14 +3,15 @@
 // `WhenFields`), saved with the rest: a schedule is made for the first, and the other's is changed,
 // what it asks of the bot kept. Set to run only when you write to it, that schedule is paused, not
 // removed, so picking a time again has it as it was. A bot with several, or one that something else
-// sets off (a watch, a PR that merges), lists them, each a click from Schedules.
+// sets off (a watch, a PR that merges), lists them, each a click from Schedules. One that runs once
+// (a follow-up a bot sets itself) is never the bot's times: it's listed under them, left as it is.
 
 import { useState, type ReactNode } from 'react';
 import { scheduleOp } from '../api';
 import { BY_HAND, EACH_RUN, freeName, ruleOf, whenOf, type JobWhen } from '../botJobs';
 import { triggersOf } from '../bots';
 import { resetsPhrase } from '../format';
-import { blankSchedule, scheduleOf, whenIcon } from '../schedules';
+import { blankSchedule, runsOnce, scheduleOf, whenIcon } from '../schedules';
 import type { Board, BotItem, Schedule, ScheduleItem } from '../types';
 import { WhenFields } from './BotCard';
 import { Icon } from './primitives';
@@ -21,9 +22,12 @@ function wakesOf(bot: BotItem | null, schedules: ScheduleItem[] | undefined): Sc
   return bot ? triggersOf(bot, schedules).filter((s) => s.finished == null && !s.orchestrates) : [];
 }
 
-/** The one schedule whose times the card has, if that's what the bot has. */
-function onlyTimed(wakes: ScheduleItem[]): ScheduleItem | null {
-  return wakes.length === 1 && wakes[0].when.kind === 'time' ? wakes[0] : null;
+/** Whether the card has its times to change, and the one schedule they're of, if it has one: none
+ *  that goes on waking it, or one, at set times. */
+function timesOf(wakes: ScheduleItem[]): { timed: boolean; one: ScheduleItem | null } {
+  const going = wakes.filter((s) => !runsOnce(s));
+  const one = going.length === 1 && going[0].when.kind === 'time' ? going[0] : null;
+  return { timed: going.length === 0 || !!one, one };
 }
 
 function whenNow(one: ScheduleItem | null): JobWhen {
@@ -36,7 +40,10 @@ function whenNow(one: ScheduleItem | null): JobWhen {
 export function useBotRuns(bot: BotItem | null, board: Board) {
   const wakes = wakesOf(bot, board.schedules);
   // As the page opened: what saving compares with, however the board moves on under it.
-  const [was] = useState(() => ({ one: onlyTimed(wakes), when: whenNow(onlyTimed(wakes)), timed: wakes.length === 0 || !!onlyTimed(wakes) }));
+  const [was] = useState(() => {
+    const times = timesOf(wakes);
+    return { ...times, when: whenNow(times.one) };
+  });
   const [when, setWhen] = useState(was.when);
   const rule = ruleOf(when);
   const changed = was.timed && rule !== ruleOf(was.when);
@@ -47,7 +54,8 @@ export function useBotRuns(bot: BotItem | null, board: Board) {
     timed: was.timed,
     /** The schedule they're of, once it has one. */
     one: was.one,
-    wakes,
+    /** The schedules it lists: all of them, or with its times there to change, those that run once. */
+    listed: was.timed ? wakes.filter(runsOnce) : wakes,
     changed,
     /** Saves them for bot `id`, once the bot is. */
     apply: async (id: string, name: string): Promise<void> => {
@@ -71,8 +79,16 @@ interface BotRunsProps {
 }
 
 export function BotRuns({ runs, watching, now, paused, onResume, onShowSchedule }: BotRunsProps) {
-  const { one, wakes } = runs;
-  const held = paused && (wakes.length > 0 || watching) && (
+  const { one, listed } = runs;
+  const rows = listed.length > 0 && (
+    <div>
+      {listed.map((s) => (
+        <WakeRow key={s.id} schedule={s} paused={paused} now={now} onShow={onShowSchedule} />
+      ))}
+    </div>
+  );
+  // Said of a first schedule before it's saved too: made for a paused bot, it would only be skipped.
+  const held = paused && (!!one || listed.length > 0 || watching || runs.changed) && (
     <small>
       Its schedules are paused.{' '}
       <button type="button" className="ca-linkbtn" onClick={onResume}>
@@ -82,12 +98,8 @@ export function BotRuns({ runs, watching, now, paused, onResume, onShowSchedule 
   );
   if (!runs.timed) {
     return (
-      <div className="ca-botcard-when">
-        <div>
-          {wakes.map((s) => (
-            <WakeRow key={s.id} schedule={s} paused={paused} now={now} onShow={onShowSchedule} />
-          ))}
-        </div>
+      <div className="ca-botform-when">
+        {rows}
         {held}
       </div>
     );
@@ -96,10 +108,11 @@ export function BotRuns({ runs, watching, now, paused, onResume, onShowSchedule 
     <WhenFields when={runs.when} setWhen={runs.setWhen} watching={watching} idle={one ? 'It does nothing by itself. Its schedule stays, paused, to pick a time for again.' : 'It does nothing by itself.'}>
       {held}
       {one && onShowSchedule && (
-        <button type="button" className="ca-linkbtn ca-botcard-more" title="What it's asked each time, and the rest of its schedule" onClick={() => onShowSchedule(one.id)}>
+        <button type="button" className="ca-linkbtn ca-botform-more" title="What it's asked each time, and the rest of its schedule" onClick={() => onShowSchedule(one.id)}>
           Open in Schedules
         </button>
       )}
+      {rows}
     </WhenFields>
   );
 }

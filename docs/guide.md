@@ -8901,7 +8901,7 @@ settings**, where each says what it is in its tooltip. **Runs** has the times of
 nothing, or by one schedule at set times, to change there: a first time makes that schedule once you
 save, another time changes it and keeps what it asks of the bot, and *Only when I write to it* pauses
 it rather than remove it. A bot with several schedules, or one that something else sets off, lists
-them there, each a click from Schedules. While all its schedules are paused it says so, with
+them there, each a click from Schedules; a follow-up that runs once is listed under its times. While all its schedules are paused it says so, with
 **Resume**. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
 ones last, each a click from its panel in Schedules (once what you changed in the settings is saved
 or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click

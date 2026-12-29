@@ -9,6 +9,6 @@
     clearInterval(tick);
     var job = Array.prototype.filter.call(page.querySelectorAll('.ca-botnew-job strong'), function (b) { return b.textContent === window.__NEW_BOT_JOB__; })[0];
     if (job) job.closest('button').click();
-    if (window.__NEW_BOT_ALL__) page.querySelector('.ca-botcard-all').open = true;
+    if (window.__NEW_BOT_ALL__) page.querySelector('.ca-botform-all').open = true;
   }, 50);
 })();
