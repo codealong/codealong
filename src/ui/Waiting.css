@@ -25,7 +25,10 @@ html.is-waiting body {
    Tip.tsx Reading fills the window.) */
 .ca-waiting-empty {
   margin: auto;
-  /* A long tip in the least window is scrolled to rather than cut. */
+}
+/* A long tip in the least window is scrolled to rather than cut. (On the Queue page the board's body
+   scrolls.) */
+.ca-waiting > .ca-waiting-empty {
   overflow-y: auto;
 }
 /* In the main window, in a view's panel's place beside a list (QueuePage.tsx): its head is level
