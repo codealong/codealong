@@ -2629,7 +2629,8 @@ the PR. Approve still works with a click. In lists the PR says **Answers ready**
 you say something on the PR, here or on GitHub, and once it merges or closes. An approval without
 a word doesn't answer them. After new commits or a reply from the author, the next
 review lists only what still waits, so what you answered or put away isn't asked again unless it changed.
-Whichever of your linked machines reviewed the PR, they show on all of them.
+Whichever of your linked machines reviewed the PR, they show on all of them, unless the account
+that reviewed it is in a boundary (*Boundaries*), whose sessions' words stay on their machine.
 
 One of your bots may ask you about the PR instead, and then its card shows in their place:
 

@@ -3136,9 +3136,9 @@ mod tests {
         let old: Round = serde_json::from_str(r#"{"head":"1111111","stage":"drafted","at":1,"approved":{"at":5}}"#).unwrap();
         assert_eq!(old.submitted, Some(Submission { at: 5, verdict: Verdict::Approve, failed: None, by_hand: None }));
         // A draft of only Codealong's rounds is submitted; one with words of yours isn't.
-        assert!(codealongs_only("Fine.\n<!-- codealong-review o/r#7 abc -->"));
-        assert!(codealongs_only("Round one.\n<!-- codealong-review o/r#7 abc -->\n\n---\n\nRound two.\n<!-- codealong-review o/r#7 def -->"));
-        assert!(!codealongs_only("My own notes.\n\n---\n\nFine.\n<!-- codealong-review o/r#7 abc -->"));
+        assert!(crate::github::codealongs_only("Fine.\n<!-- codealong-review o/r#7 abc -->"));
+        assert!(crate::github::codealongs_only("Round one.\n<!-- codealong-review o/r#7 abc -->\n\n---\n\nRound two.\n<!-- codealong-review o/r#7 def -->"));
+        assert!(!crate::github::codealongs_only("My own notes.\n\n---\n\nFine.\n<!-- codealong-review o/r#7 abc -->"));
     }
 
     #[test]

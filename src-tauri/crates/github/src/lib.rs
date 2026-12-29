@@ -38,7 +38,7 @@ pub fn pr_key_from_url(url: &str) -> Option<String> {
 pub use deployments::{is_production, Deployment, Deploys, Went};
 pub use detail::{changes_since, detail, for_reading, parse_detail, pr_diff, since, PrComment, PrDetail, PrReview, Since};
 pub use poll::{busy, poll_with, read_once_with, Answer, Ask, Glance, Points, Stamp, REQUESTED, RESERVE};
-pub use reviews::{add_to_draft, comment, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, pending_review, request_review, review, review_with, your_review, Draft, LineComment, PendingReview, Reviewed, Verdict, YourReview, REVIEW_MARK};
+pub use reviews::{add_to_draft, codealongs_only, comment, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, pending_review, request_review, review, review_with, your_review, Draft, LineComment, PendingReview, Reviewed, Verdict, YourReview, REVIEW_MARK};
 use poll::saved_dir;
 #[cfg(test)]
 use detail::*;
@@ -1132,8 +1132,7 @@ fn last_review_of(n: &Value) -> Option<LastReview> {
         "DISMISSED" => LastReviewState::Dismissed,
         _ => return None,
     };
-    // An agent's review sent as yours carries Codealong's mark, with or without words of yours.
-    let words = r.get("body").and_then(Value::as_str).is_some_and(|b| !b.trim().is_empty() && !b.contains(reviews::REVIEW_MARK));
+    let words = r.get("body").and_then(Value::as_str).is_some_and(|b| !b.trim().is_empty() && !codealongs_only(b));
     Some(LastReview { state, commit: r.pointer("/commit/oid").and_then(Value::as_str).map(String::from), at: r.get("submittedAt").and_then(Value::as_str).and_then(parse_rfc3339_ms), words })
 }
 
@@ -1314,7 +1313,9 @@ mod tests {
         assert_eq!(last_review_of(&approved), Some(LastReview { state: LastReviewState::Approved, commit: Some("abc1234".into()), at: parse_rfc3339_ms("2026-10-12T09:30:00Z"), words: false }));
         // Whether it says anything of your own, which an agent's review sent as yours doesn't.
         let words = |body: &str| last_review_of(&pr(&serde_json::json!({ "state": "APPROVED", "submittedAt": "2026-10-12T09:30:00Z", "body": body }).to_string())).unwrap().words;
-        assert_eq!((words("Three retries, please."), words(" \n"), words(&format!("Fine.\n{REVIEW_MARK}northwind/shop#7 abc1234 -->"))), (true, false, false));
+        let agents = format!("Fine.\n{REVIEW_MARK}northwind/shop#7 abc1234 -->");
+        assert_eq!((words("Three retries, please."), words(" \n"), words(&agents)), (true, false, false));
+        assert!(words(&reviews::submit_body("Three retries, please.", &agents).unwrap()), "yours, submitted with an agent's draft");
         let dismissed = pr(r#"{"state":"DISMISSED","submittedAt":"2026-10-11T08:00:00Z","commit":null}"#);
         assert_eq!(last_review_of(&dismissed).map(|r| (r.state, r.commit)), Some((LastReviewState::Dismissed, None)));
         // None before any review of yours, and a draft isn't one.

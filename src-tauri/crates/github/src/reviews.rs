@@ -228,6 +228,13 @@ pub fn drop_draft_comment(id: &str) -> Result<()> {
     graphql(DROP_COMMENT, serde_json::json!({ "id": id })).map(|_| ())
 }
 
+/// Whether a review of yours holds only what Codealong's agents put in it: each part its text was
+/// joined from (`submit_body`, the engine's `draft_plan`) carries Codealong's mark. A draft with
+/// words of yours in it isn't submitted for you, and a review with some says something of yours.
+pub fn codealongs_only(whole: &str) -> bool {
+    whole.split("\n\n---\n\n").all(|part| part.contains(REVIEW_MARK))
+}
+
 /// What submitting a draft review is told its text is: what you wrote, then the draft's own
 /// text, which goes alone when you wrote nothing. Given always, so whether GitHub would keep the
 /// draft's text without one doesn't matter; none when there's nothing at all.

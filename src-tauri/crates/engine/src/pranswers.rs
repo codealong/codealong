@@ -44,14 +44,24 @@ pub struct Kept {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct OfPr {
-    /// The questions you answered or put away, in their own words.
+    /// The questions you answered or put away.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    away: Vec<String>,
+    away: Vec<Away>,
     /// The bot told of its questions last.
     #[serde(skip_serializing_if = "Option::is_none")]
     told: Option<Told>,
     /// When it last changed.
     at: i64,
+}
+
+/// A question you answered or put away, in its own words, and the session that wrote it, by its key,
+/// whose boundary group keeps them in; none where nothing says.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Away {
+    pub question: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// A bot told what a PR asks: which bot, by its id, since when it has had them, and which
@@ -74,8 +84,12 @@ impl Kept {
     }
 
     /// The questions of PR `pr` you answered or put away.
-    pub fn away(&self, pr: &str) -> &[String] {
-        self.of(pr).map(|p| p.away.as_slice()).unwrap_or_default()
+    pub fn away(&self, pr: &str) -> impl Iterator<Item = &Away> {
+        self.of(pr).into_iter().flat_map(|p| &p.away)
+    }
+
+    pub fn is_away(&self, pr: &str, question: &str) -> bool {
+        self.away(pr).any(|a| a.question == question)
     }
 
     fn told_of(&self, pr: &str, bot: &str, questions: &[PrQuestion]) -> Option<&Told> {
@@ -95,11 +109,11 @@ impl Kept {
         of.at = at.max(of.at);
     }
 
-    pub fn put_away(&mut self, pr: &str, questions: &[String], at: i64) {
+    pub fn put_away(&mut self, pr: &str, questions: &[String], by: Option<&str>, at: i64) {
         let of = self.prs.entry(pr_key(pr)).or_default();
         for q in questions {
-            if !of.away.contains(q) {
-                of.away.push(q.clone());
+            if !of.away.iter().any(|a| a.question == *q) {
+                of.away.push(Away { question: q.clone(), by: by.map(String::from) });
             }
         }
         of.at = at;
@@ -124,7 +138,9 @@ fn change(now: i64, f: impl FnOnce(&mut Kept)) -> Result<()> {
 /// Puts `questions` of PR `pr` away, as the window showed them: they're not asked again in those
 /// words, and nobody is told.
 pub fn put_away(engine: &Handle, pr: &str, questions: &[String]) -> Result<()> {
-    change(now_ms(), |k| k.put_away(pr, questions, now_ms()))?;
+    let board = engine.board();
+    let by = board.prs.iter().find(|p| pr_key(&p.key) == pr_key(pr)).and_then(|p| p.asked.as_ref()?.session.as_deref());
+    change(now_ms(), |k| k.put_away(pr, questions, by, now_ms()))?;
     engine.asks_changed();
     Ok(())
 }
@@ -334,10 +350,11 @@ mod tests {
     #[test]
     fn what_was_kept_reads_back_and_a_repo_goes_by_any_case() {
         let mut k = Kept::default();
-        k.put_away(PR, &["Now?".into(), "Now?".into()], NOW);
+        k.put_away(PR, &["Now?".into(), "Now?".into()], Some("claude:claude:rev"), NOW);
         k.told(PR, "b-1", &[question("Which?")], NOW);
         let back: Kept = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
         assert_eq!(back, k);
-        assert_eq!(back.away("northwind/shop#12"), ["Now?"]);
+        assert_eq!(back.away("northwind/shop#12").collect::<Vec<_>>(), [&Away { question: "Now?".into(), by: Some("claude:claude:rev".into()) }]);
+        assert!(back.is_away(PR, "Now?") && !back.is_away(PR, "Which?"));
     }
 }

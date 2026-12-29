@@ -30,11 +30,11 @@ const SETTLES_MS: i64 = DAY_MS;
 /// What PR `key` (`pr_key`) asks you, by its reviewer, while it's open and you've said nothing on
 /// it since what that review read of it.
 pub(super) fn unanswered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks) -> Option<PrAsked> {
-    let (q, session) = links.asks.get(key).filter(|_| p.state.is_open())?;
+    let q = links.asks.get(key).filter(|_| p.state.is_open())?;
     if spoke(p, key, login, links, q) {
         return None;
     }
-    Some(PrAsked { count: q.questions.len(), at: q.at, questions: q.questions.clone(), agent: Some(q.agent.clone()), session: session.clone(), bot: None })
+    Some(PrAsked { count: q.questions.len(), at: q.at, questions: q.questions.clone(), agent: Some(q.agent.clone()), session: q.session.clone(), bot: None })
 }
 
 /// Whether you, not an agent of yours, said something on the PR since the review that found `q`
@@ -59,10 +59,9 @@ pub fn who_asks(prs: &mut [PrItem], bots: &[crate::bots::Item], owner: impl Fn(&
             continue;
         }
         let Some(asked) = pr.asked.as_mut() else { continue };
-        let away = kept.away(&key);
-        let last = bots.iter().filter_map(|b| Some((*b.asked_about.get(&key)?, b))).max_by_key(|(at, _)| *at);
+                let last = bots.iter().filter_map(|b| Some((*b.asked_about.get(&key)?, b))).max_by_key(|(at, _)| *at);
         let seen_to = |since: i64| last.is_some_and(|(at, _)| at >= since && now - at < SETTLES_MS);
-        asked.questions.retain(|q| !away.contains(&q.question.question) && !seen_to(q.since));
+        asked.questions.retain(|q| !kept.is_away(&key, &q.question.question) && !seen_to(q.since));
         asked.count = asked.questions.len();
         if asked.questions.is_empty() {
             pr.asked = None;
@@ -114,11 +113,11 @@ mod tests {
     }
 
     fn found(texts: &[&str]) -> PrQuestions {
-        PrQuestions { from: FROM, at: FROM + 10 * MIN, agent: "Codex".into(), questions: texts.iter().map(|t| question(t, FROM)).collect() }
+        PrQuestions { from: FROM, at: FROM + 10 * MIN, agent: "Codex".into(), session: Some("codex:codex:rev".into()), questions: texts.iter().map(|t| question(t, FROM)).collect() }
     }
 
     fn links() -> PrLinks {
-        PrLinks { asks: [(KEY.to_string(), (found(&["Five retries?"]), Some("codex:codex:rev".into())))].into(), ..PrLinks::default() }
+        PrLinks { asks: [(KEY.to_string(), found(&["Five retries?"]))].into(), ..PrLinks::default() }
     }
 
     fn said(at: i64, url: Option<&str>) -> Said {
@@ -177,7 +176,7 @@ mod tests {
     }
 
     fn pr_item_of(texts: &[&str]) -> PrItem {
-        let l = PrLinks { asks: [(KEY.to_string(), (found(texts), None))].into(), ..PrLinks::default() };
+        let l = PrLinks { asks: [(KEY.to_string(), found(texts))].into(), ..PrLinks::default() };
         let p = raw(PrState::Open, 0);
         let asked = unanswered(&p, KEY, Some("gwen"), &l);
         PrItem { key: "Northwind/shop#12".into(), asked, ..pr_card(&[], &[], "Northwind/shop", &HashMap::new(), &p, Some("gwen"), &PrLinks::default(), &BTreeSet::new()) }
@@ -230,7 +229,7 @@ mod tests {
     #[test]
     fn what_you_put_away_stays_away_while_its_asked_in_the_same_words() {
         let mut kept = Kept::default();
-        kept.put_away(KEY, &["Five retries?".to_string()], NOW);
+        kept.put_away(KEY, &["Five retries?".to_string()], None, NOW);
         assert_eq!(put(&["Five retries?"], &[], None, &kept, NOW), None);
         let left = put(&["Five retries?", "Three retries?"], &[], None, &kept, NOW).unwrap();
         assert_eq!((left.count, left.questions[0].question.question.as_str()), (1, "Three retries?"));

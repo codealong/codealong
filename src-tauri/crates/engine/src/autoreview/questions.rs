@@ -48,11 +48,27 @@ Leave out the request for a review, what your findings cover already, questions 
     out
 }
 
-/// A review's last message without the block of questions, and the questions. The block goes
-/// whatever it holds, since what's left is posted: one that doesn't read gives no questions, and one
-/// never closed goes up to the verdict's line.
+/// A review's last message without its blocks of questions, and the questions. Every block goes,
+/// whatever it holds, since what's left is posted: an agent can give one for each question, or its
+/// whole message twice. One that doesn't read gives no questions, and one never closed goes up to
+/// the verdict's line.
 pub(super) fn take(reply: &str) -> (String, Vec<PrQuestion>) {
-    let Some(start) = reply.find(FENCE) else { return (reply.to_string(), Vec::new()) };
+    let (mut left, mut out) = (reply.to_string(), Vec::<PrQuestion>::new());
+    while let Some((rest, questions)) = take_one(&left) {
+        left = rest;
+        for q in questions {
+            // Its answer goes by its words.
+            if out.len() < MOST && !out.iter().any(|o| o.question.question == q.question.question) {
+                out.push(q);
+            }
+        }
+    }
+    (left, out)
+}
+
+/// `reply` without its first block of questions, and what that held; none with no block in it.
+fn take_one(reply: &str) -> Option<(String, Vec<PrQuestion>)> {
+    let start = reply.find(FENCE)?;
     let after = &reply[start + FENCE.len()..];
     let (inside, rest) = match after.find("\n```") {
         Some(end) => (&after[..end], after[end + 4..].trim_start_matches(|c| c != '\n')),
@@ -68,14 +84,7 @@ pub(super) fn take(reply: &str) -> (String, Vec<PrQuestion>) {
         eprintln!("codealong: a review's questions for you don't read, so they aren't shown: {e}");
         Vec::new()
     });
-    let mut out: Vec<PrQuestion> = Vec::new();
-    for q in questions.iter().filter_map(read) {
-        // Its answer goes by its words.
-        if out.len() < MOST && !out.iter().any(|o| o.question.question == q.question.question) {
-            out.push(q);
-        }
-    }
-    (left, out)
+    Some((left, questions.iter().filter_map(read).collect()))
 }
 
 /// One of the block's questions, as the windows ask it.
@@ -108,12 +117,7 @@ pub(super) fn latest(t: &Tracked) -> Option<PrQuestions> {
     let asks = |p: &Part, q: &PrQuestion| p.asks.iter().any(|a| a.question.question == q.question.question);
     let since = |q: &PrQuestion| before.iter().take_while(|(_, p)| asks(p, q)).last().map_or(r.at, |(r, _)| r.at);
     let questions = p.asks.iter().map(|q| PrQuestion { since: since(q), ..q.clone() }).collect();
-    Some(PrQuestions { from: r.at, at: r.ended_at.unwrap_or(r.at), agent: p.label(), questions })
-}
-
-/// The session whose review `latest` goes by.
-fn session_of(t: &Tracked) -> Option<String> {
-    t.rounds.iter().rev().find_map(wrote)?.session.clone()
+    Some(PrQuestions { from: r.at, at: r.ended_at.unwrap_or(r.at), agent: p.label(), session: p.session.clone(), questions })
 }
 
 /// The later of two machines' reviews of a PR has the last word on what it asks: when it was done,
@@ -122,35 +126,49 @@ fn said(r: &SharedReview) -> Option<(i64, Option<&PrQuestions>)> {
     r.asks.as_ref().map(|a| (a.at, Some(a))).into_iter().chain(r.last_done.map(|at| (at, None))).max_by_key(|(at, a)| (*at, a.is_some()))
 }
 
-/// What each PR asks you, by its key (`pr_key`), with the session here whose words they are: by the
-/// latest review of it on any of your machines.
-pub fn asks(store: &Store, machines: &Machines) -> HashMap<String, (PrQuestions, Option<String>)> {
-    let mut out: HashMap<String, (i64, Option<(PrQuestions, Option<String>)>)> = HashMap::new();
-    let mut heard = |key: String, at: i64, asks: Option<(PrQuestions, Option<String>)>| {
+/// What each PR asks you, by its key (`pr_key`): by the latest review of it on any of your machines.
+pub fn asks(store: &Store, machines: &Machines) -> HashMap<String, PrQuestions> {
+    let mut out: HashMap<String, (i64, Option<PrQuestions>)> = HashMap::new();
+    let mut heard = |key: String, at: i64, asks: Option<PrQuestions>| {
         if out.get(&key).is_none_or(|(was, _)| at > *was) {
             out.insert(key, (at, asks));
         }
     };
     for (key, t) in &store.prs {
         let Some(at) = t.rounds.iter().rev().find(|r| wrote(r).is_some()).map(|r| r.ended_at.unwrap_or(r.at)) else { continue };
-        heard(key.clone(), at, latest(t).map(|a| (a, session_of(t))));
+        heard(key.clone(), at, latest(t));
     }
     for (key, r) in shared_reviews(machines) {
         let Some((at, asks)) = said(r) else { continue };
-        heard(key, at, asks.map(|a| (a.clone(), None)));
+        heard(key, at, asks.cloned());
     }
     out.into_iter().filter_map(|(key, (_, asks))| Some((key, asks?))).collect()
 }
 
-/// What `prompt` adds to the prompt of a review of `pr` on `board`: nothing for one of a PR of yours,
-/// which goes back to your own agent, nor for one that's merged or closed.
-pub(super) fn beside(board: &Board, pr: &PrItem, login: &str) -> String {
+/// Whether a review on `reader`'s account may be told words the session `by` wrote: always with no
+/// boundaries, else only where the group that session's account is in lets it, and never where
+/// nothing says whose words they are.
+fn may_have(cfg: &Config, reader: &crate::boundary::Reader, by: Option<&str>) -> bool {
+    !crate::boundary::any(cfg) || by.and_then(crate::boundary::account_of_key).is_some_and(|a| crate::boundary::may_read(cfg, Some(reader), a))
+}
+
+/// What `prompt` adds to the prompt of a review of `pr` on `board` by a session on `account`:
+/// nothing for one of a PR of yours, which goes back to your own agent, nor for one that's merged or
+/// closed. The questions listed before are their reviewer's words, so an account that may not read
+/// that session finds them on the PR itself.
+pub(super) fn beside(board: &Board, cfg: &Config, pr: &PrItem, login: &str, account: &str) -> String {
     if pr.mine || !pr.state.is_open() {
         return String::new();
     }
+    let qualifies = cfg.accounts.iter().find(|a| a.name == account).is_some_and(|a| crate::start::qualifies_on(Some(board), a, now_ms()));
+    beside_for(cfg, board, pr, login, &crate::boundary::Reader { account: account.to_string(), qualifies }, &crate::pranswers::kept())
+}
+
+/// `beside`, for the reader its account makes and what's kept of your answers.
+fn beside_for(cfg: &Config, board: &Board, pr: &PrItem, login: &str, reader: &crate::boundary::Reader, kept: &crate::pranswers::Kept) -> String {
     let there = board.machines.others.iter().filter_map(|m| m.pr(&pr.key)?.shared_review.as_ref());
-    let before = there.chain([&pr.shared_review]).filter_map(said).max_by_key(|(at, _)| *at).and_then(|(_, a)| a);
-    let away = crate::pranswers::kept().away(&pr.key).to_vec();
+    let before = there.chain([&pr.shared_review]).filter_map(said).max_by_key(|(at, _)| *at).and_then(|(_, a)| a).filter(|a| may_have(cfg, reader, a.session.as_deref()));
+    let away: Vec<String> = kept.away(&pr.key).filter(|a| may_have(cfg, reader, a.by.as_deref())).map(|a| a.question.clone()).collect();
     format!("\n\n{}", prompt(login, before.map(|a| a.questions.as_slice()).unwrap_or_default(), &away))
 }
 
@@ -186,6 +204,19 @@ mod tests {
         assert_eq!(first.replies, ["Five is right: the queue absorbs it.", "Please make it three."]);
         assert!(asks[1].question.options.is_empty(), "one it has no answer for is yours to put in words");
         assert_eq!(take("Fine.\n\nVerdict: approve"), ("Fine.\n\nVerdict: approve".into(), vec![]));
+    }
+
+    /// An agent can give a block for each question, or its last message twice over, which
+    /// `reply_after` has as one: nothing of any of them is left to post.
+    #[test]
+    fn every_block_comes_out_whatever_each_holds() {
+        let block = |q: &str| format!("```questions-for-you\n[{{\"question\": \"{q}\", \"options\": [{{\"label\": \"Yes\", \"reply\": \"Only for you.\"}}]}}]\n```");
+        let comments = "```review-comments\n[{\"path\":\"a.rs\",\"line\":2,\"body\":\"This panics.\"}]\n```";
+        let reply = format!("One problem.\n\n{}\n\n{comments}\n\n{}\n\n```questions-for-you\n{{ not json\n```\n\n{}\n\nVerdict: request changes", block("Now?"), block("Which?"), block("Now?"));
+        let (left, asks) = take(&reply);
+        assert_eq!(left, format!("One problem.\n\n{comments}\n\nVerdict: request changes"));
+        assert_eq!(asks.iter().map(|q| q.question.question.as_str()).collect::<Vec<_>>(), ["Now?", "Which?"]);
+        assert!(take(&format!("{REVIEW}\n\n{REVIEW}")).0.find(FENCE).is_none());
     }
 
     /// The review is posted: what's for you alone never goes with it, however the block came out.
@@ -224,13 +255,35 @@ mod tests {
             let mini = Machine { key: "cc33".into(), name: "Mini".into(), rank: Rank::First, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs, schedules: Default::default(), prs_loading: false };
             Machines { me: None, others: vec![mini] }
         };
-        let shared = |at: i64, words: &[&str]| SharedReview { last_done: Some(at), asks: (!words.is_empty()).then(|| PrQuestions { from: at - 60_000, at, agent: "Codex".into(), questions: asked(words) }), ..SharedReview::default() };
-        let of = |s: &Store, m: &Machines| asks(s, m).remove(&pr_key(&p.key)).map(|(q, session)| (q.questions[0].question.question.clone(), session));
+        let shared = |at: i64, words: &[&str]| SharedReview { last_done: Some(at), asks: (!words.is_empty()).then(|| PrQuestions { from: at - 60_000, at, agent: "Codex".into(), session: None, questions: asked(words) }), ..SharedReview::default() };
+        let of = |s: &Store, m: &Machines| asks(s, m).remove(&pr_key(&p.key)).map(|q| (q.questions[0].question.question.clone(), q.session));
         let here = store(NOW, asked(&["Here?"]));
         assert_eq!(of(&here, &Machines::default()), Some(("Here?".into(), Some("claude:claude:rev".into()))));
         assert_eq!(of(&here, &there(shared(NOW + 500_000, &["There?"]))), Some(("There?".into(), None)));
         assert_eq!(of(&here, &there(shared(NOW - 500_000, &["There?"]))).unwrap().0, "Here?");
         assert_eq!(of(&here, &there(shared(NOW + 500_000, &[]))), None, "a later review that found none");
+    }
+
+    /// The questions a review listed, and the ones you put away, are its session's words: a review by
+    /// an account its boundary group keeps them from is told neither, and finds them on the PR.
+    #[test]
+    fn the_next_review_is_told_only_the_questions_its_account_may_read() {
+        let mut cfg = Config::default();
+        cfg.boundaries = vec![toml::from_str("name = \"inside\"\naccounts = [\"kestrel\", \"atlas\"]\nrequire_commercial = false").unwrap()];
+        let told = |cfg: &Config, account: &str, by: Option<&str>| {
+            let mut kept = crate::pranswers::Kept::default();
+            let p = PrItem { shared_review: SharedReview { last_done: Some(NOW), asks: Some(PrQuestions { from: NOW, at: NOW, agent: "Codex".into(), session: by.map(String::from), questions: asked(&["Waiting?"]) }), ..SharedReview::default() }, ..pr(7, HEAD) };
+            kept.put_away(&p.key, &["Put away?".to_string()], by, NOW);
+            let said = beside_for(cfg, &Board::default(), &p, "gwen", &crate::boundary::Reader { account: account.into(), qualifies: true }, &kept);
+            assert!(said.contains("questions-for-you"), "it's asked for them all the same");
+            (said.contains("Waiting?"), said.contains("Put away?"))
+        };
+        let (inside, outside) = (Some("claude:kestrel:rev"), Some("claude:claude:rev"));
+        assert_eq!(told(&cfg, "atlas", inside), (true, true), "another of its group's");
+        assert_eq!(told(&cfg, "claude", inside), (false, false), "an account outside it");
+        assert_eq!(told(&cfg, "claude", outside), (true, true));
+        assert_eq!(told(&cfg, "claude", None), (false, false), "nothing says whose words they are");
+        assert_eq!(told(&Config::default(), "claude", None), (true, true), "no boundary to keep them in");
     }
 
     #[test]

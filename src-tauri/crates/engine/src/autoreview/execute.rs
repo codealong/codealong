@@ -205,7 +205,7 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
     }
     if let Some(key) = kept_session(board, cfg, seat, at) {
         let reviews = board.repo_settings.reviews(&cfg.reviews, pr);
-        match hand(engine, board, cfg, pr, key, seat.model.as_deref(), seat.effort.as_deref(), again_prompt(pr, head, since, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, pr, login)) {
+        match hand(engine, board, cfg, pr, key, seat.model.as_deref(), seat.effort.as_deref(), again_prompt(pr, head, since, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, cfg, pr, login, crate::boundary::account_of_key(key).unwrap_or_default())) {
             Ok((session, pending)) => return Part::asked(&seat.who, session, pending, at),
             // A session that can't go on is replaced by a new one, and one still running but not
             // at work is closed rather than left beside it: one waiting at what its harness asks
@@ -324,7 +324,7 @@ pub(super) fn new_start(board: &Board, cfg: &Config, pr: &PrItem, head: &str, si
     let in_lane = crate::side::pr_lane(board, pr);
     let (account, model, effort, place) = reviewer_place(cfg, board, seat, avoid, in_lane.as_ref().map(|(l, _)| l.project.as_str()))?;
     let (lane, holds) = in_lane.ok_or_else(|| format!("there's no checkout of {} on this machine", pr.repo_slug))?;
-    let prompt = first_prompt(pr, head, since, holds, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, pr, login);
+    let prompt = first_prompt(pr, head, since, holds, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, cfg, pr, login, &account);
     Ok(StartSpec { lane_id: lane.id.clone(), account, place, prompt, model, effort, worktree: false, todos: Vec::new(), from: None, helper: false, report: false })
 }
 
@@ -809,13 +809,6 @@ fn glance_held(text: &str) -> Option<crate::glance::Glance> {
     })
 }
 
-/// Whether a draft review of yours holds only what Codealong's agents put in it: each part its
-/// text was joined from (`draft_plan`) carries Codealong's mark. One with words of yours in it
-/// isn't submitted for you.
-pub(super) fn codealongs_only(whole: &str) -> bool {
-    whole.split("\n\n---\n\n").all(|part| part.contains(crate::github::REVIEW_MARK))
-}
-
 /// Submits a review of a PR as you for a round's review of `head` (`[reviews] submit`), as
 /// `verdict`: your draft review, its text and comments, else `text` (`without_draft`). Only while
 /// the PR still waits on your review at that commit, and not when your draft holds words of yours.
@@ -859,7 +852,7 @@ pub(super) fn submit(engine: &Handle, pr: &PrItem, head: &str, verdict: Verdict,
 pub(super) fn submission(draft: Option<&crate::github::Draft>, text: Option<&str>, by_hand: Option<&str>) -> Result<String, String> {
     let words = by_hand.unwrap_or_default().trim();
     match (draft, text) {
-        (Some(d), _) if by_hand.is_none() && !codealongs_only(&d.whole) => Err("your draft review on it has words of yours, so it's yours to submit.".into()),
+        (Some(d), _) if by_hand.is_none() && !crate::github::codealongs_only(&d.whole) => Err("your draft review on it has words of yours, so it's yours to submit.".into()),
         (Some(_), _) => Ok(words.to_string()),
         (None, Some(text)) if words.is_empty() => Ok(text.to_string()),
         (None, Some(text)) if text.is_empty() => Ok(words.to_string()),
