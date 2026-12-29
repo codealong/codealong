@@ -5,7 +5,7 @@
 // the notch stays closed until the engine says it's docked, then opens as it would under the
 // pointer. Open, the pills, the buttons and the session keep their presses, and only the black
 // around the camera drags it. A drag the engine doesn't start doesn't hold the notch shut.
-//   PREVIEW_WAIT=40000 scripts/preview.sh notch '' scripts/preview/notch-move-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh notch '' scripts/preview/notch-move-check.js
 (function () {
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };
