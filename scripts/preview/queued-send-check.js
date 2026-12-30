@@ -273,7 +273,7 @@
       check('one that didn’t go is still held, saying why', u.says === QUEUED && why.indexOf('its turn had ended') >= 0, u.says + ' / ' + why);
       steerFails = null;
       var at = Date.now();
-      push({ queuedAt: at, queued: [{ id: 'app-6', at: at - 1000, text: 'Check the links' }, { id: 'app-7', at: at, text: 'And the headings' }] });
+      push({ queuedAt: at, queued: [{ id: 'box-1', at: at - 1000, text: 'Check the links' }, { id: 'box-2', at: at, text: 'And the headings' }] });
       return until(function () { return !!sendNow('And the headings'); }, 5000, 'two to send from the box');
     })
     .then(function () {
@@ -284,7 +284,7 @@
       key(box(), { key: 'Enter', ctrlKey: true });
       return until(function () { return ['Check the links', 'And the headings'].every(function (w) { var u = saying(w); return u && u.says === 'Sent'; }); }, 5000, 'both sent from the empty box').then(function () {
         var asked = sent('session_steer').slice(before);
-        check('⌃⏎ in the empty box sends what’s queued, asked for once by the first', asked.length === 1 && asked[0].id === 'app-6', JSON.stringify(asked));
+        check('⌃⏎ in the empty box sends what’s queued, asked for once by the first', asked.length === 1 && asked[0].id === 'box-1', JSON.stringify(asked));
         check('each showing once, as sent', sayingAll('Check the links').length === 1 && sayingAll('And the headings').length === 1);
       });
     })
@@ -488,7 +488,7 @@
       // When the hosted ACP adapter supports steering (Claude, Codex), Send now shows with hosted copy.
       push({ hosted: true, steerable: true, status: 'working', queuedAt: Date.now(), queued: [{ id: 'q:How much work remains?', at: Date.now(), text: 'How much work remains?' }] });
       return until(function () { return !!sendNow('How much work remains?'); }, 5000, 'hosted steerable Send now').then(function () {
-        check('steerable hosted ACP queued message offers Send now with hosted tooltip', sendNow('How much work remains?').title === 'Send now: into the turn it’s taking, rather than once this turn ends', sendNow('How much work remains?').title);
+        check('steerable hosted ACP queued message offers Send now with hosted tooltip', sendNow('How much work remains?').title === 'Send now: into the turn it’s taking, rather than once this turn ends. ⌃⏎ in the empty box sends all you have queued', sendNow('How much work remains?').title);
         push({ hosted: true, steerable: false, status: 'working', queuedAt: Date.now(), queued: [{ id: 'q:How much work remains?', at: Date.now(), text: 'How much work remains?' }] });
         // Show a distinct Writing row first, then emit the exact raw Markdown of the last recorded
         // agent message and wait for that Writing row to disappear.
