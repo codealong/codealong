@@ -91,37 +91,46 @@ pub fn check_boundaries(cfg: &Config) -> std::result::Result<(), String> {
                 return Err(format!("{acc} is in two boundaries, {other} and {name}: each account can belong to at most one boundary."));
             }
         }
-        if let Some(raw) = b.emblems.as_deref() {
-            let e = raw.trim();
-            if e.is_empty() {
-                return Err(format!("Boundary {name}'s emblems is empty; take the line out to pick automatically."));
-            }
-            if e != "none" && e != "emoji" && !b.accounts.iter().any(|a| a.trim() == e) {
-                return Err(format!("Boundary {name}'s emblems is {e:?}; use \"emoji\", \"none\", or one of its own accounts."));
-            }
-        }
+        check_boundary_emblems(name, b)?;
         for raw in &b.chrome_profiles {
             let p = chrome_profile_named(raw).map_err(|why| format!("Boundary {name}'s chrome_profiles {why}"))?;
             if let Some(other) = profiles.insert(p.to_lowercase(), name) {
                 return Err(if other == name { format!("Boundary {name} lists Chrome's {p} profile twice.") } else { format!("Chrome's {p} profile is in two boundaries, {other} and {name}: each profile can belong to at most one.") });
             }
         }
-        let mut shared_projects = std::collections::HashSet::new();
-        for raw in &b.share_teams {
-            let proj = raw.trim();
-            if proj.is_empty() || !cfg.projects.iter().any(|p| p.name.trim() == proj) {
-                return Err(format!("Boundary {name}'s share_teams lists {proj:?}, which isn't one of the [[projects]]."));
-            }
-            if !shared_projects.insert(proj) {
-                return Err(format!("Boundary {name}'s share_teams lists {proj} twice."));
-            }
-        }
+        check_boundary_share_teams(name, &b.share_teams, &cfg.projects)?;
         // A routing group that shares a boundary's name can only start on that boundary's accounts,
         // so `--account <name>` and `account check --group <name>` can never escape it.
         if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == name) {
             if g.members.is_empty() || !g.members.iter().all(|m| crate::boundary::lists(b, m.account.trim())) {
                 return Err(format!("Routing group {name} shares the name of boundary {name}, so its members must all belong to that boundary."));
             }
+        }
+    }
+    Ok(())
+}
+
+fn check_boundary_emblems(name: &str, b: &super::BoundaryCfg) -> std::result::Result<(), String> {
+    let Some(raw) = b.emblems.as_deref() else { return Ok(()) };
+    let e = raw.trim();
+    if e.is_empty() {
+        return Err(format!("Boundary {name}'s emblems is empty; take the line out to pick automatically."));
+    }
+    if e != "none" && e != "emoji" && !b.accounts.iter().any(|a| a.trim() == e) {
+        return Err(format!("Boundary {name}'s emblems is {e:?}; use \"emoji\", \"none\", or one of its own accounts."));
+    }
+    Ok(())
+}
+
+fn check_boundary_share_teams(name: &str, share_teams: &[String], projects: &[super::ProjectCfg]) -> std::result::Result<(), String> {
+    let mut shared_projects = std::collections::HashSet::new();
+    for raw in share_teams {
+        let proj = raw.trim();
+        if proj.is_empty() || !projects.iter().any(|p| p.name.trim() == proj) {
+            return Err(format!("Boundary {name}'s share_teams lists {proj:?}, which isn't one of the [[projects]]."));
+        }
+        if !shared_projects.insert(proj) {
+            return Err(format!("Boundary {name}'s share_teams lists {proj} twice."));
         }
     }
     Ok(())
