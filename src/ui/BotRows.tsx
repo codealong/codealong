@@ -4,6 +4,7 @@
 // the one the panel shows. Every bot is in the sidebar (SideBots.tsx). And an archived bot's row.
 
 import { botName, idleBots, type BotsShown } from '../bots';
+import { snoozedWords } from '../snooze';
 import type { BotItem } from '../types';
 import { Chip, cx, Icon, Row, SectionHeader, SessionEmblem } from './primitives';
 import type { SessionItem } from './SessionsView';
@@ -25,14 +26,15 @@ interface BotsHeadingProps {
   selectedKey: string | null;
   /** A session is held over it, to be made a bot. */
   drop: boolean;
+  now?: number;
 }
 
-export function BotsHeading({ bots, count, under, shown, onShown, folded, onToggle, selectedKey, drop }: BotsHeadingProps) {
+export function BotsHeading({ bots, count, under, shown, onShown, folded, onToggle, selectedKey, drop, now = Date.now() }: BotsHeadingProps) {
   const active = shown === 'active';
   const idle = idleBots(bots, under).filter((r) => !active || r.key !== selectedKey);
   // Its caret has no toggle only while a search is on, which lists every bot (bots.ts
   // `botsListedRows`): the link then only counts them, as Pinned's does its snoozed pins.
-  const hint = !folded && idle.length > 0 && <IdleBotsToggle idle={idle} shown={!active} onToggle={onToggle && (() => onShown(active ? 'all' : 'active'))} />;
+  const hint = !folded && idle.length > 0 && <IdleBotsToggle idle={idle} shown={!active} now={now} onToggle={onToggle && (() => onShown(active ? 'all' : 'active'))} />;
   // A session let go on it is made a bot (SessionsView.tsx `botDropAt`).
   return (
     <div data-new-bot-drop className={cx('ca-bots-head', drop && 'is-drop')}>
@@ -41,22 +43,39 @@ export function BotsHeading({ bots, count, under, shown, onShown, folded, onTogg
   );
 }
 
-/** How many bots are idle, and a link to list their rows or hide them again, as Pinned's for its
- *  snoozed pins (PinnedSection.tsx); none with no idle bot. Its tooltip names each. With no
- *  `onToggle`, while a search lists every bot, it only counts them. */
-function IdleBotsToggle({ idle, shown, onToggle }: { idle: readonly SessionItem[]; shown: boolean; onToggle?: () => void }) {
+/** How many bots are idle or snoozed, and a link to list their rows or hide them again, as
+ *  Pinned's for its snoozed pins (PinnedSection.tsx); none with no idle or snoozed bot. Its
+ *  tooltip names each. With no `onToggle`, while a search lists every bot, it only counts them. */
+function IdleBotsToggle({ idle, shown, now, onToggle }: { idle: readonly SessionItem[]; shown: boolean; now: number; onToggle?: () => void }) {
+  const snoozed = idle.filter((r) => r.session.snoozedUntil != null).length;
+  const plain = idle.length - snoozed;
   const one = idle.length === 1;
-  const said = !onToggle ? 'listed while you search' : shown ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn, it listens or it works`;
-  const title = `${idle.length} idle ${one ? 'bot' : 'bots'}, ${said}:\n${idle.map((r) => botName(r.session)).join('\n')}`;
+  const onlySnoozed = snoozed > 0 && plain === 0;
+  const said = !onToggle
+    ? 'listed while you search'
+    : shown
+      ? `listed until you hide ${one ? 'it' : 'them'}`
+      : onlySnoozed
+        ? `out of sight until ${one ? 'it’s' : 'each is'} back`
+        : `out of sight until ${one ? 'it needs' : 'one needs'} you, it’s your turn, it listens or it works`;
+  const who = onlySnoozed
+    ? `${snoozed} snoozed ${one ? 'bot' : 'bots'}`
+    : snoozed > 0
+      ? `${plain} idle and ${snoozed} snoozed bots`
+      : `${idle.length} idle ${one ? 'bot' : 'bots'}`;
+  const lines = idle.map((r) => (r.session.snoozedUntil != null ? `${botName(r.session)}, until ${snoozedWords(r.session, now)}` : botName(r.session))).join('\n');
+  const title = `${who}, ${said}:\n${lines}`;
+  const countLabel = onlySnoozed ? `${snoozed} snoozed` : snoozed > 0 ? `${plain} idle, ${snoozed} snoozed` : `${idle.length} idle`;
+  const hideLabel = onlySnoozed ? 'Hide snoozed' : snoozed > 0 ? 'Hide idle & snoozed' : 'Hide idle';
   if (!onToggle)
     return (
       <span className="ca-bots-idle" title={title}>
-        {idle.length} idle
+        {countLabel}
       </span>
     );
   return (
     <button type="button" className="ca-linkbtn ca-bots-idle" aria-expanded={shown} title={title} onClick={onToggle}>
-      {shown ? 'Hide idle' : `Show ${idle.length} idle`}
+      {shown ? hideLabel : `Show ${countLabel}`}
     </button>
   );
 }

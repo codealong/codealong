@@ -14,6 +14,7 @@ import { isBotPage, isBotThere, NEW_BOT_DROP, openBotDialog, openTeamBot, useBot
 import { deviceLabel } from '../devices';
 import { agoPhrase, duration } from '../format';
 import { helperStands } from '../lanes';
+import { snoozedWords } from '../snooze';
 import { sharedWords, standing, teamBotOf, toAdd, useTeamBots } from '../teamBots';
 import type { BotItem, Session, TeamBot } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
@@ -124,6 +125,7 @@ function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect
   // An idle one, or one with no session, has no mark: only what's going on is said.
   const quiet = badge === 'idle' || badge === 'stopped';
   const waits = badge === 'needs' || badge === 'unread';
+  const badgeWord = s.snoozedUntil != null && badge === 'idle' ? 'snoozed' : BADGE_WORD[badge];
   return (
     <>
       <button
@@ -133,7 +135,7 @@ function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect
         data-drag-of={drag.dragOf}
         data-pin-index={drag.pinIndex}
         className={cx('ca-sidebot', rail ? 'ca-rail-btn' : 'ca-nav', active && (rail ? 'is-on' : 'is-active'), waits && 'is-waiting', drop && 'is-drop', drag.extraClass)}
-        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${shared ? 'shared with the team, ' : ''}${shared?.changed ? 'its shared instructions changed, ' : ''}${BADGE_WORD[badge]}`}
+        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${shared ? 'shared with the team, ' : ''}${shared?.changed ? 'its shared instructions changed, ' : ''}${badgeWord}`}
         aria-pressed={active}
         onClick={() => {
           card.close();
@@ -178,12 +180,14 @@ function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect
 
 /** Where a bot stands, as its card's first line says it: what its face says, since when, and which
  *  of its sessions it's on. */
-export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot'>, badge: BotBadge, now: number): string {
+export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot'> & Partial<Pick<Session, 'snoozedUntil' | 'snoozedForRoom' | 'snoozedWake'>>, badge: BotBadge, now: number): string {
+  const snoozed = s.snoozedUntil != null ? snoozedWords(s, now) : null;
   const word = BADGE_WORD[badge].charAt(0).toUpperCase() + BADGE_WORD[badge].slice(1);
-  const head = badge === 'working' ? `${word} for ${duration(s.statusSince ?? s.lastActivity, now)}` : word;
-  const since = badge === 'working' || badge === 'listening' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
+  const head = snoozed && badge === 'idle' ? `Snoozed until ${snoozed}` : badge === 'working' ? `${word} for ${duration(s.statusSince ?? s.lastActivity, now)}` : word;
+  const until = snoozed && badge !== 'idle' ? `snoozed until ${snoozed}` : '';
+  const since = snoozed || badge === 'working' || badge === 'listening' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
   const session = s.bot?.current && s.bot.n > 0 ? `session ${s.bot.n}` : '';
-  return [head, since, session].filter(Boolean).join(' · ');
+  return [head, until, since, session].filter(Boolean).join(' · ');
 }
 
 function BotCard({ card, name, machine, shared, session: s, helpers, badge, now }: { card: HoverCardState; name: string; machine?: string; shared?: { of: TeamBot; changed: boolean }; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {

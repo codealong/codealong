@@ -42,13 +42,81 @@ impl Engine {
         self.save_state();
     }
 
+    /// The bot id that `key` stands for, when `key` is a bot's stand-in (`bot:<id>`) or its
+    /// current session (as last published, or in `schedule_runs` before the first publish).
+    pub(super) fn bot_id_of(&self, key: &str) -> Option<String> {
+        if let Some(id) = crate::bots::id_of_stand_in(key) {
+            return self.bots.find(id).map(|b| b.id.clone());
+        }
+        if let Ok(p) = self.published.read() {
+            if let Some(id) = p.board.session(key).and_then(|(_, s)| s.bot.as_ref()).filter(|b| b.current).map(|b| b.id.clone()) {
+                return Some(id);
+            }
+        }
+        self.bots
+            .bots
+            .iter()
+            .find(|b| self.schedule_runs.of.get(&b.id).and_then(|t| t.thread.as_deref()) == Some(key))
+            .map(|b| b.id.clone())
+    }
+
+    /// Marks sessions as seen and takes up any whose status asks for it; for a bot's current
+    /// session, also stamps `bot:<id>` so an expired bot snooze stays seen across rotations.
+    pub(super) fn on_mark_seen(&mut self, keys: Vec<String>, at: Option<i64>, now: i64) {
+        let taken_up: Vec<String> = self.published.read().map(|p| keys.iter().filter(|k| p.board.session(k).is_some_and(|(_, s)| board::seen_takes_up(s))).cloned().collect()).unwrap_or_default();
+        for k in keys {
+            // As of then, never back from a later mark.
+            let at = at.map_or(now, |at| at.max(self.seen.seen.get(&k).copied().unwrap_or(0)));
+            self.seen.mark(&k, at);
+            if let Some(id) = self.bot_id_of(&k) {
+                let bk = crate::bots::stand_in_key(&id);
+                let bat = at.max(self.seen.seen.get(&bk).copied().unwrap_or(0));
+                self.seen.mark(&bk, bat);
+            }
+        }
+        for k in taken_up {
+            self.seen.take_up(&k);
+        }
+    }
+
+    /// Snoozes or wakes sessions; a bot's current session (or stand-in) keeps its snooze on
+    /// `bot:<id>` so it survives session rotation.
+    pub(super) fn on_snooze(&mut self, keys: Vec<String>, until: Option<i64>, wake: Option<crate::model::SnoozeWake>, now: i64) {
+        for k in keys {
+            let bot_id = self.bot_id_of(&k);
+            let bot_key = bot_id.as_deref().map(crate::bots::stand_in_key);
+            let target = bot_key.as_deref().unwrap_or(&k);
+            let session_key = if crate::bots::id_of_stand_in(&k).is_some() {
+                bot_id.as_deref().and_then(|id| self.schedule_runs.of.get(id)?.thread.as_deref()).unwrap_or(&k)
+            } else {
+                &k
+            };
+            match until {
+                // Snoozed, it's no longer first: the two are opposites.
+                Some(until) if until > now => {
+                    self.seen.snooze_with_wake(target, now, until, wake);
+                    if bot_key.is_some() && target != k {
+                        self.seen.forget_snooze(&k);
+                    }
+                    self.seen.lower(session_key, now, true);
+                }
+                _ => {
+                    self.seen.wake(target, now);
+                    if bot_key.is_some() && target != k {
+                        self.seen.wake(&k, now);
+                    }
+                }
+            }
+        }
+    }
+
     /// Takes away the snoozes of sessions a turn of their own has left waiting on you
     /// (`board::snooze_called_back`), which the board already shows awake: for good, so that
     /// once you've answered, the snooze doesn't take the session back off your list, nor bring a
     /// quiet one's next report back as Your turn when its time comes.
     pub(super) fn wake_called_back(&mut self, board: &Board) {
         let now = now_ms();
-        let called: Vec<String> = self.seen.snoozed.iter().filter(|z| z.until > now && board.session(&z.key).is_some_and(|(_, s)| board::snooze_called_back(s, z.at))).map(|z| z.key.clone()).collect();
+        let called: Vec<String> = self.seen.snoozed.iter().filter(|z| z.until > now && board::snoozed_session(board, &z.key).is_some_and(|(_, s)| board::snooze_called_back(s, z.at))).map(|z| z.key.clone()).collect();
         if called.is_empty() {
             return;
         }
@@ -214,6 +282,9 @@ impl Engine {
         for k in keys {
             if !by.agent && !by.kind.lasts() {
                 self.seen.wake(k, now);
+                if let Some(id) = self.bot_id_of(k) {
+                    self.seen.wake(&crate::bots::stand_in_key(&id), now);
+                }
             }
             if by.kind == RaisedAs::Loud {
                 self.seen.set_quiet(k, false);
@@ -537,5 +608,71 @@ mod tests {
         let s = e.with_snoozes(vec![crate::fixtures::session(&key)], &Default::default(), &Default::default(), now_ms());
         assert_eq!(s[0].labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Release"]);
         std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    /// Snoozing a bot's current session keeps the snooze on `bot:<id>` so it carries over when a
+    /// new session rotates in, forgets it when a new bot ask calls it back, and stays seen after
+    /// expiry across later rotations.
+    #[test]
+    fn a_bots_snooze_lives_on_the_bot_across_session_rotations() {
+        use super::*;
+        const MIN: i64 = 60_000;
+        let now = now_ms();
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.bots.bots.push(crate::bots::Bot { id: "b-spot".into(), slug: "spotbot".into(), name: "Spotbot".into(), ..Default::default() });
+        e.schedule_runs.of.insert("b-spot".into(), crate::schedules::Track { thread: Some("claude:claude:s1".into()), n: 1, ..Default::default() });
+        // A legacy session-key snooze is replaced cleanly when snoozing through on_snooze.
+        e.seen.snooze("claude:claude:s1", now - 20 * MIN, now + 10 * MIN);
+        e.on_snooze(vec!["claude:claude:s1".into()], Some(now + 60 * MIN), None, now);
+        assert!(e.seen.snooze_of("claude:claude:s1").is_none());
+        assert_eq!(e.seen.snooze_of("bot:b-spot").map(|z| z.until), Some(now + 60 * MIN));
+
+        // Rotating to s2 keeps the bot snoozed even though s2's standing prompt sets last_prompt_at > z.at.
+        let bot_meta = |n: u32, asked_at: Option<i64>| Some(crate::model::SessionBot { id: "b-spot".into(), slug: "spotbot".into(), name: "Spotbot".into(), n, current: true, asked_at, ..Default::default() });
+        e.schedule_runs.of.get_mut("b-spot").unwrap().thread = Some("claude:claude:s2".into());
+        let s2 = Session {
+            status: Status::Needs,
+            status_since: Some(now - 30 * MIN),
+            started_at: Some(now + MIN),
+            last_prompt_at: now + MIN,
+            bot: bot_meta(2, Some(now - 30 * MIN)),
+            ..crate::fixtures::session("claude:claude:s2")
+        };
+        let shown = e.with_snoozes(vec![s2.clone()], &Default::default(), &Default::default(), now + 2 * MIN).remove(0);
+        assert_eq!(shown.snoozed_until, Some(now + 60 * MIN));
+
+        // A brand-new ask posted after snooze calls it back and forgets `bot:b-spot` on the board.
+        let asked = Session { bot: bot_meta(2, Some(now + 3 * MIN)), ..s2 };
+        let b = Board { lanes: vec![crate::fixtures::lane("/r", vec![asked])], ..Board::default() };
+        e.seen.snooze("bot:b-spot", now - 5 * MIN, now + 60 * MIN);
+        assert!(board::snooze_called_back(&b.lanes[0].sessions[0], now - 5 * MIN));
+        // Mirror wake_called_back without touching disk (save_state).
+        let called: Vec<String> = e.seen.snoozed.iter().filter(|z| z.until > now && board::snoozed_session(&b, &z.key).is_some_and(|(_, s)| board::snooze_called_back(s, z.at))).map(|z| z.key.clone()).collect();
+        assert_eq!(called, vec!["bot:b-spot".to_string()]);
+        for k in &called {
+            e.seen.forget_snooze(k);
+        }
+        assert!(e.seen.snooze_of("bot:b-spot").is_none());
+
+        // After an expired snooze is marked seen on the bot's session, a later session rotation stays Idle.
+        e.seen.snooze("bot:b-spot", now - 20 * MIN, now - 10 * MIN);
+        e.on_mark_seen(vec!["claude:claude:s2".into()], None, now - 5 * MIN);
+        let s3 = Session {
+            status: Status::Idle,
+            started_at: Some(now - 2 * MIN),
+            last_prompt_at: now - 2 * MIN,
+            bot: bot_meta(3, None),
+            ..crate::fixtures::session("claude:claude:s3")
+        };
+        let shown3 = e.with_snoozes(vec![s3], &Default::default(), &Default::default(), now).remove(0);
+        assert_eq!(shown3.status, Status::Idle);
+
+        // Moving the bot's current session to the top wakes its `bot:<id>` snooze too.
+        e.schedule_runs.of.get_mut("b-spot").unwrap().thread = Some("claude:claude:s3".into());
+        e.on_snooze(vec!["claude:claude:s3".into()], Some(now + 60 * MIN), None, now);
+        assert_eq!(e.seen.snooze_of("bot:b-spot").map(|z| z.until), Some(now + 60 * MIN));
+        assert_eq!(e.on_raise(&["claude:claude:s3".into()], true, Raised { kind: RaisedAs::Move, at: now + MIN, ..Default::default() }, now + MIN), Ok(true));
+        assert_eq!(e.seen.snooze_of("bot:b-spot").map(|z| z.until), Some(now + MIN));
     }
 }

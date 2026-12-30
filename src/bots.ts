@@ -592,11 +592,13 @@ export interface BotMenuCan {
   archive?: () => void;
   /** Calls it (menus.ts `callItem`), while voice is on. */
   call?: MenuAction;
+  /** Snoozes its live session (DesktopBot.tsx). */
+  snooze?: MenuGroup;
 }
 
 /** A bot's own menu, where its row is a stand-in (no session to have a session's menu), and its
- *  card on the desktop (DesktopBot.tsx): start one, pause it or let it be woken, change it, delete
- *  it, and pin it to the desktop. */
+ *  card on the desktop (DesktopBot.tsx): start one, snooze it, pause it or let it be woken, change
+ *  it, delete it, and pin it to the desktop. */
 export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void, can: BotMenuCan = {}): MenuSpec {
   const show: MenuAction[] = can.show ? [{ label: 'Show in Codealong', run: can.show }] : [];
   const archive = can.archive ? [{ label: 'Archive bot…', run: can.archive }] : [];
@@ -606,7 +608,7 @@ export function botMenu(b: BotItem, report: Report, onEdit?: () => void, onDelet
   const desktop: MenuAction[] = can.desktop ? [desktopItem('bot', b.id, can.desktop, report)] : [];
   if (b.archivedAt != null) return [...show, ...(can.desktop?.has('bot:' + b.id) ? desktop : []), ...(onDelete ? [{ label: 'Delete bot…', run: onDelete }] : [])];
   const acts = botActions(b, report, onEdit, onDelete);
-  return sections([acts.fresh, ...(can.call ? [can.call] : []), acts.pause], [...show, ...archive, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
+  return sections([acts.fresh, ...(can.call ? [can.call] : []), ...(can.snooze ? [can.snooze] : []), acts.pause], [...show, ...archive, ...(acts.edit ? [acts.edit] : []), ...desktop, ...(acts.remove ? [acts.remove] : [])]);
 }
 
 /** Writes to a bot: its session gets it, or a session starts for it. */

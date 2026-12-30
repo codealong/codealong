@@ -150,6 +150,11 @@ describe('the bots in the sidebar', () => {
     expect(botStands(s, 'working', NOW)).toBe('Working for 12m · session 3');
     expect(botStands({ ...s, lastActivity: NOW - 3 * 3600_000 }, 'idle', NOW)).toBe('Idle · last active 3h ago · session 3');
     expect(botStands({ ...s, bot: { ...s.bot!, current: false } }, 'stopped', NOW)).toBe('No session');
+    const snoozed = { ...s, snoozedUntil: NOW + 3600_000 };
+    expect(botStands(snoozed, 'idle', NOW)).toMatch(/^Snoozed until .+ · session 3$/);
+    expect(botStands(snoozed, 'working', NOW)).toMatch(/^Working for 12m · snoozed until .+ · session 3$/);
+    const { host } = side([bot('asleep', { status: 'needs', snoozedUntil: NOW + 3600_000 })]);
+    expect(rows(host)[0].getAttribute('aria-label')).toBe('Bot asleep, snoozed');
   });
 });
 
@@ -213,5 +218,19 @@ describe('the heading over the bots in Sessions', () => {
     expect([said.tagName, said.textContent, said.title]).toEqual(['SPAN', '1 idle', '1 idle bot, listed while you search:\nBot one']);
     act(() => said.click());
     expect(seen.shown).toEqual([]);
+  });
+
+  it('says snoozed when snoozed bots are out of sight, alone or beside idle ones', () => {
+    const asleep = bot('asleep', { status: 'needs', snoozedUntil: NOW + 3600_000 });
+    const { host } = heading([asleep, bot('busy', { status: 'working' })]);
+    expect(link(host)?.textContent).toBe('Show 1 snoozed');
+    expect(link(host)?.title).toMatch(/^1 snoozed bot, out of sight until it’s back:\nBot asleep, until /);
+    cleanup?.();
+    const shown = heading([asleep], { shown: 'all' });
+    expect(link(shown.host)?.textContent).toBe('Hide snoozed');
+    cleanup?.();
+    const mixed = heading([bot('plain'), asleep]);
+    expect(link(mixed.host)?.textContent).toBe('Show 1 idle, 1 snoozed');
+    expect(link(mixed.host)?.title).toMatch(/^1 idle and 1 snoozed bots, .+\nBot plain\nBot asleep, until /);
   });
 });

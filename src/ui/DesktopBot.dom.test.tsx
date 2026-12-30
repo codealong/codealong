@@ -222,6 +222,15 @@ describe('a bot on the desktop', () => {
     expect(face(el).classList.contains('is-gone')).toBe(true);
     expect(face(el).title).toContain('Security is gone');
   });
+
+  it('hides its ask bubble while snoozed and names the snooze in its tooltip and label', () => {
+    const feed = feedOf(botItem({ asks: [ASK] }));
+    feed.lanes[0].sessions[0] = { ...feed.lanes[0].sessions[0], status: 'needs', snoozedUntil: NOW + 3_600_000 };
+    const { el } = mount(feed);
+    expect(el.querySelector('.ca-deskbot-bubble')).toBeNull();
+    expect(face(el).getAttribute('aria-label')).toBe('Security, snoozed');
+    expect(face(el).title).toContain('Snoozed until');
+  });
 });
 
 describe('the bubble over a bot’s face', () => {

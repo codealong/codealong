@@ -644,7 +644,14 @@ impl Engine {
             board::apply_aside(s, seen.aside_of(&s.key), session_sides);
             // A mark of unread next: a snooze keeps a session marked unread off the bar too.
             board::apply_unread(s, seen.unread_of(&s.key), seen_at);
-            board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
+            if let Some(b) = s.bot.as_ref().filter(|b| b.current) {
+                let bot_key = crate::bots::stand_in_key(&b.id);
+                let snooze = seen.snooze_of(&bot_key).or_else(|| seen.snooze_of(&s.key));
+                let bot_seen = seen_at.max(self.seen.seen_at(&bot_key));
+                board::apply_bot_snooze(s, snooze, bot_seen, self.bot_you_at.get(&b.id).copied(), now);
+            } else {
+                board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
+            }
             board::apply_raise(s, &raises);
             board::settle_agent_seen(s);
             board::apply_labels(s, seen.labels_of(&s.key), &self.todos.labels);

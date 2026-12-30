@@ -21,6 +21,7 @@ import { sessionHomes } from '../lanes';
 import { openWhere, where } from '../open';
 import { useLatest } from '../latest';
 import { errorText, type Report } from '../report';
+import { autoSnooze, snoozeMenu } from '../snooze';
 import type { BotItem, DesktopFeed, Lane, PeekShown, Session } from '../types';
 import { BotAskOver } from './BotAsk';
 import { botStands } from './SideBots';
@@ -173,7 +174,7 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
   const own = bot?.session ? homes.get(bot.session) : undefined;
   const helpers = [...homes.values()].filter((p) => p.session.key !== own?.session.key).map((p) => p.session);
   const badge = botBadge(own?.session ?? { status: 'stopped' }, helpers);
-  const asking = bot?.archivedAt == null && !!bot?.asks?.length;
+  const asking = bot?.archivedAt == null && !!bot?.asks?.length && own?.session.snoozedUntil == null;
 
   const { root, face, bubble, way } = useFaceWindow(asking, feed.keep);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
@@ -210,7 +211,17 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
     else show();
   };
 
-  const menu = (): MenuSpec => (bot ? botMenu(bot, said, undefined, undefined, { desktop: new Set([...onDesktop, `bot:${bot.id}`]), show }) : [{ label: 'Remove from desktop', run: remove }]);
+  const snooze =
+    own && !own.session.archived
+      ? snoozeMenu([own.session.key], now, {
+          until: own.session.snoozedUntil,
+          forRoom: own.session.snoozedForRoom,
+          wake: own.session.snoozedWake,
+          auto: autoSnooze(own.session, own.lane.pr, now),
+          onDone: (act) => void act.catch(fail),
+        })
+      : undefined;
+  const menu = (): MenuSpec => (bot ? botMenu(bot, said, undefined, undefined, { desktop: new Set([...onDesktop, `bot:${bot.id}`]), show, snooze }) : [{ label: 'Remove from desktop', run: remove }]);
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
     void showContextMenu(menu()).catch(fail);
@@ -255,7 +266,7 @@ export function DesktopBot({ feed, lanes, now, peeked, onDesktop }: DesktopBotPr
         ref={face}
         className={cx('ca-deskbot-face', !(bot?.face?.picture || bot?.face?.emoji) && 'is-plain', !bot && 'is-gone')}
         role="button"
-        aria-label={bot ? `${bot.name}, ${STATUS_WORD[badge].toLowerCase()}` : (feed.title ?? 'A bot')}
+        aria-label={bot ? `${bot.name}, ${own?.session.snoozedUntil != null && badge === 'idle' ? 'snoozed' : STATUS_WORD[badge].toLowerCase()}` : (feed.title ?? 'A bot')}
         title={tooltip(bot, feed.title, own?.session, badge, now)}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

@@ -291,7 +291,7 @@ describe('sessionMenu', () => {
     expect(plain.pin && plain.snooze && plain.archive).toBeTruthy();
   });
 
-  it('marks the session of a bot that keeps watch done as a bot’s, and stops it keeping watch beside Look now', () => {
+  it('marks the session of a bot that keeps watch done as a bot’s, snoozes it, and stops it keeping watch beside Look now', () => {
     const o = session({ orchestrator: { schedule: 'orch-web', project: 'Web' }, bot: { id: 'b-web', slug: 'web-orchestrator', name: 'Web orchestrator', n: 2, current: true, paused: false } });
     const acts = sessionActions(lane(), o, { ...base, pin: { label: 'Pin', run: noop } });
     expect(acts.done?.label).toBe('Mark as done');
@@ -299,7 +299,18 @@ describe('sessionMenu', () => {
     expect(acts.look?.label).toBe('Look now');
     expect(acts.archive?.label).toBe('Archive');
     expect(acts.pin).toBeUndefined();
+    expect(acts.snooze?.label).toBe('Snooze');
+    expect(acts.autoSnooze).toBeDefined();
+    expect(acts.snoozeUntil).toBeDefined();
     expect(doneTitle(o, false)).toMatch(/^Mark as done/);
+    // A bot that keeps watch on another device is snoozable too.
+    const remote = sessionActions(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), o, base);
+    expect(remote.snooze?.label).toBe('Snooze');
+    expect(remote.autoSnooze).toBeDefined();
+    // A stand-in bot with no live session isn't snoozed as a session.
+    const stand = sessionActions(lane(), session({ key: 'bot:b-web', bot: { id: 'b-web', slug: 'web-orchestrator', name: 'Web orchestrator', n: 0, current: false, paused: false } }), base);
+    expect(stand.snooze).toBeUndefined();
+    expect(stand.snoozeUntil).toBeUndefined();
     // The session strip's button says what it does: Done, not Turn off.
     expect(doneLabel(o)).toBe('Done');
     expect(doneLabel(session({ orchestrator: { schedule: 'orch-web', project: 'Web' } }))).toBe('Turn off');
@@ -308,9 +319,12 @@ describe('sessionMenu', () => {
     const items = labels(sessionMenu(lane(), o, base));
     expect(items.filter((l) => l === 'Start afresh')).toHaveLength(1);
     expect(items.indexOf('Stop keeping watch')).toBeLessThan(items.indexOf('Mark as done'));
-    // Picked with others, it's marked done with them.
+    expect(items).toContain('Snooze ›');
+    // Picked with others, it's marked done and snoozed with them.
     const other = { lane: lane(), session: session({ key: 'claude:c:2', id: 'c2' }) };
-    expect(sessionsActions([{ lane: lane(), session: o }, other], { report }).takes.done).toBe(2);
+    const picked = sessionsActions([{ lane: lane(), session: o }, other], { report });
+    expect(picked.takes.done).toBe(2);
+    expect(picked.takes.snooze).toBe(2);
     // Stopping leaves its session where it is: its bot keeps it, and its watch is removed.
     const left = vi.fn();
     sessionActions(lane(), o, { ...base, left }).turnOff?.run();

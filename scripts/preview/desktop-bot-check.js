@@ -92,7 +92,7 @@
         return menuOf(q('.ca-deskbot-face'));
       })
       .then(function (labels) {
-        check('its menu is the bot’s, shown in Codealong and taken off from there', labels.indexOf('Start afresh') >= 0 && labels.indexOf('Show in Codealong') >= 0 && labels.indexOf('Remove from desktop') >= 0 && labels.indexOf('Edit bot…') < 0, labels.join('|'));
+        check('its menu is the bot’s, with Snooze, Show in Codealong and Remove from desktop', labels.indexOf('Start afresh') >= 0 && labels.some(function (l) { return l.indexOf('Snooze › ') === 0; }) && labels.indexOf('Show in Codealong') >= 0 && labels.indexOf('Remove from desktop') >= 0 && labels.indexOf('Edit bot…') < 0, labels.join('|'));
         menuItem('Remove from desktop')();
         return wait(100);
       })

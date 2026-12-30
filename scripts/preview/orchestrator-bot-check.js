@@ -31,8 +31,11 @@
     .then(function () {
       var labels = menuLabels();
       ['Look now', 'Start afresh', 'Stop keeping watch', 'Mark as done', 'Archive'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
+      check('its menu has Snooze', labels.some(function (l) { return l.indexOf('Snooze › ') === 0; }), labels.join(' | '));
       check('Start afresh once', labels.filter(function (l) { return l === 'Start afresh'; }).length === 1, labels.join(' | '));
       check('Stop keeping watch beside Look now, before Mark as done', labels.indexOf('Stop keeping watch') < labels.indexOf('Mark as done'), labels.join(' | '));
+      var snoozeBtn = all('.ca-panelhead .ca-hotkey').find(function (b) { return /Snooze/.test(b.textContent); });
+      check('its head’s Snooze button is enabled', !!snoozeBtn && !snoozeBtn.disabled, snoozeBtn ? snoozeBtn.outerHTML : 'no snooze button');
       menuItem('Stop keeping watch')();
       return until(function () { return calls('schedule_op').length > 0; }, 5000, 'its schedule changed');
     })

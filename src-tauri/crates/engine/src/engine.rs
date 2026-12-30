@@ -671,6 +671,9 @@ struct Engine {
     /// Each bot's sessions, by number, whose last turn you didn't start (bots/voice.rs `silent`),
     /// by the bot's id, read with its asks: what such a turn's last words ask isn't asked of you.
     bot_silent: HashMap<String, HashSet<u32>>,
+    /// When you last wrote to or answered each bot (`Kind::You` in `conversation.jsonl`), by the
+    /// bot's id: ends a bot's snooze when you take it up, even across session rotation.
+    bot_you_at: HashMap<String, i64>,
     /// Why one of those files doesn't read, while it doesn't.
     schedules_problem: Option<String>,
     /// Worktrees' preview URLs (`previews.json`) and the servers in their folders.
@@ -879,6 +882,7 @@ impl Engine {
             bot_asks: HashMap::new(),
             bot_asked: HashMap::new(),
             bot_silent: HashMap::new(),
+            bot_you_at: HashMap::new(),
             schedules_problem: None,
             previews: board::Previews::default(),
             reusable: HashMap::new(),
@@ -1435,16 +1439,7 @@ impl Engine {
                 Ok(Msg::DrawGiven(key, words, reply)) => self.draw_given(key, words, reply),
                 Ok(Msg::GivenDrawn(key, words, drawn, reply)) => self.on_given_drawn(&key, words, drawn, reply),
                 Ok(Msg::MarkSeen(keys, at, reply)) => {
-                    let now = now_ms();
-                    let taken_up: Vec<String> = self.published.read().map(|p| keys.iter().filter(|k| p.board.session(k).is_some_and(|(_, s)| board::seen_takes_up(s))).cloned().collect()).unwrap_or_default();
-                    for k in keys {
-                        // As of then, never back from a later mark.
-                        let at = at.map_or(now, |at| at.max(self.seen.seen.get(&k).copied().unwrap_or(0)));
-                        self.seen.mark(&k, at);
-                    }
-                    for k in taken_up {
-                        self.seen.take_up(&k);
-                    }
+                    self.on_mark_seen(keys, at, now_ms());
                     self.save_state();
                     self.publish_for("taken up");
                     if let Some(reply) = reply {
@@ -1469,17 +1464,7 @@ impl Engine {
                     let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Snooze(keys, until, wake, reply)) => {
-                    let now = now_ms();
-                    for k in keys {
-                        match until {
-                            // Snoozed, it's no longer first: the two are opposites.
-                            Some(until) if until > now => {
-                                self.seen.snooze_with_wake(&k, now, until, wake);
-                                self.seen.lower(&k, now, true);
-                            }
-                            _ => self.seen.wake(&k, now),
-                        }
-                    }
+                    self.on_snooze(keys, until, wake, now_ms());
                     self.save_state();
                     // Now rather than on the next tick: the window shows it already, and waits for it.
                     self.publish_for("seen");
@@ -1894,14 +1879,23 @@ impl Engine {
     }
 
     /// Each bot's open asks to you, and which of its sessions' last turns weren't yours, from its
-    /// conversation (`bot_asks`, `bot_silent`).
-    fn load_bot_asks(&mut self) {
+    /// conversation (`bot_asks`, `bot_silent`). Returns true when the open asks or when you last
+    /// wrote to any bot changed.
+    fn load_bot_asks(&mut self) -> bool {
         use crate::bots::voice;
         let support = config::support_dir();
         let logs: Vec<_> = self.bots.bots.iter().map(|b| (b.id.clone(), voice::read_in(&support, &b.id))).collect();
+        let bot_asks: HashMap<_, _> = logs.iter().map(|(id, log)| (id.clone(), voice::open_asks(log))).filter(|(_, open)| !open.is_empty()).collect();
+        let bot_you_at: HashMap<_, _> = logs
+            .iter()
+            .filter_map(|(id, log)| Some((id.clone(), log.iter().filter(|e| e.kind == voice::Kind::You).map(|e| e.at).max()?)))
+            .collect();
+        let changed = bot_asks != self.bot_asks || bot_you_at != self.bot_you_at;
         self.bot_silent = logs.iter().map(|(id, log)| (id.clone(), voice::silent(log))).collect();
         self.bot_asked = logs.iter().map(|(id, log)| (id.clone(), voice::asked_about(log))).filter(|(_, prs)| !prs.is_empty()).collect();
-        self.bot_asks = logs.iter().map(|(id, log)| (id.clone(), voice::open_asks(log))).filter(|(_, open)| !open.is_empty()).collect();
+        self.bot_asks = bot_asks;
+        self.bot_you_at = bot_you_at;
+        changed
     }
 
     /// reviews.json as autoreview.rs last saved it, for the PRs' cards. One that doesn't read

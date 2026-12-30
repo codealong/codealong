@@ -5483,7 +5483,7 @@ morning until an hour before it; ⌃⌘5 does nothing while it isn't offered), 9
 on the Monday after it (a week on, when the next morning is a Monday's). **Pick a time…**, at the
 end of every Snooze menu, brings the main window forward asking for a day and a time, whichever
 window the menu was in. `codealong session snooze <session> [when]` snoozes one from a terminal or
-an agent (`codealong pr snooze <pr> [when]` a PR), defaulting to auto-snooze when `<when>` is
+an agent (`bot:<slug>` names a bot, and `codealong pr snooze <pr> [when]` a PR), defaulting to auto-snooze when `<when>` is
 omitted or `auto`, or taking a span (`30m`, `2h`), a time (`5pm`: the next one), a day (`tomorrow`,
 `fri`, `2026-11-03`: at 9) or a day and a time (`fri 2pm`, `fri 15:00 utc` for UTC's clock);
 `--wake` wakes it. A
@@ -5492,7 +5492,9 @@ window), and the mark stops counting it; the moon at the end of the bar
 lists it with when it's back, to show it in Codealong, open it or wake it early. When the time comes
 it's back as it is then, and one with nothing new (its turn already seen, or its process gone) comes
 back as Your turn, so a snooze always brings its session back. A running session stays in Working
-while snoozed, and sending a session a prompt ends its snooze. So does a turn a Claude Code
+while snoozed, and sending a session a prompt ends its snooze. A bot's snooze carries across its
+session rotations, hides its desktop ask bubble while it lasts, and ends when you write to or answer
+it or when it posts a new ask (`bot ask`). So does a turn a Claude Code
 session takes by itself since you snoozed it (a scheduled check-in or wakeup, another session's
 message, a background task's report) when it leaves the session waiting on you: its reply asks
 you something or it's blocked on you, or it waits for you to allow a call or answer a question.
