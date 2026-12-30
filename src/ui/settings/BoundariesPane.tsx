@@ -23,6 +23,8 @@ interface BoundaryDraft {
   emblems: string;
   /** Optional privacy check level override: '' inherits `[privacy] level`. */
   privacy: '' | PrivacyLevel;
+  /** Project names whose teams may receive this boundary's shared content. */
+  share_teams: string[];
 }
 
 /** What's saved for `draft`. `was`, the boundary it edits, keeps what only config.toml sets
@@ -38,6 +40,8 @@ function draftToEntry(draft: BoundaryDraft, was?: BoundaryCfg): BoundaryCfg {
   };
   if (draft.privacy) entry.privacy = draft.privacy;
   else delete entry.privacy;
+  if (draft.share_teams.length > 0) entry.share_teams = draft.share_teams;
+  else delete entry.share_teams;
   return entry;
 }
 
@@ -84,6 +88,12 @@ function BoundaryDialog({
     const accounts = on ? [...draft.accounts, name] : draft.accounts.filter((a) => a !== name);
     const keepEmblem = !draft.emblems || draft.emblems === 'emoji' || draft.emblems === 'none' || accounts.includes(draft.emblems);
     setDraft({ ...draft, accounts, emblems: keepEmblem ? draft.emblems : '' });
+  };
+  const toggleTeam = (project: string, on: boolean) => {
+    const share_teams = on
+      ? (draft.share_teams.includes(project) ? draft.share_teams : [...draft.share_teams, project])
+      : draft.share_teams.filter((p) => p !== project);
+    setDraft({ ...draft, share_teams });
   };
   const emblemProfiles = emblemOptions(cfg, draft.accounts);
   const emblemValue = emblemProfiles.some((p) => p.id === draft.emblems) ? draft.emblems : '';
@@ -170,6 +180,18 @@ function BoundaryDialog({
             <ProfileSelect value={draft.privacy} profiles={privacyProfiles} onChange={(p) => setDraft({ ...draft, privacy: p as '' | PrivacyLevel })} />
             <small>Overrides the global privacy check level in Settings › Accounts for accounts in this boundary. Leave on Inherit to follow the global setting.</small>
           </label>
+          {cfg.projects.length > 0 && (
+            <div className="ca-field">
+              <span>Share with project teams</span>
+              <small>Allow this boundary’s sessions, dashboard sections, agent PR questions and shared bot memory to be shared with the selected projects’ teams. You still choose what to share in each project’s Team settings.</small>
+              {cfg.projects.map((p) => (
+                <label key={p.name} className={cx('ca-check', locked && 'is-disabled')}>
+                  <CheckBox checked={draft.share_teams.includes(p.name)} disabled={locked} onChange={(on) => toggleTeam(p.name, on)} />
+                  <span>{p.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
         </fieldset>
       </div>
       {error && (
@@ -245,6 +267,12 @@ export function BoundariesPane({
                         <dd>{privacyLevelLabel(b.privacy)}</dd>
                       </>
                     )}
+                    {!!b.share_teams?.length && (
+                      <>
+                        <dt>Team sharing</dt>
+                        <dd>{b.share_teams.join(', ')}</dd>
+                      </>
+                    )}
                   </dl>
                   {outsideMembers(b, signIns).map((o) => (
                     <p key={o.account} className="ca-acct-note">
@@ -264,6 +292,7 @@ export function BoundariesPane({
                           decisions: b.decisions?.trim() ?? '',
                           emblems: b.emblems?.trim() ?? '',
                           privacy: b.privacy ?? '',
+                          share_teams: [...(b.share_teams ?? [])],
                         })
                       }
                     >
@@ -294,6 +323,7 @@ export function BoundariesPane({
                   decisions: '',
                   emblems: '',
                   privacy: '',
+                  share_teams: [],
                 })
               }
             >

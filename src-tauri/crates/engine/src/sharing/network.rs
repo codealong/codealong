@@ -185,6 +185,10 @@ pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Op
         let cfg = config::current()?;
         let board = engine.board();
         view.asking_suggested = r.asking_suggested(&board.team_files);
+        view.boundaries = cfg.boundaries.iter().map(|b| TeamBoundary {
+            name: b.name.trim().to_string(),
+            shared: b.share_teams.iter().any(|p| p.trim() == project),
+        }).collect();
         let own = r.publication.project_view(&cfg, &board);
         view.local_keys = own.keys;
         view.active.retain(|a| a.member != local.me);

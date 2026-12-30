@@ -106,6 +106,16 @@ pub fn check_boundaries(cfg: &Config) -> std::result::Result<(), String> {
                 return Err(if other == name { format!("Boundary {name} lists Chrome's {p} profile twice.") } else { format!("Chrome's {p} profile is in two boundaries, {other} and {name}: each profile can belong to at most one.") });
             }
         }
+        let mut shared_projects = std::collections::HashSet::new();
+        for raw in &b.share_teams {
+            let proj = raw.trim();
+            if proj.is_empty() || !cfg.projects.iter().any(|p| p.name.trim() == proj) {
+                return Err(format!("Boundary {name}'s share_teams lists {proj:?}, which isn't one of the [[projects]]."));
+            }
+            if !shared_projects.insert(proj) {
+                return Err(format!("Boundary {name}'s share_teams lists {proj} twice."));
+            }
+        }
         // A routing group that shares a boundary's name can only start on that boundary's accounts,
         // so `--account <name>` and `account check --group <name>` can never escape it.
         if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == name) {

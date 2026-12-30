@@ -174,7 +174,9 @@ fn asker(publication: &Publication, cfg: &Config, board: &Board, caller: Option<
     // A bot goes on asking as itself from its next session.
     let id = s.bot.as_ref().map_or(key, |b| b.id.as_str());
     let by = s.bot.as_ref().map_or_else(|| key.to_string(), |b| crate::bots::stand_in_key(&b.id));
-    let kept = crate::boundary::group_of(cfg, &s.account).map(|b| b.name.trim().to_string());
+    let kept = crate::boundary::group_of(cfg, &s.account)
+        .filter(|_| !crate::boundary::allows_team(cfg, &s.account, publication.project()))
+        .map(|b| b.name.trim().to_string());
     Ok(Asker { id: publication.id("asker", id), by: Some(by), kept, bot: s.bot.as_ref().map(|b| b.name.trim().to_string()).filter(|n| !n.is_empty()) })
 }
 
@@ -633,6 +635,10 @@ mod tests {
         cfg.boundaries = vec![crate::config::BoundaryCfg { name: "kept".into(), accounts: vec![account], ..Default::default() }];
         let kept = of(&cfg, &b, &key).unwrap();
         assert_eq!((kept.kept.as_deref(), kept.by.as_deref()), (Some("kept"), Some(key.as_str())), "its user lets it out");
+        cfg.boundaries[0].share_teams = vec!["Other".into()];
+        assert_eq!(of(&cfg, &b, &key).unwrap().kept.as_deref(), Some("kept"), "only for the named team");
+        cfg.boundaries[0].share_teams = vec!["P".into()];
+        assert_eq!(of(&cfg, &b, &key).unwrap().kept, None, "allowed by share_teams");
     }
 
     #[test]

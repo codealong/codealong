@@ -102,6 +102,14 @@ pub fn summaries(feeds: Vec<TeamSessions>) -> Vec<TeamSessionSummary> {
     rows
 }
 
+/// A configured boundary on this computer, and whether its `share_teams` allows this project's team.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct TeamBoundary {
+    pub name: String,
+    pub shared: bool,
+}
+
 #[derive(Clone, Default, Debug, Serialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -146,6 +154,10 @@ pub struct TeamView {
     /// How many dashboards this computer shares with the team, whether or not it shares its work.
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub dashboards: usize,
+    /// Boundaries configured on this computer, and whether each allows sharing with this project's
+    /// team (`share_teams`), so Sharing can say which protected accounts open.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub boundaries: Vec<TeamBoundary>,
     pub local_keys: BTreeMap<String, String>,
     pub error: Option<String>,
 }
@@ -661,7 +673,7 @@ impl Room {
             todos, todo_people: self.todo_people(me),
             identity, online, waiting: self.waiting.is_some(), messages, unread, queued: self.outbox.iter().map(|m| m.id.clone()).collect(),
             active, replicated: self.history.is_some(), cached, options: self.publication.options.clone(), asking_suggested: vec![], dashboards: self.dashboards.len(),
-            local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
+            boundaries: vec![], local_keys: BTreeMap::new(), error: if self.revoked { Some("Access ended. Leave this project to join again.".into()) }
                 else if live.expired { Some("Invitation expired. Cancel this request and ask the host for a new code.".into()) }
                 else if let Some(error) = live.error.as_ref().or(live.computer_error.as_ref()).or(live.person_error.as_ref()) { Some(error.clone()) }
                 else if live.refused_until > now { Some("A message was refused after access changed.".into()) }

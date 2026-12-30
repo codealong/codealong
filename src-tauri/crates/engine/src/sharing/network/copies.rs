@@ -101,11 +101,11 @@ fn change_of(was: &Bot, bot: &Bot, latest: &str, by: impl FnOnce() -> String) ->
     Ok(Edit::Change { bot: c.id.clone(), after: c.version.clone(), to })
 }
 
-/// Whether what a session on `account` says may go to the team: not from inside a boundary group,
-/// which keeps it (requests.rs `asker`).
-fn may_tell(cfg: &Config, account: Option<&str>) -> Result<()> {
+/// Whether what a session on `account` says may go to `project`'s team: not from inside a
+/// boundary group unless it allows `project`'s team (`share_teams`).
+fn may_tell(cfg: &Config, project: &str, account: Option<&str>) -> Result<()> {
     let account = account.ok_or_else(|| anyhow!("Codealong can't tell which account this session is on."))?;
-    ensure!(crate::boundary::group_of(cfg, account).is_none(), "{account} is in a boundary, which keeps what its sessions say from the team. Tell your user what's worth adding: they can add it under Team memory in your settings.");
+    ensure!(crate::boundary::allows_team(cfg, account, project), "{account} is in a boundary, which keeps what its sessions say from the team. Tell your user what's worth adding: they can add it under Team memory in your settings.");
     Ok(())
 }
 
@@ -386,8 +386,9 @@ fn remember(engine: &Handle, cfg: &Config, caller: Option<&str>, claimed: Option
     let speaks = key.and_then(|k| owned.get(k)).filter(|b| b.current).ok_or_else(|| anyhow!("Only a shared bot’s session now adds to its team’s memory: write in it yourself in the bot’s settings in Codealong."))?;
     let b = mine(&speaks.id)?;
     let c = copy_of(&b)?;
-    may_tell(cfg, key.and_then(crate::boundary::account_of_key))?;
     let s = started(engine)?;
+    let project = s.lock().local.rooms.iter().find_map(|(p, r)| (r.id == c.room).then(|| p.clone())).unwrap_or_default();
+    may_tell(cfg, &project, key.and_then(crate::boundary::account_of_key))?;
     let (from, thread) = match ask {
         Some(ask) => s.asked_where(ask, &b.id)?,
         None => Default::default(),
@@ -538,10 +539,13 @@ mod tests {
     #[test]
     fn a_session_inside_a_boundary_group_adds_nothing_to_team_memory() {
         let account = |name: &str| format!("[[accounts]]\nname = \"{name}\"\nharness = \"claude\"\nhome = \"~/.{name}\"\n\n");
-        let cfg = crate::config::load_text(&format!("{}{}[[routing.groups]]\nname = \"kept\"\nboundary = true\nmembers = [{{ account = \"kept-claude\" }}]\n", account("kept-claude"), account("open-claude"))).unwrap();
-        assert!(may_tell(&cfg, Some("kept-claude")).unwrap_err().to_string().contains("boundary"));
-        assert!(may_tell(&cfg, Some("open-claude")).is_ok() && may_tell(&cfg, Some("other")).is_ok());
-        assert!(may_tell(&cfg, None).is_err());
+        let mut cfg = crate::config::load_text(&format!("{}{}[[routing.groups]]\nname = \"kept\"\nboundary = true\nmembers = [{{ account = \"kept-claude\" }}]\n", account("kept-claude"), account("open-claude"))).unwrap();
+        assert!(may_tell(&cfg, "Northwind", Some("kept-claude")).unwrap_err().to_string().contains("boundary"));
+        assert!(may_tell(&cfg, "Northwind", Some("open-claude")).is_ok() && may_tell(&cfg, "Northwind", Some("other")).is_ok());
+        assert!(may_tell(&cfg, "Northwind", None).is_err());
+        cfg.boundaries[0].share_teams = vec!["Northwind".into()];
+        assert!(may_tell(&cfg, "Northwind", Some("kept-claude")).is_ok());
+        assert!(may_tell(&cfg, "Other", Some("kept-claude")).unwrap_err().to_string().contains("boundary"));
     }
 
     #[test]

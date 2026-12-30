@@ -24,7 +24,7 @@ pub mod teambots;
 pub mod network;
 pub mod teamlanes;
 pub mod overlaps;
-use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask, SharedWork, ShareChoices};
+use codealong_peer::sharing::{ProjectFeed, SharedFiles, SharedWorktree, SharedSession, SharedPull, SharedPage, SharedTurn, SharedTask, SharedWork, ShareChoices, ShareLevel};
 
 /// Whether a room's message is a record of a team todo or a shared bot, which shows where those do
 /// and never as something said.
@@ -47,12 +47,22 @@ pub struct PublishOptions {
     pub files: bool,
     #[serde(default)]
     pub helpers: bool,
-    /// Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
-    /// you put under one, and sessions on a boundary group's accounts. With `titles`; its
-    /// conversations never open.
+    /// Legacy switch (pre-`bots`/`protected`): carried over as `ShareLevel::Titles` for any of
+    /// `bots` or `protected` that hasn't been set explicitly. Never auto-upgrades to `All`.
     #[serde(default, rename = "titlesOnly")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub titles_only: bool,
+    /// How much of this computer's bots (their current sessions and work) is shared with the team:
+    /// `off`, `titles`, or `all`. When absent, carries over from `titles_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub bots: Option<ShareLevel>,
+    /// How much of sessions on protected (`[[boundaries]]`) accounts is shared with the team:
+    /// `off`, `titles`, or `all` (full sharing only for boundaries listing this project in
+    /// `share_teams`; other boundaries stay title-only). When absent, carries over from `titles_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub protected: Option<ShareLevel>,
     pub todos: bool,
     // Local permission only. Never inherited by a newly linked computer.
     #[serde(default, rename = "agentLinks")]
@@ -63,14 +73,42 @@ pub struct PublishOptions {
 }
 
 impl PublishOptions {
+    /// Effective bot sharing level, carrying over legacy `titles_only = true` as `Titles` alone.
+    pub fn bot_level(&self) -> ShareLevel {
+        let level = self.bots.unwrap_or(if self.titles_only { ShareLevel::Titles } else { ShareLevel::Off });
+        match level {
+            ShareLevel::Off => ShareLevel::Off,
+            ShareLevel::Titles if self.activity && self.titles => ShareLevel::Titles,
+            ShareLevel::Titles => ShareLevel::Off,
+            ShareLevel::All if self.activity => ShareLevel::All,
+            ShareLevel::All => ShareLevel::Off,
+        }
+    }
+
+    /// Effective protected-account sharing level, carrying over legacy `titles_only = true` as
+    /// `Titles` alone.
+    pub fn protected_level(&self) -> ShareLevel {
+        let level = self.protected.unwrap_or(if self.titles_only { ShareLevel::Titles } else { ShareLevel::Off });
+        match level {
+            ShareLevel::Off => ShareLevel::Off,
+            ShareLevel::Titles if self.activity && self.titles => ShareLevel::Titles,
+            ShareLevel::Titles => ShareLevel::Off,
+            ShareLevel::All if self.activity => ShareLevel::All,
+            ShareLevel::All => ShareLevel::Off,
+        }
+    }
+
     /// What teammates are told of these: what each comes to with the ones it goes with, and not
     /// what your own agents may do.
     pub fn choices(&self) -> ShareChoices {
         let (activity, titles, conversations) = (self.activity, self.activity && self.titles, self.activity && self.conversations);
+        let (bots, protected) = (self.bot_level(), self.protected_level());
         ShareChoices {
             activity, titles, conversations,
             files: conversations && self.files, helpers: activity && self.helpers,
-            titles_only: titles && self.titles_only, todos: activity && self.todos,
+            titles_only: bots != ShareLevel::Off || protected != ShareLevel::Off,
+            bots, protected,
+            todos: activity && self.todos,
         }
     }
 }
@@ -182,9 +220,12 @@ impl Publication {
                 let id = self.id("session", &s.key);
                 out.keys.insert(id.clone(), s.key.clone());
                 sessions.push(SharedSession {
-                    id, status: s.status, at: s.last_activity, title: self.options.titles.then(|| crate::util::clip(&s.title, 180)),
+                    id, status: s.status, at: s.last_activity, title: self.options.titles.then(|| {
+                        let text = s.bot.as_ref().map(|b| b.name.as_str()).filter(|n| !n.trim().is_empty()).unwrap_or(&s.title);
+                        crate::util::clip(text, 180)
+                    }),
                     // One listed by its title alone says nothing of the session it works for.
-                    parent: s.helper.as_ref().filter(|_| whole).and_then(|h| h.parent.as_ref()).map(|k| self.id("session", k)),
+                    parent: s.helper.as_ref().filter(|_| whole).and_then(|h| h.parent.as_ref()).filter(|p| allowed.contains(p.as_str())).map(|k| self.id("session", k)),
                     conversation: whole && self.options.conversations,
                     // Picked from what its title and first prompt say, so it goes where titles do. One
                     // listed by its title alone wears the face of the bot it works for, if any.
@@ -233,18 +274,40 @@ impl Publication {
         out
     }
 
-    // Only a helper explicitly started by a published session may join it.
+    // Only a helper explicitly started by a published session may join it (or, when bots are
+    // fully shared, a helper working under a published bot's current session).
     // Walk outwards from eligible roots so a hidden ancestor, orphan or cycle
     // cannot confer access, regardless of lane order.
     fn shared_sessions<'a>(&self, cfg: &Config, board: &'a Board, outside: &BTreeSet<&String>) -> BTreeSet<&'a str> {
+        let bots_all = self.options.bot_level() == ShareLevel::All;
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
         let mut ready = Vec::new();
-        for s in board.lanes.iter().filter(|l| self.includes(l)).flat_map(|l| &l.sessions) {
-            if outside.contains(&s.key) || !self.share_session(cfg, board, s) { continue; }
+        let mut bot_roots = BTreeSet::new();
+        let eligible: Vec<&'a Session> = board.lanes.iter().filter(|l| self.includes(l)).flat_map(|l| &l.sessions)
+            .filter(|s| !outside.contains(&s.key) && self.share_session(cfg, board, s))
+            .collect();
+        for s in &eligible {
+            if bots_all && s.bot.as_ref().is_some_and(|b| b.current) && s.helper.is_none()
+                && s.origin.as_ref().is_none_or(|o| o.how == crate::model::OriginHow::Started)
+            {
+                bot_roots.insert(s.key.as_str());
+                ready.push(s.key.as_str());
+            }
+        }
+        for s in &eligible {
+            if bot_roots.contains(s.key.as_str()) { continue; }
+            let review = s.helper.as_ref().is_some_and(|h| h.pr.is_some());
             match (&s.origin, s.helper.as_ref().and_then(|h| h.parent.as_deref())) {
                 (None, None) => ready.push(s.key.as_str()),
-                (Some(origin), Some(parent)) if self.options.helpers && origin.how == crate::model::OriginHow::Started && origin.key == parent =>
+                (Some(origin), Some(parent)) if self.options.helpers && !review && !s.headless
+                    && origin.how == crate::model::OriginHow::Started && origin.key == parent =>
                     children.entry(parent).or_default().push(&s.key),
+                (origin, Some(parent)) if bots_all && self.options.helpers && !review && !s.headless
+                    && bot_roots.contains(parent) && origin.as_ref().is_none_or(|o| o.how == crate::model::OriginHow::Started) =>
+                    children.entry(parent).or_default().push(&s.key),
+                (Some(origin), None) if bots_all && self.options.helpers && !s.headless
+                    && origin.how == crate::model::OriginHow::Started && bot_roots.contains(origin.key.as_str()) =>
+                    children.entry(origin.key.as_str()).or_default().push(&s.key),
                 _ => {}
             }
         }
@@ -255,12 +318,12 @@ impl Publication {
         allowed
     }
 
-    /// The sessions listed by title alone (`PublishOptions::titles_only`): those on a boundary
-    /// group's accounts, whose titles any session may see (boundary.rs), and a bot's work: what it
-    /// started, itself or through a helper of its, and what you put under it. One already shared with its turns isn't among them, nor
-    /// a review of a pull request, a run a script reads or a fork.
+    /// The sessions listed by title alone: those on a boundary account that aren't fully shared,
+    /// and bots' current sessions or work when bots aren't fully shared. One already shared with
+    /// its turns isn't among them, nor a review of a pull request, a run a script reads or a fork.
     fn named_sessions<'a>(&self, cfg: &Config, board: &'a Board, outside: &BTreeSet<&String>) -> BTreeSet<&'a str> {
-        if !self.options.titles || !self.options.titles_only {
+        let (bots, protected) = (self.options.bot_level(), self.options.protected_level());
+        if !self.options.titles || (bots == ShareLevel::Off && protected == ShareLevel::Off) {
             return BTreeSet::new();
         }
         // A bot's helper goes on under the session that took over from the one that started it.
@@ -280,28 +343,46 @@ impl Publication {
         let forked = |s: &Session| s.origin.as_ref().is_some_and(|o| o.how != crate::model::OriginHow::Started);
         board.lanes.iter().filter(|l| self.includes(l)).flat_map(|l| &l.sessions)
             .filter(|s| !outside.contains(&s.key) && !s.headless && !forked(s) && s.helper.as_ref().is_none_or(|h| h.pr.is_none()))
-            .filter(|s| (boundary::group_of(cfg, &s.account).is_some() || of_a_bot(s)) && self.works_here(cfg, board, s))
+            .filter(|s| {
+                let bot_work = s.bot.is_some() || of_a_bot(s);
+                let in_boundary = boundary::group_of(cfg, &s.account).is_some();
+                (bot_work || in_boundary)
+                    && (!bot_work || bots != ShareLevel::Off)
+                    && (!in_boundary || protected != ShareLevel::Off)
+                    && self.works_here(cfg, board, s, bots != ShareLevel::Off)
+            })
             .map(|s| s.key.as_str()).collect()
     }
 
     fn share_session(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
-        boundary::group_of(cfg, &s.account).is_none() && self.works_here(cfg, board, s)
+        let protected_ok = boundary::group_of(cfg, &s.account).is_none()
+            || (self.options.protected_level() == ShareLevel::All && boundary::allows_team(cfg, &s.account, &self.project));
+        protected_ok && self.works_here(cfg, board, s, self.options.bot_level() == ShareLevel::All)
     }
 
     /// Whether a session is work of its own in this project alone, and not incognito, which the team
     /// isn't told of at all (incognito.rs).
-    fn works_here(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
-        if s.incognito.is_some() || s.archived || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
+    fn works_here(&self, cfg: &Config, board: &Board, s: &Session, allow_bots: bool) -> bool {
+        let bot_ok = s.bot.as_ref().is_none_or(|b| allow_bots && b.current);
+        if s.incognito.is_some() || s.archived || s.visitor.is_some() || !bot_ok || s.orchestrator.is_some()
             || !s.watched.is_empty() || crate::board::started_as_orchestrator(s) {
             return false;
         }
         // Check the actual working folders too. A session can start in one project and move,
-        // or visit a repo that a wildcard just added to this same project.
+        // or visit a repo that a wildcard just added to this same project. A bot's own folder
+        // (notes, state files) stays its own and never counts as straying to another project.
+        let bot_dir = s.bot.as_ref().map(|b| crate::bots::folder_in(&crate::config::support_dir(), &b.id));
+        let own_bot = |p: &str| {
+            bot_dir.as_ref().is_some_and(|dir| {
+                let path = Path::new(p);
+                !path.components().any(|c| matches!(c, std::path::Component::ParentDir)) && path.starts_with(dir)
+            })
+        };
         let covered = |cwd: &str| {
             board.lanes.iter().filter(|l| !l.path.is_empty() && Path::new(cwd).starts_with(&l.path))
                 .max_by_key(|l| l.path.len()).is_some_and(|l| self.includes(l))
         };
-        covered(&s.cwd) && s.work.iter().all(|p| covered(p))
+        covered(&s.cwd) && s.work.iter().all(|p| covered(p) || own_bot(p))
             && decisions::session_projects(cfg, &board.lanes, &s.key) == Some(vec![Some(self.project.clone())])
     }
 
@@ -571,11 +652,13 @@ mod tests {
 
     #[test]
     fn what_teammates_are_told_of_the_choices_is_what_they_come_to() {
-        let every = PublishOptions { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, todos: true, agent_links: true, agent_asks: true };
-        assert_eq!(every.choices(), ShareChoices { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, todos: true });
+        let every = PublishOptions { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, bots: None, protected: None, todos: true, agent_links: true, agent_asks: true };
+        assert_eq!(every.choices(), ShareChoices { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, bots: ShareLevel::Titles, protected: ShareLevel::Titles, todos: true });
         let some = PublishOptions { titles: false, conversations: false, ..every.clone() }.choices();
-        assert_eq!(some, ShareChoices { activity: true, helpers: true, todos: true, ..Default::default() }, "files go with conversations, and bots' work with titles");
-        assert_eq!(PublishOptions { activity: false, ..every }.choices(), ShareChoices::default());
+        assert_eq!(some, ShareChoices { activity: true, helpers: true, todos: true, ..Default::default() }, "files go with conversations, and title-only bots/protected with titles");
+        let full = PublishOptions { bots: Some(ShareLevel::All), protected: Some(ShareLevel::All), ..every.clone() };
+        assert_eq!(full.choices(), ShareChoices { activity: true, titles: true, conversations: true, files: true, helpers: true, titles_only: true, bots: ShareLevel::All, protected: ShareLevel::All, todos: true });
+        assert_eq!(PublishOptions { activity: false, ..full }.choices(), ShareChoices::default());
         // What your agents may do is between you and them.
         assert!(!serde_json::to_string(&some).unwrap().contains("gent"));
     }
@@ -795,5 +878,126 @@ mod tests {
         assert_eq!(first.turns.len(), 1);
         assert_eq!(first.turns[0].text, "a\nb");
         assert_ne!(first.turns[0].id, p.words("s", &page("next")).turns[0].id);
+    }
+
+    #[test]
+    fn bots_and_protected_accounts_follow_share_levels_and_boundary_share_teams() {
+        use crate::model::{Emblem, Helper, OriginHow, SessionBot, SessionOrigin};
+        let (mut cfg, mut b, mut p) = example();
+        p.options = PublishOptions {
+            activity: true, titles: true, conversations: true, helpers: true, todos: true,
+            ..Default::default()
+        };
+        let titled = |id: &str| Session { title: format!("Work {id}"), ..session(id) };
+        let from = |id: &str, parent: &str, how: OriginHow| Session {
+            origin: Some(SessionOrigin { key: parent.into(), how }),
+            helper: Some(Helper { parent: Some(parent.into()), ..Default::default() }),
+            ..titled(id)
+        };
+        let face = Emblem { emoji: Some("🛡️".into()), picture: None, name: "shield".into() };
+        let mut bot = Session {
+            account: "kept".into(),
+            emblem: Some(face.clone()),
+            bot: Some(SessionBot { id: "b-1".into(), slug: "triage".into(), name: "Triage".into(), n: 2, current: true, ..Default::default() }),
+            ..titled("bot")
+        };
+        // Bot editing its own notes folder stays inside the project.
+        bot.work.push(crate::bots::folder_in(&crate::config::support_dir(), "b-1").join("notes.md").to_string_lossy().into_owned());
+        let old_bot = Session {
+            account: "kept".into(),
+            bot: Some(SessionBot { id: "b-1".into(), slug: "triage".into(), name: "Triage".into(), n: 1, current: false, ..Default::default() }),
+            ..titled("old-bot")
+        };
+        let open_bot = Session {
+            bot: Some(SessionBot { id: "b-2".into(), slug: "ops".into(), name: "Ops".into(), n: 1, current: true, ..Default::default() }),
+            ..titled("open-bot")
+        };
+        let mut child = from("child", "bot", OriginHow::Started);
+        child.account = "kept".into();
+        let mut handed = from("handed", "bot", OriginHow::Started);
+        handed.account = "kept".into();
+        handed.origin.as_mut().unwrap().key = "old-bot".into();
+        let mut attached = Session { origin: None, ..from("attached", "bot", OriginHow::Started) };
+        attached.account = "kept".into();
+        let mut review = from("review", "bot", OriginHow::Started);
+        review.account = "kept".into();
+        review.helper.as_mut().unwrap().pr = Some("test/r#7".into());
+        let open_child = from("open-child", "open-bot", OriginHow::Started);
+        let protected = Session { account: "kept".into(), ..titled("protected") };
+        let other_boundary = Session { account: "client-acc".into(), ..titled("client") };
+        b.lanes[0].sessions.extend([bot, old_bot, open_bot, child, handed, attached, review, open_child, protected, other_boundary]);
+        cfg.boundaries = vec![
+            crate::config::BoundaryCfg { name: "work".into(), accounts: vec!["kept".into()], ..Default::default() },
+            crate::config::BoundaryCfg { name: "client".into(), accounts: vec!["client-acc".into()], ..Default::default() },
+        ];
+        b.todos.push(Todo { project: "P".into(), title: "Protected todo".into(), sessions: vec!["protected".into()], ..Todo::default() });
+
+        // Legacy titlesOnly carries over as Titles for both bots (including current bot sessions!)
+        // and protected accounts, never opening conversations.
+        p.options.titles_only = true;
+        let v = p.project_view(&cfg, &b);
+        fn listed(v: &Projection) -> BTreeMap<&str, (bool, Option<&str>)> {
+            let mut m: BTreeMap<&str, (bool, Option<&str>)> = v.feed.worktrees[0].sessions.iter()
+                .map(|s| (v.keys[&s.id].as_str(), (s.conversation, s.parent.as_deref().and_then(|pid| v.keys.get(pid).map(String::as_str)))))
+                .collect();
+            m.remove("private-key");
+            m
+        }
+        let legacy = listed(&v);
+        assert!(legacy.contains_key("bot") && legacy.contains_key("open-bot") && !legacy.contains_key("old-bot"), "only current bots: {legacy:?}");
+        assert!(legacy.contains_key("child") && legacy.contains_key("protected") && legacy.contains_key("client") && !legacy.contains_key("review"));
+        assert!(legacy.values().all(|(conv, parent)| !conv && parent.is_none()), "legacy titlesOnly never opens conversations");
+        assert!(v.feed.todos.is_empty());
+
+        // Setting bots=All, protected=All without share_teams opens open-bot + open-child, while
+        // protected boundaries degrade safely to title-only.
+        p.options.bots = Some(ShareLevel::All);
+        p.options.protected = Some(ShareLevel::All);
+        let v = p.project_view(&cfg, &b);
+        let without_grant = listed(&v);
+        assert_eq!(without_grant.get("open-bot"), Some(&(true, None)));
+        assert_eq!(without_grant.get("open-child"), Some(&(true, Some("open-bot"))));
+        assert_eq!(without_grant.get("bot"), Some(&(false, None)));
+        assert_eq!(without_grant.get("protected"), Some(&(false, None)));
+        assert_eq!(without_grant.get("client"), Some(&(false, None)));
+        assert!(v.feed.todos.is_empty());
+
+        // Granting share_teams = ["P"] on `work` unlocks `work`'s bots, helpers, sessions and todos,
+        // while keeping `client` title-only and `old-bot` / `review` excluded.
+        cfg.boundaries[0].share_teams = vec!["P".into()];
+        let v = p.project_view(&cfg, &b);
+        let granted = listed(&v);
+        assert_eq!(granted.get("bot"), Some(&(true, None)));
+        assert_eq!(granted.get("child"), Some(&(true, Some("bot"))));
+        assert_eq!(granted.get("handed"), Some(&(true, Some("bot"))));
+        assert_eq!(granted.get("attached"), Some(&(true, Some("bot"))));
+        assert_eq!(granted.get("protected"), Some(&(true, None)));
+        assert_eq!(granted.get("client"), Some(&(false, None)));
+        assert!(!granted.contains_key("old-bot") && !granted.contains_key("review"));
+        let shared_bot = v.feed.worktrees[0].sessions.iter().find(|s| v.keys[&s.id] == "bot").unwrap();
+        assert_eq!(shared_bot.title.as_deref(), Some("Triage"));
+        assert_eq!(shared_bot.emblem.as_ref(), Some(&face));
+        assert_eq!(v.feed.todos.len(), 1);
+
+        // bots=Off hides bots and bot helpers even when protected=All and share_teams=["P"].
+        p.options.bots = Some(ShareLevel::Off);
+        let v = p.project_view(&cfg, &b);
+        let no_bots = listed(&v);
+        assert_eq!(no_bots.get("protected"), Some(&(true, None)));
+        assert_eq!(no_bots.get("client"), Some(&(false, None)));
+        for hidden in ["bot", "open-bot", "child", "handed", "attached", "open-child"] {
+            assert!(!no_bots.contains_key(hidden), "{hidden} should be hidden when bots=Off: {no_bots:?}");
+        }
+
+        // protected=Off hides boundary sessions (including boundary bots) even when bots=All.
+        p.options.bots = Some(ShareLevel::All);
+        p.options.protected = Some(ShareLevel::Off);
+        let v = p.project_view(&cfg, &b);
+        let no_protected = listed(&v);
+        assert_eq!(no_protected.get("open-bot"), Some(&(true, None)));
+        assert_eq!(no_protected.get("open-child"), Some(&(true, Some("open-bot"))));
+        for hidden in ["bot", "child", "handed", "attached", "protected", "client"] {
+            assert!(!no_protected.contains_key(hidden), "{hidden} should be hidden when protected=Off: {no_protected:?}");
+        }
     }
 }

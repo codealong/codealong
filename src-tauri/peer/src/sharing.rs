@@ -176,6 +176,19 @@ pub struct TeamPresence {
     pub shares: Option<ShareChoices>,
 }
 
+/// How much of a category (bots or protected-account sessions) this computer shares with a team.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum ShareLevel {
+    #[default]
+    Off,
+    /// Title, repository, branch, PR and status only; conversations never open.
+    Titles,
+    /// Full sharing, following the room's other choices (conversations, files, helpers, todos).
+    All,
+}
+
 /// What a computer shares with the team, as its person chose in Sharing: whether, and never of what.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -187,8 +200,13 @@ pub struct ShareChoices {
     pub conversations: bool,
     pub files: bool,
     pub helpers: bool,
-    /// The work of its bots and protected accounts, by title alone.
+    /// Legacy flag kept populated for older peers: true when bots or protected accounts share at
+    /// least titles.
     pub titles_only: bool,
+    /// How much of its bots' own sessions and work this computer shares.
+    pub bots: ShareLevel,
+    /// How much of its protected (boundary) accounts' sessions this computer shares.
+    pub protected: ShareLevel,
     pub todos: bool,
 }
 

@@ -992,6 +992,7 @@ decisions = "jev"              # the one decision model that may read its sessio
 # privacy = "strict"           # omit to inherit [privacy] level; or "off", "no-training", "private", "no-telemetry", or "strict"
 # session_link = false         # with [paging] session_link on, let an alert link to one of its sessions, which sends that session's key (harness, account name, id) to the paging service (config.toml only)
 # chrome_profiles = ["Work"]   # Chrome profiles that are its own: through [browser] devtools_mcp its sessions reach only these, and no others do (config.toml only)
+# share_teams = ["Acme"]       # project names whose teams may receive this boundary's shared sessions, dashboard sections, agent PR questions and shared bot memory (Settings › Boundaries)
 
 [routing]                      # Settings › Routing
 auto = ""                      # the routing group Auto uses for new sessions and reviews, where a project's `default` names none; "" picks among accounts of the first harness with room
