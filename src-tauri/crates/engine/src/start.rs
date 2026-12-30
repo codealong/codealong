@@ -844,7 +844,7 @@ pub fn picked(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::
     if asked.helper && crate::exhausted::check(board, cfg, &p.account, p.model.as_deref(), now).is_some() {
         bail!("{} is at a usage limit.", p.account);
     }
-    Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: asked.helper, report: false })
+    Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: asked.helper, report: false, incognito: false })
 }
 
 /// The main checkout of `repo` (`owner/name`, as either name GitHub has for it) among the board's
@@ -1634,6 +1634,7 @@ pub fn start_and_link(board: &Board, cfg: &Config, spec: &StartSpec, record: imp
     start_and_link_as(board, cfg, spec, None, None, None, record).map(|l| l.started)
 }
 fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Launched> {
+    let spec = &*crate::incognito::told(board, spec);
     let launched = launch(board, cfg, spec, author, tools, name)?;
     crate::origins::started(spec, launched.started.key.as_deref(), launched.in_terminal);
     // `launch` found the account, or it would have failed.
@@ -2135,7 +2136,7 @@ mod tests {
 
     #[test]
     fn a_start_from_todos_links_them_to_its_session_or_waits_for_it() {
-        let spec = |place: Place, worktree: bool, todos: &[&str]| StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place, prompt: String::new(), model: None, effort: None, worktree, todos: todos.iter().map(|t| t.to_string()).collect(), from: None, helper: false, report: false };
+        let spec = |place: Place, worktree: bool, todos: &[&str]| StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place, prompt: String::new(), model: None, effort: None, worktree, todos: todos.iter().map(|t| t.to_string()).collect(), from: None, helper: false, report: false, incognito: false };
         let known = Started { key: Some("claude:claude:abc".into()), message: None };
         let unknown = Started { key: None, message: None };
         // No todo, nothing to link.
@@ -3390,7 +3391,7 @@ accounts = ["work"]
         let mut chats = crate::fixtures::lane("/Users/me/chats", vec![]);
         chats.starts_chats = true;
         let board = Board { lanes: vec![crate::fixtures::lane("/Users/me/app", vec![]), chats], ..Board::default() };
-        let spec = |lane_id: &str, acc: &str, place: Place| StartSpec { lane_id: lane_id.into(), account: acc.into(), place, prompt: String::new(), model: None, effort: None, worktree: true, todos: vec![], from: None, helper: false, report: false };
+        let spec = |lane_id: &str, acc: &str, place: Place| StartSpec { lane_id: lane_id.into(), account: acc.into(), place, prompt: String::new(), model: None, effort: None, worktree: true, todos: vec![], from: None, helper: false, report: false, incognito: false };
         assert!(offers_worktree(&board, &cfg, &spec("/Users/me/app", "antigravity", Place::Terminal)));
         assert!(offers_worktree(&board, &cfg, &spec("/Users/me/app", "antigravity", Place::Background)));
         assert!(offers_worktree(&board, &cfg, &spec("/Users/me/app", "antigravity", Place::Codealong)));
@@ -3793,7 +3794,7 @@ accounts = ["work"]
         let lim = crate::model::SessionLimit { meter: Some("session".into()), at: now - 60_000, resets_at: Some(now + 3_600_000), ..Default::default() };
         let s = Session { account: "claude-work".into(), status: crate::model::Status::Error, last_activity: now - 60_000, limit: Some(lim), ..crate::fixtures::session("claude:claude-work:s1") };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Board::default() };
-        let agent_spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "hi".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:boss".into()), helper: true, report: true };
+        let agent_spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "hi".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:boss".into()), helper: true, report: true, incognito: false };
         let err = check_start_exhausted(&board, &cfg, &agent_spec, Some(crate::acp::QueueAuthor::Agent), now).unwrap_err().to_string();
         assert!(err.contains("claude-work is at its 5-hour limit (resets in 1h)"), "{err}");
         let under_bot = StartSpec { from: Some("bot:b-1".into()), ..agent_spec.clone() };

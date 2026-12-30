@@ -357,7 +357,7 @@ mod tests {
         let mut lane = crate::fixtures::lane("/work", vec![limited("claude:claude-work:s1", Some("session"), NOW - 5 * MIN, Some(NOW + HOUR), Some("opus"))]);
         lane.project = "Acme".into();
         let b = Board { lanes: vec![lane], ..Board::default() };
-        let spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "do work".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:coord".into()), helper: true, report: true };
+        let spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "do work".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:coord".into()), helper: true, report: true, incognito: false };
         let out = check_with_model(&b, "claude-work", None, NOW).unwrap();
         let err = start_error(&b, &cfg, &spec, &out, NOW);
         assert!(err.contains("claude-work is at its 5-hour limit (resets in 1h)"), "{err}");
@@ -398,7 +398,7 @@ mod tests {
         let names = ["atlas-team", "kestrel-team", "orbit-team", "solo"];
         let mut b = board_with(vec![limited("claude:atlas-team:s1", Some("session"), NOW - 5 * MIN, Some(NOW + HOUR), Some("opus"))], vec![]);
         b.sign_ins = names.iter().map(|n| crate::signin::SignIn { account: (*n).into(), commercial: true, verified: true, ..Default::default() }).collect();
-        let spec = StartSpec { lane_id: "/work".into(), account: "atlas-team".into(), place: Place::Background, prompt: "do work".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false };
+        let spec = StartSpec { lane_id: "/work".into(), account: "atlas-team".into(), place: Place::Background, prompt: "do work".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: false };
         for groups in [vec![outer.clone(), inner.clone()], vec![inner.clone(), outer.clone()]] {
             let cfg = Config { accounts: names.map(acct).to_vec(), boundaries: vec![boundary.clone()], routing: crate::config::RoutingCfg { groups, ..Default::default() }, ..Config::default() };
             let out = check_with_model(&b, "atlas-team", None, NOW).unwrap();

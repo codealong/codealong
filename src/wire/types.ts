@@ -7816,7 +7816,14 @@ emblem?: Emblem,
  * recently (chatter.rs): shown so split ownership and peer loops are visible at a glance.
  * Empty when there is no recent peer chatter, and from Macs before 2026-11-24.
  */
-peers?: Array<PeerTalk>, };
+peers?: Array<PeerTalk>, 
+/**
+ * The incognito group it's in (the engine's incognito.rs), named by the key of the session
+ * the group began with, its own for that one: agents in the group know of one another, and
+ * no other session's agent knows of them, nor they of it. You see every one. None for any
+ * other session, and from Macs before 2026-12-30.
+ */
+incognito?: string, };
 
 export type SessionAt = { lane: Lane, session: Session, apps: AppNames, };
 
@@ -8765,7 +8772,13 @@ helper?: boolean,
  * A helper whose `from` is told when its turn ends or it waits on its user
  * (`codealong start --helper --report`).
  */
-report?: boolean, };
+report?: boolean, 
+/**
+ * Kept apart from your other sessions, as the ones it starts are with it
+ * (`Session::incognito`). What a session in an incognito group starts is in it without
+ * saying so.
+ */
+incognito?: boolean, };
 
 export type Started = { 
 /**

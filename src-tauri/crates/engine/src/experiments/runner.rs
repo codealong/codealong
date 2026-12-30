@@ -593,6 +593,7 @@ impl<'a> ParentLink<'a> {
             from: Some(parent.to_string()),
             helper,
             report: false,
+            incognito: false,
         }
     }
 }

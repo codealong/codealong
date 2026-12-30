@@ -32,6 +32,7 @@ import { RowEnd } from './RowEnd';
 import { useRowPrs } from './SessionPrs';
 import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
+import { IncognitoChip } from './IncognitoBits';
 import { ProjectPrefix } from './ProjectSaid';
 import { LabelChip, TodoChips } from './TodoBits';
 import { cmd } from '../platform';
@@ -377,6 +378,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           {where}
           <AheadChips of={s} now={now} brief />
           <HostAppChip app={s.hostApp} />
+          <IncognitoChip session={s} brief />
           <MovedChip to={movedTo} onShow={onShowMoved} inRow />
           <StartedByChip bot={startedBy} onShow={onShowBot} />
           <HelperChip session={s} />

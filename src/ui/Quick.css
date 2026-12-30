@@ -653,6 +653,16 @@ html.is-quick body {
 .ca-quick-under-chip.is-standalone {
   color: var(--ink-3);
 }
+/* Incognito, on: the bar's one dark chip, so a start that's kept apart is plain before it's made. */
+.ca-quick-incognito[aria-pressed='true'],
+.ca-quick-incognito[aria-pressed='true']:hover {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+.ca-quick-incognito[aria-pressed='true'] > .ca-icon {
+  color: inherit;
+}
 /* The agent, with where it runs, at the right of the bar. */
 .ca-quick-agent {
   margin-left: auto;

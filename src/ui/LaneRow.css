@@ -31,6 +31,7 @@
 }
 .ca-chip.ca-snoozechip,
 .ca-chip.ca-quietchip,
+.ca-chip.ca-incognitochip,
 .ca-chip.ca-agentseenchip,
 .ca-chip.ca-doneafterchip,
 .ca-chip.ca-suggestedchip,
@@ -60,8 +61,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Quiet and Suggested say themselves by their icon, and the rest under the pointer. */
+/* Quiet and Suggested say themselves by their icon, and the rest under the pointer; so does
+   Incognito on a line of a list. */
 .ca-chip.ca-quietchip,
+.ca-chip.ca-incognitochip.is-brief,
 .ca-chip.ca-suggestedchip {
   padding: 0 5px;
 }

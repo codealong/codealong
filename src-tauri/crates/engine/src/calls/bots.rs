@@ -533,6 +533,7 @@ mod tests {
             from: Some("bot:b-arch".into()),
             helper: true,
             report: true,
+            incognito: false,
         };
         // Non-window callers cannot use the quick-panel start-under-bot path.
         let cmd_ctx = Ctx {

@@ -92,6 +92,7 @@ mod hibernate;
 mod hygiene;
 mod idle;
 pub mod improve_model;
+mod incognito;
 mod insights;
 pub mod install;
 mod jev;

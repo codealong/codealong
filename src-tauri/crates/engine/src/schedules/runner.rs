@@ -1502,6 +1502,7 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
         from: s.created_by.clone().filter(|k| s.bot.is_none() && board.session(k).is_some()),
         helper: false,
         report: false,
+        incognito: false,
     };
     Step::Start { spec }
 }

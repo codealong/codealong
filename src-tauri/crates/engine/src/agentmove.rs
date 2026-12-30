@@ -1220,7 +1220,7 @@ mod tests {
         assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW) && !q.has(key));
         drop(moving);
         // Made, its copy still to show itself (Codex, in a terminal).
-        let start = crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: NOW, helper: false, report: false, opens: Some("# Handoff".into()), terminal: true };
+        let start = crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: NOW, helper: false, report: false, opens: Some("# Handoff".into()), terminal: true, incognito: false };
         let handover = crate::origins::PendingHandover { keep: false, was_pinned: false, seen_through: None };
         let waits = crate::origins::Store { pending: vec![start], handovers: [(NOW, handover)].into(), ..Default::default() };
         assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &waits, NOW + 5 * 60_000) && !q.has(key));

@@ -1089,7 +1089,7 @@ mod tests {
     /// made again.
     #[test]
     fn an_edit_waits_for_its_face_and_keeps_what_changed_meanwhile() {
-        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(Board::default()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: None, active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(Board::default()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: None, active_archived: None, elsewhere: None, veiled: None, mock_ask: None, apart: Vec::new() };
         let was = Bot { id: "b-1".into(), name: "Kestrel".into(), slug: "kestrel".into(), prompt: "Watch the builds.".into(), ..Bot::default() };
         let options = BotOptions { prompt: Some("Watch the builds and the deploys.".into()), face: PictureArgs { draw: Some("a kestrel".into()), ..Default::default() }, ..Default::default() };
         let edit = Edit { id: was.id.clone(), name: None, options };

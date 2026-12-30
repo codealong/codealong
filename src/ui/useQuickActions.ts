@@ -21,6 +21,7 @@ import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
 import type { Attachment, Board, BotItem, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, TeammatePick, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
 import type { useStartPicks } from '../useStartChoice';
+import { cantBeIncognito } from './IncognitoBits';
 import { useAppStart } from './startInApp';
 import type { Heard } from './useQuickDictation';
 
@@ -322,17 +323,17 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
    *  or on a `prompt` of the panel's own (Switch to Codealong Dev?'s). */
   const start = (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip = false) => {
     if (hearingHere) return;
+    const { incognito } = picks;
+    const cant = cantBeIncognito(picks, deviceInfo, over?.lane);
+    if (cant) return setError(cant);
     if (appStart?.selected) {
       if (!over) void appStart.launch();
       return;
     }
     const whereLane = over?.lane ?? startLane;
     const sgChoice = over ? choiceForAgent(over.agent, over.newWorktree, over.only, over.lane) : null;
-    const targetAccount = sgChoice ? sgChoice.account : account;
-    const targetPlace = sgChoice ? sgChoice.placeNow : placeNow;
-    const targetModel = sgChoice ? sgChoice.modelNow : modelNow;
-    const targetEffort = sgChoice ? sgChoice.effortNow : effortNow;
-    const targetMakesWorktree = sgChoice ? sgChoice.makesWorktree : harnessMakesWorktree;
+    const target = sgChoice ?? { account, placeNow, modelNow, effortNow, makesWorktree: harnessMakesWorktree };
+    const { account: targetAccount, placeNow: targetPlace, modelNow: targetModel, effortNow: targetEffort, makesWorktree: targetMakesWorktree } = target;
     if (!whereLane || !targetAccount || !targetPlace) return;
     if (!over && addingNow) {
       setInfo(`Still adding ${addingNow.name}; start again in a moment.`);
@@ -342,7 +343,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const base = skillNow && harness && !over ? writtenFor(text, [skillNow.skill], harness) : text;
     const written = withAttachments(base, attached);
     const prompt = over?.prompt ?? withShots(written);
-    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), ...startUnderFields(over, startUnder) };
+    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), ...startUnderFields(over, startUnder), incognito };
     const allowBoundary = underBoundaryAllowed(over, startUnder, allowUnderBoundary);
     if (!over) noteDone({ kind: 'start', target: whereLane.id, newWorktree: newTree }, 'start-row');
     const targetOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
@@ -356,6 +357,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       clearPrompt();
       setTodoIds([]);
       setNewWorktree(false);
+      picks.setIncognito(false);
       setImprove(null);
       setError(null);
       setActiveKey(null);
@@ -367,11 +369,12 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const label = startingLabel(targetPlace, targetAccount, targetOnModel, whereLane, newTree, deviceInfo?.name ?? null);
     const id = Date.now();
     const to = opener ?? 'main';
-    const kept = { text, attached, todoIds, newWorktree, improve };
+    const kept = { text, attached, todoIds, newWorktree, incognito, improve };
     keepPrompt(fullPrompt);
     clearPrompt();
     setTodoIds([]);
     setNewWorktree(false);
+    picks.setIncognito(false);
     setImprove(null);
     setError(null);
     setActiveKey(null);
@@ -390,6 +393,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
           setAttached(kept.attached);
           setTodoIds(kept.todoIds);
           setNewWorktree(kept.newWorktree);
+          picks.setIncognito(kept.incognito);
           setImprove(kept.improve);
           setError(errorText(e));
         });

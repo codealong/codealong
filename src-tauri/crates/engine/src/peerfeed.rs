@@ -194,8 +194,11 @@ pub fn snapshot_with_archived_for(
     let schedules = board.shared_schedules.clone();
     let archived_counts = archived.lane_counts().clone();
     let archived_rev = board.archived_rev;
-    let has_boundaries = cfg.is_none_or(crate::boundary::any);
     let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };
+    // Another machine's agents are in no incognito group here, so one is kept as a boundary's is.
+    let kept = |s: &crate::model::Session| s.incognito.is_some() || cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account));
+    let has_boundaries = cfg.is_none_or(crate::boundary::any);
+    let keeps_any = has_boundaries || lanes.iter().flat_map(|l| &l.sessions).chain(archived.iter().map(|(_, s)| s)).any(|s| s.incognito.is_some());
 
     let mut snap = build_snapshot(
         board.generated_at,
@@ -225,7 +228,7 @@ pub fn snapshot_with_archived_for(
         for l in &mut out_lanes {
             l.detail = None;
             for s in &mut l.sessions {
-                if cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
+                if kept(s) {
                     crate::boundary::veil(s);
                 }
             }
@@ -233,7 +236,7 @@ pub fn snapshot_with_archived_for(
         out_lanes
     };
 
-    if needs_veiled_live && has_boundaries {
+    if needs_veiled_live && keeps_any {
         snap.veiled = Some(Box::new(build_snapshot(
             board.generated_at,
             device.clone(),
@@ -247,13 +250,13 @@ pub fn snapshot_with_archived_for(
     }
 
     let build_inline = |veil_untrusted: bool| {
-        let apply_veil = veil_untrusted && has_boundaries;
+        let apply_veil = veil_untrusted && keeps_any;
         let mut out_lanes = if apply_veil { veil_live() } else { lanes.clone() };
         let mut by_lane: HashMap<String, usize> = out_lanes.iter().enumerate().map(|(i, l)| (l.id.clone(), i)).collect();
         let mut seen_keys: Vec<HashSet<String>> = out_lanes.iter().map(|l| l.sessions.iter().map(|s| s.key.clone()).collect()).collect();
         for (lane, s) in archived.iter() {
             let mut s = shareable_session(s);
-            if apply_veil && cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
+            if apply_veil && kept(&s) {
                 crate::boundary::veil(&mut s);
             }
             s.pin = board.pinned.iter().position(|k| *k == s.key).map(|i| i as u32);
@@ -289,7 +292,7 @@ pub fn snapshot_with_archived_for(
     if needs_inline_trusted && !archived.is_empty() {
         snap.with_archived = Some(build_inline(false));
     }
-    if needs_inline_veiled && (!archived.is_empty() || has_boundaries) {
+    if needs_inline_veiled && (!archived.is_empty() || keeps_any) {
         snap.with_archived_veiled = Some(build_inline(true));
     }
     snap.bots = bots_of(board, cfg, has_boundaries);
@@ -2065,6 +2068,20 @@ mod tests {
         assert!(phone_s.chrome.is_some());
         assert_eq!(phone_s.browser_tabs.len(), 1);
         assert_eq!(phone_s.artifacts.len(), 1);
+    }
+
+    /// Another machine's agents are in no incognito group here, so it's sent what one says of itself
+    /// and none of its words, with no boundary set; your phone has it whole.
+    #[test]
+    fn an_incognito_sessions_words_stay_on_its_machine() {
+        let said = |key: &str, incognito: Option<&str>| Session { excerpt: Some("The balance is".into()), incognito: incognito.map(String::from), ..session(key, Status::Idle) };
+        let b = board(vec![lane("/p/work", vec![said("claude:atlas:kept", Some("claude:atlas:kept")), said("claude:atlas:plain", None)])]);
+        let snap = snapshot_with_archived_for(&b, &crate::archived::ArchivedIndex::default(), info("Book"), true, true, true, Some(&crate::config::Config::default()));
+        let knows: Vec<String> = codealong_peer::proto::KNOWS.into_iter().map(String::from).collect();
+        let sent = |trusted: bool| -> Vec<Option<String>> { Outbox::for_device_trusted(&knows, trusted).next(&snap).unwrap().lanes[0].sessions.iter().map(|s| s.excerpt.clone()).collect() };
+        let words = Some("The balance is".to_string());
+        assert_eq!(sent(false), [None, words.clone()]);
+        assert_eq!(sent(true), [words.clone(), words]);
     }
 
     /// What a PR's reviewer suggests you answer is its session's words: another Mac has them only

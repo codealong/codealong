@@ -553,6 +553,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         from: None,
         helper: false,
         report: false,
+        incognito: false,
     };
 
     // A bot's session handed over goes on as the bot's, with its tools; a copy kept beside it isn't.
@@ -2292,7 +2293,7 @@ mod tests {
         // where nothing says it was given up on, for its first moments. A copy kept beside it
         // isn't a move.
         let waits = |keep: bool, terminal: bool| {
-            let start = crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: now, helper: false, report: false, opens: Some("# Handoff".into()), terminal };
+            let start = crate::origins::Pending { from: key.into(), how: crate::model::OriginHow::Fork, lane: "/work".into(), account: "codex".into(), at: now, helper: false, report: false, opens: Some("# Handoff".into()), terminal, incognito: false };
             let handover = crate::origins::PendingHandover { keep, was_pinned: false, seen_through: None };
             crate::origins::Store { pending: vec![start], handovers: [(now, handover)].into(), ..Default::default() }
         };

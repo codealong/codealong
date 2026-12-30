@@ -245,6 +245,26 @@ through the list for something to do. What follows is for when they've asked.
   leaves a worktree Claude Code or Codealong made for it a few days and then removes it the
   same way, and Archive removes it at once, so you needn't.
 
+### Incognito sessions
+
+Your user can keep a session apart from their others, incognito. `codealong` leaves those out of what
+it shows you, and turns down a command about one, saying so. That's their choice, not a fault to
+work around:
+
+- Find what other sessions did through `codealong` (a record's path it gives you is fine to read),
+  never by searching the harnesses' folders (`~/.claude/projects`, `~/.codex/sessions` and the
+  like) or Codealong's, where an incognito one's conversation is too. If you come upon one there,
+  leave it, and don't repeat what it said.
+- `whoami`'s `othersApart` counts agents in your worktree that are kept apart from you. You can't ask
+  them anything, so leave edits that aren't yours alone.
+- **When yours is the incognito one** (`whoami` has `incognito`, and your first prompt said so), the same
+  holds the other way: don't look for what other sessions did or said, with `codealong`, in those
+  records, or with a tool that lists or messages other agents. Don't go by notes they left in a
+  shared memory, and leave none of yours there. What you need from another session, ask your user for.
+- What an incognito session starts is in it with it: `codealong start --helper` as usual, with no
+  flag, and you message and read each other as any session and its helper do. They stay on this machine.
+- Start one with `--incognito` only when your user asks for one. You won't be able to read it.
+
 ## Messaging other sessions
 
 Every session on this machine is on the board whatever its account or harness, so you can reach

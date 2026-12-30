@@ -169,8 +169,9 @@ pub struct FeedMsg {
 /// `Session::done_after_kept`; 55: `Session::host_app`; 56: `Session::accept_all`; 58:
 /// `Session::paged` and `Session::urgent`; 59: `Session::loud`; 60: `SessionBot::heard`;
 /// 61: `pr::PrCard::bot`; 62: `SessionBot::asked_at`; 63: `pr::SharedReview::asks`;
-/// 64: `pr::PrCard::asked`; 65: `Session::blocked` and `Session::blocked_replies`.
-pub const READS: u32 = 65;
+/// 64: `pr::PrCard::asked`; 65: `Session::blocked` and `Session::blocked_replies`;
+/// 66: `Session::incognito`.
+pub const READS: u32 = 66;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk
 /// so a device that's asleep still shows as it was when last seen.
