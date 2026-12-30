@@ -25,7 +25,7 @@ import { useLatest } from '../latest';
 import { kinWaits, originWord, workTree, type WorkRow } from '../lineage';
 import type { Lane, Session } from '../types';
 import { TeammateBadge } from './DeviceBadge';
-import { FlagChip } from './InsightBits';
+import { WaitChip } from './InsightBits';
 import { FinishedFold, KinIcon, KinList } from './KinList';
 import { LaneName } from './LaneName';
 import { chipHandlers, cx, Icon, SessionEmblem, SessionGlyph, STATUS_WORD, type ClickWait, type HoverHandlers } from './primitives';
@@ -215,7 +215,7 @@ function SessionLine({ row, under, goesOn, note, now, home, primary, acts }: { r
         <SessionEmblem emblem={s.emblem} of={s.key} size={14} />
         <span className="ca-sessinsp-kin-title">{s.title}</span>
         {row.from && <KinIcon how={row.from.how} />}
-        {kinWaits(s) && <FlagChip session={s} />}
+        {kinWaits(s) && <WaitChip session={s} />}
         {main && <span className="ca-psline-primary">primary</span>}
       </button>
       {theirs ? <TeammateBadge teammate={theirs} /> : lane.id !== home && <LaneName lane={lane} withDevice note={note} onShow={() => acts.onShowLane(lane)} onMenu={() => acts.onLaneMenu(lane)} />}

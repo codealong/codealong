@@ -117,6 +117,12 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`, o
   turn's error note as the latest step is a turn's end (`STEP_ENDS_TURN`, `steps_now`). A call that fails
   (7) hands its error to the model, which goes on (19 of 19 here); a canceled one (6) ended its
   turn every time (`STEP_CANCELED`). No step was ever interrupted (12).
+- A reply the safety filter blocks (2026-12-29, one conversation) is an error note too: "A response
+  attempt was blocked by content safety filters", which goes to the model with a request for another
+  answer, and is in the transcript. After the fifth in a row the turn ended on a note only the
+  database has, the filter's reason in it. `antigravity/mod.rs` (`BLOCKED`, `says_blocked`,
+  `FailedOn::Blocked`), and `antigravity/cache.rs` (`blocked_a_turn`), which looks at every note of
+  the conversation's, for a turn since doesn't unflag it.
 - Why a turn failed, from its note's payload (the error, Google's `google.rpc` details as JSON,
   the HTTP status): `antigravity/mod.rs` (`ERROR_SAID`, `ERROR_DETAILS`, `failed_of`, `FailedOn`),
   and what the board makes of it, `board/sessions.rs` (`antigravity_session`). Every turn that stopped

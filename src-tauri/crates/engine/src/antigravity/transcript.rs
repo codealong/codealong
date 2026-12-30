@@ -5,6 +5,7 @@ use super::Antigravity;
 use crate::harness::Ctx;
 use crate::model::Session;
 use crate::transcript::Page;
+use codealong_peer::api::BlockedReply;
 
 /* ---- A conversation's record: its steps as JSON lines ---- */
 
@@ -414,7 +415,10 @@ fn conversation_items_capped(v: &Value, output_max: usize) -> Vec<Item> {
             }
             out
         }
-        (_, "ERROR_MESSAGE") if !s.content.trim().is_empty() => vec![item(s.at, "note", s.content.trim())],
+        (_, "ERROR_MESSAGE") if !s.content.trim().is_empty() => {
+            let blocked = says_blocked(s.content.trim()).then(BlockedReply::default);
+            vec![Item { blocked, ..item(s.at, "note", s.content.trim()) }]
+        }
         ("MODEL", kind) if !ASIDES.contains(&kind) => {
             let (output, failed) = result_of(s.content, s.status);
             let answers = if output.starts_with("A1: ") { [(NUMBERED.to_string(), vec![output.clone()])].into() } else { Default::default() };
@@ -439,6 +443,9 @@ pub struct Tail {
     pub work: Vec<String>,
     /// Its latest step isn't a reply that ends a turn: your prompt, a call, or a call's result.
     pub turn_open: bool,
+    /// The replies its provider's safety filter blocked since your last prompt, as far back as this
+    /// reads.
+    pub blocked: u32,
 }
 
 /// Reads the end of a transcript. `own` is the conversation's folder, where a command that
@@ -474,6 +481,8 @@ pub(super) fn tail_of(text: &str, own: Option<&str>) -> Tail {
             out.open = s.calls.iter().filter(|c| !written.contains(&c.result_step)).cloned().collect();
         }
     }
+    let asked = steps.iter().rposition(|s| s.kind == "USER_INPUT").map_or(0, |i| i + 1);
+    out.blocked = steps[asked..].iter().filter(|s| s.kind == "ERROR_MESSAGE" && says_blocked(s.content.trim())).count() as u32;
     // The app's own notes to the model don't say where a turn stands.
     out.turn_open = steps.iter().rev().find(|s| s.kind == "USER_INPUT" || s.source == "MODEL").is_some_and(|s| s.kind != "PLANNER_RESPONSE" || !s.calls.is_empty());
     out

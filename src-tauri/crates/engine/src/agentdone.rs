@@ -417,7 +417,7 @@ fn still_running(s: &Session, entry: &DoneAfterEntry) -> bool {
 /// Whether `s` should stay held out of Your turn (`Session::reading`) while Jev reads its
 /// finished reply and auto-done runs. Returns the turn-end timestamp to hold from, or None.
 pub fn holds_while_finishing(s: &Session, entry: &DoneAfterEntry, now: i64) -> Option<i64> {
-    if !entry.archive || s.status != Status::Unread || s.archived || s.cut_short() || s.api_error.is_some() || moved_on_since(s, entry) || still_running(s, entry) {
+    if !entry.archive || s.status != Status::Unread || s.archived || s.cut_short() || s.api_error.is_some() || s.blocked.is_some() || moved_on_since(s, entry) || still_running(s, entry) {
         return None;
     }
     let ended = turn_ended_at(s);
@@ -453,6 +453,9 @@ pub fn follow_up_reason(lane: Option<&Lane>, s: &Session) -> Option<String> {
     }
     if s.api_error.is_some() {
         return Some("Its turn ended on an API error".into());
+    }
+    if s.blocked.is_some() {
+        return Some("Its provider’s safety filter ended its turn".into());
     }
     if crate::board::reply_asks(s) {
         return Some("Its last reply asked you something".into());
@@ -506,6 +509,9 @@ pub fn decide_entry(board: &Board, lane: Option<&Lane>, s: &Session, entry: &Don
     }
     if s.api_error.is_some() {
         return if entry.archive { Decision::Keep { why: "Its turn ended on an API error".into() } } else { Decision::Forget };
+    }
+    if s.blocked.is_some() {
+        return if entry.archive { Decision::Keep { why: "Its provider’s safety filter ended its turn".into() } } else { Decision::Forget };
     }
     if !entry.archive {
         return if s.live { Decision::End { archive: false } } else { Decision::Forget };
@@ -830,6 +836,13 @@ mod tests {
             waits.status = status;
             assert!(may(&b, Some("me"), &waits).unwrap_err().contains("waiting on its user"), "{status:?}");
         }
+        // But a helper its provider's safety filter stopped is, which no answer of yours takes on.
+        let mut blocked = adopted.clone();
+        blocked.status = Status::Error;
+        blocked.blocked = Some(crate::model::Blocked { at: 1, by: Some("Google".into()), said: "Blocked.".into() });
+        assert_eq!(may(&b, Some("me"), &blocked), Ok(Whose::Started));
+        blocked.helper = None;
+        assert!(may(&b, Some("me"), &Session { origin: started.origin.clone(), ..blocked }).unwrap_err().contains("waiting on its user"));
         // Nor one stopped on its account's sign-in, whose turn didn't end.
         let mut signed_out = started.clone();
         signed_out.status = Status::Idle;
@@ -1081,6 +1094,16 @@ mod tests {
         newer.last_prompt_at = NOW - 1_000;
         let b_newer = board(vec![newer.clone()]);
         assert_eq!(decide_entry(&b_newer, b_newer.lanes.first(), &newer, &entry, NOW, false), Decision::Forget);
+    }
+
+    #[test]
+    fn a_turn_a_safety_filter_ended_keeps_its_session_open() {
+        let entry = DoneAfterEntry { at: NOW - 30_000, archive: true, by_user: false, prompt_at: NOW - 90_000, ..Default::default() };
+        let blocked = Some(crate::model::Blocked { at: NOW - 5_000, by: Some("Anthropic".into()), said: "Opus 5.6 can't help with this.".into() });
+        let s = Session { last_prompt_at: NOW - 90_000, status_since: Some(NOW - 5_000), turn_ended: Some(NOW - 5_000), last_activity: NOW - 5_000, blocked, ..session("me", Status::Unread) };
+        let b = board(vec![s.clone()]);
+        assert_eq!(holds_while_finishing(&s, &entry, NOW), None);
+        assert!(matches!(decide_entry(&b, b.lanes.first(), &s, &entry, NOW, false), Decision::Keep { why } if why.contains("safety filter")));
     }
 
     #[test]

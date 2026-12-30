@@ -842,6 +842,12 @@ export function apiErrorWords(s: Pick<Session, 'apiError' | 'connectionLost'>, o
   return `${what}${then}`;
 }
 
+/** Whether its provider's safety filter ended a session's last turn and nothing has gone on since
+ *  (`Session.blocked`). */
+export function endedBlocked(s: Pick<Session, 'blocked' | 'status'>): boolean {
+  return !!s.blocked && s.status !== 'working';
+}
+
 /** Whether its account's sign-in was turned down at the end of its last turn, and nothing has gone
  *  on since (`Session.signedOut`). */
 export function endedSignedOut(s: Pick<Session, 'signedOut' | 'status'>): boolean {
@@ -884,6 +890,8 @@ export function sessionFlag(s: Session): InsightLabel | null {
   if (endedSignedOut(s)) return { label: 'Signed out', tone: 'bad', title: signedOutWords(s) };
   if (s.connectionLost && s.status !== 'working') return { label: 'Network error', tone: 'warn', title: apiErrorWords(s) };
   if (s.cutOff != null && s.status !== 'working') return { label: 'Cut off', tone: 'bad', title: cutOffWords() };
+  // Its Flagged chip says it, and why (blockedReplies.ts `flaggedLabel`).
+  if (endedBlocked(s)) return null;
   if (s.status === 'error') return { label: 'Error', tone: 'bad', title: s.apiError ? apiErrorWords(s) : 'It stopped with an error.' };
   // A turn that ended on one reads as finished (Claude Code's), so the list says what ended it.
   if (s.apiError && s.status !== 'working') return { label: 'API error', tone: 'warn', title: apiErrorWords(s) };

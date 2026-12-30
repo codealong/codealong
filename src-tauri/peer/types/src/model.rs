@@ -577,10 +577,20 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub cut_off: Option<i64>,
-    /// A provider refusal or content-policy error was recorded in this conversation. Kept
-    /// across later turns; absent on older peers.
+    /// Its provider's safety filter ended a turn of this conversation: a refusal or content-policy
+    /// error its harness recorded and didn't get past. Kept across later turns; absent on older
+    /// peers. A reply blocked that its agent went on from is `blocked_replies` instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flagged: bool,
+    /// Its last turn ended because its provider's safety filter blocked its reply, and nothing has
+    /// been said since. Not an `api_error`: the same request would be blocked again, so it isn't
+    /// one to try again at a click. None from machines before 2026-12-29.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<Blocked>,
+    /// Replies its provider's safety filter blocked since your last prompt, which its agent went
+    /// on from by itself. None from machines before 2026-12-29.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_replies: Option<BlockedReplies>,
     /// The model it's on, as its harness names it (`claude-opus-5-5`, `gpt-5.5`): the one its
     /// latest reply came from, or one it was switched to since. None where the harness doesn't
     /// say, and from Macs before 2026-10-06.
@@ -1037,8 +1047,13 @@ impl Session {
     /// Whether it waits on its user as an agent watching it hears (a helper's report, `codealong
     /// session wait`, the changes feed), and so isn't its agent's to mark done: it needs them or
     /// stopped on an error, or its account's sign-in was turned down, whose turn didn't end but
-    /// waits on a sign-in (theirs, unless it comes right by itself).
+    /// waits on a sign-in (theirs, unless it comes right by itself). Not a helper its provider's
+    /// safety filter stopped: no answer of theirs takes it on, and the part is its agent's to do or
+    /// give to another.
     pub fn waits_on_its_user(&self) -> bool {
+        if self.blocked.is_some() && self.helps_an_agent() {
+            return false;
+        }
         matches!(self.status, Status::Needs | Status::Error) || (self.signed_out.is_some() && self.status != Status::Working)
     }
 
@@ -1172,6 +1187,8 @@ impl Session {
             signed_out: None,
             cut_off: None,
             flagged: false,
+            blocked: None,
+            blocked_replies: None,
             model: None,
             effort: None,
             mode: None,
@@ -1373,6 +1390,36 @@ pub struct ApiError {
     /// What went wrong, in a line, in the harness's words ("529 Overloaded. This is a
     /// server-side issue, usually temporary.").
     pub said: String,
+}
+
+/// A turn its provider's safety filter ended, as its harness recorded it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Blocked {
+    /// When the turn ended.
+    pub at: i64,
+    /// The company whose filter it was ("Google"), where the session's model says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Why, in the harness's words, whole ("This request was blocked by Gemini's filters. They can
+    /// occasionally trigger by mistake…").
+    pub said: String,
+}
+
+/// Replies a provider's safety filter blocked in a turn that went on.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedReplies {
+    /// The company whose filter it was, where the session's model says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    pub times: u32,
+    /// The model its harness switched it to so that it could go on, by its id
+    /// (`claude-opus-4-8`), where it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_to: Option<String>,
 }
 
 /// A turn its account's sign-in was turned down for, as its harness recorded it.

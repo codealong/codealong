@@ -80,6 +80,8 @@ struct Observation {
     owner: String,
     event: Event,
     activity: i64,
+    /// Its provider's safety filter ended that turn.
+    blocked: bool,
 }
 
 /// Only a caught-up machine may announce a turn. Never trust a title or excerpt supplied by
@@ -95,7 +97,7 @@ fn observe(me: &str, device: &str, s: &Session) -> Option<Observation> {
     } else if s.last_prompt_at > 0 {
         Event::Ended(s.key.clone(), s.last_prompt_at)
     } else { return None };
-    Some(Observation { ticket, device: device.into(), owner: owner.into(), event, activity: s.last_activity })
+    Some(Observation { ticket, device: device.into(), owner: owner.into(), event, activity: s.last_activity, blocked: s.blocked.is_some() })
 }
 
 impl Event {
@@ -123,6 +125,8 @@ impl Receipt {
         let (helper, news) = match &o.event {
             Event::Active(..) => return None,
             Event::Waiting(key, _) => (key, News::OnUser(None)),
+            // Whose filter, and whether messages still reach it, are that machine's to say.
+            Event::Ended(key, _) if o.blocked => (key, News::Blocked { by: None, reachable: true }),
             Event::Ended(key, _) => (key, News::Ended),
         };
         let key = helper.strip_prefix(&remote_key(&self.device, ""))?;
@@ -202,6 +206,7 @@ fn reconcile(engine: &Handle, seen: &[Observation], cached: &mut Option<(Vec<Obs
         let Some(r) = receipts.get_mut(&o.ticket) else { continue };
         let Some(job) = r.job(&board, o) else { continue };
         let already_sent = match &o.event {
+            Event::Ended(..) if o.blocked => false,
             Event::Ended(key, prompt) => crate::chatter::last_sent(key, &r.owner).is_some_and(|at| helpers::reported_at(at, *prompt, o.activity)),
             Event::Active(..) | Event::Waiting(_, _) => false,
         };
@@ -278,6 +283,10 @@ mod tests {
         let job = r.job(&board, &o).unwrap();
         assert_eq!(job.session, "new");
         assert!(helpers::words(&job.notes).contains(&h.key));
+        // One its provider's filter stopped is told of as that, whatever it last showed as.
+        let blocked = Session { status: Status::Error, blocked: Some(crate::model::Blocked { at: 50, by: Some("$(other)".into()), said: "No.".into() }), ..h.clone() };
+        let told = r.job(&board, &observe("home", "worker", &blocked).unwrap()).unwrap();
+        assert_eq!(told.notes[0].news, News::Blocked { by: None, reachable: true });
         r.last.insert(o.event.key().into(), o.event.clone());
         let fork = Event::Ended("@worker:claude:acct:fork".into(), 42);
         assert!(r.job(&board, &Observation { event: fork.clone(), ..o.clone() }).is_some());

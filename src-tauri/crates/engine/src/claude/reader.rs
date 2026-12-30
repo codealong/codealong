@@ -97,7 +97,7 @@ impl Reader {
                 continue;
             }
             let Some(from) = self.moved_copy(&a.name, origins.origin_of(key)) else { continue };
-            let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, ..from.transcript.1.clone() };
+            let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, blocked: None, ..from.transcript.1.clone() };
             let seen_at = look.seen.seen_at(&from.key).max(look.seen.seen_at(key));
             let Some(mut s) = session::claude_session(a, None, Some(&info), seen_at, look.now, &session::Quiet::default()) else { continue };
             if s.last_activity < look.since && !pinned.contains(id) {
@@ -617,7 +617,7 @@ pub(super) fn subagent_activity(transcript: &Path, session_id: &str) -> Option<i
 /// the parent transcript's `custom-title` / `agent-name`.
 pub(super) fn borrowed_transcript_info(t: &TranscriptInfo, reg: Option<&RegistryEntry>) -> Option<TranscriptInfo> {
     let own_name = reg.is_some_and(|r| matches!(r.name_source.as_deref(), Some("user") | Some("peer")) && r.name.is_some());
-    let clear_error = t.limit.is_some() || t.connection_lost.is_some() || t.api_error.is_some() || t.signed_out.is_some();
+    let clear_error = t.limit.is_some() || t.connection_lost.is_some() || t.api_error.is_some() || t.signed_out.is_some() || t.blocked.is_some();
     let clear_title = own_name && (t.title.is_some() || t.agent_name.is_some());
     if !clear_error && !clear_title {
         return None;
@@ -627,6 +627,7 @@ pub(super) fn borrowed_transcript_info(t: &TranscriptInfo, reg: Option<&Registry
         connection_lost: None,
         api_error: None,
         signed_out: None,
+        blocked: None,
         title: if own_name { None } else { t.title.clone() },
         agent_name: if own_name { None } else { t.agent_name.clone() },
         ..t.clone()

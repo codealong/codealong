@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::conversation::{line_peer, sent_from_codealong};
+use super::refusals::{self, Refusals};
 use crate::model::{ApiError, QueuedMessage, SessionLimit};
 use crate::util::{code, command_dir, file_name, note_work, one_line, parse_rfc3339_ms, read_head, read_tail, resolve, scan_lines_back, without_cd, work_before};
 
@@ -191,8 +192,14 @@ pub struct TranscriptInfo {
     /// The sign-in the account was turned down for that ended the last turn (`signed_out_of`),
     /// until a reply or a prompt of yours comes after.
     pub signed_out: Option<ApiError>,
-    /// A provider refusal anywhere in the conversation, including before the current tail.
+    /// A provider refusal ended a turn anywhere in the conversation, including before the current
+    /// tail (`refusals::ended`).
     pub flagged: bool,
+    /// The refusal the last turn ended on (`refusals::blocked_of`), until it's told to go on, or a
+    /// reply or a prompt of yours comes after.
+    pub blocked: Option<ApiError>,
+    /// The replies refused since your last prompt that it went on after.
+    pub refusals: Refusals,
     /// When the last turn last did something, while it hasn't ended (`turn_step`). A session
     /// whose process is gone with one was cut off partway through it.
     pub unfinished: Option<i64>,
@@ -411,7 +418,11 @@ pub fn parse_transcript(path: &Path, mtime: i64, prev: Option<Parsed>) -> Option
     // ran in, it takes the folder from the turns its tail starts, else from before it, else
     // keeps the head's.
     if fresh && (info.last_prompt_at.is_none() || !state.cwd_said) {
-        let (at, cwd) = prompt_before(path, tail.start);
+        let (at, cwd, refused) = prompt_before(path, tail.start);
+        // Those before the tail are the same turn's where no prompt in the tail began another.
+        if !state.cwd_said {
+            info.refusals = std::mem::take(&mut info.refusals).after(refused);
+        }
         info.last_prompt_at = info.last_prompt_at.or(at);
         if let Some(cwd) = cwd.filter(|_| !state.cwd_said) {
             info.cwd = cwd;
@@ -437,7 +448,7 @@ pub fn parse_transcript(path: &Path, mtime: i64, prev: Option<Parsed>) -> Option
     }
     info.flagged |= was_flagged;
     if fresh && !info.flagged {
-        info.flagged = crate::providerflags::before(path, flag_from, tail.start, &["\"refusal\"", "\"dlp_request_denied\"", "\"safety_monitor_blocked\""], flagged);
+        info.flagged = crate::providerflags::before(path, flag_from, tail.start, &refusals::ENDED_MARKERS, refusals::ended);
     }
     state.offset = tail.end;
     if info.last_ts == 0 {
@@ -481,10 +492,15 @@ fn line_work(line: &str, cwd: &str) -> Vec<String> {
 
 /// Reading backwards from `end` (a line start): when the last prompt you typed (or message you
 /// sent while it worked) was sent, and the folder the latest prompt that started a turn was sent
-/// in, yours or not (a message Codealong resumed it with: `not_your_prompt`).
-fn prompt_before(path: &Path, end: u64) -> (Option<i64>, Option<String>) {
+/// in, yours or not (a message Codealong resumed it with: `not_your_prompt`). With them, the
+/// replies refused since that latest prompt.
+fn prompt_before(path: &Path, end: u64) -> (Option<i64>, Option<String>, Refusals) {
     let (mut at, mut cwd) = (None, None);
+    let (mut refused, mut begun) = (Vec::new(), false);
     scan_lines_back(path, 0, end, |line| {
+        if !begun && Refusals::may_hold(line) {
+            refused.extend(serde_json::from_str::<Value>(line).ok());
+        }
         // Most lines are tool calls and their results; only a prompt, or a message you sent
         // while it worked, can pass these checks.
         let typed = line.contains("\"type\":\"user\"") && !line.contains("\"tool_use_id\"");
@@ -495,6 +511,7 @@ fn prompt_before(path: &Path, end: u64) -> (Option<i64>, Option<String>) {
         if !(you_typed(&v) || you_sent_while_working(&v)) {
             return false;
         }
+        begun |= you_typed(&v);
         if cwd.is_none() {
             cwd = str_of(&v, "cwd").filter(|c| !c.is_empty());
         }
@@ -504,7 +521,10 @@ fn prompt_before(path: &Path, end: u64) -> (Option<i64>, Option<String>) {
         at = str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms);
         at.is_some()
     });
-    (at, cwd)
+    // Read last first; counted in the order they came.
+    let mut refusals = Refusals::default();
+    refused.iter().rev().for_each(|v| refusals.step(v));
+    (at, cwd, refusals)
 }
 
 /// When the latest input before `end` (a line start) came (`brings_input`), reading backwards.
@@ -610,16 +630,6 @@ pub fn parse_lines(head: &str, tail: &str) -> TranscriptInfo {
     info
 }
 
-/// Claude records classifier refusals as assistant messages with `stop_reason: "refusal"`,
-/// including its synthetic "safeguards flagged this session" API error (2.1.303). A quoted
-/// warning, tool result or a subagent's old inline reply isn't this session being flagged.
-pub(super) fn flagged(v: &Value) -> bool {
-    v.get("type").and_then(Value::as_str) == Some("assistant")
-        && v.get("isSidechain").and_then(Value::as_bool) != Some(true)
-        && (v.pointer("/message/stop_reason").and_then(Value::as_str) == Some("refusal")
-            || matches!(v.get("apiError").and_then(Value::as_str), Some("dlp_request_denied" | "safety_monitor_blocked")))
-}
-
 /// Titles, the last prompt, activity and pending tool calls from transcript lines.
 pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) {
     let open_tools = &mut state.open_tools;
@@ -628,7 +638,8 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
         if is_synthetic_placeholder(&v) {
             continue;
         }
-        info.flagged |= flagged(&v);
+        info.flagged |= refusals::ended(&v);
+        info.refusals.step(&v);
         let kind = v.get("type").and_then(Value::as_str);
         let ts = str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms);
         match compaction_step(&v) {
@@ -673,6 +684,7 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
             Some("continued-in") => {
                 info.continued_in = str_of(&v, "continuedInSessionId").filter(|id| !id.is_empty());
             }
+            Some("system") if refusals::fallback(&v).is_some() => info.blocked = None,
             // A compaction leaves the context its summary: what's left until the next reply says.
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
                 info.context = v.pointer("/compactMetadata/postTokens").and_then(Value::as_u64).filter(|t| *t > 0);
@@ -707,6 +719,7 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
                 info.connection_lost = connection_lost_at(&v);
                 info.api_error = api_error_of(&v);
                 info.signed_out = signed_out_of(&v);
+                info.blocked = refusals::blocked_of(&v);
                 // A subagent's reply, in transcripts from before their own logs, is its model and
                 // its context, not this session's.
                 let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
@@ -771,8 +784,13 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
                 if let Some(e) = said.and_then(effort_set) {
                     info.effort = e;
                 }
+                if refusals::retry_words(&v).is_some() {
+                    info.blocked = None;
+                }
                 if you_typed(&v) {
                     info.limit = None;
+                    info.blocked = None;
+                    info.refusals = Refusals::default();
                     info.connection_lost = None;
                     info.api_error = None;
                     info.signed_out = None;
@@ -932,11 +950,11 @@ pub(super) fn connection_lost_at(v: &Value) -> Option<i64> {
 /// unavailable), 11 `invalid_request`s, the safeguards' flags, and 9 `authentication_failed`s
 /// ("Login expired · Please run /login"). Left out: a usage limit's refusal (`limit_of`), said
 /// apart; a sign-in that needs `/login`, which trying again doesn't mend (`signed_out_of`); a
-/// request the API turned down for what it held (`flagged`), which shouldn't go again at a click;
-/// and a subagent's.
+/// request the API turned down for what it held (`refusals::refused`), which shouldn't go again at
+/// a click and is said apart (`refusals::blocked_of`); and a subagent's.
 pub(super) fn api_error_of(v: &Value) -> Option<ApiError> {
     let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
-    if v.get("isApiErrorMessage").and_then(Value::as_bool) != Some(true) || sidechain || limit_of(v).is_some() || flagged(v) {
+    if v.get("isApiErrorMessage").and_then(Value::as_bool) != Some(true) || sidechain || limit_of(v).is_some() || refusals::refused(v) {
         return None;
     }
     if matches!(v.get("error").and_then(Value::as_str), Some("authentication_failed" | "invalid_request")) {
@@ -1252,7 +1270,7 @@ fn output_file(said: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-fn str_of(v: &Value, key: &str) -> Option<String> {
+pub(super) fn str_of(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(String::from)
 }
 
@@ -1971,19 +1989,9 @@ pub(super) mod tests {
     use crate::claude::peer::FROM_YOU;
 
     #[test]
-    fn provider_flags_are_structured_sticky_and_found_before_the_tail() {
+    fn provider_flags_are_sticky_and_found_before_the_tail() {
         use serde_json::json;
-        let refusal = json!({"type":"assistant","message":{"stop_reason":"refusal","content":[]}});
-        assert!(flagged(&refusal));
-        for api_error in ["dlp_request_denied", "safety_monitor_blocked"] {
-            assert!(flagged(&json!({"type":"assistant","apiError":api_error,"message":{"content":[]}})));
-        }
-        for other in [
-            json!({"type":"assistant","isSidechain":true,"message":{"stop_reason":"refusal"}}),
-            json!({"type":"user","message":{"stop_reason":"refusal"}}),
-            json!({"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"The safeguards flagged this session."}]}}),
-            json!({"type":"assistant","isApiErrorMessage":true,"error":"rate_limit"}),
-        ] { assert!(!flagged(&other), "{other}"); }
+        let refusal = refusals::tests::over();
         let dir = crate::fixtures::scratch("provider-flags-claude");
         let path = dir.join("s.jsonl");
         let padding = json!({"type":"user","message":{"content":[{"type":"tool_result","content":"x".repeat(300_000)}]}});
@@ -1998,13 +2006,46 @@ pub(super) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// As it was found (2026-12-29): a helper refused once was told to go on, refused again and
+    /// switched to another model, and worked on for a quarter of an hour. Flagged for it, it got
+    /// none of what the session it worked for sent it.
+    #[test]
+    fn a_refusal_it_went_on_after_is_counted_until_your_next_prompt_and_doesnt_flag_it() {
+        use refusals::tests::{over, retry, stopped, switched};
+        use serde_json::json;
+        let read = |lines: &[&Value]| parse_lines(HEAD, &lines.iter().map(|v| format!("{v}\n")).collect::<String>());
+        let prompt = json!({"type":"user","timestamp":"2026-12-20T09:59:00.000Z","cwd":"/r","message":{"content":"Check the parser"}});
+        let reply = json!({"type":"assistant","timestamp":"2026-12-20T10:01:00.000Z","message":{"id":"m9","stop_reason":"end_turn","content":[{"type":"text","text":"Checked."}]}});
+        let (stopped, retry, switched, over) = (stopped("m1"), retry(), switched(), over());
+
+        let went_on = read(&[&prompt, &stopped, &retry, &switched, &reply]);
+        assert_eq!((went_on.flagged, went_on.blocked.is_some()), (false, false));
+        assert_eq!((went_on.refusals.times, went_on.refusals.switched_to.as_deref()), (2, Some("claude-opus-4-8")));
+        assert_eq!(read(&[&prompt, &stopped, &retry, &reply, &prompt]).refusals, Refusals::default(), "your next prompt starts afresh");
+        // Told to go on, it's at it again; refused for good, that's what its turn ended on.
+        assert_eq!(read(&[&prompt, &stopped, &retry]).blocked, None);
+        let ended = read(&[&prompt, &stopped, &retry, &over]);
+        assert!(ended.flagged && ended.blocked.is_some_and(|b| b.said.starts_with("Opus 5.6 can't help with this.")));
+        let since = read(&[&prompt, &over, &prompt, &reply]);
+        assert!(since.flagged && since.blocked.is_none(), "the flag stays, the block is behind it");
+
+        // A turn longer than the tail: what was refused before that is found, and only this turn's.
+        let dir = crate::fixtures::scratch("refusals-before-the-tail");
+        let path = dir.join("s.jsonl");
+        let padding = json!({"type":"user","message":{"content":[{"type":"tool_result","content":"x".repeat(300_000)}]}});
+        std::fs::write(&path, format!("{HEAD}{prompt}\n{stopped}\n{retry}\n{prompt}\n{stopped}\n{retry}\n{switched}\n{padding}\n{reply}\n")).unwrap();
+        let info = parse_transcript(&path, 1, None).unwrap().1;
+        assert_eq!((info.refusals.times, info.refusals.switched_to.as_deref(), info.flagged), (2, Some("claude-opus-4-8"), false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn provider_flags_survive_large_append_gaps() {
         use serde_json::json;
         use std::io::Write;
         let dir = crate::fixtures::scratch("provider-flags-claude-gaps");
         let path = dir.join("s.jsonl");
-        let refusal = json!({"type":"assistant","message":{"stop_reason":"refusal","content":[]}});
+        let refusal = refusals::tests::over();
         let later = json!({"type":"assistant","message":{"stop_reason":"end_turn","content":[]}});
         let padding = json!({"type":"user","message":{"content":[{"type":"tool_result","content":"x".repeat(300_000)}]}});
         std::fs::write(&path, format!("{HEAD}{later}\n")).unwrap();

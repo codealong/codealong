@@ -36,6 +36,20 @@ describe('summarizeTools', () => {
   });
 });
 
+describe('rowsOf', () => {
+  it('folds replies a safety filter blocked in a row into one line, with the model it was switched to', () => {
+    const blocked = (more = {}) => step('note', { blocked: { by: 'Anthropic', ...more } });
+    const rows = rowsOf([step('you'), blocked(), blocked({ switchedTo: 'claude-opus-4-8' }), step('agent'), blocked(), step('note')]);
+    expect(rows.map((r) => (r.kind === 'item' ? [r.item.kind, r.times, r.item.blocked?.switchedTo] : r.kind))).toEqual([
+      ['you', undefined, undefined],
+      ['note', 2, 'claude-opus-4-8'],
+      ['agent', undefined, undefined],
+      ['note', undefined, undefined],
+      ['note', undefined, undefined],
+    ]);
+  });
+});
+
 describe('formatWorked', () => {
   it('formats short and long turn durations concisely', () => {
     expect(formatWorked(500)).toBeNull();

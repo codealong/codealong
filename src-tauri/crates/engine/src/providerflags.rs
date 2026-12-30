@@ -3,6 +3,8 @@
 //! settings reload. Reader scans flush together through store.rs, merging with other processes.
 //! A changed file identity, truncation or same-length rewrite starts over. Bump the filename
 //! when the harnesses' flag rules change, so an older negative result cannot hide a new signal.
+//! v2 (2026-12-29) flags only a refusal that ended its turn, where v1 flagged one its agent went on
+//! after too: what v1 found unflagged still is, so only what it flagged is read again (`from_v1`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -53,11 +55,26 @@ struct Cache {
     pending: Entries,
 }
 
-fn path() -> PathBuf { crate::config::support_dir().join("provider-flags-v1.json") }
+fn path() -> PathBuf { crate::config::support_dir().join("provider-flags-v2.json") }
 
 fn cache() -> &'static Mutex<Cache> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(Cache { entries: crate::store::load_whole(&path(), WHAT), ..Cache::default() }))
+    CACHE.get_or_init(|| Mutex::new(load(&path(), &crate::config::support_dir().join("provider-flags-v1.json"))))
+}
+
+/// What's kept in `path`, or, until that's written, what `v1` found.
+fn load(path: &Path, v1: &Path) -> Cache {
+    if path.exists() {
+        return Cache { entries: crate::store::load_whole(path, WHAT), ..Cache::default() };
+    }
+    let entries = from_v1(crate::store::load_whole(v1, WHAT));
+    // To be written whole with the first scan's: the next launch reads only `path`.
+    Cache { pending: entries.clone(), entries }
+}
+
+fn from_v1(mut entries: Entries) -> Entries {
+    entries.retain(|_, e| !e.flagged);
+    entries
 }
 
 pub fn before(path: &Path, floor: u64, end: u64, markers: &[&str], flagged: impl Fn(&serde_json::Value) -> bool) -> bool {
@@ -149,6 +166,25 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert!(save(&path, &entries).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_what_v1_flagged_is_read_again() {
+        let dir = crate::store::test_dir("provider-flag-v1");
+        let (v1, v2) = (dir.join("v1.json"), dir.join("v2.json"));
+        let (clear, flagged) = (dir.join("atlas.jsonl"), dir.join("kestrel.jsonl"));
+        let entry = |flagged| Entry { stamp: stamp(100, 1), end: 80, flagged };
+        for key in [&clear, &flagged] {
+            std::fs::write(key, "").unwrap();
+        }
+        save(&v1, &Entries::from([(clear.clone(), entry(false)), (flagged.clone(), entry(true))])).unwrap();
+        let cache = Mutex::new(load(&v2, &v1));
+        assert_eq!(cache.lock().unwrap().entries, Entries::from([(clear.clone(), entry(false))]));
+        // The first write holds them all, so the next launch, which reads only v2, has them.
+        flush_cache(&cache, |pending| save(&v2, pending));
+        save(&v1, &Entries::from([(clear.clone(), entry(true))])).unwrap();
+        assert_eq!(load(&v2, &v1).entries, Entries::from([(clear, entry(false))]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

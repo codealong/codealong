@@ -19,6 +19,37 @@ describe('SessionBlocker', () => {
     el.remove();
   });
 
+  it('says whose safety filter ended a turn and why, and offers to move it without a Try again', () => {
+    const said = 'This request was blocked by Gemini’s filters. They can occasionally trigger by mistake on safe coding queries.';
+    const session = fx.session({ status: 'error', flagged: true, blocked: { at: fx.NOW - 12 * 60_000, by: 'Google', said } });
+    const lane = fx.lane({ sessions: [session] });
+    expect(sessionActions(lane, session, { onOpen: () => {}, run: async () => {} } as unknown as Parameters<typeof sessionActions>[2]).tryAgain).toBeUndefined();
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const move = vi.fn();
+    const show = (over: Partial<typeof session>, onMove?: () => void) => act(() => root.render(<SessionBlocker session={{ ...session, ...over }} now={fx.NOW} onMove={onMove} />));
+    show({}, move);
+    const text = (sel: string) => el.querySelector(sel)?.textContent;
+    expect(text('.ca-blocker-title')).toBe('Blocked by Google’s safety filter');
+    expect(text('.ca-blocker-when')).toBe('12m ago');
+    expect(text('.ca-blocker-detail')).toBe(said);
+    expect(text('.ca-blocker-note')).toBe('Trying again would likely be blocked too. Ask in other words, or move it to another provider.');
+    expect(actionButtons(el).map((b) => b.textContent)).toEqual(['Move…']);
+    act(() => actionButtons(el)[0].click());
+    expect(move).toHaveBeenCalledTimes(1);
+    // Where it can't move, and where nothing says whose filter it was.
+    show({ blocked: { at: fx.NOW, said: '' } });
+    expect(text('.ca-blocker-title')).toBe('Blocked by its provider’s safety filter');
+    expect(text('.ca-blocker-note')).toContain('or start it on another provider.');
+    expect(el.querySelector('.ca-blocker-detail')).toBeNull();
+    expect(actionButtons(el)).toEqual([]);
+    // Sent something since, it works again.
+    show({ status: 'working' }, move);
+    expect(el.querySelector('.ca-blocker')).toBeNull();
+    act(() => root.unmount());
+    el.remove();
+  });
+
   it('shows a structured red API error card with copyable detail, note, and primary Try again last', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);

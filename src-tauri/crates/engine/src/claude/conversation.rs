@@ -9,9 +9,11 @@ use serde_json::Value;
 use super::ClaudeCode;
 use super::asks::REFUSED_SAYING;
 use super::peer::{FROM_CODEALONG, FROM_YOU};
+use super::refusals;
 use super::registry::session_entry;
 use super::transcript::{comment_in, comment_quote, is_synthetic_placeholder, prompt_words, ran_a_turn, tool_request, typed_text, unmarked_command, without_context, you_typed, INTERRUPTED, SEND_FILE};
 use crate::harness::Link;
+use codealong_peer::api::BlockedReply;
 use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{one_line, parse_rfc3339_ms, read_line_at, read_range, scan_lines_back, unescape_html};
 use super::{live, record};
@@ -64,7 +66,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                 return vec![item(at, "you", "")];
             }
             if flag("isMeta") {
-                return Vec::new();
+                return refusal_note(v, at).into_iter().collect();
             }
             tool_result_items(v, at, output_max)
         }
@@ -87,6 +89,8 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                 return Vec::new();
             }
             let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
+            let refused = refusals::refused(v);
+            let blocked = refused.then(BlockedReply::default);
             let mut out = Vec::new();
             for p in parts {
                 match p.get("type").and_then(Value::as_str) {
@@ -95,7 +99,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                         if !t.is_empty() {
                             // What ended its turn, which Claude Code writes as a reply of the agent's.
                             let failed = v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true);
-                            out.push(Item { failed, refused: super::transcript::flagged(v), ..item(at, "agent", t) });
+                            out.push(Item { failed, refused, blocked: blocked.clone(), ..item(at, "agent", t) });
                         }
                     }
                     Some("tool_use") => {
@@ -111,6 +115,7 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
                             sent: if name == SEND_FILE { sent_of(&input, v.get("cwd").and_then(Value::as_str).unwrap_or("")) } else { None },
                             file: file_of(name, &input, v.get("cwd").and_then(Value::as_str).unwrap_or("")),
                             shell,
+                            blocked: blocked.clone(),
                             // The line's folder is the shell's, where the command ran.
                             cwd: shell.then(|| v.get("cwd").and_then(Value::as_str).map(String::from)).flatten(),
                             ..item(at, "tool", tool_request(name, &input))
@@ -125,10 +130,20 @@ fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item>
         // delivered, it follows as that session's.
         Some("system") => match super::held::hold_of(v) {
             Some(super::held::Hold::Held(h)) => vec![item(at, "note", format!("Held message from {}", h.from))],
-            _ => Vec::new(),
+            _ => refusal_note(v, at).into_iter().collect(),
         },
         _ => Vec::new(),
     }
+}
+
+/// Claude Code having its agent go on after a reply of its was refused, in the words it says that
+/// in: to the agent where it's told to try again, to you where it's switched to another model.
+fn refusal_note(v: &Value, at: i64) -> Option<Item> {
+    let (switched_to, words) = match refusals::fallback(v) {
+        Some((to, words)) => (Some(to.to_string()), words),
+        None => (None, refusals::retry_words(v)?),
+    };
+    Some(Item { blocked: Some(BlockedReply { switched_to, by: None }), ..item(at, "note", words) })
 }
 
 /// The `tool_result` items on a `user` transcript line, with their answers, artifact links, and
@@ -1516,6 +1531,21 @@ mod tests {
             let items = conversation_items(&v, 10);
             assert_eq!(items.iter().map(|i| (i.failed, i.refused)).collect::<Vec<_>>(), [marks], "{v}");
         }
+    }
+
+    /// What's left of a reply it refused, and the error a refusal ends its turn on, are marked, so a
+    /// window doesn't take either for its agent going on.
+    #[test]
+    fn a_refusal_it_goes_on_after_is_a_note_of_its_own() {
+        use crate::claude::refusals::tests::{over, retry, stopped, switched};
+        let notes = |v: &Value| conversation_items(v, 9).into_iter().map(|i| (i.kind, i.failed, i.blocked.map(|b| b.switched_to))).collect::<Vec<_>>();
+        assert_eq!(notes(&stopped("m1")), [], "it had said nothing yet");
+        assert_eq!(notes(&retry()), [("note", false, Some(None))]);
+        assert_eq!(notes(&switched()), [("note", false, Some(Some("claude-opus-4-8".to_string())))]);
+        assert_eq!(notes(&over()), [("agent", true, Some(None))]);
+        let mut partly = stopped("m2");
+        partly["message"]["content"] = serde_json::json!([{ "type": "text", "text": "I have enough to start." }]);
+        assert_eq!(notes(&partly), [("agent", false, Some(None))]);
     }
 
     #[test]

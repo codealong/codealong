@@ -952,7 +952,7 @@ continue_when_lifted = true    # tell a session still stopped at its limit to ca
 use_expiring_resets = true     # use a limit reset an account holds an hour before it expires, unless you say to let it go (Settings › Automation)
 
 [sessions]
-block_flagged_sessions = true # block automatic messages, resumes and account moves after a recorded provider flag (Settings › Automation)
+block_flagged_sessions = true # block automatic messages, resumes and account moves once its provider's safety filter ended a turn (Settings › Automation)
 continue_after_network_error = true  # tell a session a lost connection stopped to carry on once it's back (Settings › Automation)
 continue_after_sign_in = true  # tell a session its account's sign-in stopped to carry on once the account is signed in again (Settings › Automation)
 continue_after_restart = true  # tell a session Codealong runs to carry on when Codealong quitting cut off its turn (Settings › Automation)

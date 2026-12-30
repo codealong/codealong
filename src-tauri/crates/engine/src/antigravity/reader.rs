@@ -100,6 +100,7 @@ impl Reader {
                     c.latest_step_at = old.latest_step_at;
                     c.mode = old.mode.clone();
                     c.failed = old.failed.clone();
+                    c.flagged = old.flagged;
                     c.model = old.model.clone();
                     if want_steps_now {
                         let now = cache::steps_now(&c.dir, &c.id);

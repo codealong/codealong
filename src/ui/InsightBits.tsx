@@ -2,8 +2,9 @@
 // read of them (insights.ts), Jev's or an agent's tag: how far the work got, how risky a waiting
 // command looks, and a worktree that looks finished.
 
+import { blockedLabel, flaggedLabel } from '../blockedReplies';
 import { endingLabel, finishedLabel, landingLabel, riskLabel, type InsightLabel } from '../insights';
-import { sessionFlag } from '../lanes';
+import { endedBlocked, sessionFlag } from '../lanes';
 import type { Lane, Session } from '../types';
 import { Chip, Icon } from './primitives';
 
@@ -21,8 +22,16 @@ export function FlagChip({ session }: { session: Session }) {
   return l ? <Insight l={l} /> : null;
 }
 
+/** That a safety filter ended a turn of its conversation, or that it blocked replies in this one
+ *  which its agent went on from. */
 export function ProviderFlagChip({ session }: { session: Session }) {
-  return session.flagged ? <Insight l={{ label: 'Flagged', tone: 'bad', title: 'The provider flagged a message in this conversation. Automatic messages, resumes and account moves are blocked by default in Settings › Automation. You can still reply yourself.' }} /> : null;
+  const l = flaggedLabel(session) ?? blockedLabel(session);
+  return l ? <Insight l={l} /> : null;
+}
+
+/** What a session listed under another waits on you for, where its row has no other chips. */
+export function WaitChip({ session }: { session: Session }) {
+  return endedBlocked(session) ? <ProviderFlagChip session={session} /> : <FlagChip session={session} />;
 }
 
 /** The session's risk while it waits on you; else that it's finished; else how its turn leaves

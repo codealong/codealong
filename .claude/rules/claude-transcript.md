@@ -2,6 +2,7 @@
 paths:
   - "src-tauri/crates/engine/src/claude/reader.rs"
   - "src-tauri/crates/engine/src/claude/transcript.rs"
+  - "src-tauri/crates/engine/src/claude/refusals.rs"
   - "src-tauri/crates/engine/src/claude/conversation.rs"
   - "src-tauri/crates/engine/src/claude/turns.rs"
   - "src-tauri/crates/engine/src/claude/names.rs"
@@ -208,10 +209,14 @@ this Mac's transcripts; read it before changing how a transcript is read (`claud
   saying something, so it keeps its tag and suggested replies: `claude/transcript.rs`
   (`TranscriptInfo::ended_at`, `ends_turn`), `board/overlays.rs` (`moved_on`). Read as a turn, it took
   them away from sessions still waiting on what they were for.
-- Provider flags (2026-10-19): assistant lines with `message.stop_reason: "refusal"`,
-  including the synthetic `error: "invalid_request"` reply whose text says the model's safeguards
-  flagged the session. The refusal is also on the preceding empty assistant message. Read by
-  `claude/transcript.rs` (`flagged`), ignoring inline sidechains; kept across later turns. A fresh read
+- Provider refusals (2026-10-19, 2026-12-29): a reply the classifiers stopped has
+  `message.stop_reason: "refusal"` on each of its lines. Claude Code then has it go on once (a `user`
+  line, `isMeta`, `refusalRetry: true`), and when that's stopped too, on another model (a `system`
+  line, `model_refusal_fallback`, with `fallbackModel`), or ends the turn on a synthetic `error:
+  "invalid_request"` reply, `stop_reason: "refusal"` as well. Of the three sessions here with one, one
+  was switched to another model and worked on for a quarter of an hour, one ended, and one was closed
+  as it was told to go on. Only the last kind flags the session: `claude/refusals.rs` (`ended`,
+  `Refusals`), ignoring inline sidechains; kept across later turns. A fresh read
   scans before the usual tail for it, so a restart doesn't forget an older refusal.
   `providerflags.rs` caches the checked prefix across restarts and settings reloads; changed or
   truncated files are checked again.

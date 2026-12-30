@@ -798,8 +798,29 @@ lists. Try again sends the session a message of yours saying its last turn ended
 and to carry on where it left off, as if you'd typed it; one that isn't running is resumed where
 Carry on would resume it (*Cut off*). Where Codealong is to carry it on by itself
 once the API can be reached, the button is **Try now**. A usage limit has its own note (*Usage
-limits*), and so does a sign-in turned down (*Signed out*); a request the API turned down for what
-it held gets none, since trying again doesn't mend it.
+limits*), and so do a sign-in turned down (*Signed out*) and a reply the provider's safety filter
+blocked (*Blocked replies*).
+
+#### Blocked replies
+
+A provider's safety filter can block an agent's reply, now and then by mistake on ordinary security
+or biology work. The agent usually goes on by itself: Antigravity asks its model for another
+answer, up to four times, and Claude Code tells it to go on once, then switches it to another model
+(Opus 5.6 to Opus 4.8, say). The conversation has one line for it (*Google’s safety filter blocked
+2 replies · it tried again and went on*), with what the agent was told under the pointer, and the
+session a quiet **Reply blocked** chip until your next prompt, since its answer may leave something
+out. Nothing else changes: messages, helper reports and automatic resumes still reach it.
+
+When the agent doesn't get past it, the turn ends. The session's card above the box says **Blocked
+by Google’s safety filter** (or Anthropic's, or OpenAI's: whoever makes its model), with all the
+provider said, and offers **Move…**. It has no Try again, since the same request would likely be
+blocked again: ask in other words, or move it to another provider. The session is Flagged from then
+on (*Flagged sessions*). A helper started with `--report` can't say what happened, its replies being
+what's blocked, so Codealong tells its session: whose filter stopped it, that what it did before
+stands, and to do that part itself or give it to a helper on another provider. That session can then
+mark it done. A bot's session and one that has stopped are told too, which they aren't of a helper
+waiting on you. `codealong session
+wait` ends on such a turn, with `blocked` in its JSON.
 
 #### Signed out
 
@@ -2216,10 +2237,12 @@ in a notice. Once asked, the PR reads Re-review asked. A repo's team file can
 suggest it (see *Settings for one repo, and its team's*), and your table for a repo turns it on or off
 there.
 
-**Flagged sessions.** Claude's recorded provider refusals and Codex's recorded content-policy
-errors or typed refusals give a session a **Flagged** chip. Ordinary replies, quoted warnings,
-commands denied by an approval reviewer and tool output do not count. The flag stays across
-later turns and app restarts while the conversation's records retain it.
+**Flagged sessions.** A turn its provider's safety filter ended gives a session a **Flagged** chip:
+Claude's recorded refusals, Codex's recorded content-policy errors or typed refusals, and
+Antigravity's blocked replies once it has given up trying again. One the agent got past by itself
+doesn't (*Blocked replies*), and neither do ordinary replies, quoted warnings, commands denied by an
+approval reviewer or tool output. The flag stays across later turns and app restarts while the
+conversation's records retain it.
 
 Settings › Automation › **Block automations for flagged sessions** is on by default
 (`[sessions] block_flagged_sessions = true`). It blocks Codealong's automatic messages (including
@@ -7188,8 +7211,8 @@ unstarted. When the parent has stopped
 on this Mac (Claude Code's background service ends an idle job after an hour) and isn't archived or
 marked done, Codealong resumes it out of sight with the news when `[sessions]
 resume_for_sessions_it_started` or `resume_for_any_session` is on (both on by default), telling it
-it had stopped, for a helper whose turn ended, whose start never showed up, or that stopped at
-another account's usage limit — gathered news goes in one resume, and where Claude Code copies a
+it had stopped, for a helper whose turn ended or was blocked (*Blocked replies*), whose start never
+showed up, or that stopped at another account's usage limit — gathered news goes in one resume, and where Claude Code copies a
 background job into a new one, the copy takes the parent's place and keeps its helpers. A helper
 waiting on you or stuck on a terminal screen already shows in Needs you and doesn't wake a stopped
 parent, nor does a limit on the parent's own account, and with both settings off a stopped parent
@@ -9687,7 +9710,7 @@ folders sessions presented (`codealong present`) in `presented.json`, and remote
 preview in `fetched/`; worktrees' preview URLs and Chrome profiles in `previews.json`; sessions
 Codealong runs itself remembered across restarts (including per-session Accept all) in
 `hosted.json`, and sessions hosted by `[apps.session_target]` in `session-target-hosted.json`;
-provider-flagged sessions kept out of automatic actions in `provider-flags-v1.json`; side
+provider-flagged sessions kept out of automatic actions in `provider-flags-v2.json`; side
 conversations' history (the latest 300) in `sides.json`, throwaway
 Antigravity side conversation IDs kept off the board in `antigravity-sides.json`, and side
 conversations a previous build of the server started that still run, in `side-copies.json`; the

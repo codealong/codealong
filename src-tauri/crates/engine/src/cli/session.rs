@@ -1053,6 +1053,8 @@ enum Waited {
 fn waited(s: &Session) -> Waited {
     match s.status {
         Status::Working => Waited::Working,
+        // Its turn is over, and no answer of its user's takes it on (`blocked_words`).
+        _ if s.blocked.is_some() => Waited::Still,
         _ if s.waits_on_its_user() => Waited::OnUser,
         _ => Waited::Still,
     }
@@ -1083,6 +1085,9 @@ struct WaitOut {
     reply: Option<String>,
     /// What it's doing or waits on, as the board says.
     excerpt: Option<String>,
+    /// Its provider's safety filter ended its turn (`blocked_words`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    blocked: bool,
     last_prompt_at: i64,
 }
 
@@ -1215,11 +1220,14 @@ pub(super) fn session_wait(c: &mut Client, a: &SessionWaitArgs, json: bool) -> R
                 let since = *since.get_or_insert(s.last_prompt_at);
                 // The record is read at most once a look, and kept for the reply.
                 let mut items: Option<Vec<api::Item>> = None;
-                let seen_now = watch.look(&s, now_ms(), || match page(c) {
-                    Ok(got) => reply_since(&items.insert(got)[..], since).is_some(),
-                    Err(_) => false,
+                let seen_now = watch.look(&s, now_ms(), || {
+                    s.blocked.as_ref().is_some_and(|b| b.at >= since)
+                        || match page(c) {
+                            Ok(got) => reply_since(&items.insert(got)[..], since).is_some(),
+                            Err(_) => false,
+                        }
                 });
-                let out = |ended: bool, reply: Option<String>| WaitOut { session: key.clone(), status: s.status, ended, waits_on_user: seen_now == Seen::OnUser, reply, excerpt: excerpt_now(&s), last_prompt_at: s.last_prompt_at };
+                let out = |ended: bool, reply: Option<String>| WaitOut { session: key.clone(), status: s.status, ended, waits_on_user: seen_now == Seen::OnUser, reply, excerpt: excerpt_now(&s), blocked: s.blocked.is_some(), last_prompt_at: s.last_prompt_at };
                 match seen_now {
                     Seen::Going => {}
                     Seen::OnUser => return print_wait(&s, out(false, None), json),
@@ -1254,11 +1262,18 @@ fn print_wait(s: &Session, out: WaitOut, json: bool) -> Result<()> {
         println!("“{}” waits on your user{what}. They answer it in Codealong; wait again after.", s.title);
         return Ok(());
     }
-    match &out.reply {
-        Some(r) => println!("{}", r.trim_end()),
-        None => println!("“{}” ended its turn without a reply.", s.title),
+    match (&out.reply, blocked_words(s)) {
+        (_, Some(why)) => println!("{why}"),
+        (Some(r), None) => println!("{}", r.trim_end()),
+        (None, None) => println!("“{}” ended its turn without a reply.", s.title),
     }
     Ok(())
+}
+
+/// What a session its provider's safety filter stopped comes to, for whoever waits on it.
+fn blocked_words(s: &Session) -> Option<String> {
+    let by = s.blocked.as_ref()?.by.as_deref().map_or("its provider's".to_string(), |by| format!("{by}'s"));
+    Some(format!("“{}” was stopped by {by} safety filter, which ended its turn. What it did before that stands: `codealong session transcript {}` has it.", s.title, s.key))
 }
 
 /// A session's read in a line: "pushed · finished 0.9 · asks you 0.1 (by Orchestrator: PR #12 is up)".
@@ -1588,6 +1603,21 @@ mod tests {
         assert_eq!(w.look(&s(Status::Idle, 2), 6_000, || false), Seen::Going);
         // No reply after it (a turn that ended on a call): over once it has held still a minute.
         assert_eq!(w.look(&s(Status::Idle, 2), 3_000 + WAIT_STILL_MS, || false), Seen::Ended);
+    }
+
+    /// Nobody's answer takes on a session its provider's safety filter stopped, so the wait ends as
+    /// its turn did, `--until-done` or not.
+    #[test]
+    fn a_wait_ends_on_a_turn_a_safety_filter_ended() {
+        let s = |status| Session { status, last_prompt_at: 1, ..Session::new(crate::model::Harness::Antigravity, "antigravity", "rev") };
+        let blocked = Session { title: "Review".into(), blocked: Some(crate::model::Blocked { at: 2, by: Some("Google".into()), said: "Blocked.".into() }), ..s(Status::Error) };
+        for through_user in [false, true] {
+            let mut w = Watch { through_user, ..Watch::default() };
+            assert_eq!(w.look(&s(Status::Working), 0, || panic!("not read")), Seen::Going);
+            assert_eq!(w.look(&blocked, 3_000, || panic!("not read")), Seen::Ended);
+        }
+        assert_eq!(blocked_words(&blocked).unwrap(), format!("“Review” was stopped by Google's safety filter, which ended its turn. What it did before that stands: `codealong session transcript {}` has it.", blocked.key));
+        assert_eq!(blocked_words(&s(Status::Idle)), None);
     }
 
     #[test]

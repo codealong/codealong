@@ -66,7 +66,7 @@ import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
 import { BrowserTabChip, tabOverflowLine, tabTarget } from './BrowserTabBits';
 import { TeammateBadge } from './DeviceBadge';
-import { DoneAfterChip, FlagChip, InsightChips } from './InsightBits';
+import { DoneAfterChip, InsightChips, WaitChip } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
 import { LabelPicker } from './LabelPicker';
 import { AcceptAllBadge, ModeLabel } from './ModeLabel';
@@ -300,7 +300,7 @@ function KinRow({ kin, now, parent = false, onShow, onMenu }: { kin: Kin; now: n
       <SessionGlyph s={t} size={11} />
       <span className="ca-sessinsp-kin-title">{t.title}</span>
       {!parent && <KinIcon how={kin.how} />}
-      {!parent && kinWaits(t) && <FlagChip session={t} />}
+      {!parent && kinWaits(t) && <WaitChip session={t} />}
       <span className="ca-sessinsp-kin-age">{t.status === 'working' && t.statusSince ? duration(t.statusSince, now) : ago(t.lastActivity, now)}</span>
     </button>
     {c.open && c.anchor.current && <KinCard card={c} session={t} now={now} />}
