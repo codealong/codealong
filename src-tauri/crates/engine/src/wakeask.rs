@@ -129,6 +129,29 @@ fn wake_place_words(cfg: &Config, session: &Session) -> String {
     crate::start::place_words(wake_place(&account), cfg)
 }
 
+/// Where `session`, which isn't running, is resumed with a message you let out of a boundary to it
+/// (letout.rs), as an approved held wake resumes one. None for one that runs, or that takes what
+/// it's sent without a resume (one Codealong runs, the Codex app), and for one that can't be
+/// resumed, whose send says why.
+pub(crate) fn place_to_resume(cfg: &Config, session: &Session) -> Option<Place> {
+    if session.live || session.archived || session.hosted || session.host_app.is_some() {
+        return None;
+    }
+    let account = crate::harness::account_of(cfg, session).filter(|a| a.ensure_on().is_ok())?;
+    let resumes = crate::harness::adapter(session.harness).routes(&account, session).iter().any(|r| matches!(r, Route::Resume));
+    resumes.then(|| wake_place(&account))
+}
+
+/// What a card that would resume `session` (`place_to_resume`) for a message of the session
+/// `from` says of it: where, and whether it skips permission prompts where `from` doesn't.
+pub(crate) fn ask_to_resume(board: &Board, cfg: &Config, from: &str, session: &Session) -> Option<api::WakeAsk> {
+    let place = crate::start::place_words(place_to_resume(cfg, session)?, cfg);
+    let account = crate::harness::account_of(cfg, session)?;
+    let holds = || crate::harness::adapter(session.harness).would_hold_messages(&crate::harness::Ctx::of(&account), session);
+    let escalates = !send::claims_bypass(board, cfg, from) && holds();
+    Some(api::WakeAsk { place, escalates })
+}
+
 /// Whether `send::deliver_with` may evaluate `wakes` ahead of `ensure_not_waiting` for a stopped
 /// session: true unless a terminal run or account-move confirmation is already waiting on `key`
 /// (which takes precedence over waking).

@@ -935,9 +935,10 @@ pub struct Pending {
     pub read: Option<Crossing>,
     /// It's the session's own agent's message to a session outside the boundary group it's in
     /// (`codealong session send`, letout.rs), held for you: `input` is the message, Allow sends it
-    /// on in Codealong's name, saying whose it is, and Deny keeps it in; its agent is told either
-    /// way. Only you allow it: at its Mac or from a phone, not from another Mac. Devices that don't
-    /// know it show it as a call to allow, which comes to the same.
+    /// on in Codealong's name, saying whose it is, resuming that session where it isn't running
+    /// (`Crossing::wake`), and Deny keeps it in; its agent is told either way. Only you allow it: at
+    /// its Mac or from a phone, not from another Mac. Devices that don't know it show it as a call
+    /// to allow, which comes to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaves: Option<Crossing>,
     /// It's an MCP server asking you to open a link (Codex's ChatGPT apps asking you to sign in to
@@ -1011,6 +1012,11 @@ pub struct Crossing {
     pub title: String,
     /// The boundary group between them.
     pub group: String,
+    /// That session isn't running, so sending to it (`Pending::leaves`) resumes it with the
+    /// message: where, and whether it skips permission prompts where this session doesn't. The
+    /// `label` says both too, for devices that don't know this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<WakeAsk>,
 }
 
 /// Where a session's agent asks to move it (`Pending::move_to`).
