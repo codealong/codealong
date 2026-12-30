@@ -3938,12 +3938,19 @@ done"#
     /// always the stand-in's, never the test's or cargo's. It leaves by itself once the stand-in
     /// has ended and been reaped, keeping the group alive half a second at most past that. On
     /// Windows a stand-in's Job ends with the test, and Git Bash's `kill` doesn't know its pids.
+    ///
+    /// `script` starts once the watchdog has its trap and is about to wait: `$( )` lasts until
+    /// nothing holds its output, which the watchdog lets go of then. macOS's sh (bash 3.2) ignores
+    /// a signal for a moment as it sets a trap for it, so the TERM of a stand-in that ended at once
+    /// could be lost, and rpc.rs then waited out its whole grace on a group that never emptied (4
+    /// of 8,650 ended as they started, and a test on `main`; 2026-12-30). One that comes after the
+    /// trap and before the wait is heard only once the `sleep` is over.
     fn outlived_by(script: &str, test: u32) -> String {
         if crate::os::is_windows() {
             return script.to_string();
         }
         format!(
-            "( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5 & _ca_s=$!; wait $_ca_s; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 &\n_ca_wd=$!\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
+            "_ca_wd=$( ( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while sleep 0.5 >/dev/null & _ca_s=$!; exec >/dev/null; wait $_ca_s; kill -0 {test} && kill -0 $$; do :; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null 2>/dev/null & echo $! )\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
         )
     }
 
@@ -3995,6 +4002,29 @@ done"#
         drop(stand_in.stdin.take());
         stand_in.wait().unwrap();
         wait_until("the watchdog to leave", 30, || !crate::os::procs::group_alive(group));
+    }
+
+    /// One that ends as soon as it has started leaves nothing either, before it's reaped: rpc.rs
+    /// reaps an adapter only once its group is empty, and until then its watchdog finds it there.
+    #[test]
+    fn a_stand_in_that_ends_at_once_leaves_nothing() {
+        if crate::os::is_windows() {
+            return;
+        }
+        // The moment sh ignores a signal as it sets a trap for it (`outlived_by`), made long
+        // enough for the stand-in to end in.
+        let text = outlived_by("sleep 0.1", std::process::id());
+        let slow = text.replacen("trap 'kill $_ca_s", "trap '' TERM; sleep 0.5; trap 'kill $_ca_s", 1);
+        assert_ne!(slow, text, "the watchdog sets its trap some other way now");
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", &slow, "sh"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        crate::os::procs::own_group(&mut cmd);
+        let mut stand_in = crate::os::procs::spawn(&mut cmd).unwrap();
+        let group = stand_in.id();
+        wait_until("the watchdog to leave", 30, || {
+            crate::os::procs::peek_child(group) == crate::os::procs::ChildState::Exited && crate::os::procs::other_group_members(group, &[group]) == Some(false)
+        });
+        stand_in.wait().unwrap();
     }
 
     /// Waits for `ag`, whose stand-in closes its stdin and then makes the file `closed`, to take no
