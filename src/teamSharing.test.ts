@@ -55,6 +55,8 @@ describe('how much of bots and protected accounts is shared', () => {
     expect([canShareAll('bots', []), canShareAll('protected', [kept]), canShareAll('protected', [kept, client])]).toEqual([true, false, true]);
     expect(levelSays(all, 'protected', [kept])).toBe('For Everything, allow this team in Settings › Boundaries.');
     expect(levelSays({ ...all, protected: 'all' }, 'protected', [kept, client])).toBe('“Kept” stays by title until you allow this team in Settings › Boundaries.');
+    // Its boundary was let go of after Everything was picked: what's shared now is the titles.
+    expect(levelSays({ ...all, protected: 'all' }, 'protected', [kept])).toBe('“Kept” stays by title until you allow this team in Settings › Boundaries.');
     expect(levelSays({ ...all, titles: false, protected: 'all' }, 'protected', [kept, client])).toBe('“Kept” stays out until you allow this team in Settings › Boundaries.');
     expect(levelSays({ ...all, protected: 'all' }, 'protected', [client])).toBe(levelSays(all, 'bots', []));
   });

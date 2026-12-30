@@ -44,6 +44,8 @@ export const AGENTS_MAY: ChoiceRow<'agentLinks' | 'agentAsks'>[] = [
 /** How much of `of` these options share (sharing.rs `bot_level`, `protected_level`). A team that
  *  shared the two by title only, before each had a level, still does. */
 export function levelOf(o: PublishOptions, of: Leveled): ShareLevel {
+  // Retire `titlesOnly` here, in `botsAsBefore` and in `inEffect` with the engine's (sharing.rs
+  // `bot_level`): once saved sharing from before bots and protected accounts had levels is saved again.
   const level = o[of] ?? (o.titlesOnly ? 'titles' : 'off');
   return !o.activity || (level === 'titles' && !o.titles) ? 'off' : level;
 }
@@ -109,10 +111,10 @@ export function changeSaid(was: PublishOptions, next: PublishOptions, repos: str
 export function levelSays(o: PublishOptions, of: Leveled, boundaries: NonNullable<TeamView['boundaries']>): string {
   const level = levelOf(o, of);
   const kept = of === 'protected' ? boundaries.filter((b) => !b.shared).map((b) => `“${b.name}”`) : [];
+  if (level === 'all' && kept.length) return `${all(kept)} ${kept.length > 1 ? 'stay' : 'stays'} ${o.titles ? 'by title' : 'out'} until you allow this team in Settings › Boundaries.`;
   if (!canShareAll(of, boundaries)) return 'For Everything, allow this team in Settings › Boundaries.';
   if (level === 'titles') return of === 'bots' && botsAsBefore(o) ? 'What they start, not the bots. Pick Titles again to list them too.' : 'Each session’s title, branch and PR. None of them open.';
   if (level === 'off') return of === 'bots' ? 'Your bots’ sessions, and what they start.' : `Sessions on your accounts in ${all(boundaries.map((b) => `“${b.name}”`))}.`;
-  if (kept.length) return `${all(kept)} ${kept.length > 1 ? 'stay' : 'stays'} ${o.titles ? 'by title' : 'out'} until you allow this team in Settings › Boundaries.`;
   return 'Shared as your own sessions are, by the choices above.';
 }
 
@@ -122,6 +124,7 @@ export const canShareAll = (of: Leveled, boundaries: TeamView['boundaries']): bo
 /** Which choices a computer says are on, a word each, for Members. One from before bots and
  *  protected accounts each had a level says the two together, by title. */
 export function sharesSaid(c: ShareChoices): { word: string; on: boolean; says: string }[] {
+  // Retire once every team peer says `bots` and `protected` (peer/src/sharing.rs `ShareChoices`).
   const before = c.titlesOnly && (c.bots ?? 'off') === 'off' && (c.protected ?? 'off') === 'off';
   return [
     ...SEES.map(({ of, word, label }) => ({ word, on: c[of], says: `${label}: ${c[of] ? 'shared' : 'not shared'}` })),
