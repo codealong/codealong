@@ -12,7 +12,9 @@
 //! (os/accessibility.rs), and presses Allow only when every connection Chrome holds open on its
 //! debugging port comes from a chrome-devtools-mcp a `codealong browser mcp` started (`ours`). A
 //! connection from anything else, or from a process it can't see (another user's), leaves the
-//! prompt for you, and so does the setting turned off meanwhile. That holds what's let in to what goes through the relay, whose pages show on a session's
+//! prompt for you, and so does the setting turned off meanwhile. Where settings say which of
+//! Chrome's profiles sessions reach, the relay itself connects, for the gate it holds
+//! chrome-devtools-mcp to (devtools/gate.rs), and nothing else is let in. That holds what's let in to what goes through the relay, whose pages show on a session's
 //! card; anything running as you could start one, as it could any program.
 //!
 //! It goes by the prompt's English words: Chrome in another language is never pressed. Pressing
@@ -78,10 +80,15 @@ fn name_of(command: &str) -> &str {
 }
 
 /// Whether process `pid` is a chrome-devtools-mcp with a relay above it, by the processes `procs`
-/// lists.
-fn started_by_relay(pid: u32, procs: &[PsLine]) -> bool {
+/// lists, or a relay itself, whose gate connects in its place (devtools/gate.rs). Where settings
+/// hold sessions to some of Chrome's profiles (`gated`), only the gate's: a server that connects
+/// by itself, one started before they did say, has them all.
+fn started_by_relay(pid: u32, procs: &[PsLine], gated: bool) -> bool {
     let line = |pid: u32| procs.iter().find(|p| p.pid == pid);
-    if !line(pid).is_some_and(|p| is_devtools_mcp(&p.command)) {
+    if line(pid).is_some_and(|p| is_relay(&p.command)) {
+        return true;
+    }
+    if gated || !line(pid).is_some_and(|p| is_devtools_mcp(&p.command)) {
         return false;
     }
     let mut at = pid;
@@ -99,9 +106,10 @@ fn started_by_relay(pid: u32, procs: &[PsLine]) -> bool {
 }
 
 /// Whether Allow may be pressed: every connection Chrome holds open on `port` has at its other end
-/// a socket of a chrome-devtools-mcp a relay started. The processes, or why not, which names a
-/// process by its program alone.
-pub fn ours(port: u16, sockets: &[Socket], procs: &[PsLine]) -> Result<Vec<u32>, String> {
+/// a socket of a chrome-devtools-mcp a relay started, or of a relay's gate, which alone will do
+/// where it's `gated` (`started_by_relay`). The processes, or why not, which names a process by its
+/// program alone.
+pub fn ours(port: u16, sockets: &[Socket], procs: &[PsLine], gated: bool) -> Result<Vec<u32>, String> {
     let held: Vec<&Socket> = sockets.iter().filter(|s| s.open && s.local.port() == port).collect();
     if held.is_empty() {
         return Err("no connection to Chrome is open".into());
@@ -111,9 +119,9 @@ pub fn ours(port: u16, sockets: &[Socket], procs: &[PsLine]) -> Result<Vec<u32>,
         let Some(client) = sockets.iter().find(|c| c.local == s.remote && c.remote == s.local) else {
             return Err(format!("the connection from {} is no process of yours", s.remote));
         };
-        if !started_by_relay(client.pid, procs) {
+        if !started_by_relay(client.pid, procs, gated) {
             let name = procs.iter().find(|p| p.pid == client.pid).map_or("a process that has gone", |p| name_of(&p.command));
-            return Err(format!("the connection from process {} ({name}) isn't Codealong's chrome-devtools-mcp", client.pid));
+            return Err(format!("the connection from process {} ({name}) {}", client.pid, if gated { "isn't held to the Chrome profiles your settings let sessions reach" } else { "isn't Codealong's chrome-devtools-mcp" }));
         }
         from.push(client.pid);
     }
@@ -285,7 +293,8 @@ fn look_once() -> anyhow::Result<Looked> {
         }
         // As they are with the prompt shown: the connection it asks about is open.
         let listed = crate::procs::list(PS_WAIT);
-        verdict = ours(port, &crate::procs::sockets_on(port), &listed.lines);
+        let gated = crate::config::current().map_or(true, |cfg| crate::boundary::chrome_ruled(&cfg));
+        verdict = ours(port, &crate::procs::sockets_on(port), &listed.lines, gated);
         verdict.is_ok()
     })?;
     Ok(match (pressed, verdict) {
@@ -336,56 +345,68 @@ mod tests {
 
     /// Chrome's end of each connection is matched to the process at the other: one a relay
     /// started may be let in, and with anything else open on the port, nothing is.
+    /// With settings holding sessions to some of Chrome's profiles, what isn't behind the gate has
+    /// all of them: a chrome-devtools-mcp started before they did is left for you to let in.
+    #[test]
+    fn only_the_relays_own_connection_will_do_where_profiles_are_held() {
+        let chrome = Socket { listening: true, open: false, ..socket(4775, "127.0.0.1:9222", "0.0.0.0:0") };
+        let to = |pid: u32| [chrome.clone(), socket(4775, "127.0.0.1:9222", "127.0.0.1:50001"), socket(pid, "127.0.0.1:50001", "127.0.0.1:9222")];
+        assert_eq!(ours(9222, &to(31611), &procs(), true), Ok(vec![31611]));
+        assert_eq!(ours(9222, &to(31611), &procs(), false), Ok(vec![31611]));
+        assert!(ours(9222, &to(42119), &procs(), true).unwrap_err().contains("isn't held to the Chrome profiles"));
+        assert!(ours(9222, &to(500), &procs(), true).is_err());
+    }
+
     #[test]
     fn only_connections_a_relay_started_are_ours() {
         let listener = Socket { pid: 4775, local: "127.0.0.1:9222".parse().unwrap(), remote: "0.0.0.0:0".parse().unwrap(), listening: true, open: false };
         let relays = vec![listener.clone(), socket(4775, "127.0.0.1:9222", "127.0.0.1:63707"), socket(42119, "127.0.0.1:63707", "127.0.0.1:9222")];
-        assert_eq!(ours(9222, &relays, &procs()), Ok(vec![42119]));
+        assert_eq!(ours(9222, &relays, &procs(), false), Ok(vec![42119]));
 
         // A script of yours connected too: the prompt may be for it.
         let mut with_script = relays.clone();
         with_script.extend([socket(4775, "127.0.0.1:9222", "127.0.0.1:50001"), socket(500, "127.0.0.1:50001", "127.0.0.1:9222")]);
-        let why = ours(9222, &with_script, &procs()).unwrap_err();
+        let why = ours(9222, &with_script, &procs(), false).unwrap_err();
         assert!(why.contains("process 500 (node)"), "{why}");
         assert!(!why.contains("scrape.js"), "its arguments are left out: {why}");
 
         // One whose other end isn't to be seen: another user's process.
         let mut unseen = relays.clone();
         unseen.push(socket(4775, "127.0.0.1:9222", "127.0.0.1:50002"));
-        assert!(ours(9222, &unseen, &procs()).unwrap_err().contains("127.0.0.1:50002 is no process of yours"));
+        assert!(ours(9222, &unseen, &procs(), false).unwrap_err().contains("127.0.0.1:50002 is no process of yours"));
 
         // One whose process went before `ps` listed it.
         let gone = vec![listener.clone(), socket(4775, "127.0.0.1:9222", "127.0.0.1:50003"), socket(600, "127.0.0.1:50003", "127.0.0.1:9222")];
-        assert!(ours(9222, &gone, &procs()).unwrap_err().contains("a process that has gone"));
+        assert!(ours(9222, &gone, &procs(), false).unwrap_err().contains("a process that has gone"));
 
         // A closing connection on Chrome's side asks nothing; with none open there's none to let in.
         let closing = Socket { open: false, ..socket(4775, "127.0.0.1:9222", "127.0.0.1:50004") };
-        assert!(ours(9222, &[listener.clone(), closing], &procs()).is_err());
+        assert!(ours(9222, &[listener.clone(), closing], &procs(), false).is_err());
 
         // Over IPv6 alike, and a connection to another port is none of its business.
         let v6 = vec![socket(4775, "[::1]:9222", "[::1]:63800"), socket(42119, "[::1]:63800", "[::1]:9222"), socket(500, "127.0.0.1:50005", "127.0.0.1:3000")];
-        assert_eq!(ours(9222, &v6, &procs()), Ok(vec![42119]));
+        assert_eq!(ours(9222, &v6, &procs(), false), Ok(vec![42119]));
     }
 
     /// Only chrome-devtools-mcp counts, under a relay no further up than it ever is: not
     /// another process the relay's children started, and a loop in the listing ends.
     #[test]
     fn only_chrome_devtools_mcp_under_a_relay_counts() {
-        assert!(started_by_relay(42119, &procs()));
+        assert!(started_by_relay(42119, &procs(), false));
         let mut under = procs();
         under.push(line(700, 42084, "/bin/sh -c curl http://127.0.0.1:9222/json"));
         under.push(line(701, 31611, "node /Users/me/projects/atlas/scrape.js"));
         under.push(line(702, 31611, "node /Users/me/.npm/_npx/c0b2/node_modules/chrome-devtools-mcp/build/src/index.js --autoConnect"));
-        assert!(!started_by_relay(700, &under), "another of the relay's descendants");
-        assert!(!started_by_relay(701, &under));
-        assert!(started_by_relay(702, &under), "node running chrome-devtools-mcp's package");
-        assert!(!started_by_relay(500, &under), "one no relay started");
+        assert!(!started_by_relay(700, &under, false), "another of the relay's descendants");
+        assert!(!started_by_relay(701, &under, false));
+        assert!(started_by_relay(702, &under, false), "node running chrome-devtools-mcp's package");
+        assert!(!started_by_relay(500, &under, false), "one no relay started");
         let mut deep: Vec<PsLine> = vec![line(10, 1, "codealong browser mcp")];
         deep.extend((11..=20).map(|p| line(p, p - 1, "sh")));
         deep.extend([line(21, 11, "chrome-devtools-mcp"), line(22, 20, "chrome-devtools-mcp")]);
-        assert!(started_by_relay(21, &deep));
-        assert!(!started_by_relay(22, &deep), "too far down");
-        assert!(!started_by_relay(7, &[line(7, 8, "chrome-devtools-mcp"), line(8, 7, "b")]));
+        assert!(started_by_relay(21, &deep, false));
+        assert!(!started_by_relay(22, &deep, false), "too far down");
+        assert!(!started_by_relay(7, &[line(7, 8, "chrome-devtools-mcp"), line(8, 7, "b")], false));
     }
 
     /// A prompt that went as Allow was to be pressed is nothing to answer, so nothing is said; one

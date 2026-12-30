@@ -6,6 +6,9 @@ paths:
   - "src-tauri/crates/engine/src/devtools.rs"
   - "src-tauri/crates/engine/src/devtools/standin.rs"
   - "src-tauri/crates/engine/src/devtools/allow.rs"
+  - "src-tauri/crates/engine/src/devtools/reach.rs"
+  - "src-tauri/crates/engine/src/devtools/gate.rs"
+  - "src-tauri/crates/engine/src/devtools/gate/link.rs"
   - "src-tauri/crates/sys/src/os/accessibility.rs"
   - "src-tauri/crates/engine/src/cli/browser.rs"
 ---
@@ -77,7 +80,9 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   so a chip finds its tab by URL.
 - `--autoConnect` reads the running Chrome's `DevToolsActivePort` (Chrome 144 and later, remote
   debugging turned on at `chrome://inspect/#remote-debugging`), Chrome asks before letting it in,
-  and with several profiles open it attaches to the default one; there's no flag for another.
+  and it has the tabs of every profile with a window open, there being no flag for one (up to
+  1.17.0): its `list_pages` named two profiles' tabs together on Chrome 159 (2026-12-30), where this
+  file said until then that it had the default profile's alone.
   `--remote-debugging-port` is refused on Chrome's default user data folder, so a Chrome started
   with a port has a separate profile, without your sign-ins.
 - `--backgroundNewPages` opens `new_page`'s tabs in the background and takes `background` off the
@@ -119,6 +124,14 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   processes, about one press in three, are then most likely one sheet pressed twice, as it was
   slow to go; not watched, as the screen was locked. (Two runs on 2026-12-13 were read as two
   connections, each with a prompt.)
+- What the DevTools protocol says of profiles (Chrome 159, a scratch Chrome with two of them,
+  2026-12-30), which the gate goes by: `devtools/gate.rs` (header). Not said there:
+  `Target.getBrowserContexts` lists only contexts a debugger made, never the other profiles', and
+  its `defaultBrowserContextId` moves to the profile whose window was opened or used last. For a
+  context that isn't the default, `Target.createTarget` and `Storage.getCookies` answer "Failed to
+  find browser context", while tabs there can be attached to and driven. Headless Chrome opens no
+  second profile (`--profile-directory` to a running one fails on its `SingletonLock`), so testing
+  two takes windows: `devtools/gate/link/tests.rs` `a_real_chrome_shows_a_session_its_own_profile_alone`.
 - `--autoConnect` with `--userDataDir=<folder>` reads `DevToolsActivePort` from that folder
   (`BrowserManager.js`), which lets a relay run under another HOME reach your Chrome.
 - Its page ids are a count for the whole process (`McpContext.js` `nextPageId`), which goes on

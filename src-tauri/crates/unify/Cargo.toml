@@ -47,7 +47,7 @@ digest = { version = "0.11", features = ["alloc", "oid", "rand_core"] }
 foldhash = "0.2"
 futures-channel = { version = "0.3", features = ["sink"] }
 futures-io = "0.3"
-futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
+futures-util = { workspace = true, features = ["channel", "io", "sink"] }
 getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "inline-more"] }
 hybrid-array = { version = "0.4", default-features = false, features = ["ctutils", "extra-sizes", "zeroize"] }

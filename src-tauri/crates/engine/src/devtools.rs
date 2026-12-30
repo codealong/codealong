@@ -25,6 +25,8 @@
 //! pages it opened, selected or acted on, and only those are its.
 
 pub mod allow;
+pub mod gate;
+pub mod reach;
 pub mod standin;
 
 use std::collections::BTreeMap;
@@ -64,6 +66,23 @@ fn picks(extra: &[impl AsRef<str>], options: &[&str]) -> bool {
 pub fn asks_to_connect(extra: &[impl AsRef<str>]) -> bool {
     let told_not_to = extra.iter().any(|a| AUTO_CONNECT.iter().any(|p| a.as_ref().strip_prefix(p) == Some("=false")));
     !told_not_to && (picks(extra, &AUTO_CONNECT) || !picks(extra, &PICKS_A_BROWSER))
+}
+
+/// chrome-devtools-mcp's options that pick another Chrome for `--autoConnect` than the one you have
+/// open: another channel's, or another data folder's.
+const ANOTHER_CHROME: [&str; 3] = ["--channel", "--userDataDir", "--user-data-dir"];
+
+/// Whether chrome-devtools-mcp, with arguments `extra`, connects to the Chrome you have open, whose
+/// profiles settings speak of.
+pub fn connects_to_yours(extra: &[impl AsRef<str>]) -> bool {
+    asks_to_connect(extra) && !picks(extra, &ANOTHER_CHROME)
+}
+
+/// `extra` without what tells chrome-devtools-mcp to connect to the Chrome you have open, for one
+/// told to connect elsewhere: it takes only one of the two.
+pub fn without_connecting(extra: &[String]) -> Vec<&String> {
+    let connects = |a: &&String| AUTO_CONNECT.iter().any(|p| a.as_str() == *p || a.strip_prefix(p).is_some_and(|rest| rest.starts_with('=')));
+    extra.iter().filter(|a| !connects(a)).collect()
 }
 
 /// Pages kept for a session, and calls waiting on their results.
@@ -432,6 +451,17 @@ mod tests {
         for extra in [&["--isolated"][..], &["--browserUrl=http://127.0.0.1:9333"], &["-w", "ws://127.0.0.1:9333/x"], &["--autoConnect=false"], &["--auto-connect=false"]] {
             assert!(!asks_to_connect(extra), "{extra:?}");
         }
+    }
+
+    /// Settings say which profiles of the Chrome you have open are reached, and nothing of another.
+    #[test]
+    fn only_the_chrome_you_have_open_has_the_profiles_settings_name() {
+        assert!(connects_to_yours(&[] as &[&str]) && connects_to_yours(&["--autoConnect", "--slim"]));
+        for extra in [&["--isolated"][..], &["--channel=beta"], &["--autoConnect", "--userDataDir=/Users/me/chrome"], &["--user-data-dir", "/Users/me/chrome"]] {
+            assert!(!connects_to_yours(extra), "{extra:?}");
+        }
+        let extra = ["--autoConnect=true", "--slim", "--auto-connect"].map(String::from);
+        assert_eq!(without_connecting(&extra), ["--slim"]);
     }
 
     #[test]

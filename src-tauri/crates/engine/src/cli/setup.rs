@@ -334,6 +334,7 @@ pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
             // outside its group until it does (boundary.rs).
             let warnings = parsed.as_ref().map(|cfg| {
                 let mut w = crate::boundary::warnings(cfg, |a| crate::signin::current(a, now_ms(), crate::signin::Ask::IfStale));
+                w.extend(crate::devtools::reach::warnings(cfg, &crate::chrome::profiles()));
                 w.extend(config::transcript_archive_warnings(cfg));
                 w.extend(config::unknown_name_warnings(&text));
                 w

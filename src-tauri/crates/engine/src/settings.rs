@@ -8,7 +8,7 @@
 use serde::Serialize;
 
 use crate::config::{
-    check_boundaries, check_effort_level, check_harnesses_with, check_projects, check_queue, check_routing_with, check_transcript_archive, config_path, editor_profiles, from_text,
+    check_boundaries, check_browser, check_effort_level, check_harnesses_with, check_projects, check_queue, check_routing_with, check_transcript_archive, config_path, editor_profiles, from_text,
     terminal_profiles, valid_model, valid_reviewer, AccountCfg, AsideProfile, Config, Profile, ShortcutsCfg, SoundsCfg,
     DEFAULT_DEVICES_PORT, HARNESSES, MAX_SEARCH_DAYS, MEETING_COUNTDOWN_MAX, MEETING_LEAD_MAX, TELL_EVERY_MIN,
 };
@@ -170,6 +170,7 @@ pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&
     check_accounts_with(&cfg.accounts, &efforts_of)?;
     check_harnesses_with(&cfg.harnesses, &efforts_of)?;
     check_boundaries(cfg)?;
+    check_browser(cfg)?;
     check_routing_with(cfg, &efforts_of)?;
     check_projects(&cfg.projects)?;
     check_transcript_archive(cfg)?;

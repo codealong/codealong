@@ -961,8 +961,13 @@ new session gets.
 With `[browser] devtools_mcp` on, every account's agents have an MCP server named
 `chrome-devtools` (`codealong browser mcp`), Google's Chrome DevTools MCP connected to the Chrome
 your user has open, with its sign-ins. The pages you open or act on show on your session's card.
-Every tab of their profile is in its list, theirs among them: act only on the pages your task is
-about.
+Every tab of the profiles you reach is in its list, theirs among them: act only on the pages your
+task is about.
+
+Your user can keep a Chrome profile to the accounts of one boundary, or hold sessions to some of
+them (`chrome_profiles` in config.toml). Tabs of the others aren't in your list, and what would
+reach them is turned down with the profiles you have. When your task needs a page in one, say so and
+stop there: don't connect to Chrome another way, or change the setting, to get to it.
 
 Chrome asks your user "Allow remote debugging?" each time a server connects, and doesn't remember
 the answer. With `[browser] allow_own_connections = true` (macOS), Codealong presses Allow itself,

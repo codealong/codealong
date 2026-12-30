@@ -557,11 +557,19 @@ pub struct BoundaryCfg {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub session_link: bool,
+    /// Chrome's profiles that are this boundary's, by the name its profile picker shows, the
+    /// account signed in or the folder: through `codealong browser mcp`, its sessions reach these
+    /// alone, and a session outside it never does. Empty, it has none of its own, and its sessions
+    /// reach what a session outside any boundary does (boundary.rs `chrome_rule`). In config.toml
+    /// only: Settings keeps it but has no control for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub chrome_profiles: Vec<String>,
 }
 
 impl Default for BoundaryCfg {
     fn default() -> Self {
-        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false }
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new() }
     }
 }
 
@@ -834,6 +842,11 @@ pub struct BrowserCfg {
     /// Accessibility allowed for the app. Off by default.
     #[serde(default)]
     pub allow_own_connections: bool,
+    /// The only Chrome profiles a session on no boundary's profiles reaches through `codealong
+    /// browser mcp`, named as a boundary's `chrome_profiles` are; empty, every one no boundary has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub chrome_profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1482,6 +1495,7 @@ mod tests {
                 emblems: Some("emoji".into()),
                 privacy: Some(PrivacyLevel::NoTelemetry),
                 session_link: true,
+                chrome_profiles: vec!["Work".into()],
             }],
             routing: RoutingCfg {
                 auto: "reviewers".into(),
@@ -1509,7 +1523,7 @@ mod tests {
             experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, dashboards: true, glass: false },
             voice: VoiceCfg { locale: "en-GB".into(), send_on_release: true, tell_every: 45, meetings: true, meetings_folder: "~/Meetings".into(), meeting_account: String::new(), meeting_model: "haiku".into(), meeting_lead: 2, meeting_countdown: 10, meeting_calendars_off: vec!["C1".into(), "C2".into()] },
             aside: AsideCfg { enabled: true, exclude: vec![1], command: None },
-            browser: BrowserCfg { devtools_mcp: true, allow_own_connections: true },
+            browser: BrowserCfg { devtools_mcp: true, allow_own_connections: true, chrome_profiles: vec!["Personal".into()] },
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),

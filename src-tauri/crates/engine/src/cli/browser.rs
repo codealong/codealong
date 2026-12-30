@@ -5,16 +5,21 @@
 //! devtools/standin.rs), passes every line between the two as it is, and tells the server the
 //! pages the session drove as they change (devtools.rs `Driven`). Nothing the server says or doesn't say holds a line up: a
 //! server that isn't running, or doesn't know the session yet, is asked again a little later.
-//! The server's side, which session sent them, is devtools.rs `browser_pages_on`.
+//! The server's side, which session sent them, is devtools.rs `browser_pages_on`. Where settings
+//! say which of Chrome's profiles sessions reach, chrome-devtools-mcp connects to Chrome through a
+//! gate that leaves the others out (`Profiles`, devtools/gate.rs).
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::devtools::gate::link::{Link, Outside};
+use crate::devtools::reach::{self, Reach};
 use crate::devtools::standin::{self, Standin, Step};
 use crate::devtools::{Call, Driven, Page};
 use crate::rpc::{Client, Heard, Stderr, Wire};
@@ -41,7 +46,8 @@ fn npx() -> &'static str {
     if crate::os::is_windows() { "npx.cmd" } else { "npx" }
 }
 
-/// chrome-devtools-mcp's command line, with `extra` (what follows `--`) after Codealong's.
+/// chrome-devtools-mcp's command line, with `extra` (what follows `--`) after Codealong's, and
+/// connected to `gate` in place of Chrome where there's one.
 /// Usage statistics are off (it sends them to Google by default), and the pages it opens open
 /// behind the window you're in. npx is looked for in `given`, the PATH the harness ran this
 /// with, so the Node.js a session has is the one it runs, and then in `fallback` (`fallback_path`):
@@ -49,16 +55,116 @@ fn npx() -> &'static str {
 /// version manager (fnm, nvm) installed isn't. An empty `given` is passed over, since a PATH of
 /// nothing would find an npx in the session's folder. Not found in either fails as `exec` would:
 /// No such file or directory.
-fn command(extra: &[String], given: &str, fallback: impl FnOnce() -> String) -> std::io::Result<std::process::Command> {
+fn command(extra: &[String], gate: Option<&str>, given: &str, fallback: impl FnOnce() -> String) -> std::io::Result<std::process::Command> {
     let not_given = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
     let first = if given.is_empty() { not_given() } else { crate::procs::command(npx(), given, None) };
     let mut cmd = first.or_else(|_| crate::procs::command(npx(), &fallback(), None))?;
     cmd.args(["-y", &format!("chrome-devtools-mcp@{}", crate::devtools::VERSION), "--no-usage-statistics", "--backgroundNewPages"]);
-    if !crate::devtools::picks_a_browser(extra) {
-        cmd.arg(CONNECT);
+    match gate {
+        Some(at) => {
+            cmd.arg(format!("--wsEndpoint={at}")).args(crate::devtools::without_connecting(extra));
+        }
+        None if crate::devtools::picks_a_browser(extra) => {
+            cmd.args(extra);
+        }
+        None => {
+            cmd.arg(CONNECT).args(extra);
+        }
     }
-    cmd.args(extra);
     Ok(cmd)
+}
+
+/// Which of Chrome's profiles the session reaches, held by a gate between chrome-devtools-mcp and
+/// Chrome (devtools/gate.rs) once settings say so (`boundary::chrome_ruled`).
+struct Profiles {
+    /// Whether settings hold this session to some of them now.
+    ruled: Box<dyn Fn() -> bool + Send + Sync>,
+    link: Mutex<Option<Link>>,
+    /// The server started last connects to Chrome itself.
+    direct: AtomicBool,
+    who: Arc<Mutex<Who>>,
+}
+
+/// Whose relay this is, as far as the reporter knows: the session the server found, and the call it
+/// made before that.
+#[derive(Clone, Default)]
+struct Who {
+    session: Option<String>,
+    call: Option<Call>,
+}
+
+/// How often, and how many times, the server is asked what a session reaches that it hasn't found
+/// yet: a thread with no process of its own is found by its call, in its record a moment later.
+const FIND_AGAIN: Duration = Duration::from_millis(500);
+const FIND_TRIES: usize = 12;
+
+impl Default for Profiles {
+    fn default() -> Profiles {
+        Profiles::ruled_by(|| false)
+    }
+}
+
+impl Profiles {
+    /// The profiles of the Chrome you have open, where chrome-devtools-mcp with arguments `extra`
+    /// connects to that one. Settings that can't be read may say anything, so they hold it.
+    fn new(extra: &[String]) -> Profiles {
+        let yours = crate::devtools::connects_to_yours(extra);
+        Profiles::ruled_by(move || yours && crate::config::current().map_or(true, |cfg| crate::boundary::chrome_ruled(&cfg)))
+    }
+
+    fn ruled_by(ruled: impl Fn() -> bool + Send + Sync + 'static) -> Profiles {
+        Profiles { ruled: Box::new(ruled), link: Mutex::default(), direct: AtomicBool::new(false), who: Arc::default() }
+    }
+
+    /// The gate a server being started connects to, or none where nothing holds it.
+    fn gate(&self) -> std::io::Result<Option<String>> {
+        let ruled = (self.ruled)();
+        self.direct.store(!ruled, Ordering::SeqCst);
+        if !ruled {
+            return Ok(None);
+        }
+        let mut link = lock(&self.link);
+        if link.is_none() {
+            let who = self.who.clone();
+            let outside = Outside { reach: Box::new(move || reached(&who)), open: Box::new(open_in), data: crate::chrome::data_dir(), kept: crate::config::support_dir().join("browser-contexts.json") };
+            *link = Some(Link::listen(outside)?);
+        }
+        Ok(link.as_ref().map(|l| l.endpoint().to_string()))
+    }
+
+    /// Whether the running server was started before settings held it to anything: it's connected
+    /// to all of Chrome.
+    fn outgrown(&self) -> bool {
+        self.direct.load(Ordering::SeqCst) && (self.ruled)()
+    }
+
+    fn trouble(&self) -> Option<String> {
+        lock(&self.link).as_ref()?.take_trouble()
+    }
+}
+
+/// What the session reaches, as the server says; with none to say, or one that doesn't know the
+/// question, what a session outside every boundary does.
+fn reached(who: &Mutex<Who>) -> Reach {
+    let mut last = None;
+    for _ in 0..FIND_TRIES {
+        let Who { session, call } = lock(who).clone();
+        let said = server::ask_within(&Request::BrowserReach { pid: std::process::id(), session, call }, ASK_WAIT);
+        let Some(Ok(answer)) = said else { break };
+        let Ok(answer) = serde_json::from_value::<reach::Answer>(answer) else { break };
+        if answer.found {
+            return answer.reach;
+        }
+        last = Some(answer.reach);
+        std::thread::sleep(FIND_AGAIN);
+    }
+    last.unwrap_or_else(|| crate::config::current().map_or_else(|e| Reach { why: format!("{e:#}"), ..Reach::default() }, |cfg| reach::reach_now(&cfg, None)))
+}
+
+/// Opens a page in the profile of Chrome's whose folder is `dir`.
+fn open_in(dir: &str, url: &str) -> Result<(), String> {
+    let profile = crate::chrome::profiles().into_iter().find(|p| p.dir == dir).ok_or_else(|| format!("Chrome has no profile {dir}."))?;
+    crate::chrome::open_background(url, &profile).map_err(|e| format!("{e:#}"))
 }
 
 /// Where npx is looked for when the harness's PATH hasn't it: the PATH your terminal has
@@ -99,14 +205,16 @@ fn marked_path(said: &str) -> Option<String> {
 pub(super) fn browser_mcp(extra: &[String]) -> i32 {
     let given = std::env::var("PATH").unwrap_or_default();
     let args = extra.to_vec();
-    let mut start = move || command(&args, &given, fallback_path);
+    let profiles = Arc::new(Profiles::new(extra));
+    let held = profiles.clone();
+    let mut start = move || command(&args, held.gate()?.as_deref(), &given, fallback_path);
     let at = standin::path();
     let args = extra.to_vec();
     let config = move || standin::config_file(&args, |k| std::env::var(k).ok(), &crate::util::home()).and_then(|f| std::fs::read(f).ok());
     let standin = Standin::new(extra, config(), store::read_or_default(&at));
     let asks = crate::devtools::asks_to_connect(extra);
     let rest = Rest { after: REST_AFTER, shut_out: Box::new(move || asks && crate::launch::screen_locked()) };
-    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)), rest);
+    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(profiles.who.clone()), Arc::new(|| std::process::exit(1)), rest).held_by(profiles);
     relay.run(std::io::BufReader::new(std::io::stdin()), &mut start)
 }
 
@@ -193,6 +301,7 @@ struct Shared {
     report: Sender<Update>,
     /// browser-mcp.json, where what chrome-devtools-mcp answered is kept.
     known_at: PathBuf,
+    profiles: Arc<Profiles>,
     /// What's done when a server that was up stops: the process exits, so the harness sees its
     /// server gone.
     gone: Arc<dyn Fn() + Send + Sync>,
@@ -229,8 +338,16 @@ struct Rest {
 
 impl Relay {
     fn new(standin: Standin, config: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>, rest: Rest) -> Relay {
-        let shared = Shared { standin: Mutex::new(standin), config, out, driven: Mutex::default(), report, known_at, gone };
+        let shared = Shared { standin: Mutex::new(standin), config, out, driven: Mutex::default(), report, known_at, profiles: Arc::default(), gone };
         Relay { shared: Arc::new(shared), server: Arc::default(), client: None, starting: None, open: Vec::new(), used: Instant::now(), called: false, rest, events: channel() }
+    }
+
+    /// The relay, with the session held to `profiles`.
+    fn held_by(mut self, profiles: Arc<Profiles>) -> Relay {
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.profiles = profiles;
+        }
+        self
     }
 
     /// Takes the harness's lines until its input ends, or a line can't go on; the exit code.
@@ -331,10 +448,30 @@ impl Relay {
             self.used = Instant::now();
             return;
         }
+        self.stop();
+    }
+
+    /// Stops the server, for the harness's next call to start another.
+    fn stop(&mut self) {
         let Some(client) = self.let_go() else { return };
         lock(&self.shared.standin).rest();
         lock(&self.shared.driven).restarted();
         std::thread::spawn(move || client.end(END_GRACE));
+    }
+
+    /// A call for a server connected to all of Chrome, settings holding the session to some of its
+    /// profiles since: the server is stopped, and one behind the gate takes the call. Where that
+    /// can't be (it has calls to answer, or the stand-in couldn't answer for it), what the call is
+    /// told instead.
+    fn outgrown(&mut self, v: &Value) -> Option<Value> {
+        if self.client.is_none() || Call::of(v).is_none() || !self.shared.profiles.outgrown() {
+            return None;
+        }
+        if self.open.is_empty() && lock(&self.shared.standin).can_rest() {
+            self.stop();
+            return None;
+        }
+        Some(called(v.get("id")?, "Codealong's settings now say which Chrome profiles sessions reach, and this session's connection is from before. Try again once its other browser calls are answered; if it still says this, start the session's MCP servers again."))
     }
 
     /// Sends a line to the server, noting what it has to answer; false when it can't take it.
@@ -386,6 +523,10 @@ impl Relay {
                 waiting.push(v);
                 return None;
             }
+        }
+        if let Some(told) = self.outgrown(&v) {
+            write_out(&self.shared.out, &told);
+            return None;
         }
         let step = lock(&self.shared.standin).sent(&v);
         match step {
@@ -468,13 +609,30 @@ impl Relay {
                 eprintln!("{why}");
                 return Some(1);
             }
-            Some("tools/call") => write_out(out, &json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": why }], "isError": true } })),
+            Some("tools/call") => write_out(out, &called(id, &why)),
             Some(_) => write_out(out, &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": why } })),
             // An answer to something the server asked before it stopped.
             None => {}
         }
         None
     }
+}
+
+/// A tool call `id` answered with an error, in words.
+fn called(id: &Value, why: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": why }], "isError": true } })
+}
+
+/// A tool's error with why the gate couldn't connect it to Chrome after chrome-devtools-mcp's own
+/// words, which only say the connection failed. None for any other line.
+fn explained(line: &Value, profiles: &Profiles) -> Option<Value> {
+    if line.pointer("/result/isError").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let why = profiles.trouble()?;
+    let mut line = line.clone();
+    line.pointer_mut("/result/content")?.as_array_mut()?.push(json!({ "type": "text", "text": why }));
+    Some(line)
 }
 
 /// Whether `v` cancels a request that waits for a server being started (`notifications/cancelled`
@@ -542,7 +700,7 @@ fn heard(shared: Arc<Shared>, server: Arc<Server>, events: Sender<Event>) -> imp
                 let ok = line.get("result").is_some_and(|r| r.get("isError").and_then(Value::as_bool) != Some(true));
                 let _ = events.send(Event::Answered { id: id.clone(), ok });
             }
-            write_out(&shared.out, line);
+            write_out(&shared.out, explained(line, &shared.profiles).as_ref().unwrap_or(line));
         }
         Heard::Closed(tail) => {
             if let Some(tx) = lock(&server.own).as_ref() {
@@ -638,8 +796,8 @@ impl Report {
 
 /// A thread that sends the server a session's pages, or the call it made before it found the
 /// session, the latest of what came while it was busy, and sends them again a little later when
-/// no session was found for them.
-fn reporter() -> Sender<Update> {
+/// no session was found for them. `who` is kept as it knows it.
+fn reporter(who: Arc<Mutex<Who>>) -> Sender<Update> {
     let (tx, rx) = channel::<Update>();
     let instance = format!("{}-{}", std::process::id(), now_ms());
     let session_var = std::env::var(start::SESSION_VAR).ok();
@@ -653,7 +811,10 @@ fn reporter() -> Sender<Update> {
                     Update::Connecting => {
                         std::thread::spawn(|| server::ask_within(&Request::BrowserAllow, ASK_WAIT));
                     }
-                    u => report.take(u),
+                    u => {
+                        report.take(u);
+                        lock(&who).call.clone_from(&report.call);
+                    }
                 }),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -666,6 +827,7 @@ fn reporter() -> Sender<Update> {
                 _ => None,
             };
             report.answered(found);
+            lock(&who).session.clone_from(&report.session);
         }
     });
     tx
@@ -673,7 +835,7 @@ fn reporter() -> Sender<Update> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -699,18 +861,18 @@ mod tests {
         let bare = crate::fixtures::scratch("browser-npx-bare");
         let env_path = |cmd: &std::process::Command| cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).map(|v| v.to_string_lossy().into_owned());
         // The harness's PATH has it: the login shell isn't asked.
-        let cmd = command(&[], &path_of(&node), || unreachable!("the harness's PATH had npx")).unwrap();
+        let cmd = command(&[], None, &path_of(&node), || unreachable!("the harness's PATH had npx")).unwrap();
         assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
         // An app opened from the Dock gave only the system's folders: the login shell's has it,
         // and chrome-devtools-mcp runs with that PATH, so npx finds the node beside it.
-        let cmd = command(&[], &path_of(&bare), || path_of(&node)).unwrap();
+        let cmd = command(&[], None, &path_of(&bare), || path_of(&node)).unwrap();
         assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
         assert_eq!(env_path(&cmd), Some(path_of(&node)));
         // No PATH at all isn't the session's folder: it's the fallback's turn.
-        let cmd = command(&[], "", || path_of(&node)).unwrap();
+        let cmd = command(&[], None, "", || path_of(&node)).unwrap();
         assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
         // Neither has it: it fails as exec would, which browser_mcp says.
-        let err = command(&[], &path_of(&bare), || path_of(&bare)).unwrap_err();
+        let err = command(&[], None, &path_of(&bare), || path_of(&bare)).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 
@@ -726,7 +888,7 @@ mod tests {
     #[test]
     fn connects_to_the_open_chrome_unless_told_another() {
         let node = with_npx("browser-npx-args");
-        let command = |extra: &[String]| command(extra, &path_of(&node), String::new).unwrap();
+        let command = |extra: &[String]| command(extra, None, &path_of(&node), String::new).unwrap();
         let plain = args(&command(&[]));
         assert_eq!(plain[..2], ["-y".to_string(), format!("chrome-devtools-mcp@{}", crate::devtools::VERSION)]);
         assert!(plain.contains(&"--autoConnect".to_string()) && plain.contains(&"--no-usage-statistics".to_string()));
@@ -735,6 +897,9 @@ mod tests {
             assert!(!a.contains(&"--autoConnect".to_string()), "{a:?}");
             assert!(a.ends_with(&extra));
         }
+        // Behind the gate, it's all it's told to connect to.
+        let gated = args(&super::command(&["--auto-connect".to_string(), "--slim".to_string()], Some("ws://127.0.0.1:9/x"), &path_of(&node), String::new).unwrap());
+        assert!(gated.ends_with(&["--wsEndpoint=ws://127.0.0.1:9/x".to_string(), "--slim".to_string()]), "{gated:?}");
         // An argument that only starts like one that picks a browser doesn't count.
         assert!(args(&command(&["--isolatedContext=x".to_string()])).contains(&"--autoConnect".to_string()));
     }
@@ -853,6 +1018,11 @@ echo ended >> 'ENDED'"#;
         }
 
         fn resting(dir: crate::fixtures::Scratch, tools: &'static str, broken: bool, rest: Rest) -> Talk {
+            Talk::held_to(dir, tools, broken, rest, Arc::default())
+        }
+
+        /// One whose session is held to `profiles`.
+        fn held_to(dir: crate::fixtures::Scratch, tools: &'static str, broken: bool, rest: Rest, profiles: Arc<Profiles>) -> Talk {
             let (to, rx) = channel::<String>();
             let (said, from) = channel();
             let starts = Arc::new(AtomicUsize::new(0));
@@ -869,7 +1039,7 @@ echo ended >> 'ENDED'"#;
                     if broken { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(fake(&folder, tools)) }
                 };
                 let config = move || std::fs::read(&file).ok();
-                let relay = Relay::new(Standin::new(&[], config(), known), Box::new(config), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(move || { lost.fetch_add(1, Ordering::SeqCst); }), rest);
+                let relay = Relay::new(Standin::new(&[], config(), known), Box::new(config), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(move || { lost.fetch_add(1, Ordering::SeqCst); }), rest).held_by(profiles);
                 relay.run(std::io::BufReader::new(Lines { rx, line: Vec::new(), at: 0 }), &mut start)
             });
             Talk { dir, to: Some(to), from, starts, gone, done: Some(done), reports, connecting: std::cell::Cell::new(0) }
@@ -1024,6 +1194,61 @@ echo ended >> 'ENDED'"#;
         assert_eq!(s.ask(4, "tools/list", json!({})).0["result"], serde_json::from_str::<Value>(TOOLS).unwrap());
         assert_eq!((s.starts(), s.started()), (1, 1));
         assert_eq!(s.end().0, 0);
+    }
+
+    /// A server connected before settings said which profiles sessions reach has them all: the
+    /// next call goes to one that's behind the gate, and pages are listed again first.
+    #[test]
+    fn a_server_from_before_the_profiles_were_held_takes_no_more_calls() {
+        let ruled = Arc::new(AtomicBool::new(false));
+        let held = ruled.clone();
+        let profiles = Arc::new(Profiles::ruled_by(move || held.load(Ordering::SeqCst)));
+        // It started connected to Chrome itself.
+        assert_eq!(profiles.gate().unwrap(), None);
+        let dir = knowing("browser-outgrown", TOOLS);
+        std::fs::write(dir.join("release"), "").unwrap();
+        let s = Talk::held_to(dir, TOOLS, false, Rest { after: REST_AFTER, shut_out: Box::new(|| false) }, profiles.clone());
+        s.hello();
+        s.tool(1, "list_pages");
+        s.tool(2, "list_pages");
+        assert_eq!(s.starts(), 1);
+        ruled.store(true, Ordering::SeqCst);
+        assert_eq!(s.tool(3, "list_pages"), ("called".to_string(), false));
+        assert_eq!(s.starts(), 2);
+        s.until_ended(1);
+        // The one behind the gate isn't outgrown.
+        assert!(profiles.gate().unwrap().is_some_and(|at| at.starts_with("ws://127.0.0.1:")));
+        s.tool(4, "list_pages");
+        assert_eq!(s.starts(), 2);
+        s.end();
+    }
+
+    #[test]
+    fn a_failed_call_says_why_the_gate_let_nothing_in() {
+        let line = called(&json!(1), "Unexpected server response: 503");
+        assert_eq!(explained(&line, &Profiles::default()), None);
+        let shut = |_: &str, _: &str| Ok(());
+        let dir = crate::fixtures::scratch("browser-explained");
+        let outside = Outside { reach: Box::new(|| Reach { why: "None is open to it.".into(), ..Reach::default() }), open: Box::new(shut), data: dir.to_path_buf(), kept: dir.join("contexts.json") };
+        let profiles = Profiles { link: Mutex::new(Some(Link::listen(outside).unwrap())), ..Profiles::default() };
+        let at = lock(&profiles.link).as_ref().unwrap().endpoint().replace("ws://", "");
+        let (host, path) = at.split_once('/').unwrap();
+        let mut stream = std::net::TcpStream::connect(host).unwrap();
+        write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut said).unwrap();
+        assert!(said.starts_with("HTTP/1.1 503"), "{said}");
+        // It's kept as the connection's thread ends, just after it's turned away.
+        let since = Instant::now();
+        let told = loop {
+            if let Some(told) = explained(&line, &profiles) {
+                break told;
+            }
+            assert!(since.elapsed() < Duration::from_secs(30), "nothing said why");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(told["result"]["content"][1]["text"], "None is open to it.");
+        assert_eq!(explained(&json!({ "id": 2, "result": { "content": [] } }), &profiles), None);
     }
 
     #[test]
