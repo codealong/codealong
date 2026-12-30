@@ -343,7 +343,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const base = skillNow && harness && !over ? writtenFor(text, [skillNow.skill], harness) : text;
     const written = withAttachments(base, attached);
     const prompt = over?.prompt ?? withShots(written);
-    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), ...startUnderFields(over, startUnder), incognito };
+    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), ...startUnderFields(over, startUnder), incognito: incognito || undefined };
     const allowBoundary = underBoundaryAllowed(over, startUnder, allowUnderBoundary);
     if (!over) noteDone({ kind: 'start', target: whereLane.id, newWorktree: newTree }, 'start-row');
     const targetOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
