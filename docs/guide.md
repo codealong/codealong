@@ -3767,10 +3767,14 @@ What stops working in the background (config.toml that doesn't read, GitHub sign
 requests, a folder macOS is asking about) is a chip at the end of the usage bar, in a few words.
 A click shows the whole of it, when it ends where that's known (GitHub's rate limit says until
 when), and what to open to fix it; its button dismisses it until it happens again. Several are one
-chip that says how many. An automatic review that couldn't start, or whose review couldn't be
-posted, has Try again on its notice, as on its PR's card (see *Automatic reviews*); while a start
-that couldn't reach GitHub is still being tried again by itself, the notice says so. The notice goes
-once a review starts.
+chip that says how many. GitHub has two limits, both shared by everything that uses your account
+(Codealong, `gh`, your agents, your other Macs), and the notice says which one it is: the hour's
+requests used up, or too much asked in a short time, when GitHub asks for a pause. Codealong asks
+again once the hour ends, or the pause is over: as long as GitHub says, else a minute, and longer
+each time GitHub turns it down again. An automatic review that couldn't start, or whose review
+couldn't be posted, has Try again on its notice, as on its PR's card (see *Automatic reviews*);
+while a start that couldn't reach GitHub is still being tried again by itself, the notice says so.
+The notice goes once a review starts.
 
 ### Tips
 

@@ -361,7 +361,7 @@ mod tests {
         let keys = |e: &Engine| e.notices().into_iter().map(|n| n.key).collect::<Vec<_>>();
         assert_eq!(keys(&engine), ["config", "watch"]);
 
-        engine.on_github(ghpoll::Event::Glance(Err(github::Failure::RateLimited { resets: None })));
+        engine.on_github(ghpoll::Event::Glance(Err(github::Failure::RateLimited { resets: None, said: String::new() })));
         assert!(engine.dirty, "the board says so");
         assert_eq!(keys(&engine), ["config", "github", "watch"]);
         let said = engine.notices().remove(1);

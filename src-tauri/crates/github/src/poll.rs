@@ -115,6 +115,16 @@ pub fn glance(slugs: &[String]) -> std::result::Result<Glance, Failure> {
         let asked: Vec<_> = groups.iter().map(|group| scope.spawn(move || glance_some(group))).collect();
         asked.into_iter().map(|a| a.join().unwrap_or_else(|_| Err(unanswered()))).collect()
     });
+    whole(answers).unwrap_or_else(|| Err(unanswered()))
+}
+
+/// The glances of one poll's queries as one: what those that were answered saw, else why none
+/// was. One that GitHub asked for a pause is all of them: the reads after would only be more of
+/// what it turned down.
+pub(super) fn whole(answers: Vec<std::result::Result<Glance, Failure>>) -> Option<std::result::Result<Glance, Failure>> {
+    if let Some(pause) = answers.iter().find_map(|a| a.as_ref().err().filter(|e| matches!(e, Failure::SecondaryLimit { .. }))) {
+        return Some(Err(pause.clone()));
+    }
     let mut seen: Option<Glance> = None;
     let mut failure = None;
     for answer in answers {
@@ -127,7 +137,7 @@ pub fn glance(slugs: &[String]) -> std::result::Result<Glance, Failure> {
             (Err(e), _) => failure = failure.or(Some(e)),
         }
     }
-    seen.ok_or_else(|| failure.unwrap_or_else(unanswered))
+    seen.map(Ok).or(failure.map(Err))
 }
 
 fn glance_some(slugs: &[String]) -> std::result::Result<Glance, Failure> {
@@ -143,25 +153,21 @@ fn glance_some(slugs: &[String]) -> std::result::Result<Glance, Failure> {
         args.extend(["-f", field.as_str()]);
     }
     let o = read(|| procs::run_output("gh", &args, None, Duration::from_secs(30)), said_failing).map_err(|e| failed(&e, "PRs"))?;
-    let (points, body) = answer_parts(&o.out);
+    let (limits, body) = answer_parts(&o.out);
     // A repo GitHub doesn't show you fails the command, with the others answered. With nothing
     // answered, why is in what it printed: a refusal for want of points comes as an error in
-    // the answer.
+    // the answer, and its own headers say when the hour ends.
     match parse_glance(body, slugs) {
-        Ok(seen) => Ok(Glance { points, ..seen }),
-        Err(_) => Err(match failed(&anyhow!("gh {} {}", o.err.trim(), body.chars().take(400).collect::<String>()), "PRs") {
-            // The refusal's own headers say when the hour ends.
-            Failure::RateLimited { .. } => Failure::RateLimited { resets: points.map(|p| p.resets) },
-            other => other,
-        }),
+        Ok(seen) => Ok(Glance { points: limits.points, ..seen }),
+        Err(_) => Err(failed(&super::unanswered(&o), "PRs")),
     }
 }
 
-/// An answer printed with its headers (`gh api -i`): the points its `X-RateLimit-*` headers
-/// tell of, and its body.
-pub(super) fn answer_parts(out: &str) -> (Option<Points>, &str) {
+/// An answer printed with its headers (`gh api -i`): what its `X-RateLimit-*` and `Retry-After`
+/// headers tell of the account's limits, and its body.
+pub(super) fn answer_parts(out: &str) -> (Limits, &str) {
     if !out.starts_with("HTTP/") {
-        return (None, out);
+        return (Limits::default(), out);
     }
     let (head, body) = out.split_once("\r\n\r\n").or_else(|| out.split_once("\n\n")).unwrap_or((out, ""));
     let header = |name: &str| {
@@ -171,7 +177,8 @@ pub(super) fn answer_parts(out: &str) -> (Option<Points>, &str) {
         })
     };
     let points = || Some(Points { left: header("x-ratelimit-remaining")?.parse().ok()?, resets: header("x-ratelimit-reset")?.parse::<i64>().ok()? * 1000 });
-    (points(), body)
+    let retry_after = header("retry-after").and_then(|s| s.parse::<i64>().ok()).filter(|s| *s >= 0).map(|s| s.saturating_mul(1000));
+    (Limits { points: points(), retry_after }, body)
 }
 
 pub fn parse_glance(json: &str, slugs: &[String]) -> Result<Glance> {
@@ -279,8 +286,8 @@ pub fn poll_with(ask: &Ask, match_author: AuthorMatcher, on: &(dyn Fn(Answer) + 
 pub(super) fn poll_in(dir: &Path, ask: &Ask, match_author: AuthorMatcher, on: &(dyn Fn(Answer) + Sync)) {
     let now = now_ms();
     let seen = glance(&ask.slugs);
-    // Out of points: the reads would be refused too. An asker with nothing gets what's kept,
-    // however old, and then hears why it's no newer.
+    // Out of points, or asked for a pause: the reads would be refused too. An asker with nothing
+    // gets what's kept, however old, and then hears why it's no newer.
     if seen.as_ref().is_err_and(Failure::rate_limited) {
         let made = (!ask.made.is_empty()).then_some(MADE);
         for key in ask.slugs.iter().map(String::as_str).chain([REQUESTED]).chain(made).filter(|key| !ask.have.contains_key(*key)) {

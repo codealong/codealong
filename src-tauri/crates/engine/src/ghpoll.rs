@@ -20,9 +20,13 @@ const EVERY: Duration = Duration::from_secs(60);
 /// A poll a window asks for isn't sent this soon after the last one.
 const ASKED_LATELY: Duration = Duration::from_secs(20);
 /// How long GitHub is left alone once it says the account's rate limit is used up, when no
-/// glance before said when the hour ends (`Schedule::refused`). A refusal doesn't say, and
+/// glance before said when the hour ends (`Schedule::out_of_points`). A refusal needn't say, and
 /// asking again costs nothing.
 const HOLD_MS: i64 = 10 * 60 * 1000;
+/// How long GitHub is left alone once it says the account asked for too much in a short time (its
+/// secondary rate limit), when it doesn't say how long: the least it asks for. Twice as long each
+/// time what's asked next is turned down too, `HOLD_MS` at most.
+const PAUSE_MS: i64 = 60 * 1000;
 /// How long before a repo GitHub didn't give the name of is asked about again.
 const NAME_RETRY: Duration = Duration::from_secs(60 * 60);
 /// What a glance's failure is kept under, beside each repo's slug and the search's
@@ -107,6 +111,12 @@ struct Schedule {
     /// When the hour of that rate limit ends, where GitHub or a glance before said, for the
     /// notice.
     resets: Option<i64>,
+    /// GitHub asked for a pause, its secondary limit: it's left alone until then, by the clock.
+    pause: Option<i64>,
+    /// How many times in a row GitHub has turned down what was asked for one of its limits, and
+    /// when it last did: a poll's reads are sent together, so theirs count once (`refused`).
+    refusals: u32,
+    refused_at: Option<Instant>,
 }
 
 impl Schedule {
@@ -127,9 +137,14 @@ impl Schedule {
         !self.held(now.ms)
     }
 
-    /// GitHub is being left alone for want of points.
+    /// GitHub is being left alone, for want of points or for the pause it asked for.
     fn held(&self, now_ms: i64) -> bool {
-        self.hold.is_some_and(|until| now_ms < until)
+        self.hold.is_some_and(|until| now_ms < until) || self.pausing(now_ms)
+    }
+
+    /// The pause GitHub asked for isn't over.
+    fn pausing(&self, now_ms: i64) -> bool {
+        self.pause.is_some_and(|until| now_ms < until)
     }
 
     /// A poll is sent: what it goes by, for these repos and made PRs, `busy` being those whose
@@ -148,6 +163,10 @@ impl Schedule {
     /// The poll on its way is over. True when another was asked for meanwhile, which goes now.
     fn ended(&mut self) -> bool {
         self.inflight = false;
+        // Nothing it asked was turned down, so a refusal after it is the first again.
+        if self.refused_at.is_none_or(|t| self.last.is_some_and(|sent| t < sent)) {
+            self.refusals = 0;
+        }
         std::mem::take(&mut self.again)
     }
 
@@ -163,7 +182,8 @@ impl Schedule {
     }
 
     /// A glance was answered: the points it tells of are noted, and GitHub isn't left alone
-    /// any longer.
+    /// any longer, but for a pause it asked for since: a glance is one small query, answered while
+    /// the reads beside it are turned down.
     fn answered(&mut self, points: Option<Points>, now_ms: i64) {
         if let Some(points) = points {
             self.points.retain(|p| p.resets > now_ms && p.resets != points.resets);
@@ -171,15 +191,43 @@ impl Schedule {
         }
         self.hold = None;
         self.resets = None;
+        self.pause = self.pause.filter(|until| now_ms < *until);
+    }
+
+    /// GitHub turned down something sent at `asked` for one of its limits (`failure`), and is
+    /// left alone (`out_of_points`, `paused`). What `server.log` says of it, once for all that was
+    /// sent together: what was sent before the last refusal was heard is that refusal again.
+    fn refused(&mut self, failure: &Failure, asked: Option<Instant>, now: Now) -> Option<String> {
+        let again = self.refused_at.zip(asked).is_some_and(|(heard, sent)| sent <= heard);
+        if !again {
+            self.refusals += 1;
+        }
+        self.refused_at = Some(now.at);
+        let (said, until) = match failure {
+            Failure::RateLimited { resets, said } => (said, self.out_of_points(*resets, now)),
+            Failure::SecondaryLimit { wait, said } => (said, self.paused(*wait, now)),
+            _ => return None,
+        };
+        (!again).then(|| format!("{}, so it's left alone for {} s: {said}", failure.title(), (until - now.ms) / 1000))
     }
 
     /// GitHub refused for want of points: it's left alone until the hour ends, as the refusal
     /// said (`resets`), else as the glances said of the counter that was nearly spent, or for
-    /// `HOLD_MS` when nothing said.
-    fn refused(&mut self, resets: Option<i64>, now: Now) {
+    /// `HOLD_MS` when nothing said. Until when.
+    fn out_of_points(&mut self, resets: Option<i64>, now: Now) -> i64 {
         let spent = || self.points.iter().filter(|p| p.left < github::RESERVE).map(|p| p.resets).min();
         self.resets = resets.or_else(spent).filter(|at| *at > now.ms).or(self.resets.filter(|at| *at > now.ms));
-        self.hold = Some(self.resets.map_or(now.ms + HOLD_MS, |at| at + 5_000));
+        *self.hold.insert(self.resets.map_or(now.ms + HOLD_MS, |at| at + 5_000))
+    }
+
+    /// GitHub asked for a pause: for as long as it said (`wait`), else for `PAUSE_MS`; once it
+    /// turns down what's asked after one too, for twice as long each time, or as long as it says
+    /// where that's longer. Until when: the latest of what a poll's reads were told.
+    fn paused(&mut self, wait: Option<i64>, now: Now) -> i64 {
+        let grown = (PAUSE_MS << self.refusals.saturating_sub(1).min(8)).min(HOLD_MS);
+        let least = if self.refusals > 1 { grown } else { 0 };
+        let until = now.ms.saturating_add(wait.unwrap_or(grown).max(least));
+        *self.pause.insert(self.pause.map_or(until, |was| was.max(until)))
     }
 }
 
@@ -479,6 +527,14 @@ impl GhPoll {
         &self.heads.merged
     }
 
+    /// GitHub turned down something sent at `asked` for one of its limits: it's left alone, and
+    /// `server.log` has what it said, which the board doesn't say.
+    fn refused(&mut self, failure: &Failure, asked: Option<Instant>, now: Now) {
+        if let Some(line) = self.schedule.refused(failure, asked, now) {
+            eprintln!("{line}");
+        }
+    }
+
     /// Asks GitHub in the background which of `wanted`, worktrees' HEADs with commits on no remote
     /// (repo slug, commit), are the last commit of a PR that merged, when it may be: not while
     /// it's left alone for want of points or they're few (`Heads::to_ask`). The answer comes back
@@ -497,7 +553,7 @@ impl GhPoll {
             ask.into_iter()
                 .map(|(slug, heads)| {
                     let name = names.get(&slug.to_lowercase()).cloned().unwrap_or_else(|| slug.clone());
-                    // Out of points, the rest would be refused too.
+                    // At one of GitHub's limits, the rest would be refused too.
                     let (said, failure) = match &refused {
                         Some(no) => (Vec::new(), Some(no.clone())),
                         None => github::merged_heads(&name, &heads),
@@ -513,17 +569,13 @@ impl GhPoll {
         throttle::background("codealong-merged-heads", work, move |asked| back(Event::Heads(asked.unwrap_or_default())));
     }
 
-    /// What an asking about merged PRs brought (`Event::Heads`). A refusal for want of points
-    /// leaves GitHub alone and says so, as a poll's does. True when the board has changed.
+    /// What an asking about merged PRs brought (`Event::Heads`). A refusal for one of GitHub's
+    /// limits leaves it alone and says so, as a poll's does. True when the board has changed.
     fn on_heads(&mut self, asked: Vec<HeadsAsked>, now: Now) -> bool {
         let refused = asked.iter().find_map(|a| a.failure.clone().filter(Failure::rate_limited));
         let noticed = match refused {
             Some(no) => {
-                let resets = match &no {
-                    Failure::RateLimited { resets } => *resets,
-                    _ => None,
-                };
-                self.schedule.refused(resets, now);
+                self.refused(&no, self.heads.asked, now);
                 self.answered(HEADS, Some(no));
                 true
             }
@@ -656,18 +708,23 @@ impl GhPoll {
 
     /// What isn't working, as the windows say it: every failure still outstanding, titled by
     /// the one that says most (`gh` missing or signed out explains the rest). A rate limit says
-    /// when its hour ends.
+    /// when its hour ends, or the pause GitHub asked for.
     pub fn notice(&self) -> Option<Notice> {
         let rank = |f: &Failure| match f {
             Failure::NotInstalled => 0,
             Failure::SignedOut => 1,
             Failure::RateLimited { .. } => 2,
-            Failure::Other(_) => 3,
+            Failure::SecondaryLimit { .. } => 3,
+            Failure::Other(_) => 4,
         };
         let mut failures: Vec<&Failure> = self.failures.values().collect();
         failures.sort_by_key(|f| rank(f));
         let first = *failures.first()?;
-        let until = if first.rate_limited() { self.schedule.resets } else { None };
+        let until = match first {
+            Failure::RateLimited { .. } => self.schedule.resets,
+            Failure::SecondaryLimit { .. } => self.schedule.pause,
+            _ => None,
+        };
         let mut said: Vec<String> = Vec::new();
         for text in failures.iter().map(|f| f.to_string()) {
             if !said.contains(&text) {
@@ -738,15 +795,20 @@ impl GhPoll {
     pub fn tick(&mut self, seeds: &[LaneSeed], now: Now) {
         if self.schedule.due(now.at) {
             self.poll(seeds, true, now);
-            self.ask_names(seeds, now.at);
+            self.ask_names(seeds, now);
         }
     }
 
     /// Asks GitHub what each repo is called now: once a launch for each repo, and again after
     /// an hour for one it didn't answer for. A worktree carries the answer when it isn't the name
-    /// its remote has, so your other devices know a renamed repo for the same one (peers.rs).
-    pub fn ask_names(&mut self, seeds: &[LaneSeed], now: Instant) {
-        let Some(slugs) = self.names.to_ask(seeds.iter().filter_map(|s| s.repo_slug.as_ref()), now) else { return };
+    /// its remote has, so your other devices know a renamed repo for the same one (peers.rs). It
+    /// takes none of GitHub's points, but a pause is from all that the account asks, and one turned
+    /// down then wouldn't be asked for again for an hour: it waits for a later tick.
+    pub fn ask_names(&mut self, seeds: &[LaneSeed], now: Now) {
+        if self.schedule.pausing(now.ms) {
+            return;
+        }
+        let Some(slugs) = self.names.to_ask(seeds.iter().filter_map(|s| s.repo_slug.as_ref()), now.at) else { return };
         let back = self.back.clone();
         let ask = move || {
             crate::os::system::utility_thread();
@@ -873,17 +935,19 @@ impl GhPoll {
                         changed |= self.current.insert(slug.clone(), asked).is_none();
                     }
                 }
-                // GitHub answered, so a refusal for want of points is over, whatever refused. A
-                // repo GitHub doesn't show you says so next, at every poll.
+                // GitHub answered, so a refusal for want of points is over, whatever refused, as is
+                // one for a pause that has passed. A repo GitHub doesn't show you says so next, at
+                // every poll.
                 self.failures.remove(GLANCE);
-                self.failures.retain(|_, f| !f.rate_limited());
+                let pausing = self.schedule.pausing(now.ms);
+                self.failures.retain(|_, f| !f.rate_limited() || pausing && matches!(f, Failure::SecondaryLimit { .. }));
                 self.heard.0 = true;
                 changed |= self.at.replace(now.ms).is_none();
                 changed
             }
             Err(e) => {
-                if let Failure::RateLimited { resets } = e {
-                    self.schedule.refused(resets, now);
+                if e.rate_limited() {
+                    self.refused(&e, self.schedule.last, now);
                 }
                 self.failures.insert(GLANCE.to_string(), e);
                 false
@@ -892,14 +956,14 @@ impl GhPoll {
     }
 
     /// A poll's answer for a repo, or for the search (`github::REQUESTED`): what it was read at
-    /// is noted, so the next polls leave it be until its glance changes. A refusal for want of
-    /// points holds GitHub off, as one of a glance does.
+    /// is noted, so the next polls leave it be until its glance changes. A refusal for one of
+    /// GitHub's limits holds it off, as one of a glance does.
     fn on_read(&mut self, key: &str, failure: Option<&Failure>, stamp: Option<Stamp>, now: Now) {
         match (failure, stamp) {
             (None, Some(stamp)) => {
                 self.schedule.stamps.insert(key.to_string(), stamp);
             }
-            (Some(Failure::RateLimited { resets }), _) => self.schedule.refused(*resets, now),
+            (Some(e), _) if e.rate_limited() => self.refused(e, self.schedule.last, now),
             _ => {}
         }
     }
@@ -1235,7 +1299,7 @@ mod tests {
         assert!(s.may_start(false, after(t, ASKED_LATELY.as_secs())));
 
         // While GitHub is left alone nothing goes, forced or not.
-        s.refused(None, t);
+        s.out_of_points(None, t);
         assert!(!s.may_start(true, after(t, 599)));
         assert!(s.may_start(true, after(t, 600)));
         // A laptop that slept through most of it: only the clock went on, and the hold is over.
@@ -1346,11 +1410,11 @@ mod tests {
         assert!(gh.schedule.hold.is_none());
 
         // Out of points, said by a glance or by a read: GitHub is left alone for a while.
-        let refused = Failure::RateLimited { resets: None };
+        let refused = Failure::RateLimited { resets: None, said: String::new() };
         gh.on_read("a/b", Some(&refused), None, now);
         assert_eq!(gh.schedule.hold, Some(now.ms + HOLD_MS));
         gh.schedule.hold = None;
-        let refusal = |resets: Option<i64>| Err(Failure::RateLimited { resets });
+        let refusal = |resets: Option<i64>| Err(Failure::RateLimited { resets, said: String::new() });
         glance(&mut gh, refusal(None), now, true);
         assert_eq!(gh.schedule.hold, Some(now.ms + HOLD_MS), "nothing said when the hour ends");
         assert_eq!(gh.failures.get(GLANCE), Some(&refused));
@@ -1384,6 +1448,107 @@ mod tests {
         glance(&mut gh, Ok(Glance::default()), now, true);
         assert!(gh.schedule.hold.is_none() && gh.failures.is_empty() && gh.notice().is_none());
         assert!(gh.ask(&seeds, true, now).is_some());
+    }
+
+    fn burst(wait: Option<i64>) -> Failure {
+        Failure::SecondaryLimit { wait, said: "gh gh: You have exceeded a secondary rate limit. (HTTP 403)".into() }
+    }
+
+    /// Four polls' reads were turned down on 2026-12-29 with points left, each a few seconds after
+    /// the poll's glance was answered: the notice said the hour's points were used up, and GitHub
+    /// was left alone for ten minutes.
+    #[test]
+    fn a_pause_github_asks_for_is_waited_out_and_said_as_what_it_is() {
+        let mut gh = quiet();
+        let t = clock();
+        let seeds = [seed("/x/app-dev", "northwind/app", "dev")];
+        let glance = |left: u64| Event::Glance(Ok(Glance { points: Some(Points { left, resets: t.ms + 1_800_000 }), ..Glance::default() }));
+        gh.ask(&seeds, true, t).unwrap();
+        gh.on_event(glance(4000), &seeds, after(t, 5));
+        assert!(gh.on_event(Event::Repo("northwind/app".into(), Err(burst(None)), None), &seeds, after(t, 10)));
+        gh.on_event(Event::Requested(Err(burst(None)), None), &seeds, after(t, 12));
+        gh.on_event(Event::PollEnded, &seeds, after(t, 12));
+        let said = gh.notice().unwrap();
+        assert_eq!((said.key.as_str(), said.title.as_str(), said.until), ("github", "GitHub asked for a pause", Some(after(t, 72).ms)));
+        assert_eq!(said.text, burst(None).to_string(), "once, however many reads were turned down");
+        // A minute, GitHub's least, from the last it turned down: not ten, nor till the hour ends.
+        assert!(gh.ask(&seeds, true, after(t, 71)).is_none());
+        gh.heads.asked = None;
+        gh.ask_heads(&[want("northwind/app", "a1")], after(t, 71));
+        assert!(!gh.heads.inflight, "nor is it asked about merged PRs");
+        gh.tick(&seeds, after(t, 71));
+        assert!(!gh.schedule.inflight && !gh.names.inflight, "nor what a repo is called now");
+        assert!(gh.ask(&seeds, true, after(t, 72)).is_some());
+        gh.on_event(glance(3990), &seeds, after(t, 75));
+        assert_eq!(gh.notice(), None, "GitHub answers again");
+    }
+
+    #[test]
+    fn a_pause_is_as_long_as_github_says_and_longer_each_time_its_asked_again() {
+        let t = clock();
+        // One poll after another, each sent as the pause before it ends, whose reads are turned
+        // down, told these waits: how long each pause is, in seconds.
+        let pauses = |s: &mut Schedule, mut at: Now, polls: &[&[Option<i64>]]| -> Vec<i64> {
+            polls
+                .iter()
+                .map(|waits| {
+                    s.start(vec![], vec![], BTreeSet::new(), at);
+                    let heard = after(at, 1);
+                    let lines = waits.iter().filter_map(|wait| s.refused(&burst(*wait), s.last, heard)).count();
+                    assert_eq!(lines, 1, "server.log has it once for all a poll asked");
+                    s.ended();
+                    let until = s.pause.unwrap();
+                    assert!(s.held(until - 1) && !s.held(until));
+                    let secs = (until - heard.ms) / 1000;
+                    at = after(heard, secs as u64);
+                    secs
+                })
+                .collect()
+        };
+        let mut s = Schedule::default();
+        // Without a word of how long: a minute, then twice as long each time, ten minutes at most.
+        // The reads of one poll are turned down together, which is once.
+        let none: &[Option<i64>] = &[None, None, None];
+        assert_eq!(pauses(&mut s, t, &[none, none, none, none, none, none]), [60, 120, 240, 480, 600, 600]);
+        // A poll that's answered: the next is the first again.
+        let later = after(t, 7200);
+        s.start(vec![], vec![], BTreeSet::new(), later);
+        s.answered(None, later.ms);
+        s.ended();
+        assert!(!s.held(later.ms));
+        assert_eq!(pauses(&mut s, after(later, 60), &[none]), [60]);
+
+        // As long as GitHub says, the longest a poll was told, and never shorter for being asked
+        // for again.
+        let mut s = Schedule::default();
+        assert_eq!(pauses(&mut s, t, &[&[Some(30_000)], &[Some(30_000), None], &[Some(900_000), Some(5_000)]]), [30, 120, 900]);
+
+        // What's logged is GitHub's words, and how long it's left alone.
+        let mut s = Schedule::default();
+        assert_eq!(s.refused(&burst(Some(90_000)), None, t).unwrap(), "GitHub asked for a pause, so it's left alone for 90 s: gh gh: You have exceeded a secondary rate limit. (HTTP 403)");
+        let spent = Failure::RateLimited { resets: Some(t.ms + 600_000), said: "gh gh: API rate limit exceeded for user ID 1.".into() };
+        let mut s = Schedule::default();
+        assert_eq!(s.refused(&spent, None, t).unwrap(), "GitHub rate limit reached, so it's left alone for 605 s: gh gh: API rate limit exceeded for user ID 1.");
+    }
+
+    /// The asking about merged PRs goes beside a poll: what one is told holds for the other.
+    #[test]
+    fn a_glance_answered_during_a_pause_doesnt_end_it() {
+        let mut gh = quiet();
+        let t = clock();
+        let seeds = [seed("/x/app-dev", "northwind/app", "dev")];
+        gh.ask(&seeds, true, t).unwrap();
+        gh.heads.asked = Some(t.at);
+        gh.on_event(Event::Heads(vec![asked("northwind/app", &["a1"], &[], Some(burst(Some(300_000))))]), &seeds, after(t, 1));
+        gh.on_event(Event::Glance(Ok(Glance::default())), &seeds, after(t, 2));
+        gh.on_event(Event::PollEnded, &seeds, after(t, 3));
+        assert_eq!(gh.notice().and_then(|n| n.until), Some(after(t, 301).ms));
+        assert!(gh.ask(&seeds, true, after(t, 300)).is_none());
+        // Out of points isn't so: an answer means there are some.
+        let mut gh = quiet();
+        gh.on_event(Event::Glance(Err(Failure::RateLimited { resets: Some(t.ms + 600_000), said: String::new() })), &seeds, t);
+        gh.on_event(Event::Glance(Ok(Glance::default())), &seeds, after(t, 1));
+        assert!(gh.notice().is_none() && !gh.schedule.held(after(t, 1).ms));
     }
 
     /// The repos and the search are read at once, each answer applied as it lands: which lands
@@ -1462,7 +1627,7 @@ mod tests {
         gh.ask(&seeds, true, t).unwrap();
         let hour_ago = t.ms - 3_600_000;
         gh.on_event(Event::Repo("o/a".into(), Ok(RepoPrs { deploys: Default::default(), login: None, prs: vec![pr(1)] }), Some(Stamp { glance: "1".into(), at: hour_ago })), &seeds, t);
-        gh.on_event(Event::Glance(Err(Failure::RateLimited { resets: Some(t.ms + 600_000) })), &seeds, t);
+        gh.on_event(Event::Glance(Err(Failure::RateLimited { resets: Some(t.ms + 600_000), said: String::new() })), &seeds, t);
         assert_eq!(gh.current(), BTreeMap::from([("o/a".to_string(), Some(hour_ago))]));
     }
 
@@ -1507,7 +1672,7 @@ mod tests {
         assert_eq!(gh.renamed("spurhq/spur"), None, "a repo that kept its name says nothing more");
         assert!(gh.names_known(&seeds));
         // Every repo has its answer, so there's nothing to ask GitHub.
-        gh.ask_names(&seeds, t + NAME_RETRY * 3);
+        gh.ask_names(&seeds, Now { at: t + NAME_RETRY * 3, ms: 0 });
         assert!(!gh.names.inflight);
 
         // An asking that fell over found nothing, and is over: its repos are asked about later.
@@ -1958,7 +2123,7 @@ mod tests {
     fn a_refusal_for_want_of_points_leaves_github_alone_and_says_so() {
         let now = clock();
         let mut gh = quiet();
-        let refused = Failure::RateLimited { resets: Some(now.ms + 600_000) };
+        let refused = Failure::RateLimited { resets: Some(now.ms + 600_000), said: String::new() };
         assert!(gh.on_event(Event::Heads(vec![asked("northwind/app", &["a1"], &[], Some(refused))]), &[], now));
         assert!(gh.schedule.hold.is_some_and(|until| until > after(now, 590).ms));
         assert!(gh.notice().is_some_and(|n| n.title == "GitHub rate limit reached"), "{:?}", gh.notice());

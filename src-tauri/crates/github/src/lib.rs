@@ -39,7 +39,7 @@ pub use deployments::{is_production, Deployment, Deploys, Went};
 pub use detail::{changes_since, detail, for_reading, parse_detail, pr_diff, since, PrComment, PrDetail, PrReview, Since};
 pub use poll::{busy, poll_with, read_once_with, Answer, Ask, Glance, Points, Stamp, REQUESTED, RESERVE};
 pub use reviews::{add_to_draft, codealongs_only, comment, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, pending_review, request_review, review, review_with, your_review, Draft, LineComment, PendingReview, Reviewed, Verdict, YourReview, REVIEW_MARK};
-use poll::saved_dir;
+use poll::{answer_parts, saved_dir};
 #[cfg(test)]
 use detail::*;
 #[cfg(test)]
@@ -252,9 +252,24 @@ fn paged(ask: &dyn Fn(&[&str]) -> Result<String>, query: &str, fields: &[String]
     Ok(answer)
 }
 
-/// `paged` through `gh`.
+/// `paged` through `gh`, each answer printed with its headers (`-i`), which say how long to wait
+/// when GitHub turns one down for a limit.
 fn gh_paged(query: &str, fields: &[String], at: &str, most: u64) -> Result<Value> {
-    paged(&|args| read(|| procs::run("gh", args, None, Duration::from_secs(30)), |_| ""), query, fields, at, most, PAGE)
+    let ask = |args: &[&str]| {
+        let args = [args, &["-i"]].concat();
+        answer_of(read(|| procs::run_output("gh", &args, None, Duration::from_secs(30)), said_failing)?)
+    };
+    paged(&ask, query, fields, at, most, PAGE)
+}
+
+/// The answer in what `gh api -i` printed, or why there's none, in `gh`'s words alone: what an
+/// answer that failed in part has in it is PRs' own words, which say nothing of why.
+fn answer_of(o: procs::Output) -> Result<String> {
+    let (limits, body) = answer_parts(&o.out);
+    if o.ok {
+        return Ok(body.to_string());
+    }
+    Err(TurnedDown { said: format!("gh {}", o.err.trim()), limits }.into())
 }
 
 /// PRs that ask for your review, in every repo, and those someone else assigned you to
@@ -428,7 +443,9 @@ const REQUESTED_SEARCH: &str = "is:pr is:open archived:false review-requested:@m
 const ASSIGNED_SEARCH: &str = "is:pr is:open archived:false assignee:@me -author:@me sort:updated-desc";
 
 /// What went wrong asking `gh`. The board says it in `Display`'s words, and the engine goes by
-/// which it is: an account out of requests is left alone until its hour ends.
+/// which it is: an account out of requests is left alone until its hour ends, and one that asked
+/// for too much at once for as long as GitHub says. `said` is what GitHub said of a limit, for
+/// `server.log`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Failure {
     /// `gh` couldn't be started: it isn't on this Mac.
@@ -436,7 +453,10 @@ pub enum Failure {
     /// `gh` isn't signed in, or GitHub turned its sign-in away.
     SignedOut,
     /// The account has no requests left this hour; when the hour ends, where GitHub said.
-    RateLimited { resets: Option<i64> },
+    RateLimited { resets: Option<i64>, said: String },
+    /// The account asked for too much in a short time, however many requests are left this hour:
+    /// GitHub's secondary rate limit. How long GitHub said to wait, in milliseconds, where it did.
+    SecondaryLimit { wait: Option<i64>, said: String },
     /// Anything else, in the words the board says it in.
     Other(String),
 }
@@ -447,6 +467,7 @@ impl std::fmt::Display for Failure {
             Failure::NotInstalled => "GitHub: install the gh CLI and sign in with `gh auth login` to see PRs",
             Failure::SignedOut => "GitHub: sign in again with `gh auth login` to see PRs",
             Failure::RateLimited { .. } => "GitHub: your account's rate limit is used up, so PRs wait until it resets. `gh` and your agents draw on the same limit.",
+            Failure::SecondaryLimit { .. } => "GitHub: your account asked for too much in a short time, so PRs wait a while before Codealong asks again. `gh` and your agents draw on the same limit.",
             Failure::Other(text) => text,
         })
     }
@@ -457,32 +478,100 @@ impl Failure {
     pub fn title(&self) -> &'static str {
         match self {
             Failure::RateLimited { .. } => "GitHub rate limit reached",
+            Failure::SecondaryLimit { .. } => "GitHub asked for a pause",
             Failure::NotInstalled => "GitHub CLI isn't installed",
             Failure::SignedOut => "Signed out of GitHub",
             Failure::Other(_) => "GitHub didn't answer",
         }
     }
 
-    /// Whether it's GitHub saying the account has no requests left.
+    /// Whether it's GitHub turning the account down for one of its limits, as it would whatever
+    /// else was asked of it now.
     pub fn rate_limited(&self) -> bool {
-        matches!(self, Failure::RateLimited { .. })
+        matches!(self, Failure::RateLimited { .. } | Failure::SecondaryLimit { .. })
     }
 }
 
-/// Why a `gh` call for `what` failed, from what `gh` said.
+/// What an answer's headers say of the account's limits (`answer_parts`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Limits {
+    points: Option<Points>,
+    /// How long to wait before asking again (`Retry-After`), in milliseconds.
+    retry_after: Option<i64>,
+}
+
+impl std::fmt::Display for Limits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(wait) = self.retry_after {
+            write!(f, " (retry after {} s)", wait / 1000)?;
+        }
+        if let Some(points) = self.points {
+            write!(f, " ({} points left this hour)", points.left)?;
+        }
+        Ok(())
+    }
+}
+
+/// Why GitHub gave a query no answer, as `gh` says it, with what the answer's headers say of the
+/// account's limits, for `failed`.
+#[derive(Debug)]
+struct TurnedDown {
+    said: String,
+    limits: Limits,
+}
+
+impl std::fmt::Display for TurnedDown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl std::error::Error for TurnedDown {}
+
+/// Why a query asked with `-i` answered nothing, for `failed`: `gh`'s words, and how its answer
+/// begins.
+fn unanswered(o: &procs::Output) -> anyhow::Error {
+    let (limits, body) = answer_parts(&o.out);
+    TurnedDown { said: format!("gh {} {}", o.err.trim(), body.chars().take(400).collect::<String>()), limits }.into()
+}
+
+/// Why a `gh` call for `what` failed, from what `gh` said, and what the answer's headers say of
+/// the account's limits where they came with it (`TurnedDown`).
 fn failed(e: &anyhow::Error, what: &str) -> Failure {
     let msg = e.to_string();
+    let limits = e.downcast_ref::<TurnedDown>().map(|t| t.limits).unwrap_or_default();
     if msg.contains("couldn't start") {
         Failure::NotInstalled
-    } else if msg.contains("auth login") || msg.contains("401") {
+    } else if msg.contains("auth login") || msg.contains("HTTP 401") {
         Failure::SignedOut
-    } else if msg.to_lowercase().contains("rate limit") {
-        Failure::RateLimited { resets: None }
+    } else if let Some(limit) = limited(&msg, limits) {
+        limit
     } else {
         // What the board says leaves out why, so `server.log` has it.
         eprintln!("GitHub: couldn't load {what}: {}", msg.trim());
         Failure::Other(format!("GitHub: couldn't load {what}"))
     }
+}
+
+/// Which of GitHub's limits a call was turned down for, if it was, as GitHub documents them
+/// (`.claude/rules/github.md`). Its words tell the two apart, and are the whole of it where a
+/// refusal comes with no headers. A secondary limit's says how long to wait in `Retry-After`; with
+/// none, and no points left either, it's the hour that's waited out. When the hour ends is known
+/// only from a counter that's spent, or as good as: GitHub has more than one (`Points`).
+fn limited(said: &str, limits: Limits) -> Option<Failure> {
+    let words = said.to_lowercase();
+    let any = words.contains("rate limit");
+    if !any && !words.contains("http 429") {
+        return None;
+    }
+    let secondary = !any || words.contains("secondary rate limit");
+    let spent = limits.points.is_some_and(|p| p.left == 0);
+    let said = format!("{}{limits}", said.split_whitespace().collect::<Vec<_>>().join(" "));
+    Some(if secondary && (limits.retry_after.is_some() || !spent) {
+        Failure::SecondaryLimit { wait: limits.retry_after, said }
+    } else {
+        Failure::RateLimited { resets: limits.points.filter(|p| p.left < RESERVE).map(|p| p.resets), said }
+    })
 }
 
 /// A read of GitHub's, `ask`, asked once more at once when its connection was never made or was
@@ -558,6 +647,10 @@ pub fn one_with(slug: &str, number: u64, match_author: AuthorMatcher) -> Result<
     let out = procs::run("gh", &["api", "graphql", "-f", &args[0], "-f", &args[1], "-f", &args[2], "-F", &args[3]], None, Duration::from_secs(20)).map_err(|e| match failed(&e, "the PR") {
         Failure::NotInstalled => anyhow!("Install the gh CLI and sign in with `gh auth login` to see PRs."),
         Failure::SignedOut => anyhow!("Sign in again with `gh auth login` to see PRs."),
+        Failure::RateLimited { said, .. } | Failure::SecondaryLimit { said, .. } => {
+            eprintln!("GitHub: couldn't load the PR: {said}");
+            anyhow!("GitHub didn't answer for {slug}#{number}.")
+        }
         _ if e.to_string().contains("Could not resolve") => anyhow!("GitHub has no PR #{number} in {slug} that you can see."),
         _ => anyhow!("GitHub didn't answer for {slug}#{number}."),
     })?;
@@ -653,15 +746,15 @@ fn fetch_made_group(keys: &[String]) -> std::result::Result<Value, Failure> {
         let (owner, name) = slug.split_once('/').unwrap_or((slug, ""));
         fields.extend([("-f", format!("o{i}={owner}")), ("-f", format!("n{i}={name}")), ("-F", format!("k{i}={number}"))]);
     }
-    let mut args = vec!["api", "graphql"];
+    let mut args = vec!["api", "graphql", "-i"];
     for (flag, field) in &fields {
         args.extend([*flag, field.as_str()]);
     }
     let o = read(|| procs::run_output("gh", &args, None, Duration::from_secs(30)), said_failing).map_err(|e| failed(&e, "the PRs sessions made"))?;
-    let data = serde_json::from_str::<Value>(&o.out).ok().and_then(|v| v.get("data").cloned()).filter(|d| d.as_object().is_some_and(|d| d.values().any(|v| !v.is_null())));
+    let data = serde_json::from_str::<Value>(answer_parts(&o.out).1).ok().and_then(|v| v.get("data").cloned()).filter(|d| d.as_object().is_some_and(|d| d.values().any(|v| !v.is_null())));
     // With nothing answered, why is in what it printed: a refusal for want of points comes as an
     // error in the answer.
-    data.ok_or_else(|| failed(&anyhow!("gh {} {}", o.err.trim(), o.out.chars().take(400).collect::<String>()), "the PRs sessions made"))
+    data.ok_or_else(|| failed(&unanswered(&o), "the PRs sessions made"))
 }
 
 /// The PRs `fetch_made_text` read, each under its repo as it was asked for: the name the session's
@@ -791,7 +884,7 @@ pub fn merged_heads(slug: &str, heads: &[String]) -> (Vec<(String, Option<String
     for group in heads.chunks(HEADS_GROUP) {
         let mut fields = vec![format!("query={}", heads_query(group.len())), format!("owner={owner}"), format!("name={name}")];
         fields.extend(group.iter().enumerate().map(|(i, head)| format!("c{i}={head}")));
-        let mut args = vec!["api", "graphql"];
+        let mut args = vec!["api", "graphql", "-i"];
         for field in &fields {
             args.extend(["-f", field.as_str()]);
         }
@@ -801,9 +894,9 @@ pub fn merged_heads(slug: &str, heads: &[String]) -> (Vec<(String, Option<String
         };
         // With no repository answered, why is in what it printed: a refusal for want of points
         // comes as an error in the answer.
-        match parse_heads(&o.out, slug, group) {
+        match parse_heads(answer_parts(&o.out).1, slug, group) {
             Some(found) => said.extend(found),
-            None => return (said, Some(failed(&anyhow!("gh {} {}", o.err.trim(), o.out.chars().take(400).collect::<String>()), "merged PRs"))),
+            None => return (said, Some(failed(&unanswered(&o), "merged PRs"))),
         }
     }
     (said, None)
@@ -1679,15 +1772,103 @@ mod tests {
         assert_eq!(said("couldn't start gh: No such file").to_string(), "GitHub: install the gh CLI and sign in with `gh auth login` to see PRs");
         assert_eq!(said("gh To get started with GitHub CLI, please run:  gh auth login"), Failure::SignedOut);
         assert_eq!(said("gh HTTP 401: Bad credentials").to_string(), "GitHub: sign in again with `gh auth login` to see PRs");
-        assert_eq!(said("gh gh: API rate limit exceeded for user ID 1."), Failure::RateLimited { resets: None });
+        let refusal = "gh gh: API rate limit exceeded for user ID 1.";
+        assert_eq!(said(refusal), Failure::RateLimited { resets: None, said: refusal.into() });
         assert_eq!(
-            Failure::RateLimited { resets: Some(1) }.to_string(),
+            said(refusal).to_string(),
             "GitHub: your account's rate limit is used up, so PRs wait until it resets. `gh` and your agents draw on the same limit."
         );
         assert_eq!(said("gh timed out after 30s"), Failure::Other("GitHub: couldn't load PRs for a/b".into()));
         assert_eq!(said("gh timed out after 30s").to_string(), "GitHub: couldn't load PRs for a/b");
         // Sign-in is looked at before the rate limit, as it was.
         assert_eq!(said("gh HTTP 401: rate limit"), Failure::SignedOut);
+        // By its status, not by three digits of an id a refusal names.
+        assert!(said("gh gh: API rate limit exceeded for user ID 14012.").rate_limited());
+    }
+
+    /// What `gh api -i` printed for a query GitHub turned down with these headers and words.
+    fn turned_down(status: &str, headers: &str, words: &str) -> procs::Output {
+        let body = serde_json::json!({ "message": words }).to_string();
+        procs::Output { ok: false, out: format!("HTTP/2.0 {status}\n{headers}\r\n{body}"), err: format!("gh: {words}\n") }
+    }
+
+    /// GitHub's words for its two limits. A secondary one was said to be the hour's points, all
+    /// used up, with thousands left, and GitHub was left alone for ten minutes, or until the hour
+    /// ended (2026-12-29).
+    #[test]
+    fn a_limit_on_a_burst_is_told_from_the_hours_points() {
+        const HOUR: &str = "API rate limit exceeded for user ID 1.";
+        const BURST: &str = "You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)";
+        let why = |status: &str, headers: &str, words: &str| match failed(&unanswered(&turned_down(status, headers, words)), "PRs") {
+            Failure::RateLimited { resets, .. } => ("hour", resets),
+            Failure::SecondaryLimit { wait, .. } => ("burst", wait),
+            other => panic!("{other:?}"),
+        };
+        let plenty = "X-Ratelimit-Remaining: 4321\r\nX-Ratelimit-Reset: 1790898270\r\n";
+        let none = "X-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1790898270\r\n";
+        let ends = Some(1_790_898_270_000);
+
+        // As long as it says; without a word of that, how long isn't known, and the hour's end,
+        // which the same headers tell of, has nothing to do with it.
+        assert_eq!(why("403 Forbidden", &format!("Retry-After: 90\r\n{plenty}"), BURST), ("burst", Some(90_000)));
+        assert_eq!(why("403 Forbidden", plenty, BURST), ("burst", None));
+        assert_eq!(why("200 OK", "", BURST), ("burst", None), "GraphQL can answer 200");
+        assert_eq!(why("429 Too Many Requests", &format!("Retry-After: 5\r\n{none}"), BURST), ("burst", Some(5_000)));
+        assert_eq!(why("403 Forbidden", none, BURST), ("hour", ends), "no points left either: GitHub has that waited out");
+        // Its status alone, as a page of HTML in front of the API would answer.
+        assert_eq!(why("429 Too Many Requests", plenty, "HTTP 429"), ("burst", None));
+        assert_eq!(why("429 Too Many Requests", none, "HTTP 429"), ("hour", ends));
+
+        // The hour's points, as before.
+        assert_eq!(why("200 OK", none, HOUR), ("hour", ends));
+        assert_eq!(why("429 Too Many Requests", none, &format!("{HOUR} (HTTP 429)")), ("hour", ends));
+        assert_eq!(why("200 OK", "", HOUR), ("hour", None));
+        assert_eq!(why("200 OK", plenty, HOUR), ("hour", None), "a counter with plenty left isn't the one that's spent");
+
+        let burst = failed(&unanswered(&turned_down("403 Forbidden", &format!("Retry-After: 90\r\n{plenty}"), BURST)), "PRs");
+        assert!(burst.rate_limited(), "nothing else is asked of GitHub meanwhile");
+        assert_eq!(burst.title(), "GitHub asked for a pause");
+        assert_eq!(
+            burst.to_string(),
+            "GitHub: your account asked for too much in a short time, so PRs wait a while before Codealong asks again. `gh` and your agents draw on the same limit."
+        );
+        // For server.log: GitHub's words on one line, and what its headers said.
+        let Failure::SecondaryLimit { said, .. } = burst else { unreachable!() };
+        assert!(said.starts_with("gh gh: You have exceeded a secondary rate limit.") && said.ends_with("(retry after 90 s) (4321 points left this hour)") && !said.contains('\n'), "{said}");
+    }
+
+    /// The reads after a glance are what the four refusals of 2026-12-29 were of. They were asked
+    /// without their answers' headers, so how long GitHub said to wait was never seen.
+    #[test]
+    fn a_page_github_turned_down_says_how_long_to_wait() {
+        let page = answer_of(turned_down("403 Forbidden", "Retry-After: 60\r\n", "You have exceeded a secondary rate limit. (HTTP 403)")).unwrap_err();
+        assert!(matches!(failed(&page, "PRs"), Failure::SecondaryLimit { wait: Some(60_000), .. }), "{page}");
+        // One that failed in part has PRs in it, whose words aren't GitHub's.
+        let part = r#"{"data":{"repository":{"open":{"nodes":[{"title":"Raise the rate limit"}]}}}}"#;
+        let page = answer_of(procs::Output { ok: false, out: part.into(), err: "gh: Something went wrong while executing your query.".into() }).unwrap_err();
+        assert_eq!(failed(&page, "PRs"), Failure::Other("GitHub: couldn't load PRs".into()));
+
+        // Each page is asked for with its headers, and read without them.
+        procs::stand_in::set(Some(Box::new(|_, args, _, _| {
+            assert!(args.contains(&"-i"), "{args:?}");
+            Ok("HTTP/2.0 200 OK\nX-Ratelimit-Remaining: 4321\r\n\r\n{\"data\":{\"repository\":{\"open\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"number\":7}]}}}}".into())
+        })));
+        let read = gh_paged("q", &[], "/data/repository/open", 10);
+        procs::stand_in::set(None);
+        assert_eq!(read.unwrap().pointer("/data/repository/open/nodes/0/number"), Some(&serde_json::json!(7)));
+    }
+
+    #[test]
+    fn a_glance_github_wants_a_pause_after_is_none_however_much_was_answered() {
+        let burst = || Failure::SecondaryLimit { wait: Some(60_000), said: "gh".into() };
+        let seen = || Glance { login: Some("gwen".into()), ..Glance::default() };
+        let other = || Failure::Other("GitHub: couldn't load PRs".into());
+        // The reads would go right after it.
+        assert_eq!(whole(vec![Ok(seen()), Err(other()), Err(burst())]), Some(Err(burst())));
+        // Any other failure leaves what was answered, and is why when nothing was.
+        assert_eq!(whole(vec![Err(other()), Ok(seen())]), Some(Ok(seen())));
+        assert_eq!(whole(vec![Err(other())]), Some(Err(other())));
+        assert_eq!(whole(vec![]), None);
     }
 
     /// A call that didn't reach GitHub is told from one GitHub turned down: only the first is
@@ -1777,16 +1958,20 @@ mod tests {
     #[test]
     fn an_answers_headers_say_what_points_are_left() {
         let out = "HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nX-Ratelimit-Remaining: 4944\r\nX-Ratelimit-Reset: 1790898270\r\nX-Ratelimit-Resource: graphql\r\n\r\n{\"data\":{}}";
-        let (points, body) = answer_parts(out);
+        let (Limits { points, retry_after }, body) = answer_parts(out);
+        assert_eq!(retry_after, None);
         assert_eq!(points, Some(Points { left: 4944, resets: 1_790_898_270_000 }));
         assert_eq!(body, "{\"data\":{}}");
         // A refusal has them too, and says when the hour ends.
-        let (points, body) = answer_parts("HTTP/2.0 200 OK\nx-ratelimit-remaining: 0\nx-ratelimit-reset: 1790898270\n\n{\"errors\":[]}");
+        let (Limits { points, .. }, body) = answer_parts("HTTP/2.0 200 OK\nx-ratelimit-remaining: 0\nx-ratelimit-reset: 1790898270\n\n{\"errors\":[]}");
         assert_eq!((points.map(|p| p.left), body), (Some(0), "{\"errors\":[]}"));
         // Without headers (gh couldn't reach GitHub, or printed only an error), all of it is the body.
-        assert_eq!(answer_parts("{\"data\":{}}"), (None, "{\"data\":{}}"));
-        assert_eq!(answer_parts(""), (None, ""));
-        assert_eq!(answer_parts("HTTP/2.0 502 Bad Gateway\r\n\r\n").0, None);
+        assert_eq!(answer_parts("{\"data\":{}}"), (Limits::default(), "{\"data\":{}}"));
+        assert_eq!(answer_parts(""), (Limits::default(), ""));
+        assert_eq!(answer_parts("HTTP/2.0 502 Bad Gateway\r\n\r\n").0, Limits::default());
+        // How long to wait, which a refusal for a burst has with or without the rest.
+        let wait = |value: &str| answer_parts(&format!("HTTP/2.0 403 Forbidden\nRetry-After: {value}\r\n\r\n{{}}")).0.retry_after;
+        assert_eq!((wait("60"), wait("0"), wait("soon"), wait("-5")), (Some(60_000), Some(0), None, None));
     }
 
     #[test]
