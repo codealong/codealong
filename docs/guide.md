@@ -8584,7 +8584,7 @@ face opens the bot's page: its conversation, read from its Mac, what it said alo
 folded into a line as on the Mac (from a Mac of 0.58 or later); its open asks, each answered
 question by question, as the Mac's tray answers them, or dismissed, which closes it with a quiet
 note to the bot, one that offers to archive idle sessions with a check for each and a button that
-archives the ones you leave checked; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
+archives the ones you leave checked, and one that merges a PR with that merge's own button; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
 has no session), pauses or resumes its schedules, and opens its earlier sessions. Its oldest open
 ask also shows over the box of the session it keeps going, answered there as on its page. Reading a
 bot is any linked phone's; writing to it, answering or dismissing its asks, pausing it and starting
@@ -9153,8 +9153,8 @@ a queue is now required or the PR isn't ready, it stops and says why. Otherwise 
 that commit with `gh pr merge --match-head-commit <sha>` and the repo's method, then reports
 the result. These are instructions to the bot. Codealong can't see an agent's own `gh`.
 
-For a merge queue the bot offers a merge card instead. Your click on the bot's computer
-queues only the commit shown. A bot running `gh pr merge` there could turn on auto-merge
+For a merge queue the bot offers a merge card instead. Your click, on the bot's computer or on
+your phone, queues only the commit shown. A bot running `gh pr merge` there could turn on auto-merge
 for later pushes too. A card uses `merge` on one option in `bot ask --file` or the MCP `ask`
 tool, naming the PR and head commit. An explicit card for a direct merge also names the
 method. Both use your GitHub sign-in, as the PR's merge box does.
@@ -9181,7 +9181,8 @@ that choice, and the card says what came of it (*Merged #12 as 9f8e7d6*) until t
 answered ask in the conversation shows it beside its title. What came of it, merged or refused and
 why, goes to the bot as a message, and to the PR's primary session when that isn't the bot's own.
 A PR put in its queue is followed: the bot is told once it merges, closes or is put out of the
-queue. Only a click on the card on the bot's computer can pick that choice, or your word for it in Talk with
+queue. Only a click on the card on the bot's computer can pick that choice, a tap on it in the iPhone app
+(remote control on there, as for merging a PR from its page), or your word for it in Talk with
 your queue, once it has read the PR, how it merges and its commit out to you (*Talking with your queue*). Other devices show
 what it would do. Sending the label as an answer is refused. Even with two clicks or two windows
 open, Codealong merges once. If the server stops between GitHub merging the PR and Codealong

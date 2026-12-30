@@ -50,6 +50,16 @@ fn yours_to_run(from: &From) -> Result<(), String> {
     }
 }
 
+/// Merging what a bot's ask offers acts as you on GitHub: at a window here or on your phone. Not another
+/// machine, where an agent may have asked, nor the command, which never merges.
+fn yours_to_merge(from: &From) -> Result<(), String> {
+    match from {
+        From::Here | From::Phone => Ok(()),
+        From::Device => Err("A PR a bot's ask merges is merged by your click at the bot's machine or on your phone, not from another machine.".into()),
+        From::Command(_) => super::merge_is_the_windows(&Value::Null),
+    }
+}
+
 const COMMAND_RUNS: &str = "The command pauses, resumes and starts a bot afresh with `codealong bot pause`, `bot resume` and `bot fresh`.";
 
 /// The command never asks for these: it has commands of its own for them (`yours_to_run`).
@@ -366,6 +376,16 @@ pub(super) fn bot_ask_archive(engine: &Handle, c: &Call) -> Result<Value, String
     to_value(BotChanged { message: picked.message })
 }
 
+/// Merges the PR a bot's ask offers, as that choice's own button in a window does (calls.rs
+/// `bot_merge`): for your phone, whose taps are yours. It's held to the same as a click here is
+/// (bots/merge.rs `pick_in`): the commit the ask shows, GitHub's say asked again, and one at a time.
+pub(super) fn bot_ask_merge(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours_to_merge(c.from)?;
+    let p: params::BotAskMerge = c.read()?;
+    let id = bot_of(&engine.board(), &p.bot)?.bot.id.clone();
+    to_value(BotChanged { message: crate::calls::merge_for_bot(engine, &id, &p.ask_id, &p.head)?.message })
+}
+
 /// Dismisses an open ask of a bot, by `ask_id` or `at`, as yours (bots/mod.rs `dismiss_ask_in` with
 /// no session asking): it closes in the conversation, and the bot is told quietly to drop it.
 /// Refused once it's been answered or dismissed. The windows say nothing of it but close the ask
@@ -508,6 +528,19 @@ mod tests {
             assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
             assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot pause"), "{name}");
         }
+    }
+
+    #[test]
+    fn merging_what_a_bot_asks_about_is_yours_from_a_window_or_your_phone_and_no_one_elses() {
+        use codealong_peer::api::{reach, Reach, BOT_ASK_MERGE};
+        assert_eq!(reach(BOT_ASK_MERGE), Some(Reach::Control), "it acts as you on GitHub");
+        let engine = Handle::for_tests();
+        let asked = serde_json::json!({ "bot": "b-1", "ask_id": "ask-1", "head": "1a2b3c4d" });
+        // Your phone's goes on to look for the bot; no one else's gets as far.
+        assert!(super::super::answer(&engine, BOT_ASK_MERGE, asked.clone(), true).unwrap_err().contains("There's no bot named b-1"));
+        assert!(super::super::answer(&engine, BOT_ASK_MERGE, asked.clone(), false).unwrap_err().contains("not from another machine"));
+        let command = super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), BOT_ASK_MERGE, "", asked);
+        assert!(command.unwrap_err().contains("doesn't merge"));
     }
 
     #[test]

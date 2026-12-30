@@ -655,8 +655,19 @@ pub struct BotAskArchive {
     pub keys: Vec<String>,
 }
 
-/// What pausing a bot, resuming it, starting it afresh, dismissing its ask or archiving what an ask
-/// offers came to (`api::BOT_PAUSE`, `api::BOT_FRESH`, `api::BOT_DISMISS`, `api::BOT_ASK_ARCHIVE`). The card shows the rest once the feed
+/// `api::BOT_ASK_MERGE`'s params (`api::params::BotAskMerge`): the bot, by its id; its open ask, by
+/// `ask_id` (`BotAsk::id`); and the head commit it was shown at (`AskMerge::head`), whole.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BotAskMerge {
+    pub bot: String,
+    pub ask_id: String,
+    pub head: String,
+}
+
+/// What pausing a bot, resuming it, starting it afresh, dismissing its ask, or archiving or merging what
+/// an ask offers came to (`api::BOT_PAUSE`, `api::BOT_FRESH`, `api::BOT_DISMISS`, `api::BOT_ASK_ARCHIVE`,
+/// `api::BOT_ASK_MERGE`). The card shows the rest once the feed
 /// brings it (`BotCard::paused`, `starting`, `session`, `asks`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

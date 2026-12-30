@@ -420,6 +420,14 @@ pub const BOT_DISMISS: &str = "bot-dismiss";
 /// only of a machine that says `proto::PHONE_ASKS`; another computer's window has `BOT_DESKTOP`.
 /// Answers `bots::BotChanged`.
 pub const BOT_ASK_ARCHIVE: &str = "bot-ask-archive";
+/// Merges the PR one choice of a bot's ask does (`params::BotAskMerge`, `bots::AskMerge`), or puts it in
+/// its queue, as that choice's own button in a window there does: GitHub is asked again first, and it
+/// goes only at the commit the ask shows, with its reviews and required checks as GitHub needs them. The
+/// ask is answered with what came of it and the bot is told; a refusal leaves it open. It merges as you
+/// through the machine's `gh`, so only your phone asks for it, as `BOT_SEND`, never another computer,
+/// where an agent may have asked, and only of a machine that says `proto::PHONE_MERGES`. Answers
+/// `bots::BotChanged`.
+pub const BOT_ASK_MERGE: &str = "bot-ask-merge";
 /// Your phone says where Apple's push service takes what the machine asked tells it
 /// (`params::NotifyMe`), or that it takes none any more, for the ordinary notifications
 /// `[notifications]` there sends through Codealong's own app (the engine's phonepush.rs). Kept with
@@ -455,7 +463,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 113] = [
+pub const REQUESTS: [(&str, Reach); 114] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -589,6 +597,8 @@ pub const REQUESTS: [(&str, Reach); 113] = [
     (BOT_DISMISS, Reach::Control),
     // So does answering one that offers to archive sessions.
     (BOT_ASK_ARCHIVE, Reach::Control),
+    // And one that merges a PR, which acts as you on GitHub too.
+    (BOT_ASK_MERGE, Reach::Control),
 ];
 
 /// Whether a machine tells the phone that asked (`NOTIFY_ME`) what asks you something there.

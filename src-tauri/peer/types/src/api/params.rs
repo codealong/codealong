@@ -852,7 +852,7 @@ pub struct SideTurnAct {
 
 /// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `bot-dismiss`: kept
 /// with the bots' other shapes.
-pub use crate::bots::{BotAnswer, BotAskArchive, BotDismiss, BotFresh, BotPage, BotPause, BotSend};
+pub use crate::bots::{BotAnswer, BotAskArchive, BotAskMerge, BotDismiss, BotFresh, BotPage, BotPause, BotSend};
 
 /// `todo-list`: open by default, completed on request. Archived ones stay on the Mac.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

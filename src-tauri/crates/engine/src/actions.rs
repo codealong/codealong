@@ -600,6 +600,9 @@ const REQUESTS: &[Request] = &[
     Request { name: api::BOT_DISMISS, here: bots::bot_dismiss, command: bots::bot_dismiss_is_yours, ..ANY },
     // And archiving what its ask offers, which another Mac's window asks as `BOT_DESKTOP`.
     Request { name: api::BOT_ASK_ARCHIVE, here: bots::bot_ask_archive, command: bots::bot_is_yours, wait: Some(Duration::from_secs(300)), ..ANY },
+    // And merging the PR one offers, as you: your tap on your phone or your click in a window here
+    // (calls.rs `bot_merge`), never another machine's nor the command's.
+    Request { name: api::BOT_ASK_MERGE, here: bots::bot_ask_merge, command: merge_is_the_windows, ..ANY },
 ];
 
 fn find(name: &str) -> Option<&'static Request> {
@@ -752,7 +755,8 @@ fn held_is_its_users(_: &Value) -> Result<(), String> {
 /// Deleting a session throws its conversation away for good, so it's its user's alone, asked in
 /// a window: never an agent's, from the command.
 /// Codealong merges a PR as you only at your click in its windows (calls.rs `merge_pr` and
-/// `bot_merge`, which only the app's own process may ask) or in another device's merge box: never
+/// `bot_merge`, which only the app's own process may ask), in another device's merge box, or on a bot's
+/// ask on your phone (`api::BOT_ASK_MERGE`): never
 /// for the `codealong` command, run here (`Request::Run`) or asking another device
 /// (`Request::DeviceAsk`), whoever runs it.
 fn merge_is_the_windows(_: &Value) -> Result<(), String> {
