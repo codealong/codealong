@@ -6959,14 +6959,16 @@ Commands:
   bark      Set up Bark for iPhone in your own terminal. Asks for a device key with
             input hidden and saves it with the server in the OS secret store. No key
             check or page is sent. In config.toml set [paging] provider = "bark",
-            enabled = true and allow = ["<full session key>", "bot:<slug>",
-            "schedule:<id>"] for just the callers you choose
+            enabled = true and allow = ["<full session key>", "project:<name>",
+            "bot:<slug>", "schedule:<id>"] for just the callers you choose. A project
+            allows all its sessions, including helpers
   pushover  Set up Pushover in your own terminal. Asks for an application token
             (https://pushover.net/apps/build) and personal user key
             (https://pushover.net), checks the device and saves them together in the OS
             secret store. Sends no page. In config.toml set [paging] provider =
             "pushover" (the default), enabled = true and allow = ["<full session key>",
-            "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note
+            "project:<name>", "bot:<slug>", "schedule:<id>"] for just the callers you
+            choose. A project allows all its sessions, including helpers. include_note
             and session_link are off by default
   apns      Save your Apple push key in your own terminal, for notifications through
             Codealong for iPhone. FILE is the key as Apple gave it once,
@@ -7026,7 +7028,8 @@ Options:
 Set up Bark for iPhone in your own terminal. Asks for a device key with input hidden and
 saves it with the server in the OS secret store. No key check or page is sent. In
 config.toml set [paging] provider = "bark", enabled = true and allow = ["<full session
-key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose
+key>", "project:<name>", "bot:<slug>", "schedule:<id>"] for just the callers you choose.
+A project allows all its sessions, including helpers
 
 Usage: codealong config bark [OPTIONS]
 
@@ -7055,8 +7058,9 @@ Set up Pushover in your own terminal. Asks for an application token
 (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks
 the device and saves them together in the OS secret store. Sends no page. In config.toml
 set [paging] provider = "pushover" (the default), enabled = true and allow = ["<full
-session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose.
-include_note and session_link are off by default
+session key>", "project:<name>", "bot:<slug>", "schedule:<id>"] for just the callers you
+choose. A project allows all its sessions, including helpers. include_note and
+session_link are off by default
 
 Usage: codealong config pushover [OPTIONS] --device <DEVICE>
 

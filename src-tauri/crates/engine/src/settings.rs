@@ -462,7 +462,7 @@ start = \" terminal \"
     fn paging_is_opt_in_and_settings_keep_the_grants_and_privacy_choices() {
         let old = render(&full());
         assert!(!old.contains("[paging]"));
-        let off = parse("[paging]\nallow = [\"bot:nightly\"]\n").unwrap().paging.unwrap();
+        let off = parse("[paging]\nallow = [\"bot:nightly\", \"project:North Wind\"]\n").unwrap().paging.unwrap();
         assert!(!off.enabled && !off.include_note && !off.session_link);
         assert_eq!(off.provider, PagingProvider::Pushover);
         assert!(parse("[paging]\nprovider = \"unknown\"").is_err());

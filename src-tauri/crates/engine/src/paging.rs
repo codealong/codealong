@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::{self, Config, PagingCfg, PagingProvider};
-use crate::model::{Board, PageWent, Raised, RaisedAs, Session};
+use crate::model::{Board, Lane, PageWent, Raised, RaisedAs, Session, ELSEWHERE};
 use crate::{boundary, engine, http, os, schedules, store, throttle, util};
 
 const PUSHOVER: &str = "Codealong Pushover";
@@ -289,7 +289,15 @@ pub(crate) fn replied(from: &crate::actions::From, key: &str, sent: Option<&crat
     true
 }
 
-fn active(grant: &str, s: &Session, board: &Board) -> bool {
+/// A session key or the project its own worktree belongs to. Board::session can fall back to
+/// a visiting copy, and a project removed from settings can still be on the board until a rescan.
+fn direct(grant: &str, cfg: &Config, lane: &Lane, s: &Session) -> bool {
+    let Some(name) = grant.strip_prefix("project:") else { return grant == s.key };
+    s.visitor.is_none() && lane.device.is_none() && name != ELSEWHERE && name == lane.project
+        && cfg.projects.iter().any(|p| p.name == name)
+}
+
+fn active_run(grant: &str, s: &Session, board: &Board) -> bool {
     if let Some(slug) = grant.strip_prefix("bot:") {
         return s.bot.as_ref().is_some_and(|b| b.current && !b.paused && b.slug == slug);
     }
@@ -300,14 +308,14 @@ fn active(grant: &str, s: &Session, board: &Board) -> bool {
             _ => false,
         });
     }
-    grant == s.key
+    false
 }
 
-fn grant_for(paging: &PagingCfg, s: &Session, board: &Board, dir: &Path) -> Result<String> {
-    if paging.allow.contains(&s.key) {
-        return Ok(s.key.clone());
+fn grant_for(cfg: &Config, paging: &PagingCfg, lane: &Lane, s: &Session, board: &Board, dir: &Path) -> Result<String> {
+    if let Some(grant) = paging.allow.iter().find(|g| direct(g, cfg, lane, s)) {
+        return Ok(grant.clone());
     }
-    let mut grants = paging.allow.iter().filter(|g| active(g, s, board)).peekable();
+    let mut grants = paging.allow.iter().filter(|g| active_run(g, s, board)).peekable();
     if grants.peek().is_some() {
         let runs = schedules::load_runs_in(dir)?;
         for grant in grants {
@@ -384,7 +392,7 @@ fn plan(cfg: &Config, board: &Board, dir: &Path, key: &str, note: Option<&str>) 
     let paging = cfg.paging.as_ref().filter(|p| p.enabled).context("Paging is off. See [paging] in config.toml and `codealong config bark --help` or `codealong config pushover --help`.")?;
     let (lane, s) = board.session(key).context("The session asking to page isn't on this machine's board.")?;
     ensure!(lane.device.is_none() && s.live && !s.archived && s.snoozed_until.is_none(), "Only a live local session that isn't archived or snoozed can page.");
-    let grant = grant_for(paging, s, board, dir)?;
+    let grant = grant_for(cfg, paging, lane, s, board, dir)?;
     let message = note.filter(|_| paging.include_note && !keeps_words(cfg, board, s)).and_then(|n| n.split(['\r', '\n']).next()).map(|n| util::one_line(n, 240))
         .filter(|n| !n.is_empty()).unwrap_or_else(|| GENERIC.to_string());
     let link = link(paging, Some(key).filter(|_| may_name(cfg, board, s)));
@@ -407,8 +415,9 @@ impl Page {
         if !cfg.paging.as_ref().is_some_and(|p| p.enabled && p.provider == self.provider && p.allow.contains(&self.grant)) {
             return true;
         }
-        !board.loading && board.session(&self.key).is_none_or(|(_, s)| {
-            s.archived || s.snoozed_until.is_some() || !active(&self.grant, s, board)
+        !board.loading && board.session(&self.key).is_none_or(|(lane, s)| {
+            s.archived || s.snoozed_until.is_some()
+                || !(direct(&self.grant, cfg, lane, s) || active_run(&self.grant, s, board))
         })
     }
 
@@ -563,6 +572,44 @@ mod tests {
             assert!(!allowed(settings(KEY), &board(other)));
         }
         assert!(request(&engine::Handle::over(b), None, None, false).is_err());
+    }
+
+    #[test]
+    fn a_project_grant_covers_each_home_session_and_stops_when_it_no_longer_belongs() {
+        let dir = scratch("page-project");
+        let mut cfg = settings("project:North Wind");
+        cfg.projects.push(config::ProjectCfg { name: "North Wind".into(), ..Default::default() });
+        let mut b = board(session(KEY));
+        let helper = crate::model::Helper { parent: Some(KEY.into()), ..Default::default() };
+        let ash = "claude:atlas:ash";
+        b.lanes.push(lane("/r-next", vec![Session { helper: Some(helper), ..session(ash) }]));
+        for l in &mut b.lanes {
+            l.project = "North Wind".into();
+        }
+        let first = plan(&cfg, &b, &dir, KEY, None).unwrap();
+        assert_eq!(first.grant, "project:North Wind");
+        assert!(!first.stop(&cfg, &b));
+        assert!(plan(&cfg, &b, &dir, ash, None).is_ok());
+        b.lanes[1].sessions[0].snoozed_until = Some(42);
+        assert!(plan(&cfg, &b, &dir, ash, None).is_err());
+        for grant in ["project:", "project:*", "project:North", "project:north wind", "North Wind"] {
+            let other = Config { projects: cfg.projects.clone(), ..settings(grant) };
+            assert!(plan(&other, &b, &dir, KEY, None).is_err());
+            assert!(first.stop(&other, &b));
+        }
+        let removed = settings("project:North Wind");
+        assert!(plan(&removed, &b, &dir, KEY, None).is_err());
+        assert!(first.stop(&removed, &b));
+        b.lanes[0].sessions[0].visitor = Some("worked here".into());
+        assert!(plan(&cfg, &b, &dir, KEY, None).is_err());
+        assert!(first.stop(&cfg, &b));
+        b.lanes[0].sessions[0].visitor = None;
+        b.lanes[0].project = "Atlas".into();
+        cfg.projects.push(config::ProjectCfg { name: "Atlas".into(), ..Default::default() });
+        assert!(plan(&cfg, &b, &dir, KEY, None).is_err());
+        assert!(first.stop(&cfg, &b));
+        cfg.paging.as_mut().unwrap().allow.push(KEY.into());
+        assert!(plan(&cfg, &b, &dir, KEY, None).is_ok());
     }
 
     /// Has the session page, with `ready` and `send` for the paging service, and says what the

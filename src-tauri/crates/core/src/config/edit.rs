@@ -489,7 +489,7 @@ pub fn save_text_with(text: &str, check: impl Fn(&Config) -> std::result::Result
 fn set_paging(doc: &mut toml_edit::DocumentMut, paging: Option<&super::PagingCfg>) {
     use toml_edit::{Array, Value};
     let Some(p) = paging else { return };
-    ensure_table(doc, "paging", "# Allow only these session keys, bot:<slug> or schedule:<id> to page you through Pushover or Bark.\n");
+    ensure_table(doc, "paging", "# Allow session keys, project:<name>, bot:<slug> or schedule:<id> to page you through Pushover or Bark.\n");
     let t = &mut doc["paging"];
     if p.provider != super::PagingProvider::default() || t.get("provider").is_some() {
         set_value(&mut t["provider"], Value::from(p.provider.as_str()));

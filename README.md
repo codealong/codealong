@@ -219,7 +219,7 @@ allowance goes unused. More in
 - **Transcript archiving.** Opt in per project to archive scrubbed transcripts and lightweight git
   diffs to Google Cloud Storage, AWS S3 or R2, or a local folder, keeping boundary accounts local
   unless allowed.
-- **Paging your phone.** Let selected sessions, bots or schedules page your phone through
+- **Paging your phone.** Let a whole project or selected sessions, bots or schedules page you through
   Pushover or Bark (`codealong session page me`) when a build fails or something needs you, or
   have it notified each time a session asks you something. One that paged you goes to the top of what
   waits on you, and one can mark its work urgent to go ahead of the rest (`codealong session urgent me`).
@@ -966,10 +966,10 @@ show_started = false           # a session the quick panel starts in the backgro
 agent_move = "ask"             # an agent moving its own session to another account (`codealong session handoff me`): "ask" asks you in the session first; "move" moves it once its turn ends, still asking when that account skips permission prompts where this one doesn't (Settings › Automation)
 env = {}                       # environment variables for every session Codealong starts or resumes in a terminal, tmux or Claude Code's background service (as its --settings' env there), such as { GOMAXPROCS = "2" }; a project's env goes over them; not for sessions in an app or run by Codealong; not CODEALONG_… (config.toml only)
 
-# [paging]                     # let selected local sessions, bots or schedules page your phone (`codealong session page me`, config.toml only; keys stay in the OS secret store via `codealong config pushover` or `codealong config bark`)
+# [paging]                     # let whole projects or selected local sessions, bots or schedules page your phone (`codealong session page me`, config.toml only; keys stay in the OS secret store via `codealong config pushover` or `codealong config bark`)
 # enabled = false              # off until turned on
 # provider = "pushover"        # "pushover" (repeats up to 5 minutes until acknowledged) or "bark" (iPhone critical notification)
-# allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # bot slugs, schedule ids, or full session keys allowed to page
+# allow = ["project:Northwind", "bot:nightly", "schedule:s-daily", "claude:atlas:oak"]  # exact project names (all their sessions, including helpers), bot slugs, schedule ids or full session keys
 # include_note = false         # share the first line of `--note` (up to 240 chars) with the service; never from a session in a boundary, or a bot that has been in one
 # session_link = false         # a tap opens the session in Codealong for iPhone (shares its key with the service); one in a boundary opens Queue there, by a link that names no session, unless its boundary has session_link too
 
