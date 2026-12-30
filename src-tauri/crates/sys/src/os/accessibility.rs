@@ -13,6 +13,8 @@ pub enum Pressed {
     Pressed,
     /// The sheet is shown, and `may` said not to press.
     Left,
+    /// The button went before it could be pressed: the sheet was answered meanwhile.
+    Gone,
 }
 
 pub use imp::{press_on_sheet, raise_window, trusted};
@@ -66,6 +68,9 @@ mod imp {
     /// How long one question to the app may take, where Accessibility's own is 6 s: an app that
     /// doesn't answer (a busy Chrome) is looked at again next time.
     const ASK_WAIT_S: f32 = 1.0;
+
+    /// `kAXErrorInvalidUIElement`: the element is no longer there.
+    const GONE: i32 = -25202;
 
     /// How many of a sheet's elements are looked through at most: Chrome's prompt has 13.
     const MOST: usize = 200;
@@ -202,6 +207,16 @@ mod imp {
         Ok(true)
     }
 
+    /// What pressing `button` came to, by what Accessibility answered: one that went between being
+    /// found and being pressed (`may` can take a while on a busy Mac) is no failure.
+    fn came_to(err: i32, button: &str) -> Result<Pressed> {
+        match err {
+            0 => Ok(Pressed::Pressed),
+            GONE => Ok(Pressed::Gone),
+            _ => bail!("Accessibility didn't press {button} (error {err})"),
+        }
+    }
+
     /// Presses the button named `button` on a sheet with the heading `heading` that one of app
     /// `pid`'s windows shows, once `may` says to, asked only when there's one. Fails where macOS
     /// doesn't let Codealong use Accessibility, and where the press doesn't go through.
@@ -216,10 +231,7 @@ mod imp {
                 let press = cf_string("AXPress");
                 // SAFETY: an element we hold, and an action's name.
                 let err = unsafe { AXUIElementPerformAction(found.0, as_cf(&press)) };
-                if err != 0 {
-                    bail!("Accessibility didn't press {button} (error {err})");
-                }
-                return Ok(Pressed::Pressed);
+                return came_to(err, button);
             }
         }
         Ok(Pressed::NotShown)
@@ -233,6 +245,17 @@ mod imp {
         #[test]
         fn null_is_never_released() {
             assert!(owned(std::ptr::null()).is_none());
+        }
+
+        /// A button that went before it was pressed is no failure; one that's there and can't be
+        /// pressed is (-25204: the app didn't answer, -25206: it takes no press).
+        #[test]
+        fn a_button_that_went_is_no_failure() {
+            assert_eq!(came_to(0, "Allow").unwrap(), Pressed::Pressed);
+            assert_eq!(came_to(-25202, "Allow").unwrap(), Pressed::Gone);
+            for err in [-25204, -25206] {
+                assert_eq!(came_to(err, "Allow").unwrap_err().to_string(), format!("Accessibility didn't press Allow (error {err})"));
+            }
         }
     }
 }

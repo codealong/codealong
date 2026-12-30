@@ -43,6 +43,10 @@ const WATCH: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_millis(500);
 const AFTER_PRESSING: Duration = Duration::from_secs(1);
 
+/// How many looks in a row may find Allow and have it go before it's pressed: a prompt answered
+/// meanwhile goes once, so one that's there again each time can't be pressed.
+const MOST_GONE: usize = 3;
+
 /// How far up from a connection's process its relay is looked for: chrome-devtools-mcp's node is
 /// two below it (`codealong browser mcp` › `npm exec` › `chrome-devtools-mcp`).
 const MOST_UP: usize = 8;
@@ -204,6 +208,36 @@ fn app_name() -> String {
     exe.ancestors().find_map(|p| p.file_name()?.to_str()?.strip_suffix(".app").map(str::to_string)).unwrap_or_else(|| "Codealong".into())
 }
 
+/// What one look for the prompt came to.
+#[derive(Debug)]
+enum Looked {
+    /// Chrome shows no prompt.
+    NotShown,
+    /// Allow was pressed, for these processes.
+    Allowed(Vec<u32>),
+    /// It's left for you, and why.
+    Left(String),
+    /// Allow went before it could be pressed: you answered it, or an earlier press only then took.
+    Gone,
+}
+
+/// How many looks in a row found Allow gone as it was to be pressed.
+#[derive(Debug, Default)]
+struct Gone(usize);
+
+impl Gone {
+    /// Why the prompt wasn't answered, when a look says it's there and can't be pressed. A button
+    /// that went leaves nothing to answer, so it's looked for again, up to `MOST_GONE` times.
+    fn on_looked(&mut self, looked: &anyhow::Result<Looked>) -> Option<String> {
+        self.0 = if matches!(looked, Ok(Looked::Gone)) { self.0 + 1 } else { 0 };
+        match looked {
+            Err(e) => Some(format!("Accessibility didn't press Allow in Chrome's prompt: {e:#}.")),
+            Ok(_) if self.0 >= MOST_GONE => Some("Accessibility didn't press Allow in Chrome's prompt: the button went each time it was to be pressed.".into()),
+            Ok(_) => None,
+        }
+    }
+}
+
 /// Whether `[browser] allow_own_connections` is on now.
 fn turned_on() -> bool {
     crate::config::current().is_ok_and(|c| c.browser.allow_own_connections)
@@ -212,37 +246,37 @@ fn turned_on() -> bool {
 /// Looks for the prompt until the watch is over, or the setting is turned off.
 fn look(engine: &Handle) {
     let mut left: Option<String> = None;
+    let mut gone = Gone::default();
     while watching().on_look(Instant::now(), turned_on()) {
-        let wait = match look_once() {
-            Ok(Some(Ok(from))) => {
+        let looked = look_once();
+        if let Some(why) = gone.on_looked(&looked) {
+            let why = if accessibility::trusted(false) { why } else { untrusted() };
+            engine.went(Trouble::ChromeAllow, Err(why));
+        }
+        let wait = match looked {
+            Ok(Looked::Allowed(from)) => {
                 eprintln!("Allowed Chrome's remote debugging for Codealong's chrome-devtools-mcp (process {from:?}).");
                 engine.went(Trouble::ChromeAllow, Ok(()));
                 AFTER_PRESSING
             }
             // Said once a watch: it's looked at again until the watch is over.
-            Ok(Some(Err(why))) => {
+            Ok(Looked::Left(why)) => {
                 if left.as_ref() != Some(&why) {
                     eprintln!("Left Chrome's remote debugging prompt for you: {why}.");
                     left = Some(why);
                 }
                 EVERY
             }
-            Ok(None) => EVERY,
-            Err(e) => {
-                let why = if accessibility::trusted(false) { format!("Accessibility didn't press Allow in Chrome's prompt: {e:#}.") } else { untrusted() };
-                engine.went(Trouble::ChromeAllow, Err(why));
-                EVERY
-            }
+            Ok(Looked::NotShown | Looked::Gone) | Err(_) => EVERY,
         };
         std::thread::sleep(wait);
     }
 }
 
-/// One look: None when Chrome shows no prompt, else whether Allow was pressed, for which
-/// processes, or why not.
-fn look_once() -> anyhow::Result<Option<Result<Vec<u32>, String>>> {
-    let Some(port) = crate::chrome::debugging_port() else { return Ok(None) };
-    let Some(chrome) = crate::procs::sockets_on(port).into_iter().find(|s| s.listening).map(|s| s.pid) else { return Ok(None) };
+/// One look for the prompt, pressing Allow where it may be. Fails when it can't be pressed.
+fn look_once() -> anyhow::Result<Looked> {
+    let Some(port) = crate::chrome::debugging_port() else { return Ok(Looked::NotShown) };
+    let Some(chrome) = crate::procs::sockets_on(port).into_iter().find(|s| s.listening).map(|s| s.pid) else { return Ok(Looked::NotShown) };
     let mut verdict = Err(String::new());
     let pressed = accessibility::press_on_sheet(chrome, HEADING, ALLOW, || {
         if !turned_on() {
@@ -254,7 +288,12 @@ fn look_once() -> anyhow::Result<Option<Result<Vec<u32>, String>>> {
         verdict = ours(port, &crate::procs::sockets_on(port), &listed.lines);
         verdict.is_ok()
     })?;
-    Ok((pressed != Pressed::NotShown).then_some(verdict))
+    Ok(match (pressed, verdict) {
+        (Pressed::NotShown, _) => Looked::NotShown,
+        (Pressed::Gone, _) => Looked::Gone,
+        (_, Ok(from)) => Looked::Allowed(from),
+        (_, Err(why)) => Looked::Left(why),
+    })
 }
 
 #[cfg(test)]
@@ -347,6 +386,27 @@ mod tests {
         assert!(started_by_relay(21, &deep));
         assert!(!started_by_relay(22, &deep), "too far down");
         assert!(!started_by_relay(7, &[line(7, 8, "chrome-devtools-mcp"), line(8, 7, "b")]));
+    }
+
+    /// A prompt that went as Allow was to be pressed is nothing to answer, so nothing is said; one
+    /// that can't be pressed is, and so is one whose button goes at every look.
+    #[test]
+    fn a_prompt_that_went_is_no_trouble() {
+        let mut gone = Gone::default();
+        for _ in 0..MOST_GONE * 2 {
+            assert_eq!(gone.on_looked(&Ok(Looked::Gone)), None);
+            assert_eq!(gone.on_looked(&Ok(Looked::NotShown)), None, "it isn't in a row with the next");
+        }
+        assert_eq!(gone.on_looked(&Ok(Looked::Allowed(vec![42119]))), None);
+        assert_eq!(gone.on_looked(&Ok(Looked::Left("no connection to Chrome is open".into()))), None, "left for you is said in the log");
+
+        let why = gone.on_looked(&Err(anyhow::anyhow!("Accessibility didn't press Allow (error -25204)"))).unwrap();
+        assert!(why.contains("error -25204"), "{why}");
+
+        for _ in 1..MOST_GONE {
+            assert_eq!(gone.on_looked(&Ok(Looked::Gone)), None);
+        }
+        assert!(gone.on_looked(&Ok(Looked::Gone)).is_some(), "there again each time");
     }
 
     /// A watch lasts `WATCH` from the last ask, one thread looking; once over, the next ask

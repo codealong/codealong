@@ -111,11 +111,14 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   connection let in before the lock goes on working: a session that called every 15 minutes drove
   Chrome for ten hours behind the lock (2026-12-19), until an idle stop made way for a server
   whose every call then timed out. cli/browser.rs `Relay::rest` stops none while it's locked.
-  chrome-devtools-mcp 1.15.0 connects twice as it starts, so Chrome asks twice: in two runs
-  through `codealong browser mcp` (2026-12-13, unlocked), its node process's first connection was
-  gone within a second, the server pressed Allow for each (two `Allowed` lines in server.log for
-  the one process), and `list_pages` answered 2.7 to 3 s after it was sent.
-  devtools/allow.rs presses it.
+  devtools/allow.rs presses it. Pressing a button whose sheet has gone answers -25202
+  (`kAXErrorInvalidUIElement`).
+- chrome-devtools-mcp 1.15.0 makes one connection as it starts, and tries again only when one
+  breaks (`BrowserManager.js` `#connectWithRetry`): counted by process at a proxy in front of a
+  headless Chrome, in three runs (2026-12-30). Two `Allowed` lines in server.log for the same
+  processes, about one press in three, are then most likely one sheet pressed twice, as it was
+  slow to go; not watched, as the screen was locked. (Two runs on 2026-12-13 were read as two
+  connections, each with a prompt.)
 - `--autoConnect` with `--userDataDir=<folder>` reads `DevToolsActivePort` from that folder
   (`BrowserManager.js`), which lets a relay run under another HOME reach your Chrome.
 - Its page ids are a count for the whole process (`McpContext.js` `nextPageId`), which goes on
