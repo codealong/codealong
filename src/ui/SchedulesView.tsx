@@ -70,7 +70,7 @@ export interface SchedulesViewProps {
   sessionShown: boolean;
   /** A session's title by its key, for what a schedule sends to. */
   sessionTitle: (key: string) => string | null;
-  /** A session by its key, for the emblem of one a schedule sends to or a harness wakes. */
+  /** A session by its key, for the emblem of one a harness schedule wakes. */
   sessionOf?: (key: string) => { session: Session } | null;
   /** A bot's name by its id, for a schedule that wakes one (`To::Bot`). */
   botName?: (id: string) => string | null;
@@ -342,7 +342,7 @@ export function SchedulesView(props: SchedulesViewProps) {
         </div>
         <div className="ca-seg ca-seg-main">
           <div className="ca-lane-line1">
-            <ScheduleRowMark mark={scheduleMark(s, { botOf, sessionOf })} />
+            <ScheduleRowMark mark={scheduleMark(s, { botOf })} />
             <span className="ca-lane-headline ca-schedrow-name">{s.name}</span>
             {slim ? <ScheduleDetail when={scheduleWhen(s, now)} wakes={scheduleWakes(s, sessionTitle, botName)} title={`${s.whenWords} · ${doesWords(s, sessionTitle, botName)}\n\n${s.run.prompt}`} /> : <ScheduleDetail when={s.whenWords} />}
             {slim && (

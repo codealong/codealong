@@ -142,21 +142,25 @@ describe('a schedule on one line', () => {
     const secBot = { id: 'b-sec', name: 'Specsec', face: { emoji: '🛡️', name: 'Specsec' } } as unknown as BotItem;
     const plainBot = { id: 'b-plain', name: 'Plain' } as unknown as BotItem;
     const targetSess = fx.session({ key: 'claude:claude:t1', emblem: { emoji: '🦜', name: 'parrot' } });
+    // Archived original still hydrated by key with a different emblem while s.emblem holds the moved copy's.
+    const movedOrig = fx.session({ key: 'claude:claude:old', archived: true, emblem: { emoji: '🐢', name: 'turtle' } });
     const bareSess = fx.session({ key: 'claude:claude:t2' });
     const botOf = (id: string) => [secBot, plainBot].find((b) => b.id === id);
     const sessionOf = (key: string) => {
-      const s = [targetSess, bareSess].find((x) => x.key === key);
+      const s = [targetSess, movedOrig, bareSess].find((x) => x.key === key);
       return s ? { session: s } : null;
     };
     const stale = { emoji: '🔥', name: 'stale' };
+    const movedCopy = { emoji: '🦅', name: 'eagle' };
     const harness: HarnessSchedule = { id: 'loop-1', key: 'claude:loop:1', harness: 'claude', account: 'claude', kind: 'Cron job', name: 'Loop watch', prompt: 'Check', whenWords: 'Every 15m', paused: false, session: targetSess.key, lasts: '' };
     const host = mount(
       [
         item({ id: 's-new', name: 'Daily release', emblem: { emoji: '🚀', name: 'rocket' } }),
         item({ id: 's-bot', name: 'Security review', run: { ...blankSchedule('').run, to: 'bot', bot: 'b-sec' }, emblem: stale }),
         item({ id: 's-bot-plain', name: 'Plain bot job', run: { ...blankSchedule('').run, to: 'bot', bot: 'b-plain' }, emblem: stale }),
-        item({ id: 's-sess', name: 'Ping parrot', run: { ...blankSchedule('').run, to: 'session', session: targetSess.key } }),
-        item({ id: 's-sess-bare', name: 'Ping bare', run: { ...blankSchedule('').run, to: 'session', session: bareSess.key }, emblem: stale }),
+        item({ id: 's-sess', name: 'Ping parrot', run: { ...blankSchedule('').run, to: 'session', session: targetSess.key }, emblem: targetSess.emblem }),
+        item({ id: 's-sess-moved', name: 'Ping moved', run: { ...blankSchedule('').run, to: 'session', session: movedOrig.key }, emblem: movedCopy }),
+        item({ id: 's-sess-bare', name: 'Ping bare', run: { ...blankSchedule('').run, to: 'session', session: bareSess.key } }),
         item({ id: 's-cmd', name: 'Prune worktrees', run: { ...blankSchedule('').run, to: 'command', command: 'prune.sh' }, emblem: stale }),
       ],
       { botOf, sessionOf, harnessItems: [harness] },
@@ -167,6 +171,8 @@ describe('a schedule on one line', () => {
     expect(row('s-bot-plain').querySelector(':scope > .ca-emblem')).toBeNull();
     expect(row('s-bot-plain').querySelector(':scope > .ca-schedmark')?.getAttribute('title')).toBe('Wakes Plain');
     expect(row('s-sess').querySelector(':scope > .ca-emblem')?.textContent).toBe('🦜');
+    // Keeps the moved copy's emblem from the engine even when the archived original is still hydrated in sessionOf.
+    expect(row('s-sess-moved').querySelector(':scope > .ca-emblem')?.textContent).toBe('🦅');
     expect(row('s-sess-bare').querySelector(':scope > :is(.ca-emblem, .ca-schedmark)')).toBeNull();
     expect(row('s-cmd').querySelector(':scope > .ca-emblem')).toBeNull();
     expect(row('s-cmd').querySelector(':scope > .ca-schedmark')?.getAttribute('title')).toBe('Runs a shell command');

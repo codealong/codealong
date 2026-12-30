@@ -7,7 +7,7 @@ import { resetsPhrase } from './format';
 import { ALL_ROWS, groupRows, groupsOf, placeBy, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';
 import { homeOf, sessionHomes, type Placed } from './lanes';
 import { ALL_PROJECTS, laneGroups } from './quick';
-import type { BotItem, DevicesView, Emblem, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen, Session, UnreadSchedule } from './types';
+import type { BotItem, DevicesView, Emblem, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen, UnreadSchedule } from './types';
 
 export const OUTCOME_WORD: Record<ScheduleOutcome, string> = {
   started: 'Started',
@@ -461,18 +461,17 @@ export function botWoken(s: Pick<ScheduleItem, 'run'>, bots: readonly BotItem[] 
  *  (SchedulePanel.tsx): the emblem of what it actually wakes, or an icon where there is none.
  *  - `new` / `thread`: the schedule's own emblem, which its sessions inherit.
  *  - `bot`: the face of the bot it wakes, else the robot icon when the bot has no face (or is gone).
- *  - `session`: the emblem of the session it sends to (falling back to the engine-filled emblem when
- *    that session is archived and not hydrated here).
+ *  - `session`: the target session's emblem as resolved by the engine (`publish.rs`
+ *    `apply_schedule_emblems`, which follows moves, handovers, archived targets, and replacements).
  *  - `command`: the terminal icon (runs a shell command, with no agent session). */
 export type ScheduleMark =
   | { kind: 'emblem'; emblem: Emblem; of: string }
   | { kind: 'icon'; icon: string; title: string };
 
 export function scheduleMark(
-  s: Pick<ScheduleItem, 'id' | 'run' | 'thread' | 'emblem'>,
+  s: Pick<ScheduleItem, 'id' | 'run' | 'emblem'>,
   ctx: {
     botOf?: (id: string) => BotItem | undefined;
-    sessionOf?: (key: string) => { session: Session } | null;
   } = {},
 ): ScheduleMark | null {
   const to = s.run.to;
@@ -486,10 +485,7 @@ export function scheduleMark(
     return { kind: 'icon', icon: 'robot', title: bot ? `Wakes ${bot.name}` : 'Wakes a bot' };
   }
   if (to === 'session') {
-    const target = (s.run.session ? ctx.sessionOf?.(s.run.session) : null) ?? (s.thread ? ctx.sessionOf?.(s.thread) : null);
-    const emblem = target ? target.session.emblem : s.emblem;
-    if (emblem) return { kind: 'emblem', emblem, of: target?.session.key ?? (s.run.session || s.id) };
-    return null;
+    return s.emblem ? { kind: 'emblem', emblem: s.emblem, of: s.run.session || s.id } : null;
   }
   return s.emblem ? { kind: 'emblem', emblem: s.emblem, of: s.id } : null;
 }

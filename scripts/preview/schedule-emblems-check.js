@@ -38,8 +38,13 @@
           // Even if a stale emblem arrived, command schedules render a terminal icon instead.
           s.emblem = STALE;
         } else if (s.run.to === 'session') {
-          delete s.emblem;
-          if (s.name === 'Release notes') targetSessKey = s.run.session;
+          if (s.name === 'Release notes') {
+            targetSessKey = s.run.session;
+            // As the engine sends it (`apply_schedule_emblems`), the resolved target's emblem.
+            s.emblem = PARROT;
+          } else {
+            delete s.emblem;
+          }
         }
       });
       // Add two bot schedules (both carrying stale schedule emblems) and one session schedule

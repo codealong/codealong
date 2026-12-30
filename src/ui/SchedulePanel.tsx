@@ -293,7 +293,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
   return (
     <aside className="ca-insp ca-schedinsp" aria-label="Schedule details">
       <ScheduleHead
-        mark={<ScheduleHeadMark mark={scheduleMark(s, { botOf, sessionOf })} when={s.when} />}
+        mark={<ScheduleHeadMark mark={scheduleMark(s, { botOf })} when={s.when} />}
         name={s.name}
         next={next}
         after={s.finished != null ? <span className="ca-tag">Finished</span> : <OnSwitch paused={s.paused} problem={!!s.problem} onPause={onPause} />}
