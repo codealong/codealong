@@ -132,7 +132,7 @@ export function TeamSharing({ project, view: v, change, busy, shown }: Props) {
   const [round, setRound] = useState(0);
   const head = useId();
   const was = useMemo(() => inEffect(v.options), [v.options]);
-  const next = useMemo(() => inEffect({ ...v.options, ...picked }), [v.options, picked]);
+  const next = useMemo(() => inEffect({ ...was, ...picked }), [was, picked]);
   const { preview, current, error, retry } = useShared(project, next, shown, round);
   const own = v.active.find((a) => a.member === v.me)?.feed;
   const repos = useMemo(() => (preview && was.activity && next.activity ? newRepos(preview.feed, own) : []), [preview, was, next, own]);
@@ -166,7 +166,8 @@ export function TeamSharing({ project, view: v, change, busy, shown }: Props) {
             <span>{others.slice(0, 5).map((m) => <Face key={m.id} view={v} id={m.id} />)}</span>
           </header>
           {!next.activity ? <div className="ca-share-none">
-            <p>{v.dashboards ? `${count(v.dashboards, 'dashboard')}, each shared from its own menu in Dashboards.` : 'Nothing from this computer.'}</p>
+            {/* Stopping the work stops the dashboards too (sharing/team.rs `share_nothing`). */}
+            <p>{!was.activity && v.dashboards ? `${count(v.dashboards, 'dashboard')}, each shared from its own menu in Dashboards.` : 'Nothing from this computer.'}</p>
             {!was.activity && <Button size="sm" disabled={busy} onClick={() => setPicked(USUAL)}>Preview sharing sessions</Button>}
           </div> : error ? <div className="ca-share-none">
             <p role="alert">{error}</p>

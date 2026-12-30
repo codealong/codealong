@@ -133,6 +133,24 @@ describe('what this computer shares, in Team settings', () => {
     expect(s.change).toHaveBeenCalledWith({ kind: 'publish', options: NOTHING, scope: '' });
   });
 
+  it('says nothing is left once the work goes, dashboards with it', async () => {
+    engine.answer('team_preview', () => ({ scope: 'seen', feed: feed('northwind/shop', 'one') }));
+    const s = await sharing({ options: on, dashboards: 2 });
+    await s.tick('Share my work');
+    expect(s.says()).toBe('Stops sharing everything from this computer.');
+    expect(s.host.querySelector('.ca-share-none')?.textContent).toBe('Nothing from this computer.');
+    await s.press('Update sharing');
+    expect(s.change).toHaveBeenCalledWith({ kind: 'publish', options: NOTHING, scope: '' });
+  });
+
+  it('leaves out a tick that was kept under a choice that’s off', async () => {
+    engine.answer('team_preview', () => ({ scope: 'seen', feed: feed('northwind/shop', 'one') }));
+    const s = await sharing({ options: { ...on, files: true } });
+    await s.tick('Conversations');
+    expect(s.box('Pictures and files').checked).toBe(false);
+    expect(s.says()).toBe('Adds conversations.');
+  });
+
   it('is off, with nothing to stop, when nothing is shared', async () => {
     const s = await sharing({});
     expect(s.says()).toBe('Not sharing');
