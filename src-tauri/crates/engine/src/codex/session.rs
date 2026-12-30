@@ -132,7 +132,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         (Surface::Cli, None) => "resume",
     };
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &th.id);
-    Some(crate::harness::settle_blocks(board::finalize_session(
+    Some(board::settle_blocks(board::finalize_session(
         Session {
             surface,
             live: (th.turn_open && fresh && cut_off.is_none()) || terminal.is_some(),
@@ -188,7 +188,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         facts,
         &title,
         action,
-    )))
+    ), crate::harness::provider_of))
 }
 
 #[cfg(test)]
@@ -249,6 +249,28 @@ mod tests {
         assert_eq!(codex_session(&a, &th, None, None, None, false, NOW, NOW, None).unwrap().status, Status::Needs);
         th.pending_approval = Some("Run · `yarn install`".into());
         assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap().excerpt.as_deref(), Some("Run · `yarn install`"));
+    }
+
+    /// Its turn is what a block ended: while another runs, or once one was cut off partway, the
+    /// session says that instead, and stays flagged.
+    #[test]
+    fn a_codex_turn_its_provider_blocked_says_so_until_another_starts() {
+        let a = acct();
+        let ended = ThreadInfo {
+            id: "01a0c4a6".into(),
+            cwd: "/r".into(),
+            last_ts: NOW - 1_000,
+            last_complete_at: Some(NOW - 1_000),
+            flagged: true,
+            blocked: Some(crate::model::ApiError { at: NOW - 1_000, said: "This request was blocked by our cyber policy.".into() }),
+            ..Default::default()
+        };
+        let s = |th: &ThreadInfo| codex_session(&a, th, None, None, None, false, 0, NOW, None).unwrap();
+        let said = s(&ended);
+        assert_eq!(said.blocked, Some(Blocked { at: NOW - 1_000, said: "This request was blocked by our cyber policy.".into(), by: Some("OpenAI".into()) }));
+        assert!(said.flagged && said.api_error.is_none());
+        let again = s(&ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 500), last_ts: NOW - 500, ..ended });
+        assert_eq!((again.status, again.blocked, again.flagged), (Status::Working, None, true));
     }
 
     #[test]

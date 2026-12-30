@@ -125,10 +125,10 @@ pub enum News {
     /// whether Codealong will carry it on once the limit lifts (`SessionLimit::continues`).
     Limited { account: String, limit: String, resets_in: Option<String>, continues: bool },
     /// Its provider's safety filter ended its turn (`Session::blocked`): whose it was, where that's
-    /// known, and whether what its session sends it still reaches it (`SessionsCfg::blocks`). It
-    /// can't say so itself, its replies being what's blocked, and its user can't answer for it
+    /// known, and whether what its session sends it still reaches it (`SessionsCfg::blocks`), which
+    /// only its own machine knows of another's. It can't say so itself, its replies being what's blocked, and its user can't answer for it
     /// either: its session does the part itself, or gives it to another provider's.
-    Blocked { by: Option<String>, reachable: bool },
+    Blocked { by: Option<String>, reachable: Option<bool> },
     /// Started in a terminal some minutes ago, it hasn't made its session yet
     /// (`origins::Pending::stuck`): its terminal likely waits on its user, on what it shows
     /// (`screen`) where that was read.
@@ -841,7 +841,11 @@ fn line(n: &Note) -> String {
         }
         News::Blocked { by, reachable } => {
             let whose = by.as_deref().map_or("its provider's".to_string(), |by| format!("{by}'s"));
-            let then = if *reachable { "Sent more of the same, it would likely be blocked again" } else { "Messages to it are blocked now" };
+            let then = match reachable {
+                Some(true) => "Sent more of the same, it would likely be blocked again",
+                Some(false) => "Messages to it are blocked now",
+                None => "Messages to it may be blocked now",
+            };
             format!("“{title}” ({key}) was stopped by {whose} safety filter, which ended its turn. What it did before that stands. {then}, so do that part yourself or give it to a helper on another provider.")
         }
         News::Unstarted { account, place, terminal, minutes, screen: None } => format!(
@@ -1026,7 +1030,7 @@ fn still_stands(news: &News, at: Option<&Stand>) -> bool {
 
 /// The news of a helper whose provider's safety filter ended its turn (`Session::blocked`).
 fn news_of_block(board: &Board, s: &Session) -> Option<News> {
-    s.blocked.as_ref().map(|b| News::Blocked { by: b.by.clone(), reachable: !board.sessions.blocks(s) })
+    s.blocked.as_ref().map(|b| News::Blocked { by: b.by.clone(), reachable: Some(!board.sessions.blocks(s)) })
 }
 
 /// Whether a note is still news as the board has its helper right before it's sent: a helper that
@@ -1367,7 +1371,7 @@ mod tests {
     #[test]
     fn a_helper_its_providers_filter_stopped_is_told_of_as_that_once() {
         let blocked = |status, at: i64| Session { flagged: true, blocked: Some(crate::model::Blocked { at, by: Some("Google".into()), said: "Blocked by Gemini's filters.".into() }), ..rev(status, 10, at) };
-        let stopped = |reachable| News::Blocked { by: Some("Google".into()), reachable };
+        let stopped = |reachable| News::Blocked { by: Some("Google".into()), reachable: Some(reachable) };
         let mut r = Reporter::default();
         r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20)]), NOW);
         let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), blocked(Status::Error, 30)]), NOW);

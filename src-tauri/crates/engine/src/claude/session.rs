@@ -335,7 +335,7 @@ pub fn claude_session(
     let held = tr.filter(|_| reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting"))).map(TranscriptInfo::held).unwrap_or_default();
     let turn_open = !left_running && agents.is_empty() && reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting" | "blocked" | "shell"));
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &id);
-    Some(crate::harness::settle_blocks(board::finalize_session(
+    Some(board::settle_blocks(board::finalize_session(
         Session {
             resume_command: Some(format!("{} --resume {}", account.command(), id)),
             surface,
@@ -394,7 +394,7 @@ pub fn claude_session(
         facts,
         &title,
         action,
-    )))
+    ), crate::harness::provider_of))
 }
 
 #[cfg(test)]

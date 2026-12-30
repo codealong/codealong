@@ -14,8 +14,9 @@
 //!   `system` / `model_refusal_no_fallback` line. `apiError: "dlp_request_denied"` and
 //!   `"safety_monitor_blocked"` (2.1.303's code) end one too.
 //!
-//! Only the last flags the session (`ended`): one that got past it works on, and what its user, its
-//! helpers and Codealong send it has to reach it.
+//! Only the last ends the turn and flags the session (`ended`): one that got past it works on, and
+//! what its user, its helpers and Codealong send it has to reach it. A stopped reply with nothing
+//! after it is a process gone partway through its turn (transcript.rs `turn_step`).
 
 use serde_json::Value;
 
@@ -74,14 +75,13 @@ pub(super) fn fallback(v: &Value) -> Option<(&str, &str)> {
     Some((to, v.get("content").and_then(Value::as_str).unwrap_or_default().trim()))
 }
 
-/// The refusal an assistant line leaves the session on (`TranscriptInfo::blocked`), until it's told
-/// to go on or something else is said. Usually Claude Code's error; a reply stopped with nothing
-/// after it is one too, in the classifier's own words where it gave any.
+/// The refusal that ended the turn on an assistant line (`TranscriptInfo::blocked`), in Claude
+/// Code's words, or the classifier's where its error has none.
 pub(super) fn blocked_of(v: &Value) -> Option<ApiError> {
-    if !refused(v) {
+    if !ended(v) {
         return None;
     }
-    let texts = v.pointer("/message/content").and_then(Value::as_array).filter(|_| ended(v));
+    let texts = v.pointer("/message/content").and_then(Value::as_array);
     let error = texts.and_then(|parts| parts.iter().find_map(|p| p.get("text")?.as_str()));
     let said = error.or_else(|| v.pointer("/message/stop_details/explanation").and_then(Value::as_str)).unwrap_or_default().trim();
     let said = said.strip_prefix("API Error: ").unwrap_or(said);
@@ -209,8 +209,13 @@ pub(super) mod tests {
         let said = blocked_of(&over()).unwrap();
         assert_eq!(said.said, "Opus 5.6 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup");
         assert_eq!(said.at, parse_rfc3339_ms("2026-12-20T10:00:06.000Z").unwrap());
-        // With no error after it, the classifier's own words.
-        assert_eq!(blocked_of(&stopped("m1")).unwrap().said, "Cyber safeguards flagged this message.");
-        assert_eq!(blocked_of(&retry()), None);
+        // With no words in the error, the classifier's own.
+        let mut bare = over();
+        bare["message"]["content"] = json!([]);
+        bare["message"]["stop_details"] = json!({ "explanation": "Cyber safeguards flagged this message." });
+        assert_eq!(blocked_of(&bare).unwrap().said, "Cyber safeguards flagged this message.");
+        for goes_on in [stopped("m1"), retry(), switched()] {
+            assert_eq!(blocked_of(&goes_on), None, "{goes_on}");
+        }
     }
 }

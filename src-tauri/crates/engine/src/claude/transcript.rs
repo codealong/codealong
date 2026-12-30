@@ -42,6 +42,9 @@ pub struct TailState {
     /// Whether a prompt in what was read said which folder the session is in (`TranscriptInfo::cwd`):
     /// a first read looks back for the folder only where none did (`prompt_before`).
     pub cwd_said: bool,
+    /// Whether a prompt in what was read began a turn (`you_typed`): a first read looks back for
+    /// what the turn was refused before it only where none did (`prompt_before`).
+    pub begun: bool,
 }
 
 /// What replaying what Claude Code holds carries from line to line (`hold_line`).
@@ -195,8 +198,8 @@ pub struct TranscriptInfo {
     /// A provider refusal ended a turn anywhere in the conversation, including before the current
     /// tail (`refusals::ended`).
     pub flagged: bool,
-    /// The refusal the last turn ended on (`refusals::blocked_of`), until it's told to go on, or a
-    /// reply or a prompt of yours comes after.
+    /// The refusal the last turn ended on (`refusals::blocked_of`), until a reply or a prompt of
+    /// yours comes after.
     pub blocked: Option<ApiError>,
     /// The replies refused since your last prompt that it went on after.
     pub refusals: Refusals,
@@ -417,10 +420,10 @@ pub fn parse_transcript(path: &Path, mtime: i64, prev: Option<Parsed>) -> Option
     // later reads carry them forward. Read with the head's folder for what its tail's commands
     // ran in, it takes the folder from the turns its tail starts, else from before it, else
     // keeps the head's.
-    if fresh && (info.last_prompt_at.is_none() || !state.cwd_said) {
+    if fresh && (info.last_prompt_at.is_none() || !state.cwd_said || !state.begun) {
         let (at, cwd, refused) = prompt_before(path, tail.start);
         // Those before the tail are the same turn's where no prompt in the tail began another.
-        if !state.cwd_said {
+        if !state.begun {
             info.refusals = std::mem::take(&mut info.refusals).after(refused);
         }
         info.last_prompt_at = info.last_prompt_at.or(at);
@@ -518,8 +521,8 @@ fn prompt_before(path: &Path, end: u64) -> (Option<i64>, Option<String>, Refusal
         if not_your_prompt(&v) {
             return false;
         }
-        at = str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms);
-        at.is_some()
+        at = at.or_else(|| str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms));
+        begun && at.is_some()
     });
     // Read last first; counted in the order they came.
     let mut refusals = Refusals::default();
@@ -684,7 +687,6 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
             Some("continued-in") => {
                 info.continued_in = str_of(&v, "continuedInSessionId").filter(|id| !id.is_empty());
             }
-            Some("system") if refusals::fallback(&v).is_some() => info.blocked = None,
             // A compaction leaves the context its summary: what's left until the next reply says.
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
                 info.context = v.pointer("/compactMetadata/postTokens").and_then(Value::as_u64).filter(|t| *t > 0);
@@ -784,10 +786,8 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
                 if let Some(e) = said.and_then(effort_set) {
                     info.effort = e;
                 }
-                if refusals::retry_words(&v).is_some() {
-                    info.blocked = None;
-                }
                 if you_typed(&v) {
+                    state.begun = true;
                     info.limit = None;
                     info.blocked = None;
                     info.refusals = Refusals::default();
@@ -1010,7 +1010,9 @@ pub(super) fn signed_out_of(v: &Value) -> Option<ApiError> {
 /// "tool_use"`, or a tool's result, which the agent answers next. A turn ends with a reply
 /// written with any other `stop_reason` (`end_turn`, `stop_sequence`), an API error, the
 /// `turn_duration` line the terminal writes as each turn ends, or Escape's "[Request interrupted
-/// by user" (after the refused call's result); a prompt you typed starts a new one.
+/// by user" (after the refused call's result); a prompt you typed starts a new one. A reply the
+/// safety classifiers stopped waits on another too, as Claude Code always has it go on or ends the
+/// turn on an error (`refusals`).
 ///
 /// A process killed partway through a turn (a hangup, as its tab closing gives) writes none of
 /// those: its transcript ends with the call and the result Claude Code gives the command it
@@ -1028,6 +1030,7 @@ fn turn_step(v: &Value) -> Option<Option<i64>> {
         // A line still being written has no stop_reason yet, and says nothing.
         "assistant" => match v.pointer("/message/stop_reason").and_then(Value::as_str)? {
             "tool_use" => at().map(Some),
+            _ if refusals::refused(v) && !refusals::ended(v) => at().map(Some),
             _ => Some(None),
         },
         "system" if str_of(v, "subtype").as_deref() == Some("turn_duration") => Some(None),
@@ -2022,10 +2025,14 @@ pub(super) mod tests {
         assert_eq!((went_on.flagged, went_on.blocked.is_some()), (false, false));
         assert_eq!((went_on.refusals.times, went_on.refusals.switched_to.as_deref()), (2, Some("claude-opus-4-8")));
         assert_eq!(read(&[&prompt, &stopped, &retry, &reply, &prompt]).refusals, Refusals::default(), "your next prompt starts afresh");
-        // Told to go on, it's at it again; refused for good, that's what its turn ended on.
-        assert_eq!(read(&[&prompt, &stopped, &retry]).blocked, None);
+        // Its process gone before it could go on, it was cut off partway (review of #1351).
+        for partway in [&[&prompt, &stopped][..], &[&prompt, &stopped, &retry], &[&prompt, &stopped, &retry, &switched]] {
+            let info = read(partway);
+            assert_eq!((info.blocked, info.flagged, info.unfinished, info.ended_at), (None, false, parse_rfc3339_ms("2026-12-20T10:00:00.000Z"), None));
+        }
+        // Refused for good, that's what its turn ended on.
         let ended = read(&[&prompt, &stopped, &retry, &over]);
-        assert!(ended.flagged && ended.blocked.is_some_and(|b| b.said.starts_with("Opus 5.6 can't help with this.")));
+        assert!(ended.flagged && ended.unfinished.is_none() && ended.blocked.is_some_and(|b| b.said.starts_with("Opus 5.6 can't help with this.")));
         let since = read(&[&prompt, &over, &prompt, &reply]);
         assert!(since.flagged && since.blocked.is_none(), "the flag stays, the block is behind it");
 
@@ -2036,6 +2043,19 @@ pub(super) mod tests {
         std::fs::write(&path, format!("{HEAD}{prompt}\n{stopped}\n{retry}\n{prompt}\n{stopped}\n{retry}\n{switched}\n{padding}\n{reply}\n")).unwrap();
         let info = parse_transcript(&path, 1, None).unwrap().1;
         assert_eq!((info.refusals.times, info.refusals.switched_to.as_deref(), info.flagged), (2, Some("claude-opus-4-8"), false));
+        // The same where you sent it something as it worked, before the tail and in it; a prompt
+        // that began another turn there, though it says no folder, leaves them behind.
+        let sent = |at: &str| json!({"type":"attachment","timestamp":at,"cwd":"/r","attachment":{"type":"queued_command","prompt":"And the lexer","origin":{"kind":"human"}}});
+        let (before, during) = (sent("2026-12-20T10:00:05.000Z"), sent("2026-12-20T10:00:50.000Z"));
+        std::fs::write(&path, format!("{HEAD}{prompt}\n{stopped}\n{retry}\n{before}\n{padding}\n{during}\n{reply}\n")).unwrap();
+        let info = parse_transcript(&path, 1, None).unwrap().1;
+        assert_eq!((info.refusals.times, info.last_prompt_at), (1, parse_rfc3339_ms("2026-12-20T10:00:50.000Z")));
+        std::fs::write(&path, format!("{HEAD}{prompt}\n{stopped}\n{retry}\n{before}\n{padding}\n{reply}\n")).unwrap();
+        let info = parse_transcript(&path, 1, None).unwrap().1;
+        assert_eq!((info.refusals.times, info.last_prompt_at), (1, parse_rfc3339_ms("2026-12-20T10:00:05.000Z")));
+        let next = json!({"type":"user","timestamp":"2026-12-20T10:00:55.000Z","message":{"content":"Now the printer"}});
+        std::fs::write(&path, format!("{HEAD}{prompt}\n{stopped}\n{retry}\n{padding}\n{next}\n{reply}\n")).unwrap();
+        assert_eq!(parse_transcript(&path, 1, None).unwrap().1.refusals, Refusals::default());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

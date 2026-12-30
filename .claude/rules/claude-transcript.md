@@ -215,7 +215,7 @@ this Mac's transcripts; read it before changing how a transcript is read (`claud
   line, `model_refusal_fallback`, with `fallbackModel`), or ends the turn on a synthetic `error:
   "invalid_request"` reply, `stop_reason: "refusal"` as well. Of the three sessions here with one, one
   was switched to another model and worked on for a quarter of an hour, one ended, and one was closed
-  as it was told to go on. Only the last kind flags the session: `claude/refusals.rs` (`ended`,
+  as it was told to go on. Only the last kind ends the turn (`turn_step`), and flags the session: `claude/refusals.rs` (`ended`,
   `Refusals`), ignoring inline sidechains; kept across later turns. A fresh read
   scans before the usual tail for it, so a restart doesn't forget an older refusal.
   `providerflags.rs` caches the checked prefix across restarts and settings reloads; changed or
