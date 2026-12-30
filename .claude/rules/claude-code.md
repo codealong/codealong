@@ -144,8 +144,9 @@ over all seven. Before changing one of them, read the file that names it below; 
   `nameSource: derived`): an eval's judge made about 1,100 of them in one folder (2026-10-13).
   Codealong calls only `sdk-cli` headless (`board/sessions.rs` `claude_session`, `board/overlays.rs` `apply_headless`): an SDK
   program is often a front end someone types into, as Codealong's own sessions are.
-- The background service retires a job left idle for an hour, whether its turn ended
-  (`settled`) or it sits at its prompt (`idle-prompt`): `<home>/daemon.log` says `[bg] bg retire
+- The background service retires a job left idle for an hour or, mostly, for eight (of the 617 one
+  account's log has, by 2.1.281 to 2.1.358, 13 after an hour and the rest after eight or more; what
+  decides it isn't known), whether its turn ended (`settled`) or it sits at its prompt (`idle-prompt`): `<home>/daemon.log` says `[bg] bg retire
   <job>: idle-prompt, idle 61m`, then `bg settled <job> (done)`, and the job leaves the roster's
   `workers`. Its `state.json` keeps `state: "done"` (`lastTerminalAt` the retirement), and
   `--resume <id> --bg` brings it back under the same job ID (`bg claimed-spare <job> (fleet)`).
@@ -160,6 +161,21 @@ over all seven. Before changing one of them, read the file that names it below; 
   which what its attached tabs type is read from; prompts the service hands it (`reply`) didn't
   move that terminal's read time, and four jobs' terminals were all reread within the same
   second with nobody typing.
+- Which jobs the service retired and which were stopped, only its log says
+  (`claude/registry.rs` `Retired`), for carrying on one retired where a limit, a sign-in or a lost
+  connection stopped it (`reconnect.rs` `open_where_it_stopped`). Tried on 2.1.358 (2026-12-30),
+  jobs in a config folder of their own against a made-up API:
+
+  | What ended it | `daemon.log` | `state.json` |
+  | --- | --- | --- |
+  | Retired | `bg retire <job>: …`, then `bg settled <job> (done)` | as it was |
+  | `claude stop <job>` | `bg settled <job> (killed)` | `stopped`; `failed` or `done` stays |
+  | `/stop` in the job | `bg settled <job> (done)` | `stopped`; `failed` or `done` stays |
+
+  `/exit` in a job only detaches. A turn a sign-in or a lost connection ended leaves `state:
+  "blocked"` with what it needs (`login required — run /login · …`, `API unavailable — retry · …`),
+  any other API error `failed`. Claude Code's code names a `daemon.log.1` too, taken for the log's
+  earlier lines once it begins anew; none was seen (576 KB in five months hadn't).
 - What a finished job leaves, and dropping it with `claude rm <job>` (2.1.346, 2026-12-12):
   `claude/teardown.rs` (`finished_jobs`, `forget`), `job_sweep.rs`. A job's folder,
   `<home>/jobs/<job>/` (`state.json`, `timeline.jsonl`, and `tmp/`, the agent's

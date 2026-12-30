@@ -686,6 +686,12 @@ pub struct Session {
     /// later turn to end (nudges.rs). For the engine's rules.
     #[serde(skip)]
     pub ended_short: bool,
+    /// It isn't running because its harness's background service ended it by itself, for sitting
+    /// idle since its last turn stopped (a lost connection, a limit, a sign-in turned down), and
+    /// nobody has opened or ended it since: it's still open where it stopped, and a message
+    /// resumes it (reconnect.rs `open_where_it_stopped`). For the engine's rules.
+    #[serde(skip)]
+    pub retired: bool,
     /// When the harness's latest turn started (e.g. Codex `task_started`), which advances even
     /// when `last_prompt_at` does not (`codex/rollout.rs`).
     #[serde(skip)]
@@ -1184,6 +1190,7 @@ impl Session {
             color: None,
             turn_open: false,
             ended_short: false,
+            retired: false,
             turn_started_at: None,
             alive_at: None,
             emblem: None,

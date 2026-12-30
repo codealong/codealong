@@ -24,6 +24,8 @@ pub struct Reader {
     pub(super) registry: HashMap<String, Vec<RegistryEntry>>,
     /// What each account's background jobs were forked from, read from their records.
     pub(super) forks: HashMap<String, Forks>,
+    /// Which of each account's background jobs its service retired, read from its log.
+    pub(super) retired: HashMap<String, Retired>,
     pub(super) transcripts: HashMap<PathBuf, (String, Parsed)>,
     /// How far each subagent log has been handed to the engine to check.
     pub(super) subagent_offsets: HashMap<PathBuf, u64>,
@@ -120,7 +122,22 @@ impl Reader {
         self.registry.insert(a.name.clone(), fresh);
         // A new job shows in the registry as it starts, and its record says what it's a fork of.
         let forked = self.forks.entry(a.name.clone()).or_default().refresh(&home, now);
-        changed || forked
+        // The log says a job is being retired before its process leaves the registry.
+        let retired = self.retired.entry(a.name.clone()).or_default().refresh(&home);
+        changed || forked || retired
+    }
+
+    /// Whether the account's background service retired `s`, read from `transcript`, since its
+    /// last turn stopped on something Codealong may carry it on from (`Session::retired`). Asked
+    /// only of a session that did; an account that's off starts nothing, so nothing resumes one
+    /// of its.
+    fn retired_where_it_stopped(&self, a: &AccountCfg, s: &Session, transcript: Option<&Path>) -> bool {
+        if s.live || s.archived || a.disabled {
+            return false;
+        }
+        let stopped = s.connection_lost.as_ref().map(|l| l.at).or(s.signed_out.as_ref().map(|o| o.at)).or(s.limit.as_ref().map(|l| l.at));
+        let (Some(stopped), Some(transcript), Some(retired)) = (stopped, transcript, self.retired.get(&a.name)) else { return false };
+        retired.since(&a.home_path(), &s.id, stopped, transcript)
     }
 
     /// Looks at what the commands sessions left running in the background are doing, once a
@@ -227,6 +244,7 @@ impl crate::harness::Reader for Reader {
                     exiting::saw(&a.name, &entries);
                     self.registry.insert(a.name.clone(), entries);
                     self.forks.insert(a.name.clone(), forks);
+                    self.retired.entry(a.name.clone()).or_default().refresh(&a.home_path());
                     keeps[idx] = keep;
                     all_files.extend(files.into_iter().map(|(p, m, len)| (idx, p, m, len)));
                 }
@@ -441,6 +459,7 @@ impl crate::harness::Reader for Reader {
                 }
                 // Archived here until it's active again, or archived in the Claude app.
                 s.archived = archived.archived_here(&key, s.last_activity) || app_archived.contains(id);
+                s.retired = self.retired_where_it_stopped(a, &s, tr.map(|(path, _)| path));
                 // The app keeps the mode you pick for a session it runs (`permission_mode`).
                 if reg.is_some_and(|r| r.host_session.is_some()) {
                     s.mode = app_modes.get(id).and_then(|m| session_mode(m)).or(s.mode);
@@ -723,5 +742,47 @@ mod tests {
             .collect();
         assert_eq!(got, expected);
         assert_eq!(got, vec![("/work/a".to_string(), Some(101)), ("/work/f".to_string(), Some(106)), ("/work/g".to_string(), Some(108))]);
+    }
+
+    /// As it was found: an account's sign-in ran out overnight, a background job's turn ended on
+    /// it, and an hour later the service had retired the job for sitting idle there.
+    #[test]
+    fn a_job_retired_where_a_sign_in_stopped_it_says_so() {
+        let home = crate::fixtures::scratch("retired-session");
+        let id = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+        let project = home.join("projects/-Users-me-projects-northwind-app");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home.join("jobs/1a2b3c4d")).unwrap();
+        std::fs::write(home.join("jobs/1a2b3c4d/state.json"), serde_json::json!({ "state": "blocked", "sessionId": id }).to_string()).unwrap();
+        let said = [
+            serde_json::json!({ "type": "user", "sessionId": id, "cwd": "/Users/me/projects/northwind-app", "entrypoint": "cli", "timestamp": "2026-12-30T11:40:00.000Z", "origin": { "kind": "human" }, "message": { "role": "user", "content": "Trim the fixtures" } }),
+            serde_json::json!({ "type": "assistant", "sessionId": id, "timestamp": "2026-12-30T11:46:00.000Z", "isApiErrorMessage": true, "apiErrorStatus": 401, "error": "authentication_failed", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Login expired · Please run /login" }] } }),
+        ];
+        let transcript = project.join(format!("{id}.jsonl"));
+        std::fs::write(&transcript, said.map(|l| l.to_string() + "\n").concat()).unwrap();
+        let ms = |t: &str| crate::util::parse_rfc3339_ms(t).unwrap();
+        let written = std::time::UNIX_EPOCH + Duration::from_millis(ms("2026-12-30T12:47:12.300Z") as u64);
+        std::fs::File::options().write(true).open(&transcript).unwrap().set_modified(written).unwrap();
+        let account = AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let mut seen = crate::state::SeenState::default();
+        let now = ms("2026-12-30T13:00:00.000Z");
+        let mut reader = Reader::default();
+        reader.apply(&account, std::slice::from_ref(&transcript), &Look { seen: &seen, since: 0, now, ps: crate::procs::Listing::default() });
+        let retired = |reader: &Reader, account: &AccountCfg, seen: &crate::state::SeenState| {
+            let found = reader.sessions(account, &Look { seen, since: 0, now, ps: crate::procs::Listing::default() });
+            assert_eq!((found.len(), found[0].live, found[0].signed_out.is_some()), (1, false, true));
+            found[0].retired
+        };
+        let mut log = std::fs::File::create(home.join("daemon.log")).unwrap();
+        let mut says = |lines: &str| std::io::Write::write_all(&mut log, lines.as_bytes()).unwrap();
+        says("[2026-12-30T11:46:30.000Z] [bg] bg settled 1a2b3c4d (killed)\n");
+        reader.refresh_registry(&account, now);
+        assert!(!retired(&reader, &account, &seen), "you stopped it");
+        says("[2026-12-30T11:46:40.000Z] [bg] bg claimed-spare 1a2b3c4d (fleet)\n[2026-12-30T12:47:12.000Z] [bg] bg retire 1a2b3c4d: idle-prompt, idle 61m\n[2026-12-30T12:47:12.500Z] [bg] bg settled 1a2b3c4d (done)\n");
+        assert!(reader.refresh_registry(&account, now), "the board is composed again for it");
+        assert!(retired(&reader, &account, &seen));
+        assert!(!retired(&reader, &AccountCfg { disabled: true, ..account.clone() }, &seen), "an account that's off starts nothing");
+        seen.set_archived(&Session::key_for(Harness::Claude, "claude", id), true, now, false);
+        assert!(!retired(&reader, &account, &seen), "archived");
     }
 }

@@ -558,7 +558,8 @@ impl Engine {
     /// where it stopped (`reconnect::open_where_it_stopped`), the loss is recent enough to
     /// (`reconnect::MAX_AGE_MS`), and its harness says where its API is. One Codealong runs isn't
     /// running once its adapter retires idle, which the turn's ending lets it do
-    /// (acp/handover.rs `retire_if_stale`).
+    /// (acp/handover.rs `retire_if_stale`), nor a background job once its service does
+    /// (`Session::retired`).
     fn with_connections(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let on = self.cfg.sessions.continue_after_network_error;
         for s in &mut sessions {
@@ -572,8 +573,8 @@ impl Engine {
 
     /// Sessions whose account's sign-in was turned down, each saying whether Codealong tells it to
     /// carry on once the account reads signed in again (reconnect.rs): when config.toml says to,
-    /// it's still open where it stopped (a process that takes up the new sign-in by itself), the
-    /// refusal is recent enough to (`reconnect::MAX_AGE_MS`), and the account is on, its usage
+    /// it's still open where it stopped (a process that takes up the new sign-in by itself, or one
+    /// a message starts again), the refusal is recent enough to (`reconnect::MAX_AGE_MS`), and the account is on, its usage
     /// read. One at work again (Codealong's own, whose turn shows before its transcript has the
     /// prompt) is past it; one that only waits on what its turn left running isn't.
     fn with_sign_ins(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
@@ -1045,6 +1046,7 @@ mod tests {
         assert_eq!(continues(&e, out(NOW - 60_000)), Some(true));
         assert_eq!(continues(&e, out(NOW - crate::reconnect::MAX_AGE_MS - 1)), Some(false), "too long ago");
         assert_eq!(continues(&e, crate::model::Session { live: false, ..out(NOW - 60_000) }), Some(false), "its terminal closed");
+        assert_eq!(continues(&e, crate::model::Session { live: false, retired: true, ..out(NOW - 60_000) }), Some(true), "its background service retired it");
         assert_eq!(continues(&e, crate::model::Session { status: Status::Working, ..out(NOW - 60_000) }), None, "at work again");
         assert_eq!(continues(&e, crate::model::Session { status: Status::Working, background: Some("npm run build".into()), ..out(NOW - 60_000) }), Some(true), "waiting on a command its turn left running");
         e.cfg.accounts = vec![account(true)];
@@ -1074,6 +1076,7 @@ mod tests {
         assert_eq!(continues(&e, at(NOW - crate::reconnect::MAX_AGE_MS)), Some(true), "at the 24h edge");
         assert_eq!(continues(&e, at(NOW - crate::reconnect::MAX_AGE_MS - 1)), Some(false), "too long ago: an automatic review waiting on it would never time out");
         assert_eq!(continues(&e, crate::model::Session { live: false, ..lost.clone() }), Some(false), "its terminal closed");
+        assert_eq!(continues(&e, crate::model::Session { live: false, retired: true, ..lost.clone() }), Some(true), "its background service retired it");
         assert_eq!(continues(&e, crate::model::Session { hosted: true, live: false, archived: true, ..lost.clone() }), Some(false), "archived");
         assert_eq!(continues(&e, crate::model::Session { moved_to: Some("claude:claude2:copy".into()), ..lost.clone() }), Some(false), "moved");
         assert_eq!(continues(&e, crate::model::Session { harness: Harness::Codex, ..retired.clone() }), Some(true), "a Codex one Codealong runs");
@@ -1105,6 +1108,7 @@ mod tests {
         assert_eq!(continues(&e, limited(Some(expired - 1))), Some(false), "lifted too long ago");
         assert_eq!(continues(&e, limited(None)), Some(false), "unknown lift time");
         assert_eq!(continues(&e, crate::model::Session { live: false, ..limited(Some(NOW - 60_000)) }), Some(false), "its terminal closed");
+        assert_eq!(continues(&e, crate::model::Session { live: false, retired: true, ..limited(Some(NOW + 60_000)) }), Some(true), "its background service retired it");
         assert_eq!(continues(&e, crate::model::Session { archived: true, ..limited(Some(NOW - 60_000)) }), Some(false), "archived");
         e.cfg.limits.continue_when_lifted = false;
         assert_eq!(continues(&e, limited(Some(NOW - 60_000))), Some(false), "the setting is off");

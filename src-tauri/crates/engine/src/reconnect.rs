@@ -25,7 +25,9 @@
 //! account reads signed in after the turn ended, or at once after a cut, each
 //! is sent a message saying to carry on, as a message of yours from a window is (actions.rs
 //! `session-send`), on a thread of its own, since connecting and sending take a moment. A cut-off
-//! session isn't running, and the message picks it up again in a new process of its adapter.
+//! session isn't running, and the message picks it up again in a new process of its adapter. One
+//! its harness's background service retired for sitting idle where it stopped is resumed with it,
+//! out of sight (`tell`).
 //!
 //! A command or agents its turn left running don't put that off: the session counts as working
 //! while it waits on them, but its turn is over, and nothing else goes on. One of them ending
@@ -216,16 +218,20 @@ pub fn cut_off_here(s: &Session) -> bool {
 
 /// Whether a session a usage limit stopped is still open where it stopped, so that Codealong tells
 /// it to carry on once the limit lifts (`[limits] continue_when_lifted`, which the engine marks on
-/// its limit as `continues`): it runs, or Codealong runs it itself and you haven't archived it.
+/// its limit as `continues`): it runs, or Codealong runs it itself, or its harness's background
+/// service does and retired it for sitting idle there, and you haven't archived it.
 /// One Codealong runs stays open in Codealong when Codealong's server quits (another session's
 /// relaunch, an update): its agent's process, a child of the server, ends with it, between turns
 /// as well as in one, and a message picks it up again in a new one (acp.rs `send`). A limit lasts
 /// hours, so without this one was hardly ever still running when its limit lifted (2026-11-14:
 /// stopped at 4:24 PM, the server relaunched at 5:34, the limit lifted at 10, and nothing told
-/// it). One that stopped in a terminal or another app and isn't running is left for you: closing
-/// it may have been you.
+/// it). A Claude Code background job's process ends by itself too, an hour or eight after its
+/// last turn (`Session::retired`; 2026-12-30: two stopped on a sign-in that ran out overnight, and
+/// an hour later the notice no longer said they'd be carried on). One that stopped in a terminal
+/// or another app and isn't running, or a job you stopped, is left for you: closing it may have
+/// been you.
 pub fn open_where_it_stopped(s: &Session) -> bool {
-    s.moved_to.is_none() && (s.live || (s.hosted && !s.archived))
+    s.moved_to.is_none() && (s.live || ((s.hosted || s.retired) && !s.archived))
 }
 
 /// What `s` is owed at `now` (ms), when anything: what stopped it and when, and where its API is
@@ -600,6 +606,21 @@ fn stands(board: &Board, job: &Job, now: i64) -> bool {
         })
 }
 
+/// Tells the session `key` to carry on after `why`, as `send::tell` tells any session. One its
+/// harness's background service retired where it stopped (`Session::retired`) is resumed with the
+/// message out of sight, as a PR's news resumes one (`send::tell_waking`), and where it goes on as
+/// a copy, that takes its place.
+fn tell(engine: &Handle, key: &str, why: Why) -> anyhow::Result<()> {
+    if !engine.read(|b| b.session(key).is_some_and(|(_, s)| s.retired)) {
+        return crate::send::tell(engine, key, why.message()).map(|_| ());
+    }
+    let resumed = crate::send::tell_waking(engine, key, why.message())?.ok_or_else(|| anyhow::anyhow!("it can't be resumed in the background"))?;
+    if let Some(copy) = resumed.key.filter(|k| k != key) {
+        crate::actions::hand_over(engine, key, &copy);
+    }
+    Ok(())
+}
+
 /// Says who was left for you, then does each job: tries the API's address after a lost
 /// connection (once for the jobs that share it), and sends the session the message as a window's
 /// send does; tells `continuer` how each went, and the engine, which says so in a notice when
@@ -620,7 +641,7 @@ pub fn send_now(engine: &Handle, continuer: &Mutex<Continuer>, due: Due) {
                 Why::CutOff => crate::send::tell_cut_off(engine, &job.session, job.at)
                     .map(|sent| if sent { Went::Sent } else { Went::AlreadyGoing })
                     .map_err(|e| format!("{e:#}")),
-                _ => crate::send::tell(engine, &job.session, job.why.message()).map(|_| Went::Sent).map_err(|e| format!("{e:#}")),
+                why => tell(engine, &job.session, why).map(|_| Went::Sent).map_err(|e| format!("{e:#}")),
             }
         }))
         .unwrap_or_else(|_| Err("telling it stopped partway".to_string()));
@@ -979,6 +1000,37 @@ mod tests {
         assert_eq!(keys(&Continuer::default().due(&board(vec![dropped.clone()]), NOW, true)), [B]);
         let closed = Session { hosted: false, ..dropped };
         assert!(Continuer::default().due(&board(vec![closed]), NOW, true).is_empty());
+    }
+
+    /// As it was found: two background jobs stopped on their account's sign-in overnight, their
+    /// service retired each an hour later for sitting idle, and signing in told neither to go on.
+    /// A limit lasts longer still, and a lost connection stops them the same way.
+    #[test]
+    fn a_job_its_service_retired_is_carried_on_from_what_stopped_it() {
+        let at = NOW - 6 * 3_600_000;
+        let retired = |s: Session| Session { live: false, retired: true, ..s };
+        let stopped = [(signed_out(A, at), Why::SignIn), (limited(A, at, NOW - LIFTED_GRACE_MS), Why::Limit), (lost(A, at), Why::Connection)];
+        for (s, why) in stopped {
+            let on = |s: Session| Board { usage: vec![read(NOW, true)], ..board(vec![s]) };
+            let mut c = Continuer::default();
+            let b = on(retired(s.clone()));
+            let due = c.due(&b, NOW, true);
+            assert_eq!(due.jobs.iter().map(|j| (j.session.as_str(), j.at, j.why)).collect::<Vec<_>>(), [(A, at, why)]);
+            assert!(stands(&b, &due.jobs[0], NOW), "{why:?}");
+            c.told(&due.jobs[0], Went::Sent, NOW);
+            assert!(c.due(&b, NOW + AGAIN_MS, true).is_empty(), "answered once: {why:?}");
+            // One you ended, archived or moved is left as it is.
+            let ended = Session { live: false, ..s.clone() };
+            let archived = Session { archived: true, ..retired(s.clone()) };
+            let moved = Session { moved_to: Some("claude:claude2:copy".into()), ..retired(s) };
+            for s in [ended, archived, moved] {
+                assert!(!open_where_it_stopped(&s), "{s:?}");
+                assert!(Continuer::default().due(&on(s.clone()), NOW, true).is_empty(), "{s:?}");
+            }
+        }
+        // Cut off partway, it's still left for you: nothing retires a job in the middle of a turn.
+        let cut = Session { hosted: false, retired: true, ..cut(A, NOW - 1_000) };
+        assert!(Continuer::default().due(&board(vec![cut]), NOW, true).is_empty());
     }
 
     #[test]

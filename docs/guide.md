@@ -742,8 +742,9 @@ minutes after the limit lifts, and its Limit says so; one moved to another accou
 its copy goes on there. Once the limit lifts, a session that Codealong will carry on by itself shows
 an amber card with a spinner, a 3-minute grace countdown, and **Carry on now** beside **Move…**; one
 that nothing will carry on by itself shows **Carry on** as the card's primary button. One Codealong runs itself stays open until you
-archive it, however often Codealong restarts meanwhile; one in a terminal you closed, or a
-background job that ended, is left for you. Claude Code may carry on by itself first (its
+archive it, however often Codealong restarts meanwhile. So does a Claude Code background job that
+its background service ended for sitting idle there, which is resumed in the background with the
+message; one in a terminal you closed, or a background job you stopped, is left for you. Claude Code may carry on by itself first (its
 own Continue automatically at usage limit, 30 to 90 seconds after); then Codealong leaves it be. A
 session stopped again straight after it was told a few times running is left for you, with a
 notice. `[limits] continue_when_lifted = false` (Settings › Automation) turns that off.
@@ -776,8 +777,8 @@ comes right by itself. Codealong tells it to carry on once the API can be reache
 each time, and leaves it for you (with a notice) when it loses the connection again straight after
 a few times running. A Claude Code session whose turn left a command or agents running in the
 background is told then too, without waiting for them to end, as it is after a usage limit or a
-sign-in turned down. One that isn't running is carried on only where Codealong runs it, as after a
-usage limit. `[sessions] continue_after_network_error = false` (Settings › Automation) turns that
+sign-in turned down. One that isn't running is carried on only where Codealong runs it, or its
+background service ended it for sitting idle, as after a usage limit. `[sessions] continue_after_network_error = false` (Settings › Automation) turns that
 off. Any other error that ends an Antigravity or a Codex turn shows as one (Error), in
 its own words, until you've seen it; a Codex turn's error shows in its conversation where the reply
 would be.
@@ -810,8 +811,8 @@ turn was refused in the moment between. Codealong reads each account's usage eve
 minutes with its sign-in, and once a read since the turn ended goes through, it tells the session
 to carry on, as it does after a lost connection (and leaves it for you, with a notice, when it's
 turned down again straight after a few times running). A running session takes up the new sign-in
-by itself; one that isn't running is carried on only where Codealong runs it, as after a usage
-limit. `[sessions] continue_after_sign_in = false` (Settings › Automation) turns that off.
+by itself; one that isn't running is carried on only where Codealong runs it, or its background
+service ended it for sitting idle, as after a usage limit. `[sessions] continue_after_sign_in = false` (Settings › Automation) turns that off.
 
 When the account really is signed out, its chip in the usage bar says **Sign in**, and a notice
 says which sessions it stopped (*Signed out of claude: 3 sessions stopped…*) with **Sign in** too.
