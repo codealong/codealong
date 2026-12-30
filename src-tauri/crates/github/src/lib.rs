@@ -37,7 +37,7 @@ pub fn pr_key_from_url(url: &str) -> Option<String> {
 
 pub use deployments::{is_production, Deployment, Deploys, Went};
 pub use detail::{changes_since, detail, for_reading, parse_detail, pr_diff, since, PrComment, PrDetail, PrReview, Since};
-pub use poll::{busy, poll_with, read_once_with, Answer, Ask, Glance, Points, Stamp, REQUESTED, RESERVE};
+pub use poll::{busy, poll_with, read_once_with, Answer, Ask, Glance, Points, Stamp, PAUSE_MS, REQUESTED, RESERVE};
 pub use reviews::{add_to_draft, codealongs_only, comment, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, pending_review, request_review, review, review_with, your_review, Draft, LineComment, PendingReview, Reviewed, Verdict, YourReview, REVIEW_MARK};
 use poll::{answer_parts, saved_dir};
 #[cfg(test)]
@@ -1860,11 +1860,18 @@ mod tests {
 
     #[test]
     fn a_glance_github_wants_a_pause_after_is_none_however_much_was_answered() {
-        let burst = || Failure::SecondaryLimit { wait: Some(60_000), said: "gh".into() };
+        let asked = |wait: Option<i64>| Failure::SecondaryLimit { wait, said: "gh".into() };
+        let burst = || asked(Some(60_000));
         let seen = || Glance { login: Some("gwen".into()), ..Glance::default() };
         let other = || Failure::Other("GitHub: couldn't load PRs".into());
         // The reads would go right after it.
         assert_eq!(whole(vec![Ok(seen()), Err(other()), Err(burst())]), Some(Err(burst())));
+        // The longest of them is the one that holds, whichever comes first; one that doesn't say
+        // is for a minute.
+        for (short, long) in [(None, Some(300_000)), (Some(5_000), None), (Some(90_000), Some(300_000))] {
+            assert_eq!(whole(vec![Err(asked(short)), Err(asked(long))]), Some(Err(asked(long))));
+            assert_eq!(whole(vec![Err(asked(long)), Err(asked(short))]), Some(Err(asked(long))));
+        }
         // Any other failure leaves what was answered, and is why when nothing was.
         assert_eq!(whole(vec![Err(other()), Ok(seen())]), Some(Ok(seen())));
         assert_eq!(whole(vec![Err(other())]), Some(Err(other())));

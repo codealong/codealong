@@ -38,8 +38,9 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   running, which has it read every minute, only while an open PR with pending checks changed
   within the hour (`BUSY_FOR_MS`): checks pending longer are waiting on someone, or stuck.
 - When GitHub is asked, how long it's left alone after a refusal for one of its limits, and what
-  `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD_MS`, `PAUSE_MS`, `Schedule`,
-  `Event::PollEnded`), `github/lib.rs` (`Failure`, `limited`), and `github/poll.rs` (`RESERVE`).
+  `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD_MS`, `Schedule`,
+  `Event::PollEnded`), `github/lib.rs` (`Failure`, `limited`), and `github/poll.rs` (`RESERVE`,
+  `PAUSE_MS`).
 - GitHub has two limits, and turns a call down for either with words that say "rate limit" (its
   documentation, "Rate limits and query limits for the GraphQL API" and "Rate limits for the REST
   API", and `gh` 2.91.0's source, read 2026-12-30; neither was run into to see it):
