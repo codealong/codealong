@@ -164,6 +164,7 @@ fn project_of(local: &Local, board: &Board, caller: Option<&str>, slug: &str) ->
 fn asker(publication: &Publication, cfg: &Config, board: &Board, caller: Option<&str>) -> Result<Asker> {
     let Some(key) = caller else { return Ok(Asker { id: publication.id("asker", ""), bot: None, by: None, kept: None }) };
     let (_, s) = crate::decisions::own_row(&board.lanes, key).ok_or_else(|| anyhow!("Ask from a session on this computer."))?;
+    ensure!(s.incognito.is_none(), "This session is incognito, so the team isn’t told of it. Ask your user to ask them.");
     ensure!(crate::decisions::session_projects(cfg, &board.lanes, key) == Some(vec![Some(publication.project().to_string())]),
         "Ask from a session that has worked only in {}.", publication.project());
     let strayed = std::iter::once(&s.cwd).chain(&s.work).any(|at| board.lanes.iter()
@@ -622,6 +623,9 @@ mod tests {
         assert!(of(&cfg, &strayed, &key).is_ok(), "scratch is no project's");
         strayed.lanes[0].sessions[0].work.push("/q/src/main.rs".into());
         assert!(of(&cfg, &strayed, &key).err().unwrap().to_string().contains("doesn’t share"));
+        let mut incognito = b.clone();
+        incognito.lanes[0].sessions[0].incognito = Some(key.clone());
+        assert!(of(&cfg, &incognito, &key).err().unwrap().to_string().contains("incognito"));
         let mut bots = b.clone();
         bots.lanes[0].sessions[0].bot = Some(crate::model::SessionBot { id: "b-1".into(), name: "Triage".into(), ..Default::default() });
         assert_eq!(of(&cfg, &bots, &key).unwrap().bot.as_deref(), Some("Triage"));

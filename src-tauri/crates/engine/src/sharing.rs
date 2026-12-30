@@ -11,7 +11,7 @@ use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{boundary, config::Config, decisions, model::{Board, Lane, Session, ELSEWHERE}, peerproto, transcript};
+use crate::{boundary, config::Config, decisions, model::{Board, Lane, Origin, Session, ELSEWHERE}, peerproto, transcript};
 mod history;
 mod identity;
 mod people;
@@ -191,6 +191,10 @@ impl Publication {
                     emblem: s.emblem.clone().filter(|_| whole && self.options.titles),
                 });
             }
+            // A worktree only an incognito session works in names its work by its branch.
+            if sessions.is_empty() && lane.origin != Origin::Main && lane.sessions.iter().any(|s| s.incognito.is_some()) {
+                continue;
+            }
             out.feed.worktrees.push(SharedWorktree {
                 id: self.id("lane", &lane.id),
                 repo: lane.repo_slug.clone().unwrap_or_else(|| lane.repo.clone()),
@@ -281,12 +285,13 @@ impl Publication {
     }
 
     fn share_session(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
-        s.incognito.is_none() && boundary::group_of(cfg, &s.account).is_none() && self.works_here(cfg, board, s)
+        boundary::group_of(cfg, &s.account).is_none() && self.works_here(cfg, board, s)
     }
 
-    /// Whether a session is work of its own in this project alone.
+    /// Whether a session is work of its own in this project alone, and not incognito, which the team
+    /// isn't told of at all (incognito.rs).
     fn works_here(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
-        if s.archived || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
+        if s.incognito.is_some() || s.archived || s.visitor.is_some() || s.bot.is_some() || s.orchestrator.is_some()
             || !s.watched.is_empty() || crate::board::started_as_orchestrator(s) {
             return false;
         }
@@ -397,10 +402,20 @@ mod tests {
 
     #[test]
     fn an_incognito_session_isnt_shared() {
-        let (cfg, mut b, p) = example();
-        assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
+        let (mut cfg, mut b, mut p) = example();
+        b.lanes[0].origin = Origin::Other;
+        let shown = |cfg: &Config, b: &Board, p: &Publication| { let v = p.project_view(cfg, b); (v.keys.len(), v.feed.worktrees.len()) };
+        assert_eq!(shown(&cfg, &b, &p), (1, 1));
         b.lanes[0].sessions[0].incognito = Some("private-key".into());
-        assert!(p.project_view(&cfg, &b).keys.is_empty());
+        assert_eq!(shown(&cfg, &b, &p), (0, 0), "nor the worktree, whose branch says what it's at");
+        b.lanes[0].origin = Origin::Main;
+        assert_eq!(shown(&cfg, &b, &p), (0, 1));
+        // Nor by its title alone, as a boundary's sessions can be.
+        (p.options.titles, p.options.titles_only) = (true, true);
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "kept".into(), accounts: vec![b.lanes[0].sessions[0].account.clone()], require_commercial: false, ..Default::default() }];
+        assert_eq!(shown(&cfg, &b, &p).0, 0);
+        b.lanes[0].sessions[0].incognito = None;
+        assert_eq!(shown(&cfg, &b, &p).0, 1, "a boundary's is");
     }
 
     #[test]

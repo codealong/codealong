@@ -91,6 +91,8 @@ pub enum Why {
     Custom,
     /// Written by a session on a boundary group's account, which keeps what its sessions say.
     Boundary,
+    /// Written by an incognito session, which the team isn't told of (incognito.rs).
+    Incognito,
 }
 
 /// A section that isn't in what the team gets, or `some` of its headline numbers or entries.
@@ -127,19 +129,21 @@ impl Publication {
     }
 }
 
-/// Whether a boundary keeps what `by` wrote. One whose account can't be told is kept while
-/// there's any boundary to keep it.
-fn kept_inside(cfg: &Config, by: &Writer) -> bool {
-    let Writer::Session { key, .. } = by else { return false };
-    match boundary::account_of_key(key) {
-        Some(account) => boundary::group_of(cfg, account).is_some(),
-        None => boundary::any(cfg),
-    }
+/// Why what `by` wrote is kept from the team, where it is: `incognito` says whether a session is.
+/// One whose account can't be told is kept while there's any boundary to keep it.
+fn why_kept(cfg: &Config, by: &Writer, incognito: impl Fn(&str) -> bool) -> Option<Why> {
+    let Writer::Session { key, .. } = by else { return None };
+    let bound = boundary::account_of_key(key).map_or_else(|| boundary::any(cfg), |account| boundary::group_of(cfg, account).is_some());
+    if bound { Some(Why::Boundary) } else { incognito(key).then_some(Why::Incognito) }
 }
 
-/// Whether a boundary group keeps each of the headline numbers or entries section `s` holds, in
-/// order: several writers can add to one section, so each goes by its own.
-fn kept_parts(cfg: &Config, s: &Section) -> Vec<bool> {
+fn kept_inside(cfg: &Config, by: &Writer) -> Option<Why> {
+    why_kept(cfg, by, crate::incognito::noted)
+}
+
+/// Why each of the headline numbers or entries section `s` holds is kept, or none, in order:
+/// several writers can add to one section, so each goes by its own.
+fn kept_parts(cfg: &Config, s: &Section) -> Vec<Option<Why>> {
     match &s.body.content {
         Content::Stats { stats } => stats.iter().map(|x| kept_inside(cfg, s.stat_by(x))).collect(),
         Content::Feed { entries } => entries.iter().map(|x| kept_inside(cfg, s.entry_by(x))).collect(),
@@ -154,8 +158,8 @@ fn stays(cfg: &Config, s: &Section) -> Option<(Why, bool)> {
     match &s.body.content {
         Content::Live { .. } => Some((Why::Live, false)),
         Content::Custom { .. } => Some((Why::Custom, false)),
-        _ if parts.is_empty() => kept_inside(cfg, &s.written.by).then_some((Why::Boundary, false)),
-        _ => parts.contains(&true).then(|| (Why::Boundary, parts.contains(&false))),
+        _ if parts.is_empty() => kept_inside(cfg, &s.written.by).map(|why| (why, false)),
+        _ => parts.iter().flatten().next().map(|why| (*why, parts.contains(&None))),
     }
 }
 
@@ -179,7 +183,7 @@ fn page(cfg: &Config, mut d: Dashboard, id: &str) -> Result<(String, String)> {
     d.sections.retain(|s| !matches!(stays(cfg, s), Some((_, false))));
     for s in &mut d.sections {
         let mut kept = kept_parts(cfg, s).into_iter();
-        let mut goes = || !kept.next().unwrap_or(true);
+        let mut goes = || matches!(kept.next(), Some(None));
         match &mut s.body.content {
             Content::Stats { stats } => stats.retain(|_| goes()),
             Content::Feed { entries } => entries.retain(|_| goes()),
