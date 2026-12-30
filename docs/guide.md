@@ -7940,11 +7940,9 @@ dialog keeps the conversation and any open thread in place.
    one on your request before approving it. A name alone doesn't identify a person. The host
    has 30 minutes from the request to approve. If the request expires or the hosting server
    restarts before approval, cancel the request and join again with a fresh code.
-4. **Share project sessions from this Mac** starts checked for both people. Clear it before
+4. **Share project sessions from this computer** starts checked for both people. Clear it before
    starting or joining to keep this computer's work private. Existing teams keep their choices.
-   To change them, open **Team settings › Sharing**, select the session sharing options
-   and choose **Preview sharing**. Review the worktrees, sessions and todos listed,
-   then choose **Share with this team**.
+   To change them, open **Team settings › Sharing** (*What others can see*).
 
 ### Keep your identity when you replace a computer
 
@@ -8056,20 +8054,31 @@ delivery, Codealong cancels the queued message when it learns of the change.
 By default, starting or joining a team shares repositories, branches, PR numbers and checks,
 which of those PRs each shared session worked on, session status, activity times, titles, emblems
 and conversation text from this computer. Sharing
-begins on admission. You can choose activity, titles and text separately in **Sharing**;
+begins on admission.
+
+**Team settings › Sharing** has the choices on the left and, beside them, **What teammates see**
+with the choices as they stand: each repository's sessions, how each stands, its branch and PR, and
+its other worktrees folded under them. Tick or clear a choice and the list follows, with **New** on
+what teammates don't see yet and **Title only** on what they can't open. Nothing changes for them
+until you approve it: the foot says what the change comes to (*Adds helpers and files.*), with
+**Update sharing** beside it, or **Share with this team** when nothing was shared, and **Cancel** to
+go back to what's shared. A choice under another (pictures and files, under conversations) goes with
+it. **Share my work from this computer**, at the top, is what the rest go with.
+
+You can choose activity, titles and text separately;
 an emblem goes with its session’s title, since it's picked from the title and first prompt.
 Agents on teammates’ computers can read shared session summaries, including branch names
 and any titles you share. Agents may send those details to their model providers. The
 team command doesn’t give them access to your conversation text.
-To let teammates tell when they're on the same work as your bots, choose **List your bots’ work and
-sessions on protected accounts, by title only** in **Sharing**. It's off until you do.
+To let teammates tell when they're on the same work as your bots, choose **Bots’ work and
+protected accounts, by title only** in **Sharing**. It's off until you do.
 It lists what your bots start, helpers included, what you put under a bot, and your sessions on a boundary's accounts
 (*Boundaries*), each with its title, repository, branch, PR, status and activity time. Their
 conversations never open, their emblems aren't shown, and a bot's own conversation, reviews of pull requests and headless runs
 stay off the list. For you to see a teammate's, they choose it on their computer.
 Personal todo titles and completion remain off unless selected. Approval covers
 existing and future work in those repositories, including new worktrees. A new repository
-matched by a project pattern needs a fresh preview. Todo sharing includes unlinked project
+matched by a project pattern waits in **Sharing**, marked **New**, until you approve it there. Todo sharing includes unlinked project
 todos. Work linked outside the approved scope, sessions on linked devices, protected accounts
 and bot sessions are excluded, but for the titles that option lists.
 
@@ -8078,7 +8087,7 @@ shows plain prompt and response text. It omits structured tool output, terminal 
 files and approval prompts. The text itself can still contain code, paths and secrets.
 Review it before enabling this.
 
-**Pictures and files in shared conversations**, under it in **Sharing**, is off until you choose it,
+**Pictures and files**, under **Conversations** in **Sharing**, is off until you choose it,
 in a team you've shared conversations with for a while too. With it on, teammates can open:
 
 - the pictures your prompts and your agents' replies show;
@@ -8099,7 +8108,7 @@ says its own while it's online; one that's away shows them as it last said, unti
 restarts. For one on a Codealong before 0.66 it shows how many sessions it shares, and nothing of its
 choices. What you let your own agents do isn't shown.
 
-**Stop sharing my work** withdraws live activity and conversation
+**Stop sharing**, at the foot of **Sharing**, withdraws live activity and conversation
 access. Other people can keep what they've already seen.
 
 ### See a teammate’s sessions
@@ -8175,8 +8184,8 @@ and `sessions find` for your own work.
 ### Send a teammate a session link
 
 An agent can point a teammate to a session you already share. In **Team settings › Sharing**
-on the computer with the session, select **Let agents on this Mac send links to shared
-sessions**, then **Preview sharing** and **Share with this team**. This permission starts
+on the computer with the session, tick **Send teammates links to shared sessions**, under **Your
+agents can**, then **Update sharing**. This permission starts
 off, including on linked computers. It allows a fixed direct message to any teammate.
 Turning it off stops future sends. Messages already queued may still arrive.
 
@@ -8197,10 +8206,11 @@ additional access. Conversation text still loads on demand if shared, and files 
 
 An agent can ask a teammate a question about a PR, for what a review request on GitHub doesn't
 say: a decision, or a check of something they know. In **Team settings › Sharing** on the
-computer the agents run on, select **Let agents on this Mac ask teammates about a PR**, then
-**Preview sharing** and **Share with this team**. It starts off, including on linked computers.
-Once it's on, agents ask without asking you first. A repository can suggest it to everyone who works
-on it, for each to take with one click (*Settings for one repo, and its team's*).
+computer the agents run on, tick **Ask teammates about a PR**, under **Your agents can**, then
+**Update sharing**. It starts off, including on linked computers.
+Once it's on, agents ask without asking you first, except from an account in a boundary (below). A
+repository can suggest it to everyone who works on it, for each to take with one click (*Settings for
+one repo, and its team's*).
 
 `codealong team ask Alex "Is the retry limit right?" --pr 12` sends the question to each of
 Alex's computers, or waits on this one until they connect. It's one question, up to 1,000
@@ -8325,7 +8335,7 @@ have its last copy. Their agents aren't given it.
   items are flagged, since a flag is for you.
 - **Shared** on its bar says that the team has it, and a click there, or **Stop sharing with
   the team…** in its menu, stops it. Moving it to another project stops it too, and so do deleting
-  it, leaving the team, and **Stop sharing my work** in Team settings, which stops them all. Each
+  it, leaving the team, and **Stop sharing** in Team settings, which stops them all. Each
   teammate's copy goes when their computer next hears from yours; what they've read, they've read.
 - **Shared, behind** there says the team has it as it was, and why on hover: a shared
   dashboard can be up to 1 MB, and one computer shares up to 16 with a team.
@@ -8366,8 +8376,8 @@ dashboards; an older one shows none.
   in place. On narrow windows, close
   the panel to return to the conversation.
 - Open **Sessions** and choose a teammate to see their sessions. Under **Team settings →
-  Sharing**, choose **Include helpers started by shared sessions** to share nested helpers.
-  Preview and approve sharing on each publishing computer. New teams that share sessions
+  Sharing**, choose **Helpers** to share the sessions your shared sessions start, and theirs.
+  Approve it on each publishing computer. New teams that share sessions
   include helpers. Existing settings are preserved. Each ancestor must be eligible and
   unarchived. Forks and sessions outside the approved project stay private.
 - A PR has one view, its panel in **PRs**, and is discussed on GitHub, where everyone reviewing it

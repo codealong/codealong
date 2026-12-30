@@ -105,27 +105,43 @@
 .ca-team-line > input, .ca-team label > input { max-width: 100%; }
 .ca-team-group { padding: var(--space-3) 0; gap: var(--space-2); }
 .ca-team-group > .ca-btn { align-self: flex-start; }
-.ca-team-group summary { cursor: pointer; }
 .ca-team-members .ca-team-row > strong { margin-right: auto; }
-.ca-team-desktops .ca-team-row > .ca-icon { margin-right: 0; }
-.ca-team-members .ca-team-row > .ca-team-face { width: 28px; height: 28px; margin-right: 0; }
-.ca-team-members summary .ca-team-face { width: 28px; height: 28px; }
-/* A person with several computers is a row like the others, which opens on them: its chevron at
-   the end, where a row's own controls are, not the browser's triangle before it. */
-.ca-team-members summary { cursor: pointer; list-style: none; }
-.ca-team-members summary::-webkit-details-marker { display: none; }
-.ca-team-members summary > .ca-icon { color: var(--ink-3); }
-.ca-team-members details[open] > summary > .ca-icon { transform: rotate(180deg); }
 .ca-team-members .ca-team-row label { font: var(--type-meta); }
-/* What a computer shares, on a line of its own under its row's. */
-.ca-team-shares { flex-basis: 100%; }
+/* Inviting someone, and whoever asks to join, on a panel over the people there already. */
+.ca-team-invite { padding: var(--space-4); border-radius: var(--radius-md); background: var(--ground); }
+.ca-team-invite .ca-team-line > input { flex: 0 1 280px; }
+.ca-team-invite .ca-team-row:hover { background: none; }
+/* Who's in it: a line between people, and each one's name over how they stand and what they share.
+   A person with several computers is a row like the others, which opens on them: its chevron at
+   the end, where a row's own controls are, not the browser's triangle before it. */
+.ca-team-people { border-block: 1px solid var(--line); }
+.ca-team-people > * + * { border-top: 1px solid var(--line); }
+.ca-team-people .ca-team-row { flex-wrap: nowrap; gap: var(--space-3); padding: var(--space-3) 0; }
+.ca-team-people .ca-team-row:hover { background: none; }
+.ca-team-people .ca-team-row > :first-child { flex: none; margin-right: 0; }
+.ca-team-people .ca-team-row > :first-child:has(+ .ca-team-who) { align-self: flex-start; }
+.ca-team-people .ca-team-face { width: 32px; height: 32px; }
+.ca-team-people .ca-team-row > :is(button, label) { flex: none; }
+.ca-team-who { flex: 1; display: flex; flex-wrap: wrap; gap: 2px var(--space-1); min-width: 0; }
+.ca-team-who > strong, .ca-team-who > .ca-team-shares > ul { flex-basis: 100%; }
+/* What it shares goes on from how it stands, on the one line. */
+.ca-team-who > .ca-team-shares { display: contents; }
+.ca-team-who > span:not(:last-child)::after { content: ' ·'; }
+.ca-team-people details > :not(summary) { margin-left: 44px; }
+.ca-team-people details > .ca-team-row:not(summary) { padding-block: var(--space-2); }
+.ca-team-people details > .ca-team-row > .ca-icon:first-child { margin-top: 2px; }
+.ca-team-people details > p { padding-bottom: var(--space-3); color: var(--ink-3); font: var(--type-meta); }
+.ca-team-people summary { cursor: pointer; list-style: none; }
+.ca-team-people summary::-webkit-details-marker { display: none; }
+.ca-team-people summary > .ca-icon { flex: none; color: var(--ink-3); }
+.ca-team-people details[open] > summary > .ca-icon { transform: rotate(180deg); }
+/* What a computer shares, on a line of its own. */
 .ca-team-shares, .ca-team-shares > ul { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
 .ca-team-shares > ul { list-style: none; margin: 0; padding: 0; }
 .ca-team-shares li { display: inline-flex; align-items: center; gap: var(--space-1); }
 .ca-team-shares li.is-on { color: var(--ink); }
 .ca-team-shares li.is-on > .ca-icon { color: var(--pr-open); }
 .ca-team-callout { padding: var(--space-3); background: var(--unread-tint); border-radius: var(--radius-sm); }
-.ca-team-preview { overflow: auto; max-height: 220px; user-select: text; }
 /* In a narrow window a thread or linked work takes the conversation's place until it's closed. */
 @container board (max-width: 735px) {
   .ca-team-main:has(+ .ca-team-detail) { display: none; }
@@ -171,11 +187,17 @@
 .ca-team-fold ~ .ca-team-chat { padding-left: var(--space-5); }
 
 .ca-team-empty { padding-block: var(--space-6); text-align: center; }
-.ca-team-settings .ca-team-members, .ca-team-settings .ca-team-start, .ca-team-picker.ca-dialog { overflow: auto; }
-.ca-team-settings .ca-team-members { padding: var(--space-3) var(--space-5) 0; }
-.ca-team-settings .ca-team-members .ca-team-page { padding-inline: 0; }
-.ca-team-members [hidden] { display: none; }
-.ca-team-settings [role="tabpanel"] > .ca-team-group { padding-top: var(--space-4); }
+.ca-team-settings .ca-team-start, .ca-team-picker.ca-dialog { overflow: auto; }
+/* A team's settings are one size whichever tab shows, so the tabs stay where they are; each tab
+   scrolls under them. */
+.ca-team-settings.is-joined { width: min(880px, 100%); height: min(736px, calc(100vh - 48px)); }
+.ca-team-settings .ca-team-members { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: var(--space-2); }
+.ca-team-members > .ca-tabs { flex: none; padding-inline: var(--space-5); }
+.ca-team-members > [role="tabpanel"]:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.ca-team-page > .ca-team-group:only-child { padding: 0; }
+/* What a tab's foot says, before its buttons. */
+.ca-team-foot { flex: none; gap: var(--space-2); min-height: 48px; box-sizing: border-box; }
+.ca-team-foot > span { flex: 1; min-width: 0; color: var(--ink-2); font: var(--type-body); }
 .ca-team-settings .ca-team-start { flex: initial; }
 .ca-team-settings > [role="alert"] { padding-inline: var(--space-5); }
 .ca-team-destinations { padding-block: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); }

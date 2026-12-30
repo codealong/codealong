@@ -154,7 +154,7 @@ fn one_no_longer_shared_goes_from_teammates_once_its_computer_says_so() {
     let mut stopped = alex.room().clone();
     stopped.publication.options.activity = true;
     stopped.share_nothing();
-    assert!(stopped.dashboards.is_empty() && !stopped.publication.options.activity, "Stop sharing my work is all of it");
+    assert!(stopped.dashboards.is_empty() && !stopped.publication.options.activity, "Stop sharing is all of it");
     assert_eq!((alex.room().view(&alex.id(), &Live::default(), T0).dashboards, stopped.view(&alex.id(), &Live::default(), T0).dashboards), (3, 0));
     let room = alex.room().id.clone();
     let known = alex.room().publication.dashboard_id(&ids[0]);

@@ -57,7 +57,7 @@
   check('settings leave both panes in place', !!q('.ca-teampane textarea') && q('.ca-team-settings .ca-dialog-head').textContent.includes('Kestrel'));
   button('Sharing', '.ca-team-settings').click();
   await waitFor('#ca-team-options-sharing:not([hidden])');
-  check('publishing still requires a preview', !!button('Preview sharing', '.ca-team-settings'));
+  check('sharing says what teammates see, with nothing to approve', !!q('.ca-team-settings .ca-share-seen') && !button('Update sharing', '.ca-team-settings') && !button('Share with this team', '.ca-team-settings'));
   button('Close', '.ca-team-settings').click();
   key(list, {key: 'Escape'});
   await waitFor(function () { return !q('.ca-teampane'); });
@@ -123,7 +123,7 @@
   await waitFor('.ca-team-settings');
   button('Computers', '.ca-team-settings').click();
   await waitFor('#ca-team-options-computers:not([hidden])');
-  check('project menu opens linked devices', !!q('.ca-team-settings .ca-team-desktops'));
+  check('project menu opens linked devices', !!q('#ca-team-options-computers .ca-team-people'));
   button('Close', '.ca-team-settings').click();
   button('New message').click();
   await waitFor('.ca-team-destinations');

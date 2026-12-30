@@ -1,0 +1,57 @@
+/* Team settings › Sharing (TeamSharing.tsx): the choices, and beside them on a sunken panel the
+   work teammates see with them, each scrolling by itself; what a change comes to at the foot. */
+.ca-share { flex: 1; display: flex; flex-direction: column; min-height: 0; container: share / inline-size; }
+.ca-share-panes { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+.ca-share-choices { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-5) var(--space-5); overflow: auto; }
+.ca-share-choices > fieldset { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
+.ca-share-choices legend { margin-bottom: var(--space-3); padding: 0; }
+.ca-team .ca-share-option { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--space-2); align-items: start; cursor: pointer; }
+.ca-team .ca-share-option.is-under { margin-left: 22px; }
+.ca-team .ca-share-option.is-off { color: var(--ink-3); cursor: default; }
+/* The box sits on the middle of its label's first line. */
+.ca-share-option > .ca-checkbox { margin-top: 2px; }
+.ca-share-option > small { grid-column: 2; color: var(--ink-3); font: var(--type-meta); }
+
+.ca-share-seen { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: var(--space-4) var(--space-5) var(--space-4) 0; border-radius: var(--radius-md); background: var(--ground); }
+.ca-share-seen > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 20px; padding: var(--space-3) var(--space-4) 0; }
+.ca-team .ca-share-seen h3 { color: var(--ink); font: var(--type-heading-sm); }
+.ca-share-seen > header > span { display: flex; gap: var(--space-1); }
+.ca-share-seen > header .ca-team-face { width: 20px; height: 20px; border-radius: var(--radius-sm); font: var(--type-caption-heading); }
+.ca-share-list { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; padding: 2px var(--space-4) var(--space-4); overflow: auto; user-select: text; transition: opacity var(--dur-fast); }
+.ca-share-list.is-stale { opacity: 0.6; }
+.ca-share-list > * { flex: none; }
+.ca-share-list > p, .ca-share-later { color: var(--ink-3); font: var(--type-meta); }
+.ca-share-later { flex: none; padding: var(--space-2) var(--space-4) var(--space-3); border-top: 1px solid var(--line); }
+.ca-share-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-5); color: var(--ink-3); text-align: center; }
+
+.ca-share-repo ul { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.ca-share-repo h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--space-2); color: var(--ink-2); font: var(--type-meta-strong); }
+.ca-share-repo h4 > .ca-icon { flex: none; width: 13px; color: var(--ink-3); }
+.ca-share-repo h4 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-share-repo em { flex: none; padding: 0 5px; border-radius: var(--radius-pill); background: var(--pr-open-tint); color: var(--pr-open); font: var(--type-caption-strong); }
+.ca-share-row { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 2px 6px; align-items: center; }
+.ca-share-row.is-helper { margin-left: 19px; }
+.ca-share-row > .ca-icon { color: var(--ink-3); }
+.ca-share-title { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); font: var(--type-body); }
+.ca-share-title > :is(strong, span:not(.ca-emblem)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-share-title > .is-untitled { color: var(--ink-3); }
+.ca-share-row.is-done .ca-share-title { color: var(--ink-3); }
+.ca-share-row > .ca-share-where { grid-column: 2; }
+.ca-share-where { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-3); font: var(--type-meta); }
+.ca-share-where > code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-code); }
+.ca-share-where > :not(code) { flex: none; }
+.ca-share-where > span { display: inline-flex; align-items: center; gap: 3px; }
+.ca-share-repo details { margin-top: var(--space-3); }
+.ca-share-repo ul + details { margin-left: 19px; }
+.ca-share-repo summary { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--ink-3); font: var(--type-meta); list-style: none; cursor: pointer; }
+.ca-share-repo summary::-webkit-details-marker { display: none; }
+.ca-share-repo summary:hover { color: var(--ink); }
+.ca-share-repo details[open] > summary > .ca-icon { transform: rotate(90deg); }
+.ca-share-repo details > ul { gap: 6px; margin: var(--space-2) 0 0 16px; }
+
+/* In a narrow window what teammates see goes under the choices, and the two scroll as one. */
+@container share (max-width: 640px) {
+  .ca-share-panes { display: block; overflow: auto; }
+  .ca-share-choices, .ca-share-list { overflow: visible; }
+  .ca-share-seen { margin: 0 var(--space-5) var(--space-4); }
+}

@@ -75,7 +75,7 @@ impl Room {
             ensure!(view.keys.values().any(|k| k == agent), "Run this from a shared session in the same project.");
         }
         let id = view.keys.iter().find_map(|(id, k)| (k == key).then_some(id))
-            .ok_or_else(|| anyhow!("This session isn't shared. Check Preview sharing in Team settings → Sharing."))?;
+            .ok_or_else(|| anyhow!("This session isn't shared. Team settings → Sharing lists what teammates see."))?;
         let session = view.feed.session(id).ok_or_else(|| anyhow!("Session no longer available."))?;
         let (recipient, devices) = self.reaches(me, to)?;
         let link = TeamTopic::Session { owner: me.into(), id: id.clone() };

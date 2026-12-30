@@ -428,7 +428,7 @@ impl Room {
         Ok(None)
     }
 
-    /// Stop sharing my work: what this computer publishes, and its dashboards.
+    /// Stop sharing: what this computer publishes, and its dashboards.
     pub fn share_nothing(&mut self) {
         self.publication.options = PublishOptions::default();
         self.dashboards.clear();

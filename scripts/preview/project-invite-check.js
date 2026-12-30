@@ -58,15 +58,13 @@
   check('read only by default', changes[1].change.comment === false);
   button('Sharing').click();
   await waitFor('#ca-team-options-sharing:not([hidden])');
-  check('existing teams see agent access before publishing', q('#ca-team-options-sharing').textContent.includes('Their agents'));
-  var activity = all('.ca-team label').find(function (el) { return el.textContent.includes('Repositories'); });
+  check('existing teams see agent access before publishing', q('#ca-team-options-sharing').textContent.includes('Teammates’ agents can read it'));
+  var activity = all('.ca-team label').find(function (el) { return el.textContent.includes('Share my work'); });
   activity.querySelector('input').click();
-  var preview = await waitFor(function () { return button('Preview sharing'); });
-  preview.click();
-  var publish = await waitFor(function () { return button('Share with this team'); });
-  check('preview names a repo before consent', q('.ca-team-preview').textContent.includes('test/shop') && changes.length === 2);
+  var publish = await waitFor(function () { var b = button('Share with this team'); return b && !b.disabled && b; });
+  check('a repo is named before consent', q('.ca-share-list').textContent.includes('test/shop') && changes.length === 2);
   publish.click();
-  var stop = await waitFor(function () { return button('Stop sharing my work'); });
+  var stop = await waitFor(function () { return button('Stop sharing'); });
   check('bound to room and repo selection', changes[2].room === 'room' && changes[2].change.scope === 'pinned');
   check('metadata only', v.options.activity && !v.options.conversations && !v.options.titles && !v.options.todos);
   stop.click();
@@ -79,9 +77,9 @@
   v.active.push({member: 'desk', feed: {todos: [], worktrees: []}, presence: {typing: false, looking: null}});
   button('Computers').click();
   await waitFor('#ca-team-options-computers:not([hidden])');
-  var desktops = await waitFor('.ca-team-desktops');
-  check('both computers under one person retain their own sharing state', all('.ca-team-desktops .ca-team-row').length === 2 &&
-    desktops.textContent.includes('Studio') && desktops.textContent.includes('Nothing shared') && !q('.ca-team-chat .ca-team-face'));
+  var desktops = await waitFor('#ca-team-options-computers .ca-team-people');
+  check('both computers under one person retain their own sharing state', all('#ca-team-options-computers .ca-team-people .ca-team-row').length === 2 &&
+    desktops.textContent.includes('Studio') && desktops.textContent.includes('Shares nothing') && !q('.ca-team-chat .ca-team-face'));
   check('automatic links follow their owner', !button('Unlink') && !!q('.ca-team-members details input[disabled]'));
   done();
 })().catch(stopped);
