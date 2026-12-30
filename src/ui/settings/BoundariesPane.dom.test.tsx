@@ -306,4 +306,32 @@ describe('BoundariesPane', () => {
     expect(saved[1].boundaries?.[0]).not.toHaveProperty('share_teams');
     expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Team sharing');
   });
+
+  it('lists unconfigured share_teams entries so they can be cleared in Settings', async () => {
+    const saved: Config[] = [];
+    const withStale = () => ({
+      ...baseConfig(),
+      projects: [],
+      boundaries: [
+        { name: 'authorized', accounts: ['claude-work'], require_commercial: true, share_teams: ['Ghost'] },
+      ],
+    }) as unknown as Config;
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    }, [], withStale);
+    await settle();
+
+    act(() => button('Edit').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const stale = Array.from(modal.querySelectorAll<HTMLLabelElement>('label.ca-check'))
+      .find((l) => l.textContent?.trim() === 'Ghost (not configured)')!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(stale.checked).toBe(true);
+    act(() => stale.click());
+    act(() => button('Save boundary', modal).click());
+    await settle();
+
+    expect(saved[0].boundaries?.[0]).not.toHaveProperty('share_teams');
+  });
 });

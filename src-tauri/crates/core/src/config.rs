@@ -565,8 +565,9 @@ pub struct BoundaryCfg {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub chrome_profiles: Vec<String>,
-    /// Projects whose teams may receive this boundary's shared sessions, dashboard sections,
-    /// agent PR questions, and shared bot team memory (empty by default: stays inside the boundary).
+    /// Projects whose teams may receive this boundary's shared dashboard sections, agent PR
+    /// questions, and shared bot team memory (empty by default: stays inside the boundary).
+    /// Full session sharing also requires `PublishOptions.protected = ShareLevel::All`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub share_teams: Vec<String>,
