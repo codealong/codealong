@@ -340,6 +340,41 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
+  it('says a message out of a boundary resumes a stopped session, and warns when that skips permission prompts', async () => {
+    const outPending = (escalates: boolean): Pending => ({
+      id: 'letout-4',
+      label: `Resume & send to “Multi-file skills” · leaves authorized${escalates ? ' · skips permission prompts' : ''}`,
+      input: 'The review found two issues.',
+      cannot: null,
+      leaves: { key: 'antigravity:antigravity:9c41d7e0', title: 'Multi-file skills', group: 'authorized', wake: { place: 'in the background', escalates } },
+    });
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Resumed “Multi-file skills” in the background.');
+    const card = async (escalates: boolean) => {
+      engine.answer('session_pending', () => outPending(escalates));
+      const { host, unmount } = renderReply(waiting({ key: 'codex:codex-work:5e1f0a2b', account: 'codex-work', need: 'approval' }));
+      await settle();
+      await settle();
+      const box = host.querySelector('.ca-composer.is-approval');
+      const buttons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
+      expect(buttons.map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Deny', 'Resume & send']);
+      return { note: box?.querySelector('.ca-composer-note'), send: buttons[1] as HTMLElement, unmount };
+    };
+
+    const plain = await card(false);
+    expect(plain.note?.textContent).toBe('It isn’t running. Resumes in the background with this message, in Codealong’s name.');
+    expect(plain.note?.classList.contains('is-error')).toBe(false);
+    act(() => plain.send.click());
+    await settle();
+    expect(engine.calls.filter((c) => c.cmd === 'session_answer').at(-1)?.args).toMatchObject({ key: 'codex:codex-work:5e1f0a2b', id: 'letout-4', answer: 'allow' });
+    plain.unmount();
+
+    const skips = await card(true);
+    expect(skips.note?.textContent).toBe('It skips permission prompts (this session doesn’t). Resumes in the background with this message, in Codealong’s name.');
+    expect(skips.note?.classList.contains('is-error')).toBe(true);
+    skips.unmount();
+  });
+
   it('highlights permission escalation on a held wake and switches to Deliver once the session is live', async () => {
     const wakePending: Pending = {
       id: 'wake-2',

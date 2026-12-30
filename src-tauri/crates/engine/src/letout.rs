@@ -19,7 +19,10 @@
 //! sent (`LeavesBoundary`): outbox.rs holds it here instead. Allow sends it on, in
 //! Codealong's name, saying whose it is and that you let it out, and once it's gone (or waits in
 //! the outbox for the turn of the session it's for) its sender is told; one that couldn't go stays
-//! held, and you're told why. Deny drops it, and its sender is told that. It's held whatever its
+//! held, and you're told why. A session that has stopped is resumed with it (`Ask::resumes`), and
+//! its card says so before you let it: Resume & send, where, and whether the session skips
+//! permission prompts where its sender doesn't, as the card of a message held for a stopped
+//! session does (wakeask.rs). Deny drops it, and its sender is told that. It's held whatever its
 //! session does meanwhile, but not once the session it's for is archived, as a helper is when its
 //! parent marks it done: Codealong sends an archived session nothing (send.rs `waking`), so Send
 //! could only fail. It goes as the next board comes (`on_board`), or as you send it, and its
@@ -37,6 +40,7 @@
 //! command, nor another Mac, where an agent may have asked. One left unanswered for a day goes. All
 //! of it is kept in `let-out.json` next to the config, so a relaunch keeps it.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -46,10 +50,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::actions::{Call, From};
+use crate::config::Config;
 use crate::engine::Handle;
 use crate::model::{Board, Session};
 use crate::outbox::SendOutcome;
-use crate::send::{quoted, Sent};
+use crate::send::{quoted, Sender, Sent, WaitsOnItsUser};
+use crate::start::{Place, Resumed};
 use crate::util::{now_ms, DAY_MS};
 
 /// How every ask's id starts (`Pending::id`), so actions/prompts.rs sends its answer here.
@@ -307,20 +313,35 @@ fn stands(a: &Ask, s: Option<&Session>, now: i64) -> bool {
 
 impl Ask {
     /// The line it shows as, which is all a device that knows neither `Pending::read` nor
-    /// `Pending::leaves` shows, with the message.
-    fn label(&self) -> String {
+    /// `Pending::leaves` shows, with the message; `resumes`, that sending it resumes its session.
+    fn label(&self, resumes: bool) -> String {
         match self.text {
             None => format!("Read {} · kept in {}", quoted(&self.title), self.group),
             Some(_) if self.question.is_some() => format!("Ask {} · leaves {}", self.title, self.group),
-            Some(_) => format!("Send to {} · leaves {}", quoted(&self.title), self.group),
+            Some(_) => format!("{} to {} · leaves {}", if resumes { "Resume & send" } else { "Send" }, quoted(&self.title), self.group),
         }
     }
 
-    /// Its card, as `session-pending` gives it for the session that asked.
-    fn pending(&self) -> api::Pending {
-        let crossing = Some(api::Crossing { key: self.key.clone(), title: self.title.clone(), group: self.group.clone() });
+    /// Its card, as `session-pending` gives it for the session that asked; `wake`, how sending it
+    /// resumes the session it's for, where that isn't running.
+    fn pending(&self, wake: Option<api::WakeAsk>) -> api::Pending {
+        let mut label = self.label(wake.is_some());
+        if wake.as_ref().is_some_and(|w| w.escalates) {
+            label.push_str(" · skips permission prompts");
+        }
+        let crossing = Some(api::Crossing { key: self.key.clone(), title: self.title.clone(), group: self.group.clone(), wake });
         let (read, leaves) = if self.text.is_some() { (None, crossing) } else { (crossing, None) };
-        api::Pending { id: self.id.clone(), label: self.label(), input: self.text.clone(), read, leaves, ..api::Pending::default() }
+        api::Pending { id: self.id.clone(), label, input: self.text.clone(), read, leaves, ..api::Pending::default() }
+    }
+
+    /// The session its message would go to, where that has stopped, and where it's resumed with
+    /// it (wakeask.rs `place_to_resume`): the copy one that moved goes on as, where Codealong's
+    /// word goes too. None for an ask to read.
+    fn resumes<'a>(&self, board: &'a Board, cfg: &Config) -> Option<(&'a Session, Place)> {
+        self.text.as_ref()?;
+        let to = crate::origins::current().follow_move(&self.key, |k| board.session(k).is_some());
+        let (_, session) = board.session(&to)?;
+        Some((session, crate::wakeask::place_to_resume(cfg, session)?))
     }
 
     /// What the sender of a message held for a session since archived is told (`unsendable`).
@@ -597,9 +618,13 @@ pub fn pending_for(board: &Board, key: &str) -> Option<api::Pending> {
     if !runs() {
         return None;
     }
-    let st = store().lock().ok()?;
     let s = board.session(key).map(|(_, s)| s);
-    st.first_for(key, s, now_ms()).map(Ask::pending)
+    let a = store().lock().ok()?.first_for(key, s, now_ms()).cloned()?;
+    let wake = crate::config::current().ok().and_then(|cfg| {
+        let (to, _) = a.resumes(board, &cfg)?;
+        crate::wakeask::ask_to_resume(board, &cfg, &a.asker, to)
+    });
+    Some(a.pending(wake))
 }
 
 /// Whether the session `key` is gone for a message: archived, on `board` still or put away with
@@ -612,13 +637,45 @@ fn gone(board: &Board, archived: &crate::archived::ArchivedIndex, origins: &crat
     put_away(key) && origins.moved_to(key, |k| !put_away(k)).is_none()
 }
 
+/// The held messages, by id, whose session has stopped, as the last board had it: their line says
+/// they resume it (`overlay`, which has no board to look at), and a line that changes has the
+/// windows read the card again.
+fn resuming() -> &'static Mutex<HashSet<String>> {
+    static RESUMING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    RESUMING.get_or_init(Default::default)
+}
+
+/// Notes which held messages' sessions have stopped or run again since the last board
+/// (`resuming`), and has the board built again when that changes a line.
+fn note_resuming(engine: &Handle, board: &Board) {
+    let held: Vec<Ask> = store().lock().unwrap_or_else(|e| e.into_inner()).asks.iter().filter(|a| a.text.is_some()).cloned().collect();
+    let now: HashSet<String> = if held.is_empty() {
+        HashSet::new()
+    } else {
+        // The lines stay as they were: a config that doesn't read is a notice of its own.
+        let Ok(cfg) = crate::config::current() else { return };
+        held.into_iter().filter(|a| a.resumes(board, &cfg).is_some()).map(|a| a.id).collect()
+    };
+    let mut was = resuming().lock().unwrap_or_else(|e| e.into_inner());
+    if *was != now {
+        *was = now;
+        engine.hosted_changed();
+    }
+}
+
 /// Drops, as each board comes (serve.rs `LetOutAutomation`), the messages held for a session since
 /// archived (`Store::unsendable`), so their cards don't offer you a Send that can only fail, and
-/// tells each sender, where it's still live (wakeask.rs `notify_live_sender`).
+/// tells each sender, where it's still live (wakeask.rs `notify_live_sender`). Notes too which of
+/// the rest would resume the session they're for (`note_resuming`).
 pub fn on_board(engine: &Handle, board: &Board) {
     if !runs() || board.loading {
         return;
     }
+    drop_unsendable(engine, board);
+    note_resuming(engine, board);
+}
+
+fn drop_unsendable(engine: &Handle, board: &Board) {
     let unsent = {
         let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
         if !st.asks.iter().any(|a| a.text.is_some()) {
@@ -648,7 +705,8 @@ pub fn overlay(s: &mut Session) {
     }
     let Ok(st) = store().lock() else { return };
     if let Some(a) = st.first_for(&s.key, Some(s), now_ms()) {
-        crate::board::apply_boundary_ask(s, a.at, a.label());
+        let resumes = resuming().lock().is_ok_and(|r| r.contains(&a.id));
+        crate::board::apply_boundary_ask(s, a.at, a.label(resumes));
     }
 }
 
@@ -668,6 +726,8 @@ trait Says {
     fn relay(&self, engine: &Handle, key: &str, text: &str) -> anyhow::Result<SendOutcome>;
     /// Asks a teammate the question of the session `key`.
     fn ask(&self, engine: &Handle, key: &str, q: &Question) -> anyhow::Result<()>;
+    /// Resumes `session`, which has stopped, `place` with a message you let out.
+    fn resume(&self, engine: &Handle, board: &Board, cfg: &Config, session: &Session, place: Place, text: &str) -> anyhow::Result<Resumed>;
 }
 
 /// Codealong's own voice.
@@ -686,6 +746,18 @@ impl Says for Codealong {
 
     fn ask(&self, engine: &Handle, key: &str, q: &Question) -> anyhow::Result<()> {
         crate::sharing::network::requests::ask_let_out(engine, key, &q.pr, &q.to, q.what.clone()).map(|_| ())
+    }
+
+    fn resume(&self, engine: &Handle, board: &Board, cfg: &Config, session: &Session, place: Place, text: &str) -> anyhow::Result<Resumed> {
+        // A run or a move it waits on you for comes first, as it does before a held wake.
+        if !crate::wakeask::allows_before_wait(&session.key) {
+            return Err(WaitsOnItsUser { to: session.key.clone(), title: session.title.clone(), agent: false }.into());
+        }
+        let resumed = crate::send::resume_to_tell(board, cfg, session, place, text, &Sender::Codealong)?;
+        if let Some(copy) = resumed.key.as_deref().filter(|k| *k != session.key) {
+            crate::actions::hand_over(engine, &session.key, copy);
+        }
+        Ok(resumed)
     }
 }
 
@@ -756,10 +828,11 @@ fn held_again(engine: &Handle, a: &Ask) -> String {
     kept
 }
 
-/// Sends on the message `a` of the session `key` once you've let it out, and only then tells its
-/// sender it went. One that couldn't go is held again, for you to send or deny once more; one that
-/// may have arrived isn't, lest it arrive twice; nor one for a session since archived, which
-/// Codealong never sends to (a card from before `on_board` dropped it).
+/// Sends on the message `a` of the session `key` once you've let it out, resuming the session it's
+/// for where that has stopped (`Ask::resumes`), and only then tells its sender it went. One that
+/// couldn't go is held again, for you to send or deny once more; one that may have arrived isn't,
+/// lest it arrive twice; nor one for a session since archived, which Codealong never sends to (a
+/// card from before `on_board` dropped it).
 fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> Result<Value, String> {
     let (q, to, group) = (quoted(&a.title), a.key.as_str(), a.group.as_str());
     let (board, archived) = engine.snapshot();
@@ -767,9 +840,21 @@ fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> R
         says.tell(engine, key, a.unsent());
         return Err(format!("{q} was archived, so the message wasn't sent, and it isn't held any more."));
     }
-    let (said, went) = match says.relay(engine, to, &a.relayed(text)) {
-        Ok(SendOutcome::Sent(_)) => (format!("Sent it to {q}."), "it was sent".to_string()),
-        Ok(SendOutcome::Held(held)) => (held.message, format!("it's sent once {q} has answered the prompt it waits on")),
+    let cfg = crate::config::current().unwrap_or_default();
+    let resumes = a.resumes(&board, &cfg);
+    let text = a.relayed(text);
+    let sent = match resumes {
+        Some((session, place)) => says.resume(engine, &board, &cfg, session, place, &text).map(|r| {
+            let copied = r.key.filter(|k| *k != session.key).map(|k| format!(" (it goes on as {k}: send there from now on)")).unwrap_or_default();
+            (r.sent.message, format!("it had stopped, so Codealong resumed it with your message{copied}"))
+        }),
+        None => says.relay(engine, to, &text).map(|sent| match sent {
+            SendOutcome::Sent(_) => (format!("Sent it to {q}."), "it was sent".to_string()),
+            SendOutcome::Held(held) => (held.message, format!("it's sent once {q} has answered the prompt it waits on")),
+        }),
+    };
+    let (said, went) = match sent {
+        Ok(went) => went,
         Err(e) if e.is::<crate::send::MayHaveArrived>() || e.is::<crate::send::DeliveryUncertain>() => {
             says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary {group}, and Codealong couldn't tell whether it arrived. Don't send it again."));
             return Err(format!("{e:#}"));
@@ -796,10 +881,12 @@ mod tests {
     const READER: &str = "agy:antigravity:r1";
     const SECRET: &str = "codex:codex-work:h1";
 
-    /// What an answer told whom, and a session it can't reach, for one that sends there.
+    /// What an answer told whom, which sessions it resumed to tell them, and a session it can't
+    /// reach, for one that sends there.
     #[derive(Default)]
     struct Told {
         told: Mutex<Vec<(String, String)>>,
+        resumed: Mutex<Vec<String>>,
         unreachable: AtomicBool,
     }
 
@@ -823,6 +910,15 @@ mod tests {
             self.tell(engine, &q.to, q.words());
             Ok(())
         }
+
+        fn resume(&self, engine: &Handle, _: &Board, _: &Config, session: &Session, _: Place, text: &str) -> anyhow::Result<Resumed> {
+            if self.unreachable.load(Ordering::SeqCst) {
+                anyhow::bail!("{} is being resumed for something else just now.", quoted(&session.title));
+            }
+            self.resumed.lock().unwrap().push(session.key.clone());
+            self.tell(engine, &session.key, text.to_string());
+            Ok(Resumed { key: Some(session.key.clone()), sent: crate::send::sent(format!("Resumed {}.", quoted(&session.title))) })
+        }
     }
 
     impl Told {
@@ -838,7 +934,7 @@ mod tests {
         use crate::sharing::network::requests::What;
         let q = Question { pr: "northwind/web#12".into(), to: "sam".into(), recipient: "Sam Smith".into(), what: What::Words("Ship it?".into()) };
         let a = Ask { key: String::new(), title: "Sam Smith about northwind/web#12".into(), text: Some(q.words()), question: Some(q), ..ask("9", SECRET, "", 1_000) };
-        let p = a.pending();
+        let p = a.pending(None);
         assert_eq!((p.label.as_str(), p.input.as_deref()), ("Ask Sam Smith about northwind/web#12 · leaves authorized", Some("Ship it?")));
         assert_eq!(p.leaves.as_ref().map(|c| c.key.as_str()), Some(""));
         let back: Ask = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
@@ -991,17 +1087,25 @@ mod tests {
 
     #[test]
     fn its_card_names_the_session_across_and_the_group_and_shows_a_message() {
-        let crossing = |title: &str, key: &str| Some(api::Crossing { key: key.into(), title: title.into(), group: "authorized".into() });
-        let p = ask("1", READER, SECRET, 1_000).pending();
+        let crossing = |title: &str, key: &str| Some(api::Crossing { key: key.into(), title: title.into(), group: "authorized".into(), wake: None });
+        let p = ask("1", READER, SECRET, 1_000).pending(None);
         assert!(is_id(&p.id));
         assert_eq!(p.label, "Read “Astra review” · kept in authorized");
         assert_eq!((p.read, p.leaves, p.input), (crossing("Astra review", SECRET), None, None));
         assert!(!p.always, "there's no Always");
 
-        let p = message("2", SECRET, READER, "The review found two issues.", 1_000).pending();
+        let held = message("2", SECRET, READER, "The review found two issues.", 1_000);
+        let p = held.pending(None);
         assert_eq!(p.label, "Send to “Multi-file skills” · leaves authorized");
         assert_eq!((p.read, p.leaves), (None, crossing("Multi-file skills", READER)));
         assert_eq!(p.input.as_deref(), Some("The review found two issues."));
+
+        // Its session has stopped: the line says so too, for a device that shows only that.
+        let wake = |escalates| Some(api::WakeAsk { place: "in the background".into(), escalates });
+        let p = held.pending(wake(false));
+        assert_eq!(p.label, "Resume & send to “Multi-file skills” · leaves authorized");
+        assert_eq!((p.leaves.unwrap().wake, p.wake), (wake(false), None), "it's the other session that's resumed, not this one");
+        assert_eq!(held.pending(wake(true)).label, "Resume & send to “Multi-file skills” · leaves authorized · skips permission prompts");
     }
 
     #[test]
@@ -1016,7 +1120,8 @@ mod tests {
     /// Through the requests the command makes and the answers a window gives, in a home of its own
     /// (the store is a file in it): an outside session's read is asked about, not let, until you
     /// allow it, then it reads that session alone and has its messages; a member's message out is
-    /// held until you let it out; a Deny lets nothing, and only you allow.
+    /// held until you let it out, and resumes a session that has stopped, its card saying so
+    /// first; a Deny lets nothing, and only you allow.
     #[test]
     fn what_crosses_a_boundary_crosses_once_you_allow_it() {
         use crate::actions::{boundary_may_read_in, local, READ_ASK};
@@ -1039,7 +1144,7 @@ mod tests {
         };
         assert_eq!(crate::util::home(), PathBuf::from(own), "never the real home folder");
         let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let mut cfg = config::Config { accounts: vec![account("codex-work", "codex"), account("antigravity", "antigravity")], ..Default::default() };
+        let mut cfg = config::Config { accounts: vec![account("codex-work", "codex"), account("antigravity", "antigravity"), account("claude-lab", "claude")], ..Default::default() };
         let boundary = |name: &str, account: &str| config::BoundaryCfg {
             name: name.into(),
             accounts: vec![account.into()],
@@ -1053,12 +1158,16 @@ mod tests {
         const READER: &str = "antigravity:antigravity:r1";
         const OTHER_SECRET: &str = "codex:codex-work:h2";
         const COPY: &str = "codex:codex-work:c1";
+        const STOPPED: &str = "antigravity:antigravity:r3";
+        const STOPPED_CLAUDE: &str = "claude:claude-lab:r4";
         let member = |key: &str| Session { account: "codex-work".into(), title: "Astra review".into(), ..session(key) };
         let outside = |key: &str| Session { account: "antigravity".into(), title: "Multi-file skills".into(), ..session(key) };
+        let stopped = Session { title: "Reconnect loop".into(), live: false, status: crate::model::Status::Stopped, harness: crate::model::Harness::Antigravity, ..outside(STOPPED) };
+        let stopped_claude = Session { account: "claude-lab".into(), harness: crate::model::Harness::Claude, ..Session { key: STOPPED_CLAUDE.into(), ..stopped.clone() } };
         // A copy that shows the record it was made from, which another group keeps, until it writes its own.
         let origin = Some(crate::model::SessionOrigin { key: "claude:claude-home:o1".into(), how: crate::model::OriginHow::Fork });
         let copy = Session { origin, continues: Some("o1".into()), ..member(COPY) };
-        let board = Board { lanes: vec![lane("/tmp/atlas", vec![member(SECRET), member(OTHER_SECRET), copy, outside(READER), outside(OTHER_READER)])], ..Default::default() };
+        let board = Board { lanes: vec![lane("/tmp/atlas", vec![member(SECRET), member(OTHER_SECRET), copy, outside(READER), outside(OTHER_READER), stopped, stopped_claude])], ..Default::default() };
         let engine = Handle::for_tests_extracted(board);
         start();
 
@@ -1168,6 +1277,46 @@ mod tests {
         assert_eq!(tells.len(), 1, "nothing sent on");
         assert_eq!(tells[0].0, SECRET);
         assert!(tells[0].1.contains("it wasn't sent"), "{}", tells[0].1);
+
+        // To a session that has stopped, it resumes that session, which the card and its line say
+        // before you let it go: sent there as to one that runs, it could only fail, each time.
+        let from_secret = crate::send::Sender::Agent(Some(SECRET.into()));
+        crate::outbox::send_or_hold_outcome(&engine, STOPPED, "Leave the guard to me.", from_secret.clone(), false).unwrap();
+        let line = || {
+            let mut s = member(SECRET);
+            overlay(&mut s);
+            s.excerpt.unwrap()
+        };
+        on_board(&engine, &engine.board());
+        assert_eq!(line(), "Resume & send to “Reconnect loop” · leaves authorized");
+        let p = pending_for(&engine.board(), SECRET).unwrap();
+        assert_eq!(p.label, line());
+        let wake = p.leaves.as_ref().and_then(|l| l.wake.as_ref()).expect("its card says it resumes it");
+        assert!(!wake.place.is_empty() && !wake.escalates, "{wake:?}");
+        // Running again by the next board, it's only sent there.
+        let mut running = (*engine.board()).clone();
+        running.lanes[0].sessions.iter_mut().filter(|s| s.key == STOPPED).for_each(|s| (s.live, s.pid) = (true, Some(42)));
+        on_board(&engine, &running);
+        assert_eq!(line(), "Send to “Reconnect loop” · leaves authorized");
+        assert_eq!(pending_for(&running, SECRET).unwrap().leaves.unwrap().wake, None);
+        // One that can't be resumed just now is held still, and nobody is told it went.
+        says.unreachable.store(true, Ordering::SeqCst);
+        let e = answer(SECRET, &p.id, &From::Here, true).unwrap_err();
+        assert!(e.contains("held for you still") && e.contains("being resumed for something else"), "{e}");
+        assert!(says.take().is_empty() && kept().asks.iter().any(|a| a.id == p.id));
+        says.unreachable.store(false, Ordering::SeqCst);
+        assert_eq!(answer(SECRET, &p.id, &From::Here, true).unwrap(), "Resumed “Reconnect loop”.");
+        assert_eq!(std::mem::take(&mut *says.resumed.lock().unwrap()), [STOPPED]);
+        let tells = says.take();
+        assert_eq!(tells.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), [STOPPED, SECRET]);
+        assert!(tells[0].1.contains("your user let it out to you") && tells[0].1.ends_with("Leave the guard to me."), "{}", tells[0].1);
+        assert!(tells[1].1.contains("it had stopped, so Codealong resumed it with your message, in Codealong's name"), "{}", tells[1].1);
+        // One that may skip permission prompts, where the session writing to it doesn't, says that.
+        crate::outbox::send_or_hold_outcome(&engine, STOPPED_CLAUDE, "Rebuild it.", from_secret, false).unwrap();
+        let p = pending_for(&engine.board(), SECRET).unwrap();
+        assert!(p.leaves.unwrap().wake.is_some_and(|w| w.escalates) && p.label.ends_with(" · skips permission prompts"), "{}", p.label);
+        answer(SECRET, &p.id, &From::Here, false).unwrap();
+        says.take();
 
         // Held for a session archived before you answer (a helper its parent marked done), it
         // can't go: Send on a card from before says so, holding it no more, and the next board

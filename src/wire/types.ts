@@ -2751,7 +2751,13 @@ title: string,
 /**
  * The boundary group between them.
  */
-group: string, };
+group: string, 
+/**
+ * That session isn't running, so sending to it (`Pending::leaves`) resumes it with the
+ * message: where, and whether it skips permission prompts where this session doesn't. The
+ * `label` says both too, for devices that don't know this.
+ */
+wake?: WakeAsk | null, };
 
 export type CutOff = "tailnet" | "internet";
 
@@ -5418,9 +5424,10 @@ read?: Crossing | null,
 /**
  * It's the session's own agent's message to a session outside the boundary group it's in
  * (`codealong session send`, letout.rs), held for you: `input` is the message, Allow sends it
- * on in Codealong's name, saying whose it is, and Deny keeps it in; its agent is told either
- * way. Only you allow it: at its Mac or from a phone, not from another Mac. Devices that don't
- * know it show it as a call to allow, which comes to the same.
+ * on in Codealong's name, saying whose it is, resuming that session where it isn't running
+ * (`Crossing::wake`), and Deny keeps it in; its agent is told either way. Only you allow it: at
+ * its Mac or from a phone, not from another Mac. Devices that don't know it show it as a call
+ * to allow, which comes to the same.
  */
 leaves?: Crossing | null, 
 /**

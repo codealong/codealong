@@ -193,14 +193,24 @@ pub(crate) fn tell_waking_as(engine: &crate::engine::Handle, key: &str, text: &s
     match waking(session, &account, routes, || crate::start::resume_out_of_sight(&account, &crate::util::home())) {
         Waking::Send => send_from(Some(engine), || engine.board(), &cfg, &target, text, sender, false).map(|sent| Some(crate::start::Resumed { key: Some(target), sent })),
         Waking::Nowhere => Ok(None),
-        Waking::Resume(place) => {
-            let prompt = resumed_to_tell(text, &sender);
-            match resume_once(&board, &cfg, session, place, &prompt)? {
-                Some(resumed) => Ok(Some(resumed)),
-                None => bail!("{} is being resumed for something else just now, so it wasn't told this yet.", quoted(&session.title)),
-            }
-        }
+        Waking::Resume(place) => resume_to_tell(&board, &cfg, session, place, text, &sender).map(Some),
     }
+}
+
+/// Resumes `session`, which isn't running, `place` to be told `text` of Codealong's sending, once
+/// at a time (`resume_once`): the news it's resumed for (`tell_waking_as`), or a message you let
+/// out of a boundary to it (letout.rs).
+pub(crate) fn resume_to_tell(board: &Board, cfg: &Config, session: &Session, place: Place, text: &str, sender: &Sender) -> Result<crate::start::Resumed> {
+    match resume_once(board, cfg, session, place, &resumed_to_tell(text, sender))? {
+        Some(resumed) => Ok(resumed),
+        None => bail!("{} is being resumed for something else just now, so it wasn't told this yet.", quoted(&session.title)),
+    }
+}
+
+/// Whether a message of the session `from` claims to skip permission prompts as the session it
+/// goes to does (`Message::bypasses`).
+pub(crate) fn claims_bypass(board: &Board, cfg: &Config, from: &str) -> bool {
+    Message::new_with_origins(board, None, cfg, "", &Sender::Agent(Some(from.into())), false).bypasses
 }
 
 /// Whether `tell_waking` would reach a session that isn't running, for nudges.rs

@@ -526,8 +526,10 @@ function refreshRemoteRun(key: string, answer: 'allow' | 'deny' | 'always', term
 }
 
 /** The copy for what would leave the boundary its session is in: a message to a session outside it,
- *  or a question to a teammate, which names no session (letout.rs `Question`). */
-function leavesCopy({ key, group }: NonNullable<Pending['leaves']>): ReturnType<typeof approvalCopy> {
+ *  which resumes that session where it has stopped (`wake`), as a message held on the stopped
+ *  session itself does (`Pending.wake`), or a question to a teammate, which names no session
+ *  (letout.rs `Question`). */
+function leavesCopy({ key, group, wake }: NonNullable<Pending['leaves']>): ReturnType<typeof approvalCopy> {
   const shared = { icon: 'lock', head: null, prose: true, warn: false, alwaysLabel: 'Always', allowIcon: 'send' } as const;
   if (!key) {
     return {
@@ -539,10 +541,24 @@ function leavesCopy({ key, group }: NonNullable<Pending['leaves']>): ReturnType<
       busy: 'Asking…',
     };
   }
+  const denies = 'Keep it in the boundary: its agent is told it wasn’t sent, or write below what to do instead';
+  if (wake) {
+    const why = wake.escalates ? 'It skips permission prompts (this session doesn’t).' : 'It isn’t running.';
+    return {
+      ...shared,
+      icon: wake.escalates ? 'alert' : 'lock',
+      says: `${why} Resumes ${wake.place} with this message, in Codealong’s name.`,
+      warn: !!wake.escalates,
+      denies,
+      allows: `Resume that session ${wake.place} and send it this message, out of the boundary`,
+      allowLabel: 'Resume & send',
+      busy: 'Resuming…',
+    };
+  }
   return {
     ...shared,
     says: `It’s outside the boundary ${group} this session is in. Send lets this message out to it, in Codealong’s name.`,
-    denies: 'Keep it in the boundary: its agent is told it wasn’t sent, or write below what to do instead',
+    denies,
     allows: 'Send this message out of the boundary to that session',
     allowLabel: 'Send',
     busy: 'Sending…',
