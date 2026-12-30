@@ -723,6 +723,13 @@ pub struct Session {
     /// Empty when there is no recent peer chatter, and from Macs before 2026-11-24.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<PeerTalk>,
+    /// The incognito group it's in (the engine's incognito.rs), named by the key of the session
+    /// the group began with, its own for that one: agents in the group know of one another, and
+    /// no other session's agent knows of them, nor they of it. You see every one. None for any
+    /// other session, and from Macs before 2026-12-30.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub incognito: Option<String>,
 }
 
 /// A configured local app (`[apps.session_target]`) that owns and runs a session
@@ -1212,6 +1219,7 @@ impl Session {
             alive_at: None,
             emblem: None,
             peers: Vec::new(),
+            incognito: None,
         }
     }
 }

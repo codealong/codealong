@@ -719,6 +719,7 @@ fn shown_in_at(mut page: Page, images: &Path, files: &Path, from_start: bool) ->
             out.push(it);
             continue;
         }
+        it.text.truncate(crate::incognito::as_written(&it.text).len());
         if it.input.is_none() {
             if let Some(ran) = crate::terminal::parse_ran_it(&it.text) {
                 out.extend(ran_items(it, ran));

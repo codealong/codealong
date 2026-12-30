@@ -64,6 +64,9 @@ pub(super) struct StartArgs {
     /// With --helper: this session is sent a message when the helper's turn ends, or when it waits on your user, saying so and how to read its reply (`session wait <key>`), so you can end your turn meanwhile, and once if its session hasn't shown up ten minutes after it started (its start likely failed). It's sent while this session runs and isn't itself waiting on your user; if this session has stopped meanwhile (Claude Code retires an idle background job after an hour), Codealong resumes it out of sight for an ended turn, a start that never showed up, or a usage limit on another account (`[sessions] resume_for_sessions_it_started` or `resume_for_any_session`). Without it, wait for the helper with `session wait`.
     #[arg(long, requires = "helper")]
     pub(super) report: bool,
+    /// Keep it apart from your other sessions: their agents aren't shown it and it isn't shown them, by the `codealong` command, and it's asked not to look for what they did (nor they for it). What it starts, its helpers included, is in it with it. You see it as any other session. Best effort: nothing stops an agent reading the harnesses' own records. What an incognito session starts is incognito without this.
+    #[arg(long, conflicts_with_all = ["helper", "device"])]
+    pub(super) incognito: bool,
     /// Print what the start would do (the command and environment, or the link) without starting anything. With --device, where that device would start it and on what; where Codealong picks the machine, which one and why.
     #[arg(long)]
     pub(super) dry_run: bool,
@@ -216,8 +219,9 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         _ => a.account.clone(),
     };
     let picked = start::pick(&cfg, board, &account, project.as_deref(), place, a.model.as_deref(), a.effort.as_deref(), a.helper, now_ms(), &crate::util::home())?;
-    let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report };
+    let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report, incognito: a.incognito };
     if a.dry_run {
+        let spec = crate::incognito::told(c.raw_board()?, &spec).into_owned();
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
         let plan = start::plan_now(&cfg, account, spec.place, Path::new(&spec.lane_id), &spec.prompt, spec.model.as_deref(), spec.effort.as_deref(), spec.worktree, &crate::session_env::at(c.raw_board()?, &cfg, Path::new(&spec.lane_id)))?;
         return print_dry_run(serde_json::json!({ "spec": spec, "plan": plan }), &serde_json::to_string_pretty(&plan)?, why, json);
@@ -302,6 +306,9 @@ fn reject_target_options(a: &StartArgs, name: &str) -> Result<()> {
     }
     if a.chat {
         bail!("{name} only starts in an existing local worktree or folder: --chat isn't supported.");
+    }
+    if a.incognito {
+        bail!("{name} owns the session it starts, which Codealong doesn't list, so it can't be kept apart from the others (--incognito).");
     }
     Ok(())
 }
@@ -622,6 +629,7 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
     let board = c.raw_board()?;
     let setting = crate::bots::keeping(board, &me).map(|b| b.helper_device.clone());
     let account = board.session(&me).map(|(_, s)| s.account.clone());
+    let incognito = crate::incognito::group_of(board, &Default::default(), &me).is_some();
     // A machine named on this command is asked for the folder as it was given.
     let named = match a.device.as_deref() {
         None | Some("auto") if a.new_worktree && a.worktree != "." => repo_named(c.loaded_board()?, &util::expand(&a.worktree)),
@@ -638,6 +646,11 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
             true => "a worktree made from a folder stays with it, unless that’s the main checkout of a GitHub repo",
             false => "work in an existing checkout stays on its machine",
         }));
+    }
+    if incognito {
+        // On another machine nothing would keep it apart from the sessions there.
+        if selected == "auto" { return Ok(Placed::here("this session is incognito, so its helpers stay on its machine with it")) }
+        bail!("This session is incognito, so its helpers stay on this machine with it.");
     }
     let cfg = c.cfg()?.clone();
     if account.as_deref().is_some_and(|a| crate::boundary::group_of(&cfg, a).is_some()) || setting.as_deref() == Some("") {
@@ -1264,6 +1277,7 @@ mod tests {
             active_archived: None,
             elsewhere: None,
             veiled: None,
+            apart: Vec::new(),
             mock_ask: Some(Box::new(move |req| match req {
                 server::Request::Board => Some(Ok(b_val.clone())),
                 server::Request::AccountCheck { .. } => Some(Ok(serde_json::json!({ "found": true, "how": "process", "account": "kestrel", "harness": "codex", "groups": [] }))),
@@ -1389,6 +1403,7 @@ mod tests {
             active_archived: None,
             elsewhere: None,
             veiled: None,
+            apart: Vec::new(),
             mock_ask: None,
         };
         let loading_auto = parse_start(&["--in", "atlas-desktop", "--worktree", scratch.to_str().unwrap(), "--prompt", "Check tests", "--dry-run"]);

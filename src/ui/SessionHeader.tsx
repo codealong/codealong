@@ -73,6 +73,7 @@ import { AcceptAllBadge, ModeLabel } from './ModeLabel';
 import { OpenInMenu } from './Inspector';
 import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
+import { IncognitoChip } from './IncognitoBits';
 import { PrChipCard } from './PrLink';
 import { AheadChips } from './RaisedChips';
 import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, SideGlyph, type PanelBackTo } from './primitives';
@@ -759,6 +760,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       <div className="ca-sessinsp-links">
         <AheadChips of={s} now={now} />
         <HostAppChip app={s.hostApp} onOpen={!device ? () => onOpen(s.openTarget) : undefined} />
+        <IncognitoChip session={s} />
         {/* What the bot keeps now: a session another took over from keeps nothing. */}
         <KeptChips bot={s.bot?.current ? bot : undefined} />
         {(allPrs ? prs : prs.slice(0, CHIPS_SHOWN)).map((pr) => (

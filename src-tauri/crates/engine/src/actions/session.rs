@@ -478,7 +478,9 @@ pub(super) fn search(engine: &Handle, c: &Call) -> Result<Value, String> {
     } else {
         crate::search::typed(&p.words, limit)
     };
-    to_value(found)
+    let (board, archived) = engine.snapshot();
+    let hits = found.hits.into_iter().filter(|h| crate::incognito::refused(&board, &archived, c.from, &h.key).is_none()).collect();
+    to_value(crate::search::Found { hits, ..found })
 }
 
 /// On-demand archived sessions query answered for a linked device (`api::ARCHIVED_SESSIONS`).
@@ -495,6 +497,9 @@ pub(super) fn archived_sessions(engine: &Handle, c: &Call) -> Result<Value, Stri
     };
     let mut page = archived.query_for_reader(&query, cfg.as_deref().filter(|_| reader.is_some()), reader.as_ref());
     page.items = page.items.into_iter().map(|e| crate::peerfeed::shareable_entry(&e, &board.pinned)).collect();
+    if super::is_restricted(c.from) {
+        page.items.iter_mut().filter(|e| e.session.incognito.is_some()).for_each(|e| crate::boundary::veil(&mut e.session));
+    }
     to_value(page)
 }
 

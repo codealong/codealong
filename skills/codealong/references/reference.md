@@ -6829,6 +6829,14 @@ Options:
           resume_for_sessions_it_started` or `resume_for_any_session`). Without it, wait
           for the helper with `session wait`
 
+      --incognito
+          Keep it apart from your other sessions: their agents aren't shown it and it
+          isn't shown them, by the `codealong` command, and it's asked not to look for
+          what they did (nor they for it). What it starts, its helpers included, is in
+          it with it. You see it as any other session. Best effort: nothing stops an
+          agent reading the harnesses' own records. What an incognito session starts is
+          incognito without this
+
       --dry-run
           Print what the start would do (the command and environment, or the link)
           without starting anything. With --device, where that device would start it and

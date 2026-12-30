@@ -79,6 +79,13 @@ pub(super) fn call_typed<T: DeserializeOwned>(name: &str, args: Value) -> Result
     ask_typed(&Request::call(name, args))
 }
 
+/// A session a command's board leaves out (`Client::apart`).
+pub(super) struct Apart {
+    pub(super) key: String,
+    pub(super) lane: String,
+    pub(super) live: bool,
+}
+
 /// Where answers come from: Codealong's server over its socket, or the files.
 pub(super) struct Client {
     pub(super) app: Option<server::Status>,
@@ -104,6 +111,9 @@ pub(super) struct Client {
     /// The sessions on the board whose text the session running this command may not have
     /// (boundary.rs), once `board` has cut them to their metadata: None until it has.
     pub(super) veiled: Option<HashSet<String>>,
+    /// The sessions `board` left out, as the session running this command is kept apart from
+    /// them (incognito.rs), each with the worktree it's in and whether it's running.
+    pub(super) apart: Vec<Apart>,
     /// Test-only server request hook so CLI tests can drive a real extracted `Handle` through
     /// `server::handle_request_for_tests` without opening a socket.
     #[cfg(test)]
@@ -147,6 +157,7 @@ impl Client {
             active_archived: None,
             elsewhere: None,
             veiled: None,
+            apart: Vec::new(),
             #[cfg(test)]
             mock_ask: None,
         }
@@ -209,6 +220,7 @@ impl Client {
             active_archived: None,
             elsewhere: None,
             veiled: None,
+            apart: Vec::new(),
             mock_ask: Some(Box::new(mock)),
         }
     }
@@ -412,6 +424,7 @@ impl Client {
         // Noted only once it's done, so a read after one that failed tries again, never gets
         // the board whole.
         let cfg = self.cfg()?.clone();
+        self.keep_apart()?;
         if !crate::boundary::any(&cfg) {
             self.veiled = Some(HashSet::new());
             return Ok(());
@@ -429,6 +442,59 @@ impl Client {
         }
         self.veiled = Some(keys);
         Ok(())
+    }
+
+    /// The group of the session running this command where that or any session here is incognito
+    /// (incognito.rs): None where nothing is to be kept apart, a person's own terminal included.
+    fn asker(&mut self) -> Result<Option<Option<String>>> {
+        let marked = |lanes: &[Lane]| lanes.iter().flat_map(|l| &l.sessions).any(|s| s.incognito.is_some());
+        let here = self.raw_board().map(|b| marked(&b.lanes))?;
+        if !here && !self.elsewhere.as_deref().is_some_and(marked) && crate::origins::current().incognito.is_empty() {
+            return Ok(None);
+        }
+        let Some(me) = find_me(self)?.0 else { return Ok(None) };
+        let archived = self.active_archived.iter().flatten().find(|e| e.session.key == me).map(|e| e.session.incognito.clone());
+        Ok(Some(archived.unwrap_or_else(|| crate::incognito::group_of(self.board.as_ref().expect("read above"), &Default::default(), &me))))
+    }
+
+    /// Leaves out of the board, and your other Macs', the sessions the one running this command is
+    /// kept apart from, and what names them there: a worktree's headline is its sessions' words.
+    fn keep_apart(&mut self) -> Result<()> {
+        let Some(asker) = self.asker()? else { return Ok(()) };
+        let mut out = Vec::new();
+        for l in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten().flatten() {
+            let before = out.len();
+            l.sessions.retain(|s| {
+                let apart = crate::incognito::apart(asker.as_deref(), s);
+                if apart {
+                    out.push(Apart { key: s.key.clone(), lane: l.id.clone(), live: s.live && s.visitor.is_none() && !s.headless });
+                }
+                !apart
+            });
+            if out.len() > before {
+                l.headline.clear();
+                l.detail = None;
+            }
+        }
+        let gone: HashSet<&str> = out.iter().map(|a| a.key.as_str()).collect();
+        for t in self.board.iter_mut().flat_map(|b| &mut b.todos) {
+            t.sessions.retain(|k| !gone.contains(k.as_str()));
+        }
+        // The board read again has them again.
+        self.apart.retain(|a| !gone.contains(a.key.as_str()));
+        self.apart.extend(out);
+        Ok(())
+    }
+
+    /// Why `named` (a key or an id, or the start of one) isn't on this command's board, where
+    /// that's for being kept apart from the session running it.
+    pub(super) fn kept_apart(&mut self, named: &str) -> Option<&'static str> {
+        let id = |key: &str| key.rsplit(':').next().unwrap_or_default().to_string();
+        let of = |key: &str| key.starts_with(named) || id(key).starts_with(named);
+        if named.is_empty() || !self.apart.iter().any(|a| of(&a.key)) {
+            return None;
+        }
+        Some(crate::incognito::why(self.asker().ok().flatten().flatten().as_deref()))
     }
 
     /// Who's reading, for a boundary group: the account of the session running this command and
@@ -530,13 +596,23 @@ impl Client {
         }
     }
 
-    /// Applies boundary-group veiling to archived entries fetched from the server and records any
+    /// Leaves out the archived entries fetched from the server that are kept apart from this
+    /// command's session (`keep_apart`), applies boundary-group veiling to the rest and records any
     /// veiled keys in `self.veiled`.
-    fn veil_archived(&mut self, entries: &mut [crate::archived::ArchivedEntry]) -> Result<()> {
+    fn veil_archived(&mut self, entries: &mut Vec<crate::archived::ArchivedEntry>) -> Result<()> {
         if entries.is_empty() {
             return Ok(());
         }
         self.board()?;
+        if let Some(asker) = self.asker()? {
+            entries.retain(|e| {
+                let apart = crate::incognito::apart(asker.as_deref(), &e.session);
+                if apart {
+                    self.apart.push(Apart { key: e.session.key.clone(), lane: e.lane.id.clone(), live: e.session.live });
+                }
+                !apart
+            });
+        }
         let cfg = self.cfg()?.clone();
         if !crate::boundary::any(&cfg) {
             return Ok(());
@@ -972,7 +1048,7 @@ mod tests {
         let member = Session { account: "claude-work".into(), excerpt: Some("SELECT * FROM customers".into()), ..crate::fixtures::session("claude:claude-work:k1") };
         let outside = Session { excerpt: Some("Fixing the parser".into()), ..crate::fixtures::session("claude:claude:k2") };
         let board = Board { lanes: vec![lane("/work/atlas", vec![member, outside])], ..Board::default() };
-        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, apart: Vec::new(), mock_ask: None };
         let mut c = client(Some("claude:claude:k2"));
         let b = c.board().unwrap();
         let excerpts: Vec<Option<&str>> = b.lanes[0].sessions.iter().map(|s| s.excerpt.as_deref()).collect();
@@ -980,6 +1056,38 @@ mod tests {
         assert!(c.veils("claude:claude-work:k1").unwrap() && !c.veils("claude:claude:k2").unwrap());
         let mut person = client(None);
         assert_eq!(person.board().unwrap().lanes[0].sessions[0].excerpt.as_deref(), Some("SELECT * FROM customers"));
+    }
+
+    /// An agent's board leaves out the sessions its own is kept apart from by being incognito, or
+    /// by their being so, and what names them; a person's own terminal has them all. Asked about
+    /// one by its key, it's told why rather than that there's none.
+    #[test]
+    fn incognito_sessions_and_the_rest_are_left_off_each_others_boards() {
+        const ROOT: &str = "claude:atlas:1111aaaa";
+        const HELPER: &str = "codex:kestrel:2222bbbb";
+        const OTHER: &str = "claude:atlas:3333cccc";
+        let of = |key: &str, group: Option<&str>| Session { id: key.rsplit(':').next().unwrap().into(), incognito: group.map(String::from), ..crate::fixtures::session(key) };
+        let shared = Lane { headline: "Title of one of them".into(), ..lane("/work/northwind", vec![of(ROOT, Some(ROOT)), of(OTHER, None)]) };
+        let todo = super::super::tests::todo("t-1", crate::todos::TodoStatus::Todo, &[ROOT, OTHER], &[]);
+        let board = Board { lanes: vec![shared, lane("/work/helper", vec![of(HELPER, Some(ROOT))])], todos: vec![todo], ..Board::default() };
+        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(Config::default())), board: Some(board.clone()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, apart: Vec::new(), mock_ask: None };
+        let keys = |c: &mut Client| -> Vec<String> { c.board().unwrap().lanes.iter().flat_map(|l| &l.sessions).map(|s| s.key.clone()).collect() };
+
+        let mut other = client(Some(OTHER));
+        assert_eq!(keys(&mut other), [OTHER]);
+        assert_eq!(other.board().unwrap().lanes[0].headline, "", "a headline is its sessions' words");
+        assert_eq!(other.board().unwrap().todos[0].sessions, [OTHER]);
+        for named in [ROOT, "1111aaaa", "1111"] {
+            assert_eq!(super::resolve_session(&mut other, named).unwrap_err().to_string(), crate::incognito::APART);
+        }
+        assert!(super::resolve_session(&mut other, "9999").unwrap_err().to_string().starts_with("There's no session 9999"));
+
+        let mut root = client(Some(ROOT));
+        assert_eq!(keys(&mut root), [ROOT, HELPER]);
+        assert_eq!(super::resolve_session(&mut root, "2222").unwrap(), HELPER);
+        assert_eq!(super::resolve_session(&mut root, OTHER).unwrap_err().to_string(), crate::incognito::OUTSIDE);
+        assert_eq!(keys(&mut client(Some(HELPER))), [ROOT, HELPER]);
+        assert_eq!(keys(&mut client(None)), [ROOT, OTHER, HELPER], "you");
     }
 
     /// A session a boundary group keeps from the one running the command is read once you let it
@@ -1003,6 +1111,7 @@ mod tests {
             active_archived: Some(Vec::new()),
             elsewhere: None,
             veiled: None,
+            apart: Vec::new(),
             mock_ask: Some(Box::new(move |req| match req {
                 Request::Run { name, key, params, from } if name == actions::READ_ASK => {
                     assert_eq!((key.as_str(), from.as_deref()), ("claude:claude-work:k1", Some("claude:claude:k2")));
@@ -1251,6 +1360,7 @@ mod tests {
             active_archived: None,
             elsewhere: None,
             veiled: None,
+            apart: Vec::new(),
             mock_ask: None,
         };
 
@@ -1295,6 +1405,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1361,6 +1472,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1414,6 +1526,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1461,6 +1574,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1506,6 +1620,7 @@ mod tests {
             said: false,
             me: None,
             veiled: Some(HashSet::new()),
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1553,6 +1668,7 @@ mod tests {
             // the verified identity check with `find_me`.
             me: Some((Some("claude:work:cached-spoof".into()), Some("process"))),
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1596,6 +1712,7 @@ mod tests {
             said: false,
             me: Some((Some("claude:personal:different-cached".into()), Some("process"))),
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1631,6 +1748,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(|req| match req {
@@ -1674,6 +1792,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {
@@ -1710,6 +1829,7 @@ mod tests {
             said: false,
             me: None,
             veiled: None,
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(move |req| match req {

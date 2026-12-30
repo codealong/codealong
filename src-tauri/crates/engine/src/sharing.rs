@@ -281,7 +281,7 @@ impl Publication {
     }
 
     fn share_session(&self, cfg: &Config, board: &Board, s: &Session) -> bool {
-        boundary::group_of(cfg, &s.account).is_none() && self.works_here(cfg, board, s)
+        s.incognito.is_none() && boundary::group_of(cfg, &s.account).is_none() && self.works_here(cfg, board, s)
     }
 
     /// Whether a session is work of its own in this project alone.
@@ -393,6 +393,14 @@ mod tests {
         t.id = "t2".into();
         b.todos.push(t);
         assert_eq!(p.project_view(&cfg, &b).feed.todos.len(), 1);
+    }
+
+    #[test]
+    fn an_incognito_session_isnt_shared() {
+        let (cfg, mut b, p) = example();
+        assert_eq!(p.project_view(&cfg, &b).keys.len(), 1);
+        b.lanes[0].sessions[0].incognito = Some("private-key".into());
+        assert!(p.project_view(&cfg, &b).keys.is_empty());
     }
 
     #[test]

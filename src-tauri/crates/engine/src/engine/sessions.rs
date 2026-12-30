@@ -845,6 +845,8 @@ impl Engine {
         }
         let sessions = self.with_chatter(sessions, now);
         let sessions = self.with_run_origins(sessions);
+        // Once where every session came from is known: a group is whom its sessions started.
+        let sessions = crate::incognito::mark(sessions, &origins::current());
         let sessions = self.with_chrome(sessions);
         let sessions = self.with_artifacts(sessions);
         let sessions = self.with_emblems(sessions);

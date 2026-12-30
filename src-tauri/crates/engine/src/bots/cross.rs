@@ -577,7 +577,7 @@ mod tests {
     }
 
     fn start_on(account: &str) -> Step {
-        Step::Start { spec: crate::start::StartSpec { lane_id: "/chats".into(), account: account.into(), place: crate::start::Place::Background, prompt: String::new(), model: Some("sonnet".into()), effort: Some("high".into()), worktree: false, todos: vec![], from: None, helper: false, report: false } }
+        Step::Start { spec: crate::start::StartSpec { lane_id: "/chats".into(), account: account.into(), place: crate::start::Place::Background, prompt: String::new(), model: Some("sonnet".into()), effort: Some("high".into()), worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: false } }
     }
 
     /// The bot's run, on `board`, taking `step` as the bot's folder now stands.

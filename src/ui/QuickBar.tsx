@@ -17,6 +17,7 @@ import { agentId, autoGroupIn, effortNote, keepPlaceFor, keptAt, newWorktreeDeta
 import type { Board, DeviceView, DevicesView, Harness, Lane, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
 import { useFolderLook } from '../useFolderLook';
 import { AgentFoot, levelFoot } from './AgentMenu';
+import { IncognitoToggle } from './IncognitoBits';
 import { Picker, filterWords, matches, type PickerSection } from './Picker';
 import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, repoOption, repoSections, worktreeMenu } from './pickerOptions';
 import { cx, Icon, SessionEmblem } from './primitives';
@@ -95,6 +96,8 @@ export interface QuickBarProps {
   toDevice: (d: string | null, laneTo?: string | null) => void;
   setError: (e: string | null) => void;
   underBotOption?: UnderBotOption | null;
+  /** Whether it starts incognito; null where one can't. */
+  incognito: { on: boolean; onFlip: () => void } | null;
 }
 
 /** Bottom-bar toggle chip letting the user switch between starting under the project's default
@@ -202,6 +205,7 @@ export function QuickBar(props: QuickBarProps) {
     toDevice,
     setError,
     underBotOption,
+    incognito,
   } = props;
 
   // A folder's path typed in the repo menu is looked up as it's typed; an answer goes only
@@ -434,6 +438,7 @@ export function QuickBar(props: QuickBarProps) {
           )}
         </div>
       )}
+      {incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} />}
       {underBotOption && !listen && <UnderBotChip option={underBotOption} refocus={refocus} />}
       {listen && <span className="ca-quick-listen-on">Its session starts on the account Settings › Experimental names for meetings.</span>}
       <div className="ca-quick-pick ca-quick-agent" hidden={listen}>

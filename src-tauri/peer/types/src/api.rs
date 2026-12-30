@@ -1667,6 +1667,11 @@ pub struct StartSpec {
     /// (`codealong start --helper --report`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub report: bool,
+    /// Kept apart from your other sessions, as the ones it starts are with it
+    /// (`Session::incognito`). What a session in an incognito group starts is in it without
+    /// saying so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incognito: bool,
 }
 
 /// A list of todo ids, or the one id (or null) that `todo` held.
@@ -1839,7 +1844,7 @@ mod tests {
         assert_eq!(v(&params::Search { words: vec!["webhook".into()], limit: Some(1000) }), json!({ "words": ["webhook"], "limit": 1000 }));
         assert_eq!(serde_json::from_value::<params::Search>(json!({ "words": ["webhook"] })).unwrap(), params::Search { words: vec!["webhook".into()], limit: None });
         assert_eq!(v(&params::Route { project: "All projects".into(), text: "fix it".into() }), json!({ "project": "All projects", "text": "fix it" }));
-        let spec = StartSpec { lane_id: "/r/app".into(), account: "claude".into(), place: Place::Terminal, prompt: String::new(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false };
+        let spec = StartSpec { lane_id: "/r/app".into(), account: "claude".into(), place: Place::Terminal, prompt: String::new(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: false };
         assert_eq!(v(&params::Start { spec }), json!({ "spec": { "laneId": "/r/app", "account": "claude", "place": "terminal", "prompt": "", "model": null, "effort": null, "worktree": false, "todos": [] } }));
         let pick = params::StartPick { repo: "acme/app".into(), account: "auto".into(), place: Some(Place::Background), ..Default::default() };
         assert_eq!(v(&pick), json!({ "repo": "acme/app", "account": "auto", "place": "background", "model": null, "effort": null }));

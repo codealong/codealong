@@ -79,6 +79,7 @@ export interface QuickOpenArgs {
   setDevice: Dispatch<SetStateAction<string | null>>;
   setNewWorktree: (v: boolean) => void;
   setStandalone: Dispatch<SetStateAction<boolean>>;
+  setIncognito: Dispatch<SetStateAction<boolean>>;
   setActiveKey: Dispatch<SetStateAction<string | null>>;
   aim: RefObject<Aim | null>;
   opening: RefObject<'script' | 'page' | null>;
@@ -134,6 +135,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
     setDevice,
     setNewWorktree,
     setStandalone,
+    setIncognito,
     setActiveKey,
     aim,
     opening,
@@ -215,6 +217,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
         setDevice(at ? shortOf(at) : null);
         setNewWorktree(false);
         setStandalone(false);
+        setIncognito(false);
         setActiveKey(null);
       }
       if (b) {
@@ -352,6 +355,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
     setDevice,
     setNewWorktree,
     setStandalone,
+    setIncognito,
     setActiveKey,
     aim,
     opening,

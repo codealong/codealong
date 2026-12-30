@@ -575,6 +575,7 @@ mod tests {
                     from: None,
                     helper: true,
                     report: true,
+                    incognito: false,
                 },
             },
         }).unwrap();

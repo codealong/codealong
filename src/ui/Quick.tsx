@@ -126,6 +126,7 @@ import { ListenAsked, ListenRow, QuickFold, QuickNotes, StartRow, startRowWords,
 import { startUnderNote } from '../quickBots';
 import { GroupLabel, GroupNotes, QuickRow, SuggestedStandIn, type RowsShown } from './QuickRows';
 import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, rowSections } from '../quickRows';
+import { incognitoFor } from './IncognitoBits';
 import { QuickBar } from './QuickBar';
 import { QuickInput } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
@@ -190,7 +191,7 @@ export function Quick() {
   // The account or Auto, model, effort and place picked for a new session, and whether it gets a
   // new worktree (useStartChoice.ts).
   const startPicks = useStartPicks();
-  const { setEffort, newWorktree, setNewWorktree, setAgent, setPlace } = startPicks;
+  const { setEffort, newWorktree, setNewWorktree, setAgent, setPlace, incognito, setIncognito } = startPicks;
   // The Mac a new session starts on, by its short id; null is this one.
   const [device, setDevice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DevicesView | null>(null);
@@ -633,6 +634,7 @@ export function Quick() {
     setDevice,
     setNewWorktree,
     setStandalone,
+    setIncognito,
     setActiveKey,
     aim,
     opening,
@@ -651,7 +653,7 @@ export function Quick() {
     searchBoard,
     devicesOn,
     deviceLanes: quickArchived.deviceLanes,
-    start: { standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current, account, opens },
+    start: { incognito, standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current, account, opens },
     prompt: { query, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
     list: { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs },
@@ -1172,6 +1174,7 @@ export function Quick() {
             toDevice={toDevice}
             setError={setError}
             underBotOption={underBotOption}
+            incognito={incognitoFor(startPicks, deviceInfo, listen)}
           />
         )}
         {askingDev && <DevSetupDialog account={account} source={devSource && tildePath(devSource)} onSetUp={setUpDev} onClose={closeDevAsk} />}

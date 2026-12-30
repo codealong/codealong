@@ -1557,7 +1557,7 @@ mod tests {
         let jobs = r.due(&starts(&[]), &board(vec![hosted.clone(), rev(Status::Needs, 50, 60)]), NOW);
         assert!(matches!(news(&jobs)[..], [(_, News::OnUser(_))]), "{:?}", news(&jobs));
 
-        let stuck = Pending { from: BOSS.into(), how: crate::model::OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Review the branch".into()), terminal: true };
+        let stuck = Pending { from: BOSS.into(), how: crate::model::OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Review the branch".into()), terminal: true, incognito: false };
         let mut r = Reporter::default();
         assert!(r.due(&starts(&[stuck.clone()]), &board(vec![hosted.clone()]), NOW - SCREEN_WAIT_MS).is_empty());
         assert!(matches!(news(&r.due(&starts(&[stuck]), &board(vec![hosted.clone()]), NOW))[..], [(_, News::Unstarted { .. })]));
@@ -1596,6 +1596,7 @@ mod tests {
             report: true,
             opens: Some("Review the branch".into()),
             terminal: true,
+            incognito: false,
         };
         let mut ended = starts(&[start.clone()]);
         ended.ended.insert(start.at);
@@ -1645,6 +1646,7 @@ mod tests {
             report: true,
             opens: Some("Review the branch".into()),
             terminal: true,
+            incognito: false,
         };
         let mut b = board(vec![boss(Status::Idle)]);
         b.apps.terminal = "Ghostty".into();
@@ -1846,6 +1848,7 @@ mod tests {
             report: true,
             opens: Some("Review the branch".into()),
             terminal: true,
+            incognito: false,
         };
         store.pending.push(start.clone());
         let moved_boss = Session { key: moved.into(), account: "claude2".into(), ..boss(Status::Idle) };
@@ -1917,7 +1920,7 @@ mod tests {
         r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20)]), NOW);
         assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Needs, 10, 30)]), NOW).is_empty());
 
-        let stuck = Pending { from: BOSS.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Check tests".into()), terminal: true };
+        let stuck = Pending { from: BOSS.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Check tests".into()), terminal: true, incognito: false };
         let mut r = Reporter::default();
         assert!(r.due(&starts(&[stuck.clone()]), &board(vec![stopped.clone()]), NOW - SCREEN_WAIT_MS).is_empty());
         assert!(r.due(&starts(&[stuck]), &board(vec![stopped.clone()]), NOW).is_empty());
@@ -2496,7 +2499,7 @@ mod tests {
         assert_eq!(plan_delivery(&Store::default(), &now_done, None, &jobs[0], NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: jobs[0].notes.clone() });
         // A helper's start that stuck, or whose session never showed, is the bot's to hear of too.
         let only_done = published(vec![done.clone()], bots.clone());
-        let stuck = Pending { from: BOSS.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Review the branch".into()), terminal: true };
+        let stuck = Pending { from: BOSS.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Review the branch".into()), terminal: true, incognito: false };
         let mut r = Reporter::default();
         assert!(r.due(&starts(&[stuck.clone()]), &only_done, NOW - SCREEN_WAIT_MS).is_empty());
         assert!(matches!(news(&r.due(&starts(&[stuck]), &only_done, NOW))[..], [(_, News::Unstarted { .. })]));

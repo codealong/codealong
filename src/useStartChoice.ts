@@ -19,7 +19,9 @@ export function useStartPicks() {
   const place = typeof destination === 'string' ? destination : null;
   const appName = destination && typeof destination === 'object' ? destination.app : null;
   const [newWorktree, setNewWorktree] = useState(false);
-  return { agent, setAgent, effort, setEffort, place, appName, setPlace, newWorktree, setNewWorktree };
+  // Kept apart from your other sessions, for this start alone.
+  const [incognito, setIncognito] = useState(false);
+  return { agent, setAgent, effort, setEffort, place, appName, setPlace, newWorktree, setNewWorktree, incognito, setIncognito };
 }
 
 /** What the picks come to among what `options` offers, and the agent menu's and places' steps.

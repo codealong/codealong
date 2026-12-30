@@ -474,7 +474,7 @@ mod tests {
     }
 
     fn pending(from: &str, at: i64) -> Pending {
-        Pending { from: from.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at, helper: true, report: true, opens: Some("Draft the release notes for northwind from the merged PRs".into()), terminal: true }
+        Pending { from: from.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at, helper: true, report: true, opens: Some("Draft the release notes for northwind from the merged PRs".into()), terminal: true, incognito: false }
     }
 
     fn ps(pid: u32, tty: &str, command: &str) -> PsLine {

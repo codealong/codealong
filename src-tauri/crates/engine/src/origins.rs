@@ -85,6 +85,10 @@ pub struct Store {
     /// the session they're noted as forks of (passon.rs).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub afresh: std::collections::BTreeSet<String>,
+    /// Sessions that began incognito (incognito.rs), by key. Kept however old, with where the
+    /// ones in their groups came from: a record outlasts `KEEP_MS`, and is still to be kept apart.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub incognito: std::collections::BTreeSet<String>,
     /// Pending handoffs whose target harness picks its own session ID (keyed by `Pending::at`):
     /// once `resolve` matches the new session, either marks it kept or returns a `ResolvedHandover`
     /// so the engine transfers ownership from `from` to the new session.
@@ -161,6 +165,9 @@ pub struct Pending {
     /// session (`stuck`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// Its session is incognito (`Store::incognito`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incognito: bool,
 }
 
 impl Pending {
@@ -355,11 +362,15 @@ impl Store {
     fn carry_start(&mut self, copy: &str, key: &str, now: i64) -> bool {
         let Some(entry) = self.sessions.get(key).filter(|e| e.how == OriginHow::Started && e.known).cloned() else { return false };
         let entry = Entry { at: now, ..entry };
+        if self.incognito.contains(key) {
+            self.incognito.insert(copy.to_string());
+        }
         copy != key && copy != entry.from && self.sessions.insert(copy.to_string(), entry.clone()).is_none_or(|old| Entry { at: now, ..old } != entry)
     }
 
     fn prune(&mut self, now: i64) {
-        self.sessions.retain(|_, e| now - e.at < KEEP_MS);
+        let incognito = crate::incognito::members(self);
+        self.sessions.retain(|k, e| now - e.at < KEEP_MS || incognito.contains(k));
         self.pending.retain(|p| now - p.at < p.waits());
         let sessions = &self.sessions;
         self.unseen.retain(|k| sessions.contains_key(k));
@@ -466,6 +477,9 @@ pub fn resolve_with_handovers(store: &mut Store, sessions: &[Candidate], lanes: 
         match pick {
             Some(s) => {
                 taken.insert(s.key.to_string());
+                if p.incognito {
+                    store.incognito.insert(s.key.to_string());
+                }
                 let ho = store.handovers.remove(&p.at);
                 // A start from no session found its session, and has no origin to note.
                 if !p.from.is_empty() {
@@ -1027,7 +1041,7 @@ pub fn pending_handoff(from: &str, lane: &str, account: &str, opens: Option<Stri
         while s.handovers.contains_key(&at) {
             at += 1;
         }
-        s.pending.push(Pending { from: from.to_string(), how: OriginHow::Fork, lane: lane.to_string(), account: account.to_string(), at, helper: false, report: false, opens, terminal });
+        s.pending.push(Pending { from: from.to_string(), how: OriginHow::Fork, lane: lane.to_string(), account: account.to_string(), at, helper: false, report: false, opens, terminal, incognito: false });
         s.handovers.insert(at, PendingHandover { keep, was_pinned, seen_through });
         true
     }) {
@@ -1137,6 +1151,11 @@ pub fn told_closed(at: i64) {
 /// it notes no origin.
 pub fn started(spec: &crate::start::StartSpec, key: Option<&str>, terminal: bool) {
     let from = spec.from.as_deref().unwrap_or_default();
+    if let Some(key) = key.filter(|_| spec.incognito) {
+        if let Err(e) = change(|s| s.incognito.insert(key.to_string())) {
+            eprintln!("Couldn't note that {key} is incognito: {e:#}");
+        }
+    }
     match key {
         Some(key) if !from.is_empty() => {
             if let Err(e) = write_as(key, from, OriginHow::Started, spec.helper, spec.report) {
@@ -1145,9 +1164,9 @@ pub fn started(spec: &crate::start::StartSpec, key: Option<&str>, terminal: bool
         }
         Some(_) => {}
         // Yours waits only to be said if it's stuck, which takes a terminal and a prompt.
-        None if from.is_empty() && !(terminal && opening(&spec.prompt).is_some()) => {}
+        None if from.is_empty() && !spec.incognito && !(terminal && opening(&spec.prompt).is_some()) => {}
         None => {
-            let p = Pending { from: from.to_string(), how: OriginHow::Started, lane: spec.lane_id.clone(), account: spec.account.clone(), at: crate::util::now_ms(), helper: spec.helper && !from.is_empty(), report: spec.report && !from.is_empty(), opens: opening(&spec.prompt), terminal };
+            let p = Pending { from: from.to_string(), how: OriginHow::Started, lane: spec.lane_id.clone(), account: spec.account.clone(), at: crate::util::now_ms(), helper: spec.helper && !from.is_empty(), report: spec.report && !from.is_empty(), opens: opening(&spec.prompt), terminal, incognito: spec.incognito };
             if let Err(e) = change(|s| {
                 s.pending.push(p);
                 true
@@ -1375,7 +1394,7 @@ mod tests {
     }
 
     fn pending(from: &str, lane: &str, account: &str, at: i64) -> Pending {
-        Pending { from: from.into(), how: OriginHow::Started, lane: lane.into(), account: account.into(), at, helper: false, report: false, opens: None, terminal: false }
+        Pending { from: from.into(), how: OriginHow::Started, lane: lane.into(), account: account.into(), at, helper: false, report: false, opens: None, terminal: false, incognito: false }
     }
 
     #[test]
@@ -1834,6 +1853,27 @@ mod tests {
         assert!(store.note_helpers(&helpers, 20));
         assert_eq!(store.helper_of("aside:aside:a1"), Some(("claude:claude:boss", false)));
         assert_eq!(store.origin_of("aside:aside:a1"), Some(SessionOrigin { key: "claude:claude:boss".into(), how: OriginHow::Started }));
+    }
+
+    #[test]
+    fn an_incognito_start_is_marked_once_it_has_its_session_and_stays_so() {
+        let yours = Pending { opens: opening("Look at my accounts"), incognito: true, ..pending("", "/r/app", "codex", 1_000_000) };
+        let mut store = Store { pending: vec![yours], ..Default::default() };
+        let mine = Candidate { key: "codex:codex:mine", lane: "/r/app", account: "codex", started: 1_000_100, created: Some(1_000_100), prompt: Some("Look at my accounts"), launched: None };
+        assert!(resolve(&mut store, &[mine], &Repos, 1_000_200));
+        assert!(store.incognito.contains("codex:codex:mine") && store.pending.is_empty());
+        // A copy that carries on the start of one is incognito as it was.
+        let start = |from: &str| Entry { from: from.into(), how: OriginHow::Started, at: 0, helper: true, report: false, known: true };
+        store.sessions.insert("codex:codex:asked".into(), start("claude:claude:boss"));
+        store.incognito.insert("codex:codex:asked".into());
+        assert!(store.carry_start("codex:codex:asked-2", "codex:codex:asked", 1));
+        assert!(store.incognito.contains("codex:codex:asked-2"));
+        // However old, its helper's start is kept: without it the helper would be out of its group.
+        store.sessions.insert("codex:codex:helper".into(), start("codex:codex:mine"));
+        store.sessions.insert("codex:codex:old".into(), start("claude:claude:boss"));
+        store.prune(KEEP_MS + 1);
+        assert!(store.sessions.contains_key("codex:codex:helper") && !store.sessions.contains_key("codex:codex:old"));
+        assert_eq!(store.incognito.len(), 3);
     }
 
     #[test]
@@ -2746,6 +2786,7 @@ mod tests {
             report: false,
             opens: None,
             terminal: false,
+            incognito: false,
         });
         async_store.handovers.insert(now - 1_000, PendingHandover { keep: false, was_pinned: true, seen_through: Some(now - 2_000) });
         let cand = Candidate { key: "codex:codex:dst", lane: "/work", account: "codex", started: now - 500, created: None, prompt: None, launched: None };

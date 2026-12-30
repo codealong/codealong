@@ -4937,6 +4937,40 @@ isn't, 3 when no session runs it (your own terminal), and 2 on an error. Codealo
 it from the sign-ins it keeps fresh for commercial boundaries' members, in a few milliseconds; with
 no server it reads the files and asks the provider itself.
 
+#### Incognito sessions
+
+A session you want kept to itself starts incognito: the hat and glasses at the bottom of the quick
+panel, on for that one start, or `codealong start --incognito`. It and your other sessions are
+kept from each other, both ways:
+
+- **Its helpers are in it with it.** What an incognito session starts (`codealong start`, with
+  `--helper` or not), what those start, and a fork, move or `claude -p` of any of them are in one
+  group: they see and message one another as any session and its helpers do. They stay on this
+  machine, whatever picks a helper's machine otherwise. One an ordinary session's agent starts with
+  `--incognito` is a group of its own, which that agent can't see into; `--helper` doesn't go with it.
+- **What Codealong keeps apart.** To an agent outside the group its sessions aren't there:
+  `codealong sessions`, `changes`, `sessions find` and `whoami`'s `others` leave them out, and a
+  command given one's key (`session transcript`, `session send`, `session done`…) is turned down,
+  saying why. To an agent in the group every other session is the same, and a bot can't be
+  written to. Two agents in one checkout still have to know of it, so `whoami` says how many
+  run there that it keeps apart (`othersApart`), not which. A bot that keeps watch over the project
+  isn't told of an incognito session, your team isn't sent it, and it starts under no bot. Your
+  other machines list it by its title and where it is, without its words, as a boundary's are
+  (*Boundaries*), and turn down an agent there that asks for them; one that's asleep or runs an
+  older Codealong goes by what it has.
+- **What agents are asked.** The rest is a request. An incognito session is asked, after your first
+  prompt, not to look for what other sessions did in the harnesses' own records or with a tool
+  that lists other agents, and to leave nothing of its own in a memory they share. The conversation
+  leaves that line out. One started without a prompt is told by `codealong whoami`. Other
+  sessions are told in the codealong skill, as they start while there's an incognito one, and
+  when they come upon one, to leave it alone.
+- **What you see.** All of it, as with any session: in every window, on your phone and with
+  `codealong` in your own terminal. The hat and glasses mark it on its row and in its header.
+- **What it doesn't do.** It's best effort, not a lock. Its conversation is kept in its harness's
+  records as any other's is, and nothing stops an agent that reads those folders. Decision models
+  and emblem drawing read it as they do the rest, and a branch or a PR it pushes is GitHub's to
+  show. For what must stay in, use a boundary, with a guard hook on the folders.
+
 #### Files in the prompt
 
 Paste or drop screenshots and other files into the prompt: Claude Code in a terminal gets them as

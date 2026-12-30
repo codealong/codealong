@@ -831,6 +831,7 @@ pub fn run_as(engine: &Handle, peers: &Peers, from: &From, name: &str, on: On, p
         }
     }
     if on.split().0.is_none() {
+        incognito_may(engine, from, on.split().1)?;
         boundary_may(engine, from, name, on.split().1)?;
     }
     if name == api::SESSION_FORK || name == api::SESSION_EDIT || name == FORK_TERMINAL {
@@ -1112,8 +1113,19 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
     let params = to_value(params)?;
     let req = asked(from, name, &params)?;
     orchestrator_may(engine, from, name)?;
+    incognito_may(engine, from, key)?;
     boundary_may(engine, from, name, key)?;
     (req.here)(engine, &Call { key, params: &params, from })
+}
+
+/// Turns down whatever a session's agent asks of a session kept apart from it (incognito.rs):
+/// reading it, sending to it, marking it done.
+fn incognito_may(engine: &Handle, from: &From, key: &str) -> Result<(), String> {
+    if key.is_empty() || !matches!(from, From::Command(Some(_))) {
+        return Ok(());
+    }
+    let (board, archived) = engine.snapshot();
+    crate::incognito::refused(&board, &archived, from, key).map_or(Ok(()), |why| Err(why.into()))
 }
 
 /// Retires a bot's superseded session after another has taken its place: stops and archives it as
@@ -1184,6 +1196,9 @@ pub(crate) fn boundary_may_read_in(
     from: &From,
     key: &str,
 ) -> Result<(), String> {
+    if let Some(why) = crate::incognito::refused(board, archived, from, key) {
+        return Err(why.into());
+    }
     match boundary_keeper(cfg, board, archived, from, key)? {
         None => Ok(()),
         Some((title, group)) => Err(boundary_refused(&title, &group)),
@@ -1373,7 +1388,7 @@ mod tests {
     /// it: another device's start can't make a helper of a session here.
     #[test]
     fn only_the_command_names_who_asked_for_a_start() {
-        let spec = crate::start::StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place: crate::start::Place::Background, prompt: String::new(), model: None, effort: None, worktree: false, todos: Vec::new(), from: Some("claude:claude:boss".into()), helper: true, report: true };
+        let spec = crate::start::StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place: crate::start::Place::Background, prompt: String::new(), model: None, effort: None, worktree: false, todos: Vec::new(), from: Some("claude:claude:boss".into()), helper: true, report: true, incognito: false };
         let named = |s: &crate::start::StartSpec| (s.from.clone(), s.helper, s.report);
         assert_eq!(named(&asked_by(spec.clone(), &From::Command(Some("claude:claude:boss".into())))), (Some("claude:claude:boss".into()), true, true));
         for from in [From::Command(Some("claude:claude:other".into())), From::Command(None), From::Device, From::Phone, From::Here] {

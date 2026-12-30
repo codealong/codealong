@@ -370,10 +370,11 @@ pub fn clash(file: &File, s: &Schedule) -> Option<String> {
 }
 
 /// A session that an orchestrator's notes and runs aren't about: its own, another orchestrator's,
-/// one that's archived or only visits, a headless run (what ran it reads it), and a helper that
-/// doesn't need you (what it helps reads it).
+/// one that's archived or only visits, a headless run (what ran it reads it), a helper that
+/// doesn't need you (what it helps reads it), and an incognito one, which no other session's
+/// agent is told of (incognito.rs).
 fn watched(s: &Session) -> bool {
-    s.orchestrator.is_none() && !s.archived && s.visitor.is_none() && !s.headless && !s.listening && !s.helping()
+    s.orchestrator.is_none() && s.incognito.is_none() && !s.archived && s.visitor.is_none() && !s.headless && !s.listening && !s.helping()
 }
 
 /// When an idle or stopped session last had activity or entered its current status (e.g. woke
@@ -763,8 +764,10 @@ mod tests {
         headless.headless = true;
         let mut finished = session("finished", Status::Unread, 0);
         finished.finished = Some(Default::default());
+        let mut incognito = session("incognito", Status::Needs, NOW);
+        incognito.incognito = Some("incognito".into());
         let elsewhere = session("other", Status::Needs, NOW);
-        let board = Board { lanes: vec![lane("Web", "/w", vec![own, snoozed, headless, finished]), lane("Docs", "/d", vec![elsewhere])], ..Board::default() };
+        let board = Board { lanes: vec![lane("Web", "/w", vec![own, snoozed, headless, finished, incognito]), lane("Docs", "/d", vec![elsewhere])], ..Board::default() };
         assert!(found(&board, &file, &file.schedules[0], &[], NOW, &[]).is_empty());
         // Docs has no orchestrator of its own: All projects' keeps it.
         assert_eq!(found(&board, &file, &file.schedules[1], &[], NOW, &[]).len(), 1);

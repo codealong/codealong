@@ -949,7 +949,7 @@ mod tests {
         let nw_str = northwind.to_string_lossy().into_owned();
         let nw_src_str = northwind_src.to_string_lossy().into_owned();
         let board = Board { lanes: vec![lane("/work/atlas", vec![crate::fixtures::session("claude:claude:kestrel")]), lane(&nw_str, vec![])], ..Board::default() };
-        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(board), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(board), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), active_archived: None, elsewhere: None, veiled: None, apart: Vec::new(), mock_ask: None };
         let daily = Schedule {
             id: "s-1".into(),
             name: "standup".into(),
@@ -1049,7 +1049,7 @@ mod tests {
         let err = with_options_in(&mut c, Schedule { name: added_cmd.name.clone(), ..Schedule::default() }, added_cmd.options.clone(), true, || Ok(nested.clone())).unwrap_err();
         assert!(err.to_string().contains("checkout the board doesn't list yet"), "{err}");
         // Still-loading board refuses to save home permanently when adding a `--command` or `--to` schedule.
-        let mut loading_c = Client { app: None, verbose: false, cfg: None, board: Some(Board { loading: true, ..Board::default() }), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let mut loading_c = Client { app: None, verbose: false, cfg: None, board: Some(Board { loading: true, ..Board::default() }), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), active_archived: None, elsewhere: None, veiled: None, apart: Vec::new(), mock_ask: None };
         let err = with_options_in(&mut loading_c, Schedule { name: added_cmd.name, ..Schedule::default() }, added_cmd.options, true, || Ok(northwind.clone())).unwrap_err();
         assert!(err.to_string().contains("still reading its worktrees"), "{err}");
         let _ = std::fs::remove_dir_all(&tmp);

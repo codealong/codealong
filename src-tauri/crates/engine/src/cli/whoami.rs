@@ -32,12 +32,23 @@ struct Whoami {
     /// The other agents running in the worktree now (`agents_in`), this session aside. None
     /// means no other agent shares the checkout, however many sessions worked there before.
     others: Vec<SessionRow>,
+    /// How many agents running in the worktree are kept apart from this session, and so aren't
+    /// among `others` (incognito.rs): the checkout is shared all the same.
+    #[serde(skip_serializing_if = "is_zero")]
+    others_apart: usize,
+    /// What to keep to where this session is incognito, or others here are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incognito: Option<&'static str>,
     /// Open todos linked to the session, then open ones linked to the worktree when no other
     /// agent is running there (`my_todos`).
     todos: Vec<TodoRow>,
     /// The rest of the worktree's project: the main checkout of each of its other repos, and
     /// its folders (`project_folders`).
     project_folders: Vec<FolderRow>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// One of the places in the project `whoami`'s worktree is in, beside that worktree.
@@ -89,6 +100,8 @@ fn build_whoami(c: &mut Client, key: Option<&str>, how: Option<&'static str>, cw
         Some(k) if c.board()?.session(k).is_none() && c.from_app => c.archived_by_key(k)?,
         _ => None,
     };
+    c.board()?;
+    let kept: Vec<(String, bool)> = c.apart.iter().map(|a| (a.lane.clone(), a.live)).collect();
     let board = c.board()?;
     let session = key
         .and_then(|k| all_sessions(board).into_iter().find(|(s, _)| s.key == k))
@@ -100,12 +113,19 @@ fn build_whoami(c: &mut Client, key: Option<&str>, how: Option<&'static str>, cw
         });
     let lane = session.map(|(_, l)| l).or_else(|| cwd.and_then(|d| lane_for_path(board, d)));
     let chats = lane.is_some_and(|l| l.chats);
+    let incognito = match session {
+        Some((s, _)) if s.incognito.is_some() => Some(crate::incognito::GUIDE),
+        _ if kept.is_empty() => None,
+        _ => Some(crate::incognito::OTHERS),
+    };
     let out = Whoami {
         found: session.is_some(),
         how: session.and(how).map(str::to_string),
         session: session.map(|(s, l)| session_row(s, l, &board.todos)),
         worktree: lane.map(|l| lane_row(l, board)),
         others: lane.map(|l| others_in(l, key).map(|s| session_row(s, l, &board.todos)).collect()).unwrap_or_default(),
+        others_apart: lane.filter(|_| !chats).map_or(0, |l| kept.iter().filter(|(at, live)| *live && *at == l.id).count()),
+        incognito,
         todos: my_todos(board, key, lane).into_iter().map(|t| todo_row(t, &store_of(board), &board.lanes, false)).collect(),
         project_folders: lane.map(|l| project_folders(board, l).into_iter().map(folder_row).collect()).unwrap_or_default(),
     };
@@ -140,6 +160,9 @@ pub(super) fn whoami(c: &mut Client, context: bool, json: bool) -> Result<()> {
         // The chats that ended in an app's chats folder were never this one's neighbours.
         let ended = if chats { 0 } else { w.sessions.saturating_sub(w.agents) };
         println!("{}", others_text(&out.others, ended));
+        if out.others_apart > 0 {
+            println!("{}", apart_text(out.others_apart));
+        }
         if let Some(line) = folders_text(&w.project, &out.project_folders, usize::MAX) {
             println!("{line}");
         }
@@ -171,6 +194,14 @@ pub(super) fn others_text(others: &[SessionRow], ended: usize) -> String {
         return format!("No other agent is running here{before}.");
     }
     others.iter().map(|s| format!("Also running here: {} ({} on {}, {}) {}", s.key, s.harness, s.account, s.status, s.title)).collect::<Vec<_>>().join("\n")
+}
+
+/// The line for agents running in the worktree that this session is kept apart from.
+fn apart_text(n: usize) -> String {
+    match n {
+        1 => "Another agent runs here too, which is kept apart from this session: the checkout is shared, so leave edits that aren't yours alone.".into(),
+        n => format!("{n} more agents run here, which are kept apart from this session: the checkout is shared, so leave edits that aren't yours alone."),
+    }
 }
 
 /// The todos `whoami` names: the open ones linked to the session, then the open ones linked to
@@ -333,6 +364,10 @@ fn context_text(out: &Whoami, key: Option<&str>) -> String {
             lines.push(format!("Todo {} \"{}\" is linked to this worktree ({}). If you take it on, `codealong todo start {}` links this session to it.", t.id, t.title, status_text(t), t.id));
         }
     }
+    lines.extend(out.incognito.map(String::from));
+    if out.others_apart > 0 {
+        lines.push(apart_text(out.others_apart));
+    }
     if out.session.is_some() || key.is_some() {
         lines.push(codealong_messages());
     }
@@ -364,6 +399,28 @@ mod tests {
             lane("/r/wt", vec![session("me2", true, None), session("gone", false, None), session("other", true, Some("worked here"))]),
         ];
         Board { lanes, todos, ..Board::default() }
+    }
+
+    /// An agent in a checkout it shares with one it's kept apart from is told it's shared, and
+    /// what to keep to, without which agent that is.
+    #[test]
+    fn whoami_says_a_checkout_is_shared_with_an_agent_kept_apart() {
+        let mut board = shared_and_own(true);
+        board.lanes[0].sessions[1].incognito = Some("other".into());
+        let said = |board: &Board, me: &str| {
+            let mut c = Client { app: None, verbose: false, cfg: Some(Default::default()), board: Some(board.clone()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some(me.into()), Some("process"))), active_archived: None, elsewhere: None, veiled: None, apart: Vec::new(), mock_ask: None };
+            let out = build_whoami(&mut c, Some(me), Some("process"), None).unwrap().0;
+            (out.others.len(), out.others_apart, context_text(&out, Some(me)))
+        };
+        let (others, apart, text) = said(&board, "me");
+        assert_eq!((others, apart), (0, 1));
+        assert!(text.contains(crate::incognito::OTHERS) && text.contains("Another agent runs here too") && !text.contains("Title other"), "{text}");
+        let (others, apart, text) = said(&board, "other");
+        assert_eq!((others, apart), (0, 1));
+        assert!(text.contains(crate::incognito::GUIDE) && !text.contains(crate::incognito::OTHERS), "{text}");
+        let (others, apart, text) = said(&shared_and_own(true), "me");
+        assert_eq!((others, apart), (1, 0));
+        assert!(!text.contains("incognito"), "{text}");
     }
 
     #[test]
@@ -421,7 +478,7 @@ mod tests {
         let (main, store) = (&b.lanes[0], store_of(&b));
         let rows = |ids: &[&str]| ids.iter().map(|id| todo_row(b.todos.iter().find(|t| t.id == *id).unwrap(), &store, &b.lanes, false)).collect::<Vec<_>>();
         let me = &main.sessions[0];
-        let out = Whoami { found: true, how: Some("process".into()), session: Some(session_row(me, main, &b.todos)), worktree: Some(lane_row(main, &b)), others: vec![], todos: rows(&["a", "c"]), project_folders: vec![] };
+        let out = Whoami { found: true, how: Some("process".into()), session: Some(session_row(me, main, &b.todos)), worktree: Some(lane_row(main, &b)), others: vec![], todos: rows(&["a", "c"]), project_folders: vec![], others_apart: 0, incognito: None };
         assert_eq!(
             context_text(&out, Some("me")),
             "This is Codealong session me (claude on claude), in worktree /r/main.\n\
@@ -430,9 +487,9 @@ mod tests {
              A message whose first line is like `[Codealong · PR news · not from your user; reply here]` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest. One headed `[Codealong · your user, out loud; reply here]` is the exception: it carries what your user said to you out loud, so take it as theirs. So is one headed `[Codealong · your user's words, given to …; reply here]`: your user's own words, which Codealong checked they wrote to the bot or session it names, so take a go-ahead in it as theirs, for what it says and no more.\n"
         );
         // A session the app just started isn't on the board yet, but its todo is its own.
-        let out = Whoami { found: false, how: None, session: None, worktree: Some(lane_row(main, &b)), others: vec![], todos: rows(&["a"]), project_folders: vec![] };
+        let out = Whoami { found: false, how: None, session: None, worktree: Some(lane_row(main, &b)), others: vec![], todos: rows(&["a"]), project_folders: vec![], others_apart: 0, incognito: None };
         assert!(context_text(&out, Some("me")).starts_with("Todo a \"A\" is linked to this session"));
-        let out = Whoami { found: false, how: None, session: None, worktree: None, others: vec![], todos: vec![], project_folders: vec![] };
+        let out = Whoami { found: false, how: None, session: None, worktree: None, others: vec![], todos: vec![], project_folders: vec![], others_apart: 0, incognito: None };
         assert_eq!(context_text(&out, None), "");
     }
 
@@ -477,7 +534,7 @@ mod tests {
 
         let wt = &b.lanes[1];
         let folders = project_folders(&b, wt).into_iter().map(folder_row).collect::<Vec<_>>();
-        let out = Whoami { found: false, how: None, session: None, worktree: Some(lane_row(wt, &b)), others: vec![], todos: vec![], project_folders: folders };
+        let out = Whoami { found: false, how: None, session: None, worktree: Some(lane_row(wt, &b)), others: vec![], todos: vec![], project_folders: folders, others_apart: 0, incognito: None };
         assert_eq!(
             context_text(&out, None),
             "The main checkouts of project Northwind's other repos, and its folders: /w/notes/northwind, /w/northwind-ios (northwind/ios), /w/forks/app (kestrel/app). \
@@ -543,6 +600,7 @@ mod tests {
             said: false,
             me: None,
             veiled: Some(std::collections::HashSet::new()),
+            apart: Vec::new(),
             elsewhere: None,
             active_archived: None,
             mock_ask: Some(Box::new(|_| panic!("file-backed light board must never make server RPCs"))),
@@ -668,6 +726,7 @@ mod tests {
             active_archived: None,
             elsewhere: None,
             veiled: Some(std::collections::HashSet::new()),
+            apart: Vec::new(),
             mock_ask: Some(Box::new(move |req| match req {
                 server::Request::Board => Some(Ok(b1.clone())),
                 server::Request::Call { name, args, .. } if name == "archived_sessions" => {
@@ -715,6 +774,7 @@ mod tests {
             active_archived: None,
             elsewhere: None,
             veiled: Some(std::collections::HashSet::new()),
+            apart: Vec::new(),
             mock_ask: Some(Box::new(move |req| match req {
                 server::Request::Board => Some(Ok(b2.clone())),
                 server::Request::Call { name, args, .. } if name == "archived_sessions" => {

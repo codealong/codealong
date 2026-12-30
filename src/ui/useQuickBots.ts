@@ -32,14 +32,14 @@ export interface QuickBotsArgs {
   searchBoard: Board | null;
   devicesOn: DevicesView | null;
   deviceLanes: readonly Lane[];
-  start: { standalone: boolean; setStandalone: Dispatch<SetStateAction<boolean>>; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string; account: string | null; opens: number };
+  start: { incognito: boolean; standalone: boolean; setStandalone: Dispatch<SetStateAction<boolean>>; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string; account: string | null; opens: number };
   prompt: { query: string; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
   send: { inSendTo: boolean; sendTo: string | null; jevPicks: readonly RoutePick[] | undefined; said: ReadonlyMap<string, TextHit>; archivedMode: Archived; withArchived: boolean; extraCount: number; now: number; sendableSessions: number };
   list: { suggested: SuggestRow[]; asSearch: boolean; routeFor: string | null; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[] };
 }
 
 export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start, prompt, send, list }: QuickBotsArgs) {
-  const { standalone, setStandalone, deviceNow, lane, forTodosCount, appSelected, current, account, opens } = start;
+  const { incognito, standalone, setStandalone, deviceNow, lane, forTodosCount, appSelected, current, account, opens } = start;
   const { query, attachedCount, todo, slash, listen, searching, improve, improveProject, improveShots } = prompt;
   const { inSendTo, sendTo, jevPicks, said, archivedMode, withArchived, extraCount, now, sendableSessions } = send;
   const { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs } = list;
@@ -57,7 +57,8 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start
   const defaultBot = useMemo(() => projectDefaultBot(board, devicesOn, botProject), [board, devicesOn, botProject]);
   const startProject = improve ? improveProject : lane && !lane.startsChats ? lane.project : current;
   const startBot = useMemo(() => projectDefaultBot(board, devicesOn, startProject), [board, devicesOn, startProject]);
-  const underCandidate = useMemo(() => startUnderTarget(startBot, devicesOn, { deviceNow, lane, forTodos: forTodosCount, listen, appSelected }), [startBot, devicesOn, deviceNow, lane, forTodosCount, listen, appSelected]);
+  // An incognito session reports to no bot: it's kept apart from the bot's session too.
+  const underCandidate = useMemo(() => (incognito ? null : startUnderTarget(startBot, devicesOn, { deviceNow, lane, forTodos: forTodosCount, listen, appSelected })), [incognito, startBot, devicesOn, deviceNow, lane, forTodosCount, listen, appSelected]);
   const startUnder = underCandidate && !standalone ? underCandidate : null;
   const underBotOption: UnderBotOption | null = underCandidate ? { ...underCandidate, standalone, onToggle: () => setStandalone((v) => !v) } : null;
 
