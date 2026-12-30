@@ -45,7 +45,7 @@
   color: inherit;
 }
 /* The chips it shares with two-line rows, as words and icons here. */
-.ca-rowend .ca-chip:is(.ca-helperschip, .ca-runschip, .ca-sideschip, .ca-snoozechip, .ca-donechip) {
+.ca-rowend .ca-chip:is(.ca-incognitochip, .ca-helperschip, .ca-runschip, .ca-sideschip, .ca-snoozechip, .ca-donechip) {
   gap: 3px;
   padding: 0;
   background: none;

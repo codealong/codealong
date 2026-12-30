@@ -814,6 +814,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               place={inWorktree || inRepo ? 'none' : where ? 'said' : 'room'}
               onFilterLabel={onFilterLabel}
             >
+              {!nested && <IncognitoChip session={s} brief />}
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />
               <HelperChip session={s} nested={nested} />
               <Listens sessionKey={s.key} />
