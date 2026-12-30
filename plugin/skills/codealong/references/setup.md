@@ -77,24 +77,26 @@ a memory.
    whose, unless your user said, and name that one account, never a group, which would change the
    mailbox from one start to the next. What an account in a boundary reads stays inside it
    (`codealong accounts --boundaries`): put work of a project they keep in one on an account in it.
-4. **Make it**, with the instructions in a file, so nothing in them is lost to the shell:
+4. **Make it**, with the instructions in a file, so nothing in them is lost to the shell, and with
+   the times that wake it:
 
    ```bash
-   codealong bot add "Morning brief" --emoji ☀️ --prompt-file brief.md --chat --takes "What needs me today, and what changed"
    codealong schedule times "weekdays 9:00"
-   codealong schedule add "Morning brief" --at "weekdays 9:00" --to-bot morning-brief --prompt "Write today's brief."
+   codealong bot add "Morning brief" --emoji ☀️ --prompt-file brief.md --chat --takes "What needs me today, and what changed" --at "weekdays 9:00" --each-run "Write today's brief." --run-now
    ```
 
-   `--to-bot` takes the `slug` that `bot add` printed. The schedule's prompt is what this one wants
-   of the bot; the rest is in its instructions. If the schedule can't be made, the bot is still
-   there with nothing to wake it: fix that, or remove the bot.
-5. **Run it once**, unless they said to wait or its run would reach other people: `codealong
-   schedule run "Morning brief"`, the way it will run from then on. The schedule only says it was
-   sent; within a minute or two `codealong bot show morning-brief` has the `session` it started, or in
-   `runs` why it couldn't. What the bot writes comes in its own conversation, so don't wait for it to
-   finish. Where its work changes a lot of what's your user's (archiving mail, moving files), have its
-   instructions say that the first pass changes nothing: it says what it would do, and goes on once
-   they've agreed.
+   `--each-run` is what each of those times wants of the bot; the rest is in its instructions. It
+   prints the bot, with its `slug`, and its `schedules`, with when each runs next (`nextAt`). If any
+   of it can't be made, none of it is: put right what it says and run it again. Leave out `--at` for
+   a bot they'll only write to. One that runs on something else (`--watch`, `--on`), or wants
+   something else of the bot at another time, is a schedule you add once the bot is there: `codealong
+   schedule add "<name>" … --to-bot <slug> --prompt "<what it wants>"`.
+5. **Its first run** is what `--run-now` starts, the way it will run from then on. Leave it out when
+   they said to wait or the run would reach other people. Within a minute or two `codealong bot show
+   morning-brief` has the `session` it started, or in `runs` why it couldn't. What the bot writes
+   comes in its own conversation, so don't wait for it to finish. Where its work changes a lot of
+   what's your user's (archiving mail, moving files), have its instructions say that the first pass
+   changes nothing: it says what it would do, and goes on once they've agreed.
 
 ## A schedule
 

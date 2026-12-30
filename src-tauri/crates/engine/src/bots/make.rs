@@ -1,6 +1,6 @@
-//! Making a bot whole (`Op::Make`, New bot's page): the bot, the schedules that wake it and what
-//! it's sent first, all of it or none. Saved one after another by the page, a time that can't be
-//! read would leave a bot nothing wakes, and look made.
+//! Making a bot whole (`Op::Make`: New bot's page, `codealong bot add`): the bot, the schedules that
+//! wake it and its first run or message, all of it or none. Saved one after another, a time that
+//! can't be read would leave a bot nothing wakes, and look made.
 
 use std::path::Path;
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::Bot;
 use crate::config::Config;
 use crate::model::Board;
-use crate::schedules::{self, rule, Run, Schedule, To, When};
+use crate::schedules::{self, rule, Fired, Run, Schedule, To, When};
 
 /// A schedule a new bot is made with: when it wakes the bot, and what it wants of it then.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -22,6 +22,10 @@ pub struct Wake {
     /// Its time, as a schedule's is written (rule.rs): `weekdays 9:00`.
     pub rule: String,
     pub prompt: String,
+    /// Run once as soon as it's made too, as `schedule run` would.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub right_away: bool,
 }
 
 /// Makes `bot`, a new one, woken by `wakes` and sent `first`, if anything, as soon as it's made.
@@ -38,9 +42,11 @@ pub(super) fn make_in(support: &Path, bot: Bot, wakes: Vec<Wake>, first: &str, b
     }
     let bot = super::save_in(support, bot, by, cfg, now)?;
     let mut made = Vec::new();
-    let went = wake_in(support, &bot, wakes, &mut made, by, board, cfg, now).and_then(|()| match first.trim() {
-        "" => Ok(()),
-        first => super::send_locked(support, &bot, first, by, board, now).map(|_| ()),
+    let went = wake_in(support, &bot, wakes, &mut made, by, board, cfg, now).and_then(|right_away| {
+        if !first.trim().is_empty() {
+            super::send_locked(support, &bot, first, by, board, now)?;
+        }
+        run_in(support, right_away, now)
     });
     if let Err(e) = went {
         unmake_in(support, &bot, &made);
@@ -59,7 +65,7 @@ fn unmake_in(support: &Path, bot: &Bot, made: &[String]) {
             Ok(())
         })
     };
-    let sent = schedules::change_runs_in(support, |r| r.fired.retain(|f| f.schedule != bot.id));
+    let sent = schedules::change_runs_in(support, |r| r.fired.retain(|f| f.schedule != bot.id && !made.contains(&f.schedule)));
     let gone = super::change_in(support, |file| {
         file.bots.retain(|b| b.id != bot.id);
         Ok(())
@@ -69,16 +75,29 @@ fn unmake_in(support: &Path, bot: &Bot, made: &[String]) {
     }
 }
 
-/// Saves the schedules that wake `bot`, noting each in `made` as it's there.
+/// Saves the schedules that wake `bot`, noting each in `made` as it's there: those to run right away.
 #[allow(clippy::too_many_arguments)]
-fn wake_in(support: &Path, bot: &Bot, wakes: Vec<Wake>, made: &mut Vec<String>, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64) -> Result<()> {
+fn wake_in(support: &Path, bot: &Bot, wakes: Vec<Wake>, made: &mut Vec<String>, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64) -> Result<Vec<String>> {
+    let mut right_away = Vec::new();
     for w in wakes {
         let name = free_name(&schedules::load_in(support)?, w.name.trim());
         let run = Run { to: To::Bot, bot: bot.id.clone(), prompt: w.prompt, ..Run::default() };
         let schedule = Schedule { name, when: When::Time { rule: w.rule }, run, ..Schedule::default() };
-        made.push(schedules::save_in(support, schedule, by, board, cfg, now, &rule::Local)?.id);
+        let id = schedules::save_in(support, schedule, by, board, cfg, now, &rule::Local)?.id;
+        made.push(id.clone());
+        if w.right_away {
+            right_away.push(id);
+        }
     }
-    Ok(())
+    Ok(right_away)
+}
+
+/// Asks for a run of each of these schedules, as `schedules::Op::Run` does of one.
+fn run_in(support: &Path, ids: Vec<String>, now: i64) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    schedules::change_runs_in(support, |r| r.fired.extend(ids.into_iter().map(|id| Fired { id: schedules::fired_id(), schedule: id, at: now, by_hand: true, ..Fired::default() })))
 }
 
 /// `name`, or with the first number after it that no schedule has: you named the bot, not this.
@@ -99,7 +118,7 @@ mod tests {
         Bot { name: "Morning brief".into(), prompt: "Tell me what changed.".into(), ..Bot::default() }
     }
     fn wake(rule: &str) -> Wake {
-        Wake { name: "Morning brief".into(), rule: rule.into(), prompt: "Do your job now.".into() }
+        Wake { name: "Morning brief".into(), rule: rule.into(), prompt: "Do your job now.".into(), right_away: false }
     }
     fn make(dir: &Path, bot: Bot, wakes: Vec<Wake>, first: &str) -> Result<Bot> {
         match apply_op_in(dir, Op::Make { bot, wakes, first: first.into() }, None, None, &Config::default(), 100)? {
@@ -123,6 +142,16 @@ mod tests {
         assert!(voice::read_in(&dir, &b.id).iter().any(|e| e.text == "Do a first run now."), "it's in the conversation you're shown");
     }
 
+    /// `bot add --run-now`: the first run is its schedule's, so it goes as every later one will.
+    #[test]
+    fn its_schedule_runs_right_away_when_it_says_to() {
+        let dir = crate::fixtures::scratch("bots-make-run");
+        make(&dir, brief(), vec![Wake { right_away: true, ..wake("weekdays 9:00") }, wake("fri 16:00")], "").unwrap();
+        let file = schedules::load_in(&dir).unwrap();
+        let runs = schedules::load_runs_in(&dir).unwrap();
+        assert!(matches!(runs.fired.as_slice(), [f] if f.schedule == file.schedules[0].id && f.by_hand && f.text.is_empty()), "{:?}", runs.fired);
+    }
+
     #[test]
     fn with_nothing_to_wake_it_and_nothing_sent_it_waits_for_you() {
         let dir = crate::fixtures::scratch("bots-make-quiet");
@@ -138,7 +167,7 @@ mod tests {
         assert!(load_in(&dir).unwrap().bots.is_empty());
         assert!(schedules::load_in(&dir).unwrap().schedules.is_empty());
         // Read, but past: only saving the schedule finds that out, with the bot and the first saved.
-        assert!(make(&dir, brief(), vec![wake("weekdays 9:00"), wake("once 1969-01-01 9:00")], "Go.").is_err());
+        assert!(make(&dir, brief(), vec![Wake { right_away: true, ..wake("weekdays 9:00") }, wake("once 1969-01-01 9:00")], "Go.").is_err());
         assert!(load_in(&dir).unwrap().bots.is_empty(), "no bot is left");
         assert!(schedules::load_in(&dir).unwrap().schedules.is_empty(), "nor what would have woken it");
         assert!(schedules::load_runs_in(&dir).unwrap().fired.is_empty());

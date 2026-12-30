@@ -2726,8 +2726,10 @@ Commands:
               its notes, as it does sooner where --fresh-after says how long one goes
               on. It has a folder of its own for its notes and whatever else it keeps
               (runbooks, state files, scripts, reports, scratch), which moves with it
-              (`bot move`). Wake it with schedules (`schedule add --to-bot <bot>`), or
-              write to it (`bot send`). Made by an agent, it's that agent's. Prints it
+              (`bot move`). Wake it at set times (--at and --each-run, with --run-now
+              for a first run now), with other schedules (`schedule add --to-bot
+              <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's.
+              Prints it, with the schedules made to wake it
   edit        Change a bot in place: it keeps its id, its sessions and its notes. Only
               what's given changes; a yes-or-no option is turned off with `=no`
               (`--quiet=no`). Prints it
@@ -2937,9 +2939,10 @@ starts from. Its sessions start in the worktree you're in (--worktree for anothe
 its context grows past 300k tokens, when the next message starts another from its notes,
 as it does sooner where --fresh-after says how long one goes on. It has a folder of its
 own for its notes and whatever else it keeps (runbooks, state files, scripts, reports,
-scratch), which moves with it (`bot move`). Wake it with schedules (`schedule add
---to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's.
-Prints it
+scratch), which moves with it (`bot move`). Wake it at set times (--at and --each-run,
+with --run-now for a first run now), with other schedules (`schedule add --to-bot
+<bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it,
+with the schedules made to wake it
 
 Usage: codealong bot add [OPTIONS] <NAME>
 
@@ -3111,6 +3114,20 @@ Options:
           project without a bot keeping watch of its own, and the sessions in none. One
           bot keeps watch over a project: this one takes it over from the bot that did,
           and keeps watch over nothing else. Empty (`--watch ""`) to stop
+
+      --at <TIME>
+          Wake it at these times (see `schedule times`): `weekdays 9:00`, `every 2h`.
+          Each is a schedule named as the bot is, made along with it: where one can't be
+          made, neither is the bot. Give it more than once for more. For one that runs
+          on something else (a watch, a PR that merges), or wants something else of it,
+          use `schedule add --to-bot` once the bot is there
+
+      --each-run <TEXT>
+          With --at: what each of those runs wants of it. Who it is and how it goes
+          about its work is its standing prompt's
+
+      --run-now
+          With --at: run the first of those now as well, as its time coming would
 
   -h, --help
           Print help (see a summary with '-h')

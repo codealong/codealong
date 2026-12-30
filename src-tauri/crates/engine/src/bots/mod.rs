@@ -315,7 +315,7 @@ pub enum Op {
     /// Makes a new bot of a session of yours, which goes on as the bot's first (`adopt_in`).
     Adopt { bot: Bot, session: String },
     /// Makes a new bot with the schedules that wake it and what it's sent first, all or none
-    /// (make.rs): New bot's page.
+    /// (make.rs): New bot's page, `codealong bot add`.
     Make {
         bot: Bot,
         wakes: Vec<make::Wake>,
