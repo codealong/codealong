@@ -231,6 +231,10 @@ export function offerWords({ offers, offersAsking }: Pick<TeamFile, 'offers' | '
   return out;
 }
 
+/** What more letting agents ask teammates comes to, where a file offers it: it goes for a project's
+ *  team, past the one repo that suggests it, and is turned off where that's shared. */
+export const ASKING_SCOPE = 'Letting agents ask covers every repo this computer shares with the same team. Team settings › Sharing turns it off.';
+
 /** What identifies an offer, for remembering it was dismissed: the repo, the branch and what's
  *  offered. A team that comes to offer something else asks again. */
 export function offerKey(file: Pick<TeamFile, 'repo' | 'branch' | 'offers' | 'offersAsking'>): string {

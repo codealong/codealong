@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { settle } from '../testing/dom';
+import { engine, settle } from '../testing/dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,17 +16,19 @@ const off = { activity: false, titles: false, conversations: false, files: false
 
 /** Team settings › Sharing, over a team this computer shares `over` with. */
 function sharing(over: Partial<TeamView>) {
-  const view = {
+  const of = (over: Partial<TeamView>) => ({
     me: 'me', host: 'me', room: 'r', waiting: false, online: true, pending: [], channels: ['general'], members: [{ id: 'me', name: 'Alex', comment: true }],
     active: [], messages: [], queued: [], unread: [], localKeys: {}, error: null, options: off, ...over,
-  } as unknown as TeamView;
+  }) as unknown as TeamView;
   const change = vi.fn(() => Promise.resolve(null));
   const host = document.body.appendChild(document.createElement('div'));
   const made = createRoot(host);
   root = made;
-  act(() => made.render(<TeamMembers project="Northwind" view={view} change={change} busy={false} tab="sharing" />));
+  /** Shows the team as it reads now. */
+  const again = (over: Partial<TeamView>) => act(() => made.render(<TeamMembers project="Northwind" view={of(over)} change={change} busy={false} tab="sharing" />));
+  again(over);
   const pane = host.querySelector('#ca-team-options-sharing')!;
-  return { pane, change, stop: () => [...pane.querySelectorAll('button')].find((b) => b.textContent === 'Stop sharing my work') };
+  return { pane, change, again, stop: () => [...pane.querySelectorAll('button')].find((b) => b.textContent === 'Stop sharing my work') };
 }
 
 describe('what each member shares, in Team settings', () => {
@@ -81,6 +83,24 @@ describe('what this computer shares, in Team settings', () => {
     expect(s.pane.querySelector('h2')?.textContent).toBe('Share from this Mac · Off');
     expect(s.pane.textContent).not.toContain('from its own menu');
     expect(s.stop()).toBeUndefined();
+  });
+
+  it('follows asking turned on elsewhere, and shares a change made here with it still on', async () => {
+    const options = { ...off, activity: true };
+    const s = sharing({ options, askingSuggested: ['northwind/web'] });
+    const box = (label: string) => [...s.pane.querySelectorAll('label')].find((l) => l.textContent === label)!.querySelector('input')!;
+    act(() => box('Session titles and emblems').click());
+    s.again({ options: { ...options, agentAsks: true }, askingSuggested: ['northwind/web'] });
+    expect([box('Let agents on this Mac ask teammates about a PR').checked, box('Session titles and emblems').checked]).toEqual([true, true]);
+    expect(s.pane.textContent).not.toContain('Suggested by');
+    const press = async (label: string) => {
+      act(() => [...s.pane.querySelectorAll('button')].find((b) => b.textContent === label)!.click());
+      await settle();
+    };
+    engine.answer('team_preview', () => ({ scope: 'approved', feed: { worktrees: [], todos: [] } }));
+    await press('Preview sharing');
+    await press('Share with this team');
+    expect(s.change).toHaveBeenCalledWith({ kind: 'publish', options: { ...options, titles: true, agentAsks: true }, scope: 'approved' });
   });
 
   it('says which repos suggest letting agents ask teammates, until they may', () => {

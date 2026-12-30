@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { openTeamFile, startOptions, takeTeamSettings } from '../../api';
 import { HARNESS_WORD, MOVES_ACCOUNTS } from '../../harness';
 import { nudgeKind, nudgeMerges, withMerges } from '../../prStatus';
-import { type Field, mineOf, offerWords, pullRequestsFor, PULL_REQUESTS_OFF, repoChoices, reviewsEverywhere, reviewsFor, type Reviews, sourceOf, type Source, teamFileOf, withOwn, withPullRequests, withRepo, withReviews, without } from '../../repoSettings';
+import { ASKING_SCOPE, type Field, mineOf, offerWords, pullRequestsFor, PULL_REQUESTS_OFF, repoChoices, reviewsEverywhere, reviewsFor, type Reviews, sourceOf, type Source, teamFileOf, withOwn, withPullRequests, withRepo, withReviews, without } from '../../repoSettings';
 import { groupReviewWords, reviewsRunIn } from '../../review';
 import { errorText } from '../../report';
 import { withLists } from '../../start';
@@ -335,6 +335,7 @@ function TeamSettings({ repo, file, disabled, onTaken }: { repo: string; file: T
               <li key={w}>{w.charAt(0).toUpperCase() + w.slice(1)}</li>
             ))}
           </ul>
+          {file.offersAsking && <p>{ASKING_SCOPE}</p>}
           <Button variant="primary" size="sm" disabled={disabled || taking} onClick={take}>
             Use them
           </Button>
