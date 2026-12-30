@@ -1,8 +1,8 @@
 //! Telling a session what its helpers do, for the helpers it started with `codealong start
 //! --helper --report` (origins.json, `Helper::report`): when a helper's turn ends, and when it
-//! starts waiting on its user (a call to allow, a question, an error), its session is sent a
-//! message saying so, as Codealong's own and not yours (send.rs `tell`), on a thread of its own,
-//! as PR nudges are (nudges.rs). The message says which helper it is and how to
+//! starts waiting on its user (a call to allow, a question, an error), or its provider's safety
+//! filter ends its turn, its session is sent a message saying so, as Codealong's own and not yours
+//! (send.rs `tell`), on a thread of its own, as PR nudges are (nudges.rs). The message says which helper it is and how to
 //! read what it wrote (`codealong session wait`), and not what it wrote: a helper's words reach
 //! its session as that command's output, never typed in as if you'd written them, and a session
 //! that skips permission prompts takes a message from Codealong without holding it for you.
@@ -14,8 +14,8 @@
 //! and sending to it picks it up again in a new one, acp.rs `send`). A stopped unarchived parent
 //! on this Mac is also resumed out of sight (`send::tell_waking`) when
 //! `[sessions] resume_for_sessions_it_started` or `resume_for_any_session` is on, for news that
-//! warrants waking it (`wakes_stopped`: a turn ending, a start that never showed up, or a helper
-//! stopped at another account's usage limit), handing over to any copy Claude Code makes
+//! warrants waking it (`wakes_stopped`: a turn ending or blocked, a start that never showed up, or a
+//! helper stopped at another account's usage limit), handing over to any copy Claude Code makes
 //! (`actions::hand_over`, `went_on_as`); a helper waiting on its user (`OnUser`, `Unstarted`)
 //! already shows in Needs you and doesn't wake a stopped parent. A session waiting on you to
 //! answer a prompt isn't sent anything (what's typed would answer it) and is told once it isn't;
@@ -96,6 +96,9 @@ enum Stand {
     Working,
     /// Waiting on its user, since then.
     OnUser(i64),
+    /// Its provider's safety filter ended its turn then (`Session::blocked`), which no answer of
+    /// its user's gets it past.
+    Blocked(i64),
     /// Not in a turn, its last prompt then.
     Still(i64),
 }
@@ -103,8 +106,11 @@ enum Stand {
 fn stand(s: &Session) -> Stand {
     match s.status {
         Status::Working => Stand::Working,
-        _ if s.waits_on_its_user() => Stand::OnUser(s.status_since.unwrap_or(s.last_activity)),
-        _ => Stand::Still(s.last_prompt_at),
+        _ => match &s.blocked {
+            Some(b) => Stand::Blocked(b.at),
+            None if s.waits_on_its_user() => Stand::OnUser(s.status_since.unwrap_or(s.last_activity)),
+            None => Stand::Still(s.last_prompt_at),
+        },
     }
 }
 
@@ -118,6 +124,11 @@ pub enum News {
     /// Its account hit a usage limit (`Session::limit`), with which limit, when it resets, and
     /// whether Codealong will carry it on once the limit lifts (`SessionLimit::continues`).
     Limited { account: String, limit: String, resets_in: Option<String>, continues: bool },
+    /// Its provider's safety filter ended its turn (`Session::blocked`): whose it was, where that's
+    /// known, and whether what its session sends it still reaches it (`SessionsCfg::blocks`). It
+    /// can't say so itself, its replies being what's blocked, and its user can't answer for it
+    /// either: its session does the part itself, or gives it to another provider's.
+    Blocked { by: Option<String>, reachable: bool },
     /// Started in a terminal some minutes ago, it hasn't made its session yet
     /// (`origins::Pending::stuck`): its terminal likely waits on its user, on what it shows
     /// (`screen`) where that was read.
@@ -173,6 +184,7 @@ pub struct Job {
 
 /// Whether `news` is worth resuming a stopped parent `parent` out of sight for:
 /// - its turn ended (`Ended`): the parent is waiting to read the reply and carry on;
+/// - its provider's safety filter ended it (`Blocked`): the part is the parent's to do or hand on;
 /// - its start never showed up (`Unseen`) or ended before it made its session (`Closed`):
 ///   nothing else tells anyone, and the parent can retry or tell its user;
 /// - its helper stopped at another account's usage limit (`Limited`): the parent can switch
@@ -181,7 +193,7 @@ pub struct Job {
 /// answer, and the parent can't answer for them.
 fn wakes_stopped(news: &News, parent: &Session) -> bool {
     match news {
-        News::Ended | News::Unseen { .. } | News::Closed { .. } => true,
+        News::Ended | News::Blocked { .. } | News::Unseen { .. } | News::Closed { .. } => true,
         News::Limited { account, .. } => parent.account != *account,
         News::OnUser(_) | News::Unstarted { .. } => false,
     }
@@ -534,7 +546,8 @@ impl Reporter {
                 }
                 let Some(was) = self.seen.get(&s.key).copied() else { continue };
                 let news = match (was, at) {
-                    (Stand::Working | Stand::OnUser(_), Stand::Still(_)) => Some(News::Ended),
+                    (was, Stand::Blocked(_)) => news_of_block(board, s).filter(|_| was != at),
+                    (Stand::Working | Stand::OnUser(_) | Stand::Blocked(_), Stand::Still(_)) => Some(News::Ended),
                     (Stand::Still(before), Stand::Still(prompt)) if prompt > before && s.last_activity > prompt => Some(News::Ended),
                     (was, Stand::OnUser(_)) if was != at => match &s.limit {
                         Some(lim) => Some(News::Limited {
@@ -615,18 +628,12 @@ impl Reporter {
             // A helper the user took over (`Helper::yours`) is theirs to talk to, not reporting
             // to its parent; drop any queued turn/wait news for it.
             o.notes.retain(|_, n| {
-                !matches!(n.news, News::Ended | News::OnUser(_) | News::Limited { .. })
+                !matches!(n.news, News::Ended | News::OnUser(_) | News::Limited { .. } | News::Blocked { .. })
                     || board.session(&n.helper).is_some_and(|(_, s)| !s.archived && s.helps_an_agent())
             });
-            // A wait on its user answered while its news was held (gathered, or its session
-            // waiting on you) is no news: it would have its session tell your user of a question
-            // they've answered.
-            o.notes.retain(|_, n| !matches!(n.news, News::OnUser(_) | News::Limited { .. }) || matches!(seen.get(&n.helper), Some(Stand::OnUser(_))));
-            // An ended turn is no longer news once the helper has started another turn (or left
-            // the board): telling its session then would point `session wait` at a turn that's
-            // still running.
-            o.notes.retain(|_, n| !matches!(n.news, News::Ended) || matches!(seen.get(&n.helper), Some(Stand::Still(_))));
-            // Nor is a session that hadn't shown once it has (live or archived).
+            // It may have moved on while its news was held (gathered, or its session waiting on you).
+            o.notes.retain(|_, n| still_stands(&n.news, seen.get(&n.helper)));
+            // A session that hadn't shown is no news once it has (live or archived).
             o.notes.retain(|_, n| {
                 let shown = matches!(n.news, News::Unseen { .. }) && has_shown(&n.helper);
                 if shown && !starts.seen.contains(&n.helper) {
@@ -832,6 +839,11 @@ fn line(n: &Note) -> String {
             let carry = if *continues { " Codealong will carry it on when the limit lifts." } else { "" };
             format!("“{title}” ({key}) stopped at {account}'s {limit}{when}.{carry}")
         }
+        News::Blocked { by, reachable } => {
+            let whose = by.as_deref().map_or("its provider's".to_string(), |by| format!("{by}'s"));
+            let then = if *reachable { "Sent more of the same, it would likely be blocked again" } else { "Messages to it are blocked now" };
+            format!("“{title}” ({key}) was stopped by {whose} safety filter, which ended its turn. What it did before that stands. {then}, so do that part yourself or give it to a helper on another provider.")
+        }
         News::Unstarted { account, place, terminal, minutes, screen: None } => format!(
             "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal may wait on your user on a screen of its own (an update offer, say). Your session shows them it waits on it, and its line under your session's title shows its tab or stops it: tell them."
         ),
@@ -874,7 +886,7 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     let one = |s: &str| -> Option<Part> {
         // The last place one is said that has “title” (key) before it: a key has no spaces or
         // parentheses, and a title, which comes before, may say any of them.
-        let mut ats: Vec<usize> = [") ended its turn", ") waits on your user", ") stopped at "].iter().flat_map(|m| s.match_indices(m).map(|(at, _)| at)).collect();
+        let mut ats: Vec<usize> = [") ended its turn", ") waits on your user", ") stopped at ", ") was stopped by "].iter().flat_map(|m| s.match_indices(m).map(|(at, _)| at)).collect();
         ats.sort_unstable();
         // The key is a `harness:account:id` key right before what happened. A message before
         // 2026-12-05 named it again in the command after the news (`codealong session wait
@@ -901,6 +913,8 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
                     "" => "needs you".to_string(),
                     said => format!("needs you: {said}"),
                 }
+            } else if let Some(filter) = rest.strip_prefix("was stopped by ") {
+                format!("stopped by {}", filter.split(',').next().unwrap_or(filter))
             } else if let Some(limit) = rest.strip_prefix("stopped at ") {
                 let limit = limit.split('.').next().unwrap_or(limit).trim();
                 match limit.strip_suffix(')').and_then(|r| r.rsplit_once(" (resets in ")) {
@@ -997,16 +1011,33 @@ fn route<'a>(board: &'a Board, archived: &crate::archived::ArchivedIndex, key: &
     }
 }
 
+/// Whether a helper that stands `at` still is where `news` had it. A wait on its user they've
+/// answered is no news: it would have its session tell them of a question that's done with. Nor is
+/// an ended turn, or one a safety filter ended, once the helper has started another (or left the
+/// board): `session wait` would then be pointed at a turn that's still running.
+fn still_stands(news: &News, at: Option<&Stand>) -> bool {
+    match news {
+        News::OnUser(_) | News::Limited { .. } => matches!(at, Some(Stand::OnUser(_))),
+        News::Ended => matches!(at, Some(Stand::Still(_))),
+        News::Blocked { .. } => matches!(at, Some(Stand::Blocked(_))),
+        News::Unstarted { .. } | News::Unseen { .. } | News::Closed { .. } => true,
+    }
+}
+
+/// The news of a helper whose provider's safety filter ended its turn (`Session::blocked`).
+fn news_of_block(board: &Board, s: &Session) -> Option<News> {
+    s.blocked.as_ref().map(|b| News::Blocked { by: b.by.clone(), reachable: !board.sessions.blocks(s) })
+}
+
 /// Whether a note is still news as the board has its helper right before it's sent: a helper that
 /// moved on, was archived, or was taken over by the user between `due` and `deliver` isn't
 /// reported with stale news.
 fn still_news(board: &Board, archived: &crate::archived::ArchivedIndex, origins: &Store, n: &Note) -> bool {
     match board.session(&n.helper) {
         Some((_, h)) => match n.news {
-            News::Ended => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::Still(_)),
-            News::OnUser(_) | News::Limited { .. } => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::OnUser(_)),
             News::Unseen { .. } => false,
             News::Unstarted { .. } | News::Closed { .. } => true,
+            _ => !h.archived && h.helps_an_agent() && still_stands(&n.news, Some(&stand(h))),
         },
         None => !matches!(n.news, News::Unseen { .. }) || (!board.loading && !archived.contains(&n.helper) && !origins.seen.contains(&n.helper)),
     }
@@ -1329,6 +1360,44 @@ mod tests {
         for quoting in [format!("Your helper “Ask “x” (codex:codex:other) ended its turn” ({REV}) ended its turn: `codealong session wait {REV}` prints its reply."), format!("Your helper “Ask “x” (codex:codex:other) ended its turn” ({REV}) ended its turn.")] {
             assert_eq!(glance(&quoting).unwrap().parts[0].session.as_ref().map(|n| n.key.as_str()), Some(REV), "{quoting}");
         }
+    }
+
+    /// As it was found (2026-12-29): a helper its provider's filter stopped was said to wait on its
+    /// user, with an error cut off before what mattered, though nobody's answer could take it on.
+    #[test]
+    fn a_helper_its_providers_filter_stopped_is_told_of_as_that_once() {
+        let blocked = |status, at: i64| Session { flagged: true, blocked: Some(crate::model::Blocked { at, by: Some("Google".into()), said: "Blocked by Gemini's filters.".into() }), ..rev(status, 10, at) };
+        let stopped = |reachable| News::Blocked { by: Some("Google".into()), reachable };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20)]), NOW);
+        let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), blocked(Status::Error, 30)]), NOW);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), stopped(false))]);
+        let said = words(&jobs[0].notes);
+        assert_eq!(said, format!("Your helper “Review the diff” ({REV}) was stopped by Google's safety filter, which ended its turn. What it did before that stands. Messages to it are blocked now, so do that part yourself or give it to a helper on another provider."));
+        assert_eq!(glance(&said).unwrap().words(), "“Review the diff” stopped by Google's safety filter");
+        r.told(&jobs[0], true, NOW);
+        // Its user looking at the error isn't its turn ending.
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), blocked(Status::Idle, 30)]), NOW).is_empty());
+        // Sent something by its user and done, it is.
+        assert_eq!(news(&r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 50, 60)]), NOW)), [(BOSS.to_string(), News::Ended)]);
+
+        // One that reads as a finished turn (Claude Code's) is told of the same way, and so is a
+        // bot's session, or one that stopped, which a helper waiting on its user isn't told to.
+        let bots = || Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), n: 1, current: true, ..Default::default() }), ..boss(Status::Idle) };
+        let gone = || Session { live: false, ..boss(Status::Stopped) };
+        for parent in [&boss as &dyn Fn(Status) -> Session, &|_| bots(), &|_| gone()] {
+            let mut r = Reporter::default();
+            r.due(&starts(&[]), &board(vec![parent(Status::Idle), rev(Status::Working, 10, 20)]), NOW);
+            assert_eq!(news(&r.due(&starts(&[]), &board(vec![parent(Status::Idle), blocked(Status::Unread, 30)]), NOW)), [(BOSS.to_string(), stopped(false))]);
+        }
+
+        // With automations let through to flagged sessions, a message would reach it.
+        let mut r = Reporter::default();
+        let open = |s| { let mut b = board(vec![boss(Status::Idle), s]); b.sessions.block_flagged_sessions = false; b };
+        r.due(&starts(&[]), &open(rev(Status::Working, 10, 20)), NOW);
+        let jobs = r.due(&starts(&[]), &open(blocked(Status::Error, 30)), NOW);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), stopped(true))]);
+        assert!(!words(&jobs[0].notes).contains("Messages to it are blocked"));
     }
 
     /// A turn its account's sign-in stopped didn't end: its session hears it waits on its user,

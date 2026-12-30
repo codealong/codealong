@@ -32,6 +32,8 @@ pub struct ThreadInfo {
     pub turn_id: Option<String>,
     /// A recorded provider content-policy error or refusal, kept across later turns.
     pub flagged: bool,
+    /// The one the latest turn ended on (`blocked_of`), kept as `api_error` is.
+    pub blocked: Option<ApiError>,
     pub turn_started_at: Option<i64>,
     pub last_complete_at: Option<i64>,
     /// When its last turn was stopped (`turn_aborted` with `interrupted`) with none started
@@ -1421,6 +1423,17 @@ fn flagged(v: &Value) -> bool {
         && v.pointer("/payload/content").and_then(Value::as_array).is_some_and(|parts| parts.iter().any(|p| p.get("type").and_then(Value::as_str) == Some("refusal")))
 }
 
+/// The content-policy error or refusal an event is (`flagged`), in the provider's words: what the
+/// latest turn ended on, until another starts, is stopped or replies.
+fn blocked_of(v: &Value, at: i64) -> Option<ApiError> {
+    if !flagged(v) {
+        return None;
+    }
+    let refusal = || v.pointer("/payload/content")?.as_array()?.iter().find_map(|p| p.get("refusal")?.as_str().map(String::from));
+    let said = error_message(v).or_else(refusal).unwrap_or_default();
+    Some(ApiError { at, said: crate::util::truncate(said.trim(), 800) })
+}
+
 fn note_cwd(info: &mut ThreadInfo, p: &Value, at: Option<i64>) {
     if let (Some(cwd), Some(at)) = (p.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()), at) {
         info.said_cwd = Some((cwd.to_string(), at));
@@ -1428,8 +1441,11 @@ fn note_cwd(info: &mut ThreadInfo, p: &Value, at: Option<i64>) {
 }
 
 fn apply_event(info: &mut ThreadInfo, v: &Value) {
-    info.flagged |= flagged(v);
     let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms);
+    if let Some(blocked) = blocked_of(v, ts.unwrap_or(info.last_ts)) {
+        info.flagged = true;
+        info.blocked = Some(blocked);
+    }
     super::background::step(&mut info.terminals, v, ts);
     if let Some(t) = ts {
         info.last_ts = info.last_ts.max(t);
@@ -1469,6 +1485,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.interrupted_at = None;
             info.last_error = None;
             info.api_error = None;
+            info.blocked = None;
         }
         "task_complete" => {
             info.turn_open = false;
@@ -1483,6 +1500,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
                 info.last_agent_tail = Some(crate::util::tail(m, 600));
                 info.last_error = None;
                 info.api_error = None;
+                info.blocked = None;
             }
         }
         "turn_aborted" => {
@@ -1493,6 +1511,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.interrupted_at = ts.filter(|_| payload.get("reason").and_then(Value::as_str) == Some("interrupted"));
             info.last_error = None;
             info.api_error = None;
+            info.blocked = None;
         }
         "error" => {
             if !is_local_error(v) {
@@ -1555,6 +1574,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             } else if prose_of(v).is_some_and(|(you, _)| !you) && super::aside::of(payload, 0).is_none() {
                 info.last_error = None;
                 info.api_error = None;
+                info.blocked = None;
             }
             info.pending_approval = None;
             clear_completed_sleep(info, kind, payload);
@@ -1737,6 +1757,18 @@ mod tests {
         for v in parse_events(text) {
             apply_event(info, &v);
         }
+    }
+
+    #[test]
+    fn a_turn_a_content_policy_ended_says_so_until_another_starts() {
+        let error = r#"{"timestamp":"2026-12-20T10:00:06.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"cyber_policy","message":"This request was blocked by our cyber policy."}}"#;
+        let started = r#"{"timestamp":"2026-12-20T10:05:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}"#;
+        let mut info = ThreadInfo::default();
+        apply_events(&mut info, error);
+        assert_eq!(info.blocked, Some(ApiError { at: parse_rfc3339_ms("2026-12-20T10:00:06.000Z").unwrap(), said: "This request was blocked by our cyber policy.".into() }));
+        assert!(info.flagged && info.api_error.is_none());
+        apply_events(&mut info, started);
+        assert!(info.flagged && info.blocked.is_none(), "the flag stays, the block is behind it");
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::registry::{INPUT_NEEDED, PERMISSION_PROMPT};
 use super::{session_mode, RegistryEntry, Shell, TranscriptInfo};
 use crate::board::{self, StatusFacts, BACKGROUND_QUIET_MS, HELD_MESSAGE, TASK_ENDED_SHOWN_MS};
 use crate::config::AccountCfg;
-use crate::model::{short_id, BackgroundTask, ConnectionLost, ContextUse, Harness, Session, SignedOut, Status, Surface};
+use crate::model::{short_id, BackgroundTask, Blocked, BlockedReplies, ConnectionLost, ContextUse, Harness, Session, SignedOut, Status, Surface};
 use crate::util::DAY_MS;
 
 /// A Bash call can't run past 10 minutes, so a Claude session that has said busy this long with
@@ -251,6 +251,8 @@ pub fn claude_session(
     // A sign-in turned down, which only a sign-in mends; whether Codealong carries it on once
     // there's one is the engine's to say (`engine::with_sign_ins`).
     let signed_out = tr.and_then(|t| t.signed_out.clone()).filter(|_| !in_turn).map(|e| SignedOut { at: e.at, said: e.said, continues: false });
+    // A refusal it ended on; while it's told to go on after one, its turn runs.
+    let blocked = tr.and_then(|t| t.blocked.clone()).filter(|_| !in_turn).map(|e| Blocked { at: e.at, said: e.said, by: None });
     // Its process went away partway through a turn: its terminal closed, the Mac restarted, it
     // was killed. Read only for terminal sessions (background jobs too), whose turns were checked
     // to end the ways `transcript::turn_step` knows; the Claude app restarts its own sessions.
@@ -333,7 +335,7 @@ pub fn claude_session(
     let held = tr.filter(|_| reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting"))).map(TranscriptInfo::held).unwrap_or_default();
     let turn_open = !left_running && agents.is_empty() && reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting" | "blocked" | "shell"));
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &id);
-    Some(board::finalize_session(
+    Some(crate::harness::settle_blocks(board::finalize_session(
         Session {
             resume_command: Some(format!("{} --resume {}", account.command(), id)),
             surface,
@@ -375,6 +377,8 @@ pub fn claude_session(
             cut_off,
             turn_open,
             flagged: tr.is_some_and(|t| t.flagged),
+            blocked,
+            blocked_replies: tr.map(|t| BlockedReplies { times: t.refusals.times, switched_to: t.refusals.switched_to.clone(), by: None }),
             model: tr.and_then(|t| t.model.clone()),
             effort: tr.and_then(|t| t.effort.clone()),
             mode: tr.and_then(|t| t.permission_mode.as_deref()).and_then(session_mode),
@@ -390,7 +394,7 @@ pub fn claude_session(
         facts,
         &title,
         action,
-    ))
+    )))
 }
 
 #[cfg(test)]
@@ -579,6 +583,22 @@ mod tests {
         assert_eq!((ended.status, ended.connection_lost), (Status::Unread, Some(ConnectionLost { at: NOW - 10, continues: false })));
         let busy = s("busy");
         assert_eq!((busy.status, busy.connection_lost), (Status::Working, None));
+    }
+
+    #[test]
+    fn a_turn_its_provider_blocked_says_so_and_one_it_went_on_after_says_how_often() {
+        let a = acct("claude");
+        let s = |t: &TranscriptInfo, status: &str| claude_session(&a, Some(&reg(status, NOW - 10)), Some(t), 0, NOW, &Quiet::default()).unwrap();
+        let t = TranscriptInfo { flagged: true, blocked: Some(crate::model::ApiError { at: NOW - 10, said: "Opus 5.6 can't help with this.".into() }), refusals: super::super::refusals::Refusals { times: 2, ..Default::default() }, ..tr() };
+        let ended = s(&t, "idle");
+        assert_eq!(ended.blocked, Some(Blocked { at: NOW - 10, by: Some("Anthropic".into()), said: "Opus 5.6 can't help with this.".into() }));
+        assert_eq!((ended.flagged, ended.blocked_replies.is_some(), ended.api_error.is_some()), (true, false, false));
+        // While it's told to go on, its turn runs.
+        assert_eq!(s(&t, "busy").blocked, None);
+        let went_on = TranscriptInfo { flagged: false, blocked: None, ..t };
+        let got_past = s(&went_on, "idle");
+        assert_eq!((got_past.flagged, got_past.blocked_replies), (false, Some(BlockedReplies { by: Some("Anthropic".into()), times: 2, switched_to: None })));
+        assert_eq!(s(&tr(), "idle").blocked_replies, None);
     }
 
     /// As it was found (2026-12-27): the network dropped, and a turn that had left a command running

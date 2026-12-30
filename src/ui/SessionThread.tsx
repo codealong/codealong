@@ -86,6 +86,7 @@ import { rewindTitle } from './EditFrom';
 import { PicturesOf } from './LocalImage';
 import { FollowUpContext } from './Markdown';
 import { AwayLine, LastWords, useCutOff } from './AwayLine';
+import { BlockedNote } from './BlockedNote';
 import { GROWS_ITSELF, ThreadGrows } from './SentFiles';
 import { Button, cx, Icon, Rich } from './primitives';
 import { needOf } from '../lanes';
@@ -1024,6 +1025,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, away
     }
     const it = r.item;
     if (it.kind === 'tool') return calls(inBox(it) ? null : <ToolLine item={it} result={r.result} state={stateOf(it)} compact={compactTools} onOpen={askHere} />);
+    if (it.kind === 'note' && it.blocked) return <BlockedNote key={keyOf(it)} items={items} item={it} times={r.times} working={s.status === 'working'} />;
     if (it.kind === 'note') {
       // Where the turn was stopped stands out: otherwise only the call it cut short,
       // marked failed, said so.

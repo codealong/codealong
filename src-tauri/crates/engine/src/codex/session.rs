@@ -5,7 +5,7 @@ use super::rollout::{format_sleep_duration, SleepCall};
 use super::ThreadInfo;
 use crate::board::{self, StatusFacts, TASK_ENDED_SHOWN_MS};
 use crate::config::AccountCfg;
-use crate::model::{BackgroundTask, ConnectionLost, ContextUse, Harness, OriginHow, Session, SessionOrigin, Status, Surface};
+use crate::model::{BackgroundTask, Blocked, ConnectionLost, ContextUse, Harness, OriginHow, Session, SessionOrigin, Status, Surface};
 use crate::util::DAY_MS;
 
 /// A Codex turn with no events for this long is treated as interrupted.
@@ -132,7 +132,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         (Surface::Cli, None) => "resume",
     };
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &th.id);
-    Some(board::finalize_session(
+    Some(crate::harness::settle_blocks(board::finalize_session(
         Session {
             surface,
             live: (th.turn_open && fresh && cut_off.is_none()) || terminal.is_some(),
@@ -169,6 +169,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             branch: th.branch.clone(),
             origin: codex_origin(account, th),
             flagged: th.flagged,
+            blocked: th.blocked.as_ref().filter(|_| !th.turn_open && cut_off.is_none()).map(|e| Blocked { at: e.at, said: e.said.clone(), by: None }),
             model: th.model.clone(),
             effort: th.effort.clone(),
             mode: th.mode.clone(),
@@ -187,7 +188,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         facts,
         &title,
         action,
-    ))
+    )))
 }
 
 #[cfg(test)]

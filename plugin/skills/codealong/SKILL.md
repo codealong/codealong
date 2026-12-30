@@ -383,7 +383,10 @@ take a go-ahead in it as theirs, for what it says and no more.
   limit: don't retry or start other sessions on that account until it resets. When the news says
   Codealong will carry it on when the limit lifts, don't start a replacement helper or schedule a
   retry — let the original helper resume on its own, or both will run. Tell your user, or use
-  another account if one is allowed and Codealong won't carry it on.
+  another account if one is allowed and Codealong won't carry it on. One stopped by its provider's
+  safety filter can't go on, and nothing you or your user send it will help: read what it did
+  (`codealong session transcript <key>`), do the part that's left yourself or start a helper on
+  another provider with it, tell your user which part that was, and mark it done.
 - When it changes nothing for you (you'd seen it already, say), end your turn with `codealong
   session seen me --note "<what it came to>"`, so your user isn't left a turn to read.
 
@@ -819,7 +822,7 @@ user's sessions with nothing tying them to yours.
 - `codealong session wait <key>` waits for its turn to end and prints its reply (`reply`), or
   comes back early when it waits on your user (`waitsOnUser`, with what it waits on in
   `excerpt`): tell your user, then wait again with `--until-done`, which waits through it to
-  the turn's end. In Claude Code, run the wait in the background
+  the turn's end. `blocked` says its provider's safety filter ended the turn. In Claude Code, run the wait in the background
   so you're told when it's done. To ask it more, `session send <key>` and wait again with
   `--since` the time you sent (epoch ms), or `--since-file` a file you wrote it to as you sent
   (`date +%s000 > <file>`). A helper that runs in Codealong itself (a Codex one, usually) is

@@ -754,6 +754,11 @@ pub struct Item {
     /// knows. A device from before it shows it as any other note.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
+    /// Its provider's safety filter blocked a reply here: a note says so where the agent was told
+    /// to try again, and what's left of a reply it blocked, or the error that ended the turn, is
+    /// marked with it. A device from before it shows a note as any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<BlockedReply>,
     /// The questions a call asks you (Claude Code's `AskUserQuestion`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
@@ -777,6 +782,19 @@ pub struct Item {
     /// Where its line starts in the record (or its message number); with `n`, unique in the session.
     pub cursor: u64,
     pub n: u32,
+}
+
+/// A reply a provider's safety filter blocked (`Item::blocked`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedReply {
+    /// The company whose filter it was ("Google"), where the session's model says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The model its harness switched it to after, by its id, where it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_to: Option<String>,
 }
 
 /// Files a tool call handed you, which its line in the conversation lists for you to open.
@@ -1704,9 +1722,9 @@ mod tests {
     fn a_page_reads_back_what_it_wrote() {
         let page = Page {
             items: vec![
-                Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
-                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), about: Some("Run the parser's tests".into()), output: Some("ok".into()), output_clipped: true, failed: false, fork_after_turn: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false, preview: None }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
-                Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
+                Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: false, blocked: None, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
+                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), about: Some("Run the parser's tests".into()), output: Some("ok".into()), output_clipped: true, failed: false, fork_after_turn: false, withdrawn: false, stop: false, blocked: None, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false, preview: None }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
+                Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: false, blocked: None, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
                 Item {
                     at: 5,
                     kind: "codealong".into(),
@@ -1729,6 +1747,7 @@ mod tests {
                     fork_after_turn: false,
                     withdrawn: false,
                     stop: false,
+                    blocked: None,
                     questions: Vec::new(),
                     answers: Default::default(),
                     link: None,
@@ -1737,7 +1756,7 @@ mod tests {
                     cursor: 380,
                     n: 0,
                 },
-                Item { at: 4, kind: "note".into(), text: "Stopped from Codealong (your phone)".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: true, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 360, n: 0 },
+                Item { at: 4, kind: "note".into(), text: "Stopped from Codealong (your phone)".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, fork_after_turn: false, withdrawn: false, stop: true, blocked: None, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 360, n: 0 },
             ],
             before: Some(0),
             after: 400,

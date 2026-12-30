@@ -266,6 +266,8 @@ pub struct Conversation {
     pub mode: Option<SessionMode>,
     /// Its latest turn ended on an error (`turn_failed`).
     pub failed: Option<Failed>,
+    /// Its provider's safety filter ended a turn of it, its latest or one before.
+    pub flagged: bool,
     /// The model its latest turn ran on, as `--model` takes it (`turn_model`).
     pub model: Option<String>,
     /// The parent conversation's ID for a nested subagent conversation.
@@ -529,6 +531,30 @@ const CONNECTION_LOST: &[&str] = crate::util::GO_CONNECTION_LOST;
 /// refused").
 const REFUSED: &str = "connection refused";
 
+/// What `agy` says of a reply its provider's safety filter blocked. The model is told so in an
+/// error note and asked for another ("A response attempt was blocked by content safety filters",
+/// then "Please provide a response that complies with content policies, or briefly explain to the
+/// user why you cannot help with this request"), which is in the transcript too. Blocked five times
+/// running, the turn ends on a note of its own, which isn't: "agent executor error: generating and
+/// executing: A response attempt was blocked by content safety filters: This request was blocked by
+/// Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or
+/// biology-related queries. …", then "Output retries exhausted after 4 attempts" (both on
+/// 2026-12-29).
+const BLOCKED: &str = "blocked by content safety filters";
+
+/// Whether what an error note told the model is that its reply was blocked (`BLOCKED`).
+fn says_blocked(note: &str) -> bool {
+    note.lines().next().is_some_and(|l| l.trim_end().ends_with(BLOCKED))
+}
+
+/// Why a turn's replies were blocked, from the error it ended on: the provider's own words, without
+/// `agy`'s around them, nor the sentence that only links to its feedback form and policies.
+fn blocked_words(error: &str) -> String {
+    let said = error.rsplit_once(&format!("{BLOCKED}: ")).map_or(error, |(_, said)| said);
+    let said = ["\nOutput retries exhausted", " You can ["].iter().fold(said, |said, end| said.split(end).next().unwrap_or(said));
+    crate::util::truncate(crate::util::strip_links(said).trim(), 800)
+}
+
 /// How a failed turn's line starts when its request to the API failed (`failed_of`).
 const REQUEST_FAILED: &str = "Its request to the API failed: ";
 
@@ -552,6 +578,8 @@ pub enum FailedOn {
     /// context deadline exceeded" in its log), and the next renewal went through within 26 seconds
     /// to two minutes, the account signed in all along.
     SignIn,
+    /// The provider's safety filter blocked its replies until `agy` gave up (`BLOCKED`).
+    Blocked,
     /// Anything else: on 2026-10-15 a 404 for the model ("models/barium-b-agy is not found"),
     /// which the same prompt sent again got past.
     Other,
@@ -563,7 +591,7 @@ pub struct Failed {
     pub on: FailedOn,
     /// When the note was written.
     pub at: i64,
-    /// What went wrong, in a line.
+    /// What went wrong, in a line; for a blocked turn, all its provider said.
     pub said: String,
 }
 
@@ -584,6 +612,9 @@ fn failed_of(payload: &[u8]) -> Option<(FailedOn, String)> {
         // Google's first sentence says it; the rest is for whoever wrote the client.
         let said = error.split(". ").next().filter(|s| !s.is_empty()).unwrap_or(&for_you);
         return Some((FailedOn::SignIn, one_line(said, 140)));
+    }
+    if error.contains(BLOCKED) {
+        return Some((FailedOn::Blocked, blocked_words(&error)));
     }
     if CONNECTION_LOST.iter().chain(&[REFUSED]).any(|w| error.ends_with(w)) {
         // Go's words for the loss are the error's last part ("broken pipe").
@@ -2367,6 +2398,21 @@ mod tests {
         assert!(ends_turn(None));
     }
 
+    const FILTERED: &str = "agent executor error: generating and executing: A response attempt was blocked by content safety filters: This request was blocked by Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or biology-related queries. Please try rephrasing your prompt. You can [send feedback](https://aistudio.google.com/docs/troubleshooting#file-bug) or read more about [our policies here](https://policies.google.com/terms/generative-ai/use-policy).\nOutput retries exhausted after 4 attempts";
+    const RETRY_ASKED: &str = "A response attempt was blocked by content safety filters\nPlease provide a response that complies with content policies, or briefly explain to the user why you cannot help with this request";
+
+    /// In the transcript the notes it goes on after are `ERROR_MESSAGE` steps, led by "Error: ".
+    #[test]
+    fn replies_blocked_since_your_last_prompt_are_counted_and_noted() {
+        let line = |i: i64, source: &str, kind: &str, content: &str| serde_json::json!({ "step_index": i, "source": source, "type": kind, "status": "DONE", "created_at": "2026-12-20T10:00:00Z", "content": content });
+        let note = |i: i64| line(i, "SYSTEM", "ERROR_MESSAGE", &format!("Error: {RETRY_ASKED}"));
+        let lines = [line(0, "USER_EXPLICIT", "USER_INPUT", "Check the form"), note(1), line(2, "USER_EXPLICIT", "USER_INPUT", "And the parser"), note(3), note(4), line(5, "SYSTEM", "ERROR_MESSAGE", "Error: The stream was interrupted."), line(6, "MODEL", "PLANNER_RESPONSE", "Both hold up.")];
+        let text = |n: usize| lines[..n].iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+        assert_eq!([2, 3, 7].map(|n| tail_of(&text(n), None).blocked), [1, 0, 2]);
+        let marked: Vec<(&str, bool)> = lines.iter().flat_map(|v| conversation_items(v, 0)).map(|i| (i.kind, i.blocked.is_some())).collect();
+        assert_eq!(marked, [("you", false), ("note", true), ("you", false), ("note", true), ("note", true), ("note", false), ("agent", false)]);
+    }
+
     /// The notes that ended turns on this Mac (2026-10-14 and 15), with other addresses.
     #[test]
     fn a_failed_turns_note_says_why() {
@@ -2400,6 +2446,10 @@ mod tests {
         // Any other request's cause is said whole, where the address it went to would take the line.
         let tls = error_note("agent executor error: request failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse\": tls: failed to verify certificate", Some(TERMINATED));
         assert_eq!(failed_of(&tls), Some((FailedOn::Other, "Its request to the API failed: tls: failed to verify certificate".to_string())));
+        // Its replies blocked until it gave up (2026-12-29): all the provider said, and none of
+        // `agy`'s own words around it.
+        assert_eq!(failed_of(&error_note(FILTERED, Some(TERMINATED))), Some((FailedOn::Blocked, "This request was blocked by Gemini's filters. They can occasionally trigger by mistake on safe coding, security, or biology-related queries. Please try rephrasing your prompt.".to_string())));
+        assert_eq!(failed_of(&error_note(RETRY_ASKED, None)), None, "one it's asked to try again after ends nothing");
         // As an API error, the cause alone.
         assert_eq!(api_error_words("Its request to the API failed: broken pipe"), "broken pipe");
         assert_eq!(api_error_words(missing), missing);

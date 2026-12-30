@@ -4,7 +4,8 @@
 use super::{api_error_words, cli_command, cycled_modes, permission_mode, session_mode, Conversation, FailedOn, Process};
 use crate::board::{self, StatusFacts, BACKGROUND_QUIET_MS};
 use crate::config::AccountCfg;
-use crate::model::{ApiError, ConnectionLost, Harness, Session, SessionLimit, SignedOut, Status, Surface};
+use crate::model::{ApiError, Blocked, BlockedReplies, ConnectionLost, Harness, Session, SessionLimit, SignedOut, Status, Surface};
+use crate::util::one_line;
 
 /// An Antigravity conversation that says it's busy but hasn't changed for this long isn't.
 const ANTIGRAVITY_STALE_MS: i64 = 30 * 60 * 1000;
@@ -16,8 +17,8 @@ const ANTIGRAVITY_STALE_MS: i64 = 30 * 60 * 1000;
 /// quiet when nothing has been written for a while. A step whose permission prompt is up needs
 /// you. A turn that ended on an error says why, by the note it ended with: a lost connection
 /// (which the engine may carry on, `engine::with_connections`), the account's quota, its sign-in
-/// turned down (`engine::with_sign_ins` may carry that on), or anything else, which shows as an
-/// error until it's seen.
+/// turned down (`engine::with_sign_ins` may carry that on), its provider's safety filter, or
+/// anything else. The last two show as an error until it's seen.
 #[cfg(test)]
 pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Option<&Process>, app_running: bool, seen_at: i64, now: i64) -> Option<Session> {
     antigravity_session_for(account, c, process, app_running, seen_at, now, false)
@@ -70,8 +71,10 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
     });
     let connection_lost = failed.filter(|f| f.on == FailedOn::Connection).map(|f| ConnectionLost { at: f.at, continues: false });
     let signed_out = failed.filter(|f| f.on == FailedOn::SignIn).map(|f| SignedOut { at: f.at, said: f.said.clone(), continues: false });
-    // What went wrong, but for a quota's refusal, which is its limit, and a sign-in's.
-    let api_error = failed.filter(|f| !matches!(f.on, FailedOn::Quota { .. } | FailedOn::SignIn)).map(|f| ApiError { at: f.at, said: api_error_words(&f.said).to_string() });
+    let blocked = failed.filter(|f| f.on == FailedOn::Blocked).map(|f| Blocked { at: f.at, said: f.said.clone(), by: None });
+    // What went wrong, but for a quota's refusal, which is its limit, a sign-in's and a safety
+    // filter's.
+    let api_error = failed.filter(|f| !matches!(f.on, FailedOn::Quota { .. } | FailedOn::SignIn | FailedOn::Blocked)).map(|f| ApiError { at: f.at, said: api_error_words(&f.said).to_string() });
     // A lost connection or a sign-in turned down reads as a finished turn, as Claude Code's does: it
     // says so beside it.
     let facts = StatusFacts { error: failed.is_some_and(|f| !matches!(f.on, FailedOn::Connection | FailedOn::SignIn)), ..base_facts };
@@ -83,7 +86,7 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
         Status::Working if background.is_some() => background.map(|b| board::waiting_on_background(Some(&b.command))),
         Status::Working => c.tail.last_tool.clone().or_else(|| c.preview.clone()),
         // What went wrong, where the reply before it would read as the turn's end.
-        _ => failed.map(|f| f.said.clone()).or_else(|| c.tail.last_text.clone()).or_else(|| c.preview.clone()),
+        _ => failed.map(|f| one_line(&f.said, 140)).or_else(|| c.tail.last_text.clone()).or_else(|| c.preview.clone()),
     };
     // Its terminal, when it's the command line's own UI rather than a print run.
     let terminal = process.filter(|p| p.terminal).map(|p| p.pid);
@@ -112,7 +115,7 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
         _ => m,
     });
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &c.id);
-    Some(board::finalize_session(
+    Some(crate::harness::settle_blocks(board::finalize_session(
         Session {
             surface: if c.cli { Surface::Cli } else { Surface::App },
             live: matches!(status, Status::Working | Status::Needs) || process.is_some(),
@@ -140,12 +143,15 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
             connection_lost,
             signed_out,
             api_error,
+            flagged: c.flagged,
+            blocked,
+            blocked_replies: Some(BlockedReplies { times: c.tail.blocked, ..Default::default() }),
             ..known
         },
         facts,
         &title,
         action,
-    ))
+    )))
 }
 
 #[cfg(test)]
@@ -351,6 +357,19 @@ mod tests {
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.limit.is_none(), s.excerpt.as_deref()), (Status::Error, true, Some("NOT_FOUND (code 404): models/barium-b-agy is not found")));
         assert_eq!(antigravity_session(&a, &c, Some(&ui), false, NOW, NOW).unwrap().status, Status::Idle);
+        // Its provider's safety filter: an error that says whose, which flags it and isn't one to try
+        // again at a click.
+        let other = c.failed.replace(Failed { on: FailedOn::Blocked, at: NOW - 1_000, said: "This request was blocked by Gemini's filters.".into() });
+        (c.flagged, c.tail.blocked) = (true, 4);
+        c.model = Some("gemini-4-neon-xhigh".into());
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
+        assert_eq!((s.status, s.flagged, s.api_error.is_some(), s.blocked_replies.is_some()), (Status::Error, true, false, false));
+        assert_eq!(s.blocked, Some(Blocked { at: NOW - 1_000, by: Some("Google".into()), said: "This request was blocked by Gemini's filters.".into() }));
+        // Four blocked that it went on from flag nothing.
+        (c.failed, c.flagged) = (None, false);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
+        assert_eq!((s.flagged, s.blocked.is_some(), s.blocked_replies), (false, false, Some(BlockedReplies { by: Some("Google".into()), times: 4, switched_to: None })));
+        (c.failed, c.tail.blocked) = (other, 0);
         // Its terminal closed, and another `agy` put back an older copy of its row: the note says
         // when it failed, which you haven't seen.
         let restored = Conversation { last_modified: NOW - 30_000, ..c.clone() };

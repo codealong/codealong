@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
 
-use super::{ends_turn, first_request, mode_of, model_of, step_began, tail, transcript_file, turn_failed, Conversation, Failed, SessionMode, STEP_CANCELED, STEP_DONE, STEP_ENDS_TURN, STEP_ERROR, STEP_UNDER_WAY, STEP_USER_INPUT, STEP_WAITING};
+use super::{ends_turn, first_request, mode_of, model_of, step_began, tail, transcript_file, turn_failed, Conversation, Failed, FailedOn, SessionMode, STEP_CANCELED, STEP_DONE, STEP_ENDS_TURN, STEP_ERROR, STEP_UNDER_WAY, STEP_USER_INPUT, STEP_WAITING};
 
 /// Minimum time since a file's last modification before its size + mtime is trusted to reuse
 /// cached data, avoiding missed writes within filesystem mtime granularity.
@@ -30,6 +30,8 @@ pub(super) struct DbSnapshot {
     pub prompted_at: Option<i64>,
     /// `None` when the `steps` table has no rows.
     pub latest_step: Option<(Option<i64>, Option<Failed>)>,
+    /// A turn ended on its provider's safety filter (`Conversation::flagged`).
+    pub flagged: bool,
     pub model: Option<String>,
     pub step_under_way: bool,
     pub waiting: bool,
@@ -61,7 +63,16 @@ pub(super) fn read_db_snapshot(dir: &Path, id: &str, written: i64, want_steps_no
 
     let model = db.query_row("SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1", [], |r| r.get::<_, Vec<u8>>(0)).ok().and_then(|row| model_of(&row));
 
-    Some(DbSnapshot { mode, prompted_at, latest_step, model, step_under_way, waiting, turn_ended })
+    Some(DbSnapshot { mode, prompted_at, latest_step, flagged: blocked_a_turn(&db), model, step_under_way, waiting, turn_ended })
+}
+
+/// Whether an error note of the conversation's says its provider's safety filter ended a turn. The
+/// notes are few, and `agy` keeps an index of steps by type: 2 ms in its largest database here (126
+/// MB, 7,298 steps).
+fn blocked_a_turn(db: &Connection) -> bool {
+    let Ok(mut query) = db.prepare("SELECT step_payload FROM steps WHERE step_type = ?1 AND status = ?2") else { return false };
+    let blocked = |payload: Vec<u8>| turn_failed(&payload, 0).is_some_and(|f| f.on == FailedOn::Blocked);
+    query.query_map([STEP_ERROR, STEP_DONE], |r| r.get(0)).is_ok_and(|rows| rows.flatten().any(blocked))
 }
 
 /// Active step status and latest step's turn-ending state alone (for a running conversation whose
@@ -205,6 +216,7 @@ impl ConvCache {
             c.prompted_at = o.prompted_at;
             c.latest_step_at = o.latest_step_at;
             c.failed = o.failed.clone();
+            c.flagged = o.flagged;
             c.model = o.model.clone();
             if want_steps_now {
                 (c.step_under_way, c.waiting, c.turn_ended) = (o.step_under_way, o.waiting, o.turn_ended);
@@ -231,6 +243,7 @@ impl ConvCache {
             let behind = kept.is_some_and(|kept| read.is_none() || at.is_some_and(|at| at < kept));
             c.failed = if behind { old.and_then(|o| o.failed.clone()) } else { read.and_then(|(_, failed)| failed.clone()) };
             c.latest_step_at = at.max(kept);
+            c.flagged = snap.as_ref().is_some_and(|s| s.flagged) || old.is_some_and(|o| o.flagged);
             c.read_again |= behind;
             c.model = snap.as_ref().and_then(|s| s.model.clone());
             if let Some(s) = snap.as_ref().filter(|_| want_steps_now) {
@@ -341,6 +354,31 @@ mod tests {
         assert_eq!(snap.latest_step, Some((Some(1_700_000_009_000), None)));
 
         assert!(read_db_snapshot(&dir, "missing", 0, true).is_none());
+    }
+
+    /// The note a blocked turn ended on is behind the conversation once it goes on, and still flags
+    /// it.
+    #[test]
+    fn a_turn_a_safety_filter_ended_flags_the_conversation_for_good() {
+        let dir = crate::fixtures::scratch("agy-cache-flagged");
+        std::fs::create_dir_all(dir.join("conversations")).unwrap();
+        let db = Connection::open(dir.join("conversations/c1.db")).unwrap();
+        db.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);").unwrap();
+        let note = |error: &str, for_you: Option<&str>| {
+            let mut said = for_you.map(|w| msg(&[(1, w.as_bytes().to_vec())])).unwrap_or_default();
+            said.extend(msg(&[(2, error.as_bytes().to_vec())]));
+            msg(&[(24, msg(&[(3, said)]))])
+        };
+        let put = |idx: i64, kind: i64, payload: Vec<u8>| db.execute("INSERT INTO steps VALUES (?1, ?2, ?3, ?4)", rusqlite::params![idx, kind, STEP_DONE, payload]).unwrap();
+        let read = || read_db_snapshot(&dir, "c1", 999, false).unwrap();
+        put(0, STEP_ERROR, note("A response attempt was blocked by content safety filters", None));
+        assert!(!read().flagged, "one it's asked to try again after");
+        put(1, STEP_ERROR, note("agent executor error: A response attempt was blocked by content safety filters: Blocked.", Some("Agent execution terminated due to error.")));
+        let snap = read();
+        assert!(snap.flagged && snap.latest_step.unwrap().1.is_some_and(|f| f.on == FailedOn::Blocked));
+        put(2, 15, Vec::new());
+        let snap = read();
+        assert!(snap.flagged && snap.latest_step.unwrap().1.is_none());
     }
 
     #[test]

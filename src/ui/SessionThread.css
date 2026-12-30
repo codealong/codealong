@@ -61,6 +61,24 @@
   color: var(--attn);
   background: var(--attn-tint);
 }
+/* A reply its provider's safety filter blocked: quiet where its agent went on, an alert where it
+   ended the turn. */
+.ca-thread-note.is-blocked {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-2);
+}
+.ca-thread-note.is-blocked > .ca-icon {
+  color: var(--attn);
+}
+.ca-thread-note.is-blocked.is-ended,
+.ca-thread-note.is-blocked.is-ended > .ca-icon {
+  color: var(--alert);
+}
+.ca-thread-note.is-blocked.is-ended {
+  background: var(--alert-tint);
+}
 .ca-thread-said {
   display: grid;
   gap: var(--space-1);

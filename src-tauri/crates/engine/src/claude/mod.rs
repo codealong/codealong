@@ -34,6 +34,7 @@ mod pkill;
 mod privacy;
 mod reader;
 mod questions;
+mod refusals;
 mod registry;
 mod routes;
 mod seed;

@@ -1174,6 +1174,42 @@ account: string,
  */
 output: number, };
 
+export type Blocked = { 
+/**
+ * When the turn ended.
+ */
+at: number, 
+/**
+ * The company whose filter it was ("Google"), where the session's model says.
+ */
+by?: string | null, 
+/**
+ * Why, in the harness's words, whole ("This request was blocked by Gemini's filters. They can
+ * occasionally trigger by mistake…").
+ */
+said: string, };
+
+export type BlockedReplies = { 
+/**
+ * The company whose filter it was, where the session's model says.
+ */
+by?: string | null, times: number, 
+/**
+ * The model its harness switched it to so that it could go on, by its id
+ * (`claude-opus-4-8`), where it did.
+ */
+switchedTo?: string | null, };
+
+export type BlockedReply = { 
+/**
+ * The company whose filter it was ("Google"), where the session's model says.
+ */
+by?: string | null, 
+/**
+ * The model its harness switched it to after, by its id, where it did.
+ */
+switchedTo?: string | null, };
+
 export type Board = { generatedAt: number, 
 /**
  * Which of the engine's published boards it is, counted from 1 at launch; 0 for one never
@@ -7592,10 +7628,22 @@ signedOut?: SignedOut | null,
  */
 cutOff?: number, 
 /**
- * A provider refusal or content-policy error was recorded in this conversation. Kept
- * across later turns; absent on older peers.
+ * Its provider's safety filter ended a turn of this conversation: a refusal or content-policy
+ * error its harness recorded and didn't get past. Kept across later turns; absent on older
+ * peers. A reply blocked that its agent went on from is `blocked_replies` instead.
  */
 flagged?: boolean, 
+/**
+ * Its last turn ended because its provider's safety filter blocked its reply, and nothing has
+ * been said since. Not an `api_error`: the same request would be blocked again, so it isn't
+ * one to try again at a click. None from machines before 2026-12-29.
+ */
+blocked?: Blocked | null, 
+/**
+ * Replies its provider's safety filter blocked since your last prompt, which its agent went
+ * on from by itself. None from machines before 2026-12-29.
+ */
+blockedReplies?: BlockedReplies | null, 
 /**
  * The model it's on, as its harness names it (`claude-opus-5-5`, `gpt-5.5`): the one its
  * latest reply came from, or one it was switched to since. None where the harness doesn't
@@ -9558,6 +9606,12 @@ withdrawn?: boolean,
  * knows. A device from before it shows it as any other note.
  */
 stop?: boolean, 
+/**
+ * Its provider's safety filter blocked a reply here: a note says so where the agent was told
+ * to try again, and what's left of a reply it blocked, or the error that ended the turn, is
+ * marked with it. A device from before it shows a note as any other.
+ */
+blocked?: BlockedReply | null, 
 /**
  * The questions a call asks you (Claude Code's `AskUserQuestion`).
  */

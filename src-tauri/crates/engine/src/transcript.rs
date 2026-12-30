@@ -172,6 +172,10 @@ pub struct Item {
     /// stopped it when Codealong did (stops.rs `attribute`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
+    /// Its provider's safety filter blocked a reply here (`codealong_peer::api::Item::blocked`):
+    /// whose it was is filled in from the session's model (`whose_filter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<codealong_peer::api::BlockedReply>,
     /// A prompt the session took in while its turn went on, rather than one that began a turn: a
     /// message sent while it worked, which Claude Code hands to the turn (`queued_command`,
     /// claude/conversation.rs). The engine's alone (a bot's conversation, bots/voice.rs `turns`):
@@ -260,6 +264,7 @@ pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: 
     let ctx = Ctx::of(&account);
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, s, before, limit)?;
+    whose_filter(&mut page, s);
     let from_start = page.before.is_none() && a.copies().and_then(|c| c.copy_starts(&ctx, s)).is_none();
     files_from(&mut page, &s.cwd, &s.key);
     Ok(shown(page, key, from_start))
@@ -476,6 +481,7 @@ fn recorded_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session)
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
     files_from(&mut page, &s.cwd, &s.key);
+    whose_filter(&mut page, &s);
     page.before = match page.before {
         Some(at) => Some(back * EARLIER + at),
         // At the start of its record: on back, in the one it was copied from.
@@ -577,9 +583,18 @@ pub fn newer_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg:
     let ctx = Ctx::of(&account);
     let a = adapter(s.harness);
     let mut page = a.conversation_after(&ctx, s, after)?;
+    whose_filter(&mut page, s);
     let from_start = at_opening_for_newer(a, &ctx, s, after, &page);
     files_from(&mut page, &s.cwd, &s.key);
     Ok(shown(page, key, from_start))
+}
+
+/// Says whose safety filter blocked the replies in a page of session `s`'s conversation.
+fn whose_filter(page: &mut Page, s: &Session) {
+    let by = crate::harness::provider_of(s.harness, s.model.as_deref());
+    for blocked in page.items.iter_mut().filter_map(|i| i.blocked.as_mut()) {
+        blocked.by = by.map(String::from);
+    }
 }
 
 /// What a stop note says when nothing here says who stopped the turn (stops.rs `attribute`).
@@ -895,7 +910,7 @@ fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
 }
 
 pub fn item(at: i64, kind: &'static str, text: impl Into<String>) -> Item {
-    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, refused: false, shell: false, cwd: None, fork_after_turn: false, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
+    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, about: None, output: None, output_clipped: false, failed: false, refused: false, shell: false, cwd: None, fork_after_turn: false, withdrawn: false, stop: false, blocked: None, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
 }
 
 /// Reads one line at `cursor` from a JSON-lines record and returns item `n`'s full tool output
@@ -1163,7 +1178,7 @@ mod tests {
     /// A page goes to other devices as it is; the phone app reads it with codealong-peer's `Page`.
     #[test]
     fn pages_read_back_on_other_devices() {
-        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), about: None, output: output.map(String::from), output_clipped: false, failed: kind == "result", refused: false, shell: false, cwd: None, fork_after_turn: false, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
+        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), about: None, output: output.map(String::from), output_clipped: false, failed: kind == "result", refused: false, shell: false, cwd: None, fork_after_turn: false, withdrawn: false, stop: false, blocked: None, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
         let page = Page { items: vec![Item { withdrawn: true, ..item("you", None, None) }, item("agent", None, None), item("tool", Some("t1"), None), item("result", Some("t1"), Some("ok")), item("note", None, None), Item { from: Some("Review the parser".into()), ..item("peer", None, None) }], before: Some(12), after: 900 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
         assert_eq!((theirs.before, theirs.after, theirs.items.len()), (Some(12), 900, 6));
@@ -1738,6 +1753,7 @@ mod tests {
             fork_after_turn: true,
             withdrawn: true,
             stop: true,
+            blocked: Some(codealong_peer::api::BlockedReply { by: Some("Google".into()), switched_to: Some("gemini-3-pro-high".into()) }),
             queued: true,
             questions: vec![crate::harness::Question {
                 question: "Continue?".into(),

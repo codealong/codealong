@@ -13,7 +13,8 @@ export interface ToolCall {
 }
 
 export type BaseRow =
-  | { kind: 'item'; item: TranscriptItem; result?: TranscriptItem }
+  /** `times`: how many replies in a row a safety filter blocked, on the note of the first. */
+  | { kind: 'item'; item: TranscriptItem; result?: TranscriptItem; times?: number }
   | { kind: 'tools'; calls: ToolCall[] }
   /** Your answers to the questions a call asked you, on its result. */
   | { kind: 'answers'; result: TranscriptItem; questions: Question[] };
@@ -206,6 +207,12 @@ export function rowsOf(items: TranscriptItem[], mode: ToolDisplay = 'detailed'):
       continue;
     }
     flush();
+    const last = rows.at(-1);
+    if (it.kind === 'note' && it.blocked && last?.kind === 'item' && last.item.kind === 'note' && last.item.blocked) {
+      last.times = (last.times ?? 1) + 1;
+      if (it.blocked.switchedTo) last.item = { ...last.item, blocked: it.blocked };
+      continue;
+    }
     rows.push({ kind: 'item', item: it, result: it.kind === 'you' && it.id ? results.get(it.id) : undefined });
   }
   flush();

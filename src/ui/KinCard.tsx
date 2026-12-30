@@ -3,9 +3,10 @@
 // words (or, at work, what it's doing), what's suggested you answer and who suggested it, as its
 // question box says it, and what a click does.
 
+import { flaggedLabel } from '../blockedReplies';
 import { suggestedAnswer } from '../botConversation';
 import { absolute, agoPhrase } from '../format';
-import { sessionFlag, waitsOnYou } from '../lanes';
+import { endedBlocked, sessionFlag, waitsOnYou } from '../lanes';
 import { kinWaits } from '../lineage';
 import type { Session } from '../types';
 import { HoverCard, type HoverCardState } from './HoverCard';
@@ -13,7 +14,7 @@ import { cx, Icon, Rich, SessionGlyph } from './primitives';
 
 /** What it waits on you for, in a sentence's words: `asks you`, `needs approval`. */
 export function waitWords(s: Session): string | null {
-  const label = sessionFlag(s)?.label;
+  const label = (sessionFlag(s) ?? (endedBlocked(s) ? flaggedLabel(s) : null))?.label;
   if (!label) return null;
   // A word that's all capitals (API) keeps them.
   return /^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1);

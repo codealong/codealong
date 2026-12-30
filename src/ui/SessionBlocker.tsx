@@ -1,6 +1,6 @@
 // Turn-blocker cards docked directly above a session's reply box (SessionPanel.tsx): why a
-// session's last turn stopped badly (usage limit, cut off partway, signed out, API error, or a
-// transient network error Codealong carries on itself) or why a new turn would hit its account's
+// session's last turn stopped badly (usage limit, cut off partway, signed out, blocked by its
+// provider's safety filter, API error, or a transient network error Codealong carries on itself) or why a new turn would hit its account's
 // usage limit. Laid out like SessionApproval.tsx (header with icon and time, raw harness text in a
 // copyable code well, and a footer with a plain-English note beside right-aligned buttons, primary
 // last). When an account-level usage limit applies alongside a session blocker, it folds into that
@@ -9,8 +9,9 @@
 
 import type { ReactNode } from 'react';
 import { accountLimitPhrase, accountLimitSnoozeable, accountLimitSnoozeTitle, accountLimitWords, type AccountLimit } from '../accountLimit';
+import { blockedTitle, blockedTurnWords } from '../blockedReplies';
 import { agoPhrase, duration, resetsPhrase } from '../format';
-import { apiErrorWords, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, signedOutWords } from '../lanes';
+import { apiErrorWords, cutOffWords, endedBlocked, endedOnApiError, endedPhrase, endedSignedOut, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, signedOutWords } from '../lanes';
 import { chordSigns, type SessionActions } from '../menus';
 import { AUTO_SNOOZE_CHORD, limitSnoozeTitle, suggestedIn, suggestedSnooze } from '../snooze';
 import type { Session } from '../types';
@@ -308,6 +309,24 @@ function ApiErrorBlocker({ session: s, now, actions, onMove, folded }: { session
   );
 }
 
+/** A turn its provider's safety filter ended. No Try again: the same request would be blocked again. */
+function BlockedBlocker({ session: s, now, onMove, folded }: { session: Session; now: number; onMove?: () => void; folded?: FoldedAccountLimit }) {
+  const blocked = s.blocked!;
+  const instead = onMove ? 'Ask in other words, or move it to another provider.' : 'Ask in other words, or start it on another provider.';
+  return (
+    <BlockerCard
+      icon="shield"
+      title={blockedTitle(s)}
+      when={agoPhrase(blocked.at, now)}
+      detail={blocked.said.trim() || undefined}
+      note={`Trying again would likely be blocked too. ${instead}`}
+      tooltip={blockedTurnWords(s)}
+      also={folded}
+      actions={onMove && <MoveButton onMove={onMove} primary />}
+    />
+  );
+}
+
 function AccountLimitBlocker({ active, onMove }: { active: FoldedAccountLimit; onMove?: () => void }) {
   const hasActions = !!active.snooze || !!onMove;
   const note = onMove
@@ -341,17 +360,19 @@ export function SessionBlocker({ session: s, now, actions, onMove, accountLimit 
   const hasLimit = !!(s.limit && s.status !== 'working');
   const hasCutOff = s.cutOff != null && s.status !== 'working';
   const hasSignedOut = endedSignedOut(s);
+  const hasBlocked = endedBlocked(s);
   const hasApiError = endedOnApiError(s);
   // When an account-level limit applies alongside a session blocker, fold it into the last
   // session blocker card so there is one decision and one Move… button.
-  const foldInto = hasApiError ? 'api' : hasSignedOut ? 'signed-out' : hasCutOff ? 'cut-off' : null;
-  if (!hasLimit && !hasCutOff && !hasSignedOut && !hasApiError && !activeAccountLimit) return null;
+  const foldInto = hasApiError ? 'api' : hasBlocked ? 'blocked' : hasSignedOut ? 'signed-out' : hasCutOff ? 'cut-off' : null;
+  if (!hasLimit && !hasCutOff && !hasSignedOut && !hasBlocked && !hasApiError && !activeAccountLimit) return null;
 
   return (
     <div className="ca-blocker-stack">
       {hasLimit && <LimitBlocker session={s} now={now} actions={actions} onMove={onMove} />}
       {hasCutOff && <CutOffBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'cut-off' ? activeAccountLimit : undefined} />}
       {hasSignedOut && <SignedOutBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'signed-out' ? activeAccountLimit : undefined} />}
+      {hasBlocked && <BlockedBlocker session={s} now={now} onMove={onMove} folded={foldInto === 'blocked' ? activeAccountLimit : undefined} />}
       {hasApiError && <ApiErrorBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'api' ? activeAccountLimit : undefined} />}
       {activeAccountLimit && !foldInto && <AccountLimitBlocker active={activeAccountLimit} onMove={onMove} />}
     </div>
