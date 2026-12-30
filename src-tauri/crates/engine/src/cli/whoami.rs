@@ -101,8 +101,8 @@ fn build_whoami(c: &mut Client, key: Option<&str>, how: Option<&'static str>, cw
         _ => None,
     };
     c.board()?;
-    let kept: Vec<(String, bool)> = c.apart.iter().map(|a| (a.lane.clone(), a.live)).collect();
-    let board = c.board()?;
+    let kept = std::mem::take(&mut c.apart);
+    let board = c.board.as_ref().expect("read above");
     let session = key
         .and_then(|k| all_sessions(board).into_iter().find(|(s, _)| s.key == k))
         .or_else(|| {
@@ -124,11 +124,12 @@ fn build_whoami(c: &mut Client, key: Option<&str>, how: Option<&'static str>, cw
         session: session.map(|(s, l)| session_row(s, l, &board.todos)),
         worktree: lane.map(|l| lane_row(l, board)),
         others: lane.map(|l| others_in(l, key).map(|s| session_row(s, l, &board.todos)).collect()).unwrap_or_default(),
-        others_apart: lane.filter(|_| !chats).map_or(0, |l| kept.iter().filter(|(at, live)| *live && *at == l.id).count()),
+        others_apart: lane.filter(|_| !chats).map_or(0, |l| kept.iter().filter(|a| a.runs_in(&l.id)).count()),
         incognito,
         todos: my_todos(board, key, lane).into_iter().map(|t| todo_row(t, &store_of(board), &board.lanes, false)).collect(),
         project_folders: lane.map(|l| project_folders(board, l).into_iter().map(folder_row).collect()).unwrap_or_default(),
     };
+    c.apart = kept;
     Ok((out, chats))
 }
 

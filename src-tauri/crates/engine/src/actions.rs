@@ -810,6 +810,10 @@ pub fn run_as(engine: &Handle, peers: &Peers, from: &From, name: &str, on: On, p
     let req = asked(from, name, &params)?;
     orchestrator_may(engine, from, name)?;
     if let (Some(device), own) = on.split() {
+        // Whatever is there, a session or a bot, is outside an incognito session's group.
+        if matches!(from, From::Command(Some(caller)) if crate::incognito::is_in_one(Some(&engine.board()), caller)) {
+            return Err(crate::incognito::OUTSIDE.into());
+        }
         if matches!(name, api::HELPER_START | api::AGENT_MESSAGE | api::HELPER_DONE) {
             return linked::forward(engine, peers, req, from, device, own, params);
         }
@@ -2191,6 +2195,23 @@ mod tests {
         }
         let edit = json!({ "cursor": 20, "prompt": "" });
         assert_eq!(local(&engine, &From::Here, api::SESSION_EDIT, key, edit).unwrap_err(), "Write what the copy should start on.");
+    }
+
+    /// Whatever is on another machine, a bot or a session, is outside an incognito session's
+    /// group: its agent is turned down here, before that machine is asked.
+    #[test]
+    fn an_incognito_session_asks_nothing_of_another_device() {
+        use crate::fixtures;
+        use crate::model::{Board, Session};
+        let (root, other) = ("claude:atlas:root", "claude:atlas:other");
+        let board = Board { lanes: vec![fixtures::lane("/atlas", vec![Session { incognito: Some(root.into()), ..fixtures::session(root) }, fixtures::session(other)])], ..Board::default() };
+        let (engine, (peers, _dir)) = (Handle::over(board), no_devices());
+        for own in ["bot:b-1", "claude:atlas:there"] {
+            let there = peerfeed::remote_key("a1b2c3d4e5", own);
+            let ask = |by: &str| run_as(&engine, &peers, &From::Command(Some(by.into())), api::AGENT_MESSAGE, On::Key(&there), json!({ "text": "hi" })).unwrap_err();
+            assert_eq!(ask(root), crate::incognito::OUTSIDE);
+            assert_ne!(ask(other), crate::incognito::OUTSIDE);
+        }
     }
 
     #[test]

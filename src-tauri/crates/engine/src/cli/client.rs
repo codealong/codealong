@@ -79,11 +79,18 @@ pub(super) fn call_typed<T: DeserializeOwned>(name: &str, args: Value) -> Result
     ask_typed(&Request::call(name, args))
 }
 
-/// A session a command's board leaves out (`Client::apart`).
+/// A session a command's board leaves out (`Client::apart`), with the worktree it was listed in:
+/// none for an archived one, which the board didn't have.
 pub(super) struct Apart {
-    pub(super) key: String,
-    pub(super) lane: String,
-    pub(super) live: bool,
+    pub(super) session: Session,
+    pub(super) lane: Option<String>,
+}
+
+impl Apart {
+    /// Whether an agent runs in `lane` as this session, as `whoami` counts the others there.
+    pub(super) fn runs_in(&self, lane: &str) -> bool {
+        self.lane.as_deref() == Some(lane) && self.session.live && self.session.visitor.is_none() && !self.session.headless
+    }
 }
 
 /// Where answers come from: Codealong's server over its socket, or the files.
@@ -463,27 +470,46 @@ impl Client {
         let Some(asker) = self.asker()? else { return Ok(()) };
         let mut out = Vec::new();
         for l in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten().flatten() {
-            let before = out.len();
-            l.sessions.retain(|s| {
-                let apart = crate::incognito::apart(asker.as_deref(), s);
-                if apart {
-                    out.push(Apart { key: s.key.clone(), lane: l.id.clone(), live: s.live && s.visitor.is_none() && !s.headless });
-                }
-                !apart
-            });
-            if out.len() > before {
+            let (gone, kept): (Vec<Session>, Vec<Session>) = std::mem::take(&mut l.sessions).into_iter().partition(|s| crate::incognito::apart(asker.as_deref(), s));
+            l.sessions = kept;
+            if !gone.is_empty() {
                 l.headline.clear();
                 l.detail = None;
             }
+            out.extend(gone.into_iter().map(|session| Apart { session, lane: Some(l.id.clone()) }));
         }
-        let gone: HashSet<&str> = out.iter().map(|a| a.key.as_str()).collect();
+        let gone: HashSet<&str> = out.iter().map(|a| a.session.key.as_str()).collect();
         for t in self.board.iter_mut().flat_map(|b| &mut b.todos) {
             t.sessions.retain(|k| !gone.contains(k.as_str()));
         }
         // The board read again has them again.
-        self.apart.retain(|a| !gone.contains(a.key.as_str()));
+        self.apart.retain(|a| !gone.contains(a.session.key.as_str()));
         self.apart.extend(out);
         Ok(())
+    }
+
+    /// `board` with the sessions it leaves out back in it: for what has to count every session
+    /// whoever asks, as whether one runs in a worktree being removed. What it says of one isn't
+    /// for the agent: an action on it is turned down (actions.rs `incognito_may`).
+    pub(super) fn whole_board(&mut self) -> Result<Board> {
+        let mut board = self.board()?.clone();
+        for a in &self.apart {
+            if let Some(l) = board.lanes.iter_mut().find(|l| a.lane.as_deref() == Some(l.id.as_str())) {
+                l.sessions.push(a.session.clone());
+            }
+        }
+        Ok(board)
+    }
+
+    /// Whether the session `key`, which the server named, is one this command's session is kept
+    /// apart from: on the board, or by what origins.json has of one that isn't.
+    pub(super) fn is_apart(&mut self, key: &str) -> Result<bool> {
+        self.board()?;
+        if self.apart.iter().any(|a| a.session.key == key) {
+            return Ok(true);
+        }
+        let Some(asker) = self.asker()? else { return Ok(false) };
+        Ok(self.board()?.session(key).is_none() && crate::incognito::noted_group(&crate::origins::current(), key) != asker)
     }
 
     /// Why `named` (a key or an id, or the start of one) isn't on this command's board, where
@@ -491,7 +517,7 @@ impl Client {
     pub(super) fn kept_apart(&mut self, named: &str) -> Option<&'static str> {
         let id = |key: &str| key.rsplit(':').next().unwrap_or_default().to_string();
         let of = |key: &str| key.starts_with(named) || id(key).starts_with(named);
-        if named.is_empty() || !self.apart.iter().any(|a| of(&a.key)) {
+        if named.is_empty() || !self.apart.iter().any(|a| of(&a.session.key)) {
             return None;
         }
         Some(crate::incognito::why(self.asker().ok().flatten().flatten().as_deref()))
@@ -605,13 +631,9 @@ impl Client {
         }
         self.board()?;
         if let Some(asker) = self.asker()? {
-            entries.retain(|e| {
-                let apart = crate::incognito::apart(asker.as_deref(), &e.session);
-                if apart {
-                    self.apart.push(Apart { key: e.session.key.clone(), lane: e.lane.id.clone(), live: e.session.live });
-                }
-                !apart
-            });
+            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(entries).into_iter().partition(|e| crate::incognito::apart(asker.as_deref(), &e.session));
+            *entries = kept;
+            self.apart.extend(gone.into_iter().map(|e| Apart { session: e.session, lane: None }));
         }
         let cfg = self.cfg()?.clone();
         if !crate::boundary::any(&cfg) {
@@ -980,7 +1002,7 @@ impl Client {
                 None => bail!("The app stopped answering."),
             }
         }
-        let board = self.board()?.clone();
+        let board = self.whole_board()?;
         let engine = engine::Handle::over_with_occupancy(board, self.unlisted_running.clone());
         actions::local(&engine, &actions::From::Command(from), name, key, params).map_err(|e| anyhow!(e))
     }
@@ -1088,6 +1110,40 @@ mod tests {
         assert_eq!(super::resolve_session(&mut root, OTHER).unwrap_err().to_string(), crate::incognito::OUTSIDE);
         assert_eq!(keys(&mut client(Some(HELPER))), [ROOT, HELPER]);
         assert_eq!(keys(&mut client(None)), [ROOT, OTHER, HELPER], "you");
+
+        // What counts who runs in a worktree before it's removed, say, still has every one.
+        let whole: HashSet<String> = other.whole_board().unwrap().lanes.iter().flat_map(|l| &l.sessions).map(|s| s.key.clone()).collect();
+        assert_eq!(whole, HashSet::from([ROOT, OTHER, HELPER].map(String::from)));
+        let why = other.act(api::SESSION_ARCHIVE, ROOT, serde_json::json!({}), Some(OTHER.into())).unwrap_err().to_string();
+        assert_eq!(why, crate::incognito::APART, "but none is its to act on");
+    }
+
+    /// The server works out what `sessions close-idle` would close over every session: the command
+    /// leaves out those its own is kept apart from, each way, before it names or closes any.
+    #[test]
+    fn closing_idle_sessions_leaves_out_the_ones_kept_apart() {
+        const ROOT: &str = "claude:atlas:1111aaaa";
+        const OTHER: &str = "claude:atlas:3333cccc";
+        let of = |key: &str, group: Option<&str>| Session { incognito: group.map(String::from), ..crate::fixtures::session(key) };
+        let board = Board { lanes: vec![lane("/work/northwind", vec![of(ROOT, Some(ROOT)), of(OTHER, None)])], ..Board::default() };
+        let idle = |key: &str, with: &[&str]| crate::idle::Idle {
+            key: key.into(), title: format!("Title {key}"), account: "atlas".into(), harness: crate::model::Harness::Claude, ends: crate::idle::Ends::Terminal, pid: None, cwd: "/work/northwind".into(),
+            worktree: "/work/northwind".into(), callsign: "northwind".into(), last_activity: 0, why: String::new(), with: with.iter().map(|k| k.to_string()).collect(),
+        };
+        let kept = |key: &str| crate::idle::Kept { key: key.into(), title: format!("Title {key}"), account: "atlas".into(), why: "active recently".into() };
+        let plan = || crate::idle::Plan { after_ms: 1, archive: false, close: vec![idle(ROOT, &[]), idle(OTHER, &[])], kept: vec![kept(ROOT), kept(OTHER)] };
+        let left = |me: Option<&str>, plan: crate::idle::Plan| -> (Vec<String>, Vec<String>) {
+            let mut c = Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(Config::default())), board: Some(board.clone()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, apart: Vec::new(), mock_ask: None };
+            let plan = super::super::session::without_apart(&mut c, plan).unwrap();
+            (plan.close.into_iter().map(|i| i.key).collect(), plan.kept.into_iter().map(|k| k.key).collect())
+        };
+        let only = |key: &str| (vec![key.to_string()], vec![key.to_string()]);
+        assert_eq!(left(Some(OTHER), plan()), only(OTHER));
+        assert_eq!(left(Some(ROOT), plan()), only(ROOT));
+        assert_eq!(left(None, plan()).0.len(), 2, "you");
+        // A terminal that shows one of each closes for both, so it stays open.
+        let shared = crate::idle::Plan { close: vec![idle(OTHER, &[ROOT])], kept: vec![], ..plan() };
+        assert_eq!(left(Some(OTHER), shared), (vec![], vec![]));
     }
 
     /// A session a boundary group keeps from the one running the command is read once you let it

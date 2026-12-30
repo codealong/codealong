@@ -221,7 +221,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
     let picked = start::pick(&cfg, board, &account, project.as_deref(), place, a.model.as_deref(), a.effort.as_deref(), a.helper, now_ms(), &crate::util::home())?;
     let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report, incognito: a.incognito };
     if a.dry_run {
-        let spec = crate::incognito::told(c.raw_board()?, &spec).into_owned();
+        let spec = crate::incognito::told(c.raw_board()?, &spec)?.into_owned();
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
         let plan = start::plan_now(&cfg, account, spec.place, Path::new(&spec.lane_id), &spec.prompt, spec.model.as_deref(), spec.effort.as_deref(), spec.worktree, &crate::session_env::at(c.raw_board()?, &cfg, Path::new(&spec.lane_id)))?;
         return print_dry_run(serde_json::json!({ "spec": spec, "plan": plan }), &serde_json::to_string_pretty(&plan)?, why, json);
@@ -555,6 +555,7 @@ fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, repo: Option<&str>, 
     if c.app.is_none() {
         bail!("Starting a session on another device needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
+    stays_here(c)?;
     let view = ask_devices_summary()?;
     if !view.enabled {
         bail!("Devices is off on this device: turn it on in Settings › Devices, or [devices] enabled = true in config.toml.");
@@ -629,7 +630,6 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
     let board = c.raw_board()?;
     let setting = crate::bots::keeping(board, &me).map(|b| b.helper_device.clone());
     let account = board.session(&me).map(|(_, s)| s.account.clone());
-    let incognito = crate::incognito::group_of(board, &Default::default(), &me).is_some();
     // A machine named on this command is asked for the folder as it was given.
     let named = match a.device.as_deref() {
         None | Some("auto") if a.new_worktree && a.worktree != "." => repo_named(c.loaded_board()?, &util::expand(&a.worktree)),
@@ -647,10 +647,8 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
             false => "work in an existing checkout stays on its machine",
         }));
     }
-    if incognito {
-        // On another machine nothing would keep it apart from the sessions there.
-        if selected == "auto" { return Ok(Placed::here("this session is incognito, so its helpers stay on its machine with it")) }
-        bail!("This session is incognito, so its helpers stay on this machine with it.");
+    if selected == "auto" && stays_here(c).is_err() {
+        return Ok(Placed::here("this session is incognito, so its helpers stay on its machine with it"));
     }
     let cfg = c.cfg()?.clone();
     if account.as_deref().is_some_and(|a| crate::boundary::group_of(&cfg, a).is_some()) || setting.as_deref() == Some("") {
@@ -686,6 +684,16 @@ fn helper_pick(c: &mut Client, a: &StartArgs, place: Option<Place>) -> Result<Pl
         }
     }
     bail!("No machine could start this helper. {}", reasons.join(" "))
+}
+
+/// Turns down a start on another machine by an incognito session: nothing there would keep what it
+/// starts apart from the sessions on that one (incognito.rs).
+fn stays_here(c: &mut Client) -> Result<()> {
+    let Some(me) = find_me(c)?.0 else { return Ok(()) };
+    if crate::incognito::is_in_one(Some(c.raw_board()?), &me) {
+        bail!("This session is incognito, so what it starts stays on this machine with it.");
+    }
+    Ok(())
 }
 
 /// Whether a helper's work can be done on any machine: a chat, or a fresh worktree of this repo or
@@ -883,6 +891,23 @@ fn device_said(e: anyhow::Error, name: &str) -> anyhow::Error {
 mod tests {
     use super::*;
     use crate::model::Lane;
+
+    /// What an incognito session starts stays on this machine, a helper or not: nothing on another
+    /// would keep it apart there.
+    #[test]
+    fn an_incognito_session_starts_nothing_on_another_machine() {
+        let (root, other) = ("claude:atlas:root", "claude:atlas:other");
+        let sessions = vec![crate::model::Session { incognito: Some(root.into()), ..crate::fixtures::session(root) }, crate::fixtures::session(other)];
+        let engine = crate::engine::Handle::over(Board { lanes: vec![crate::fixtures::lane("/work/northwind", sessions)], ..Board::default() });
+        for extra in [&[][..], &["--helper"][..]] {
+            let args = ["codealong", "start", "--device", "studio", "--chat", "--prompt", "Review"].into_iter().chain(extra.iter().copied());
+            let Cmd::Start(a) = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
+            let mut c = Client::over_server(engine.clone(), None, Some(root));
+            assert!(start_cmd(&mut c, &a, false).unwrap_err().to_string().contains("stays on this machine"), "{extra:?}");
+        }
+        assert!(stays_here(&mut Client::over_server(engine.clone(), None, Some(other))).is_ok());
+        assert!(stays_here(&mut Client::over_server(engine, None, None)).is_ok());
+    }
 
     #[test]
     fn placement_keeps_local_checkouts_and_todos_here() {

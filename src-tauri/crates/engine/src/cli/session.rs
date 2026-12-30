@@ -298,10 +298,13 @@ pub(super) fn close_idle(c: &mut Client, after: &str, archive: bool, dry_run: bo
     if archive && !via_app {
         bail!("--archive needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
+    // Worked out over every session, since a terminal others share closes for them all, and then
+    // without those this command's session is kept apart from (incognito.rs).
     let plan: idle::Plan = match via_app {
         true => call_typed("idle_sessions", json!({ "afterMs": after_ms, "archive": archive }))?,
-        false => idle::plan_now(c.board()?, after_ms, false),
+        false => idle::plan_now(&c.whole_board()?, after_ms, false),
     };
+    let plan = without_apart(c, plan)?;
     let now = now_ms();
     let nothing = format!("No session has sat idle for {after} with nothing asked of you.");
     if dry_run {
@@ -329,7 +332,7 @@ pub(super) fn close_idle(c: &mut Client, after: &str, archive: bool, dry_run: bo
         (false, true) => call_typed("close_idle_sessions", json!({ "keys": keys, "afterMs": after_ms, "archive": archive }))?,
         (false, false) => {
             let cfg = c.cfg()?.clone();
-            idle::close(c.board()?, &cfg, &keys, after_ms, None)
+            idle::close(&c.whole_board()?, &cfg, &keys, after_ms, None)
         }
     };
     if json {
@@ -349,6 +352,30 @@ pub(super) fn close_idle(c: &mut Client, after: &str, archive: bool, dry_run: bo
     }
     print_kept(&plan.kept);
     Ok(())
+}
+
+/// `plan` without the sessions kept apart from the one running this command: neither named to it
+/// nor closed by it.
+pub(super) fn without_apart(c: &mut Client, mut plan: crate::idle::Plan) -> Result<crate::idle::Plan> {
+    let mut close = Vec::new();
+    for i in plan.close {
+        // One whose terminal shows a session kept apart would close it too.
+        let mut apart = c.is_apart(&i.key)?;
+        for key in &i.with {
+            apart |= c.is_apart(key)?;
+        }
+        if !apart {
+            close.push(i);
+        }
+    }
+    let mut kept = Vec::new();
+    for k in plan.kept {
+        if !c.is_apart(&k.key)? {
+            kept.push(k);
+        }
+    }
+    (plan.close, plan.kept) = (close, kept);
+    Ok(plan)
 }
 
 /// One line on the sessions that stay open, by reason.

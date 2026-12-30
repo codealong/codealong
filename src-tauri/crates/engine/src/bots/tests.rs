@@ -121,6 +121,21 @@ fn saving_a_bot_names_it_once_and_refuses_another_by_the_same_name() {
 }
 
 #[test]
+fn an_incognito_session_writes_to_no_bot() {
+    let dir = support("send-incognito");
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    let key = "claude:atlas:root";
+    let board = |incognito: Option<&str>| Board { lanes: vec![crate::fixtures::lane("/r", vec![crate::model::Session { incognito: incognito.map(String::from), ..crate::fixtures::session(key) }])], ..Board::default() };
+    let send = |board: Board, by: Option<&str>| apply_op_in(&dir, Op::Send { id: "security".into(), text: "Look at this.".into() }, by, Some(&board), &Config::default(), 10);
+    assert_eq!(send(board(Some(key)), Some(key)).unwrap_err().to_string(), crate::incognito::OUTSIDE);
+    assert!(send(board(None), Some(key)).is_ok() && send(board(Some(key)), None).is_ok(), "another session, and you");
+}
+
+#[test]
 fn what_you_send_a_bot_is_yours_and_another_sessions_is_codealongs() {
     let dir = support("send");
     let cfg = Config::default();
