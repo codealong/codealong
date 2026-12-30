@@ -188,6 +188,15 @@ describe('what this computer shares, in Team settings', () => {
     expect(s.says()).toBe('Takes away titles and bots.');
   });
 
+  it('keeps protected accounts’ row till a change to it is saved, though no boundary is left', async () => {
+    engine.answer('team_preview', () => ({ scope: 'seen', feed: feed('northwind/shop', 'one') }));
+    const s = await sharing({ options: { ...on, titlesOnly: true } });
+    await s.pick('Protected accounts', 'Nothing');
+    expect(s.level('Protected accounts')?.on).toBe('Nothing');
+    await s.press('Update sharing');
+    expect(s.level('Protected accounts')).toBeUndefined();
+  });
+
   it('is off, with nothing to stop, when nothing is shared', async () => {
     const s = await sharing({});
     expect(s.says()).toBe('Not sharing');

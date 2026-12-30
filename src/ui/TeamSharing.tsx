@@ -178,7 +178,7 @@ export function TeamSharing({ project, view: v, change, busy, shown }: Props) {
           <fieldset><legend className="ca-label">Teammates also see</legend>
             {rows(SEES)}
             {/* Accounts are protected by a boundary: with none, there's nothing to choose. */}
-            {LEVELS.filter(({ of }) => of === 'bots' || boundaries.length > 0 || levelOf(next, of) !== 'off').map(({ of, label }) => (
+            {LEVELS.filter(({ of }) => of === 'bots' || boundaries.length > 0 || levelOf(was, of) !== 'off' || levelOf(next, of) !== 'off').map(({ of, label }) => (
               <ShareAmount key={of} label={label} says={levelSays(next, of, boundaries)} level={levelOf(next, of)} titles={next.titles} everything={canShareAll(of, boundaries)}
                 disabled={busy || !next.activity} onPick={(level) => setPicked((p) => ({ ...p, [of]: level }))} />
             ))}
