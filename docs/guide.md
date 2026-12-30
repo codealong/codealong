@@ -4864,11 +4864,10 @@ decisions = "jev"
   Codealong for iPhone (*A notification when a session asks you something*) isn't held to it: no
   service can read what one says.
 - **Sharing with project teams.** `share_teams` (Settings › Boundaries → *Share with project
-  teams*) names the configured projects whose teams may receive full content from this boundary:
-  sessions and conversations (when **Team settings › Sharing** also enables full sharing for
-  protected accounts), dashboard sections written by its accounts, agent PR questions without a
-  let-out prompt, and shared bot team memory (`codealong bot remember`). It starts empty, and naming
-  one project keeps the boundary closed to every other project's team and to local personal accounts.
+  teams*) names the configured projects whose teams may receive content from this boundary:
+  dashboard sections written by its accounts, agent PR questions without a let-out prompt, and
+  shared bot team memory (`codealong bot remember`). It starts empty, and naming one project
+  keeps the boundary closed to every other project's team and to local personal accounts.
 - **Letting things out.** What the boundary keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
   card naming the session across the boundary (a link to it) and the boundary. Only you answer it,

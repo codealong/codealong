@@ -183,7 +183,7 @@ function BoundaryDialog({
           {cfg.projects.length > 0 && (
             <div className="ca-field">
               <span>Share with project teams</span>
-              <small>Allow this boundary’s sessions, dashboard sections, agent PR questions and shared bot memory to be shared with the selected projects’ teams. You still choose what to share in each project’s Team settings.</small>
+              <small>Allow this boundary’s dashboard sections, agent PR questions and shared bot memory to be shared with the selected projects’ teams.</small>
               {cfg.projects.map((p) => (
                 <label key={p.name} className={cx('ca-check', locked && 'is-disabled')}>
                   <CheckBox checked={draft.share_teams.includes(p.name)} disabled={locked} onChange={(on) => toggleTeam(p.name, on)} />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { autoKeeps, boundaryOf, boundaryOfGroup, boundaryWords, emblemsLabel, outsideMembers } from './boundary';
+import { autoKeeps, boundaryOf, boundaryOfGroup, boundaryWords, emblemsLabel, outsideMembers, withProjectRenamed } from './boundary';
 import type { BoundaryCfg, RoutingCfg, RoutingGroupCfg, SignIn } from './types';
 
 const boundary = (name: string, accounts: string[], overrides: Partial<BoundaryCfg> = {}): BoundaryCfg => ({
@@ -91,5 +91,21 @@ describe('boundaryOf and boundaryOfGroup', () => {
     expect(boundaryWords(['work'])).toBe('the boundary work');
     expect(boundaryWords(['work', 'client'])).toBe('the boundaries work and client');
     expect(boundaryWords(['work', 'client', 'legal'])).toBe('the boundaries work, client and legal');
+  });
+
+  it('carries project renames and removals into boundary share_teams', () => {
+    const list = [
+      boundary('work', ['atlas-team'], { share_teams: [' Northwind ', 'Atlas'] }),
+      boundary('solo', ['kestrel-team'], { share_teams: ['Northwind'] }),
+      boundary('other', ['orbit-team']),
+    ];
+    const renamed = withProjectRenamed(list, 'Northwind', 'Spruce');
+    expect(renamed.map((b) => b.share_teams)).toEqual([['Spruce', 'Atlas'], ['Spruce'], undefined]);
+    expect(renamed[2]).toBe(list[2]);
+
+    const removed = withProjectRenamed(list, 'Northwind', null);
+    expect(removed[0].share_teams).toEqual(['Atlas']);
+    expect(removed[1]).not.toHaveProperty('share_teams');
+    expect(removed[2]).toBe(list[2]);
   });
 });

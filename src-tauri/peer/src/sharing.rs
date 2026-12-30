@@ -202,6 +202,7 @@ pub struct ShareChoices {
     pub helpers: bool,
     /// Legacy flag kept populated for older peers: true when bots or protected accounts share at
     /// least titles.
+    /// Retire once every team peer reads `bots` and `protected` instead of `titlesOnly`.
     pub titles_only: bool,
     /// How much of its bots' own sessions and work this computer shares.
     pub bots: ShareLevel,
