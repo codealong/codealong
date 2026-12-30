@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { copyText } from '../clipboard';
 import { count } from '../format';
 import { computers, mine, online, people, person, sharing } from '../team';
-import { SEES } from '../teamSharing';
+import { sharesSaid } from '../teamSharing';
 import type { ProjectMember, TeamView } from '../types';
 import { Button, CheckBox, Icon, Row, Seg, Select, Tabs } from './primitives';
 import { Face, type RoomProps } from './ProjectTeam';
@@ -188,8 +188,8 @@ function Shares({ view: v, device }: { view: TeamView; device: string }) {
   return <div className="ca-team-shares">
     <span>Shares {has || (s.online ? 'sessions, none now' : 'sessions, none')}{when}</span>
     <ul aria-label="What they share">
-      {SEES.map(({ of, word, label }) => <li key={of} className={choices[of] ? 'is-on' : undefined} title={`${label}: ${choices[of] ? 'shared' : 'not shared'}`} aria-label={`${word}: ${choices[of] ? 'shared' : 'not shared'}`}>
-        <Icon name={choices[of] ? 'check' : 'x'} size={11} stroke={2} />{word}
+      {sharesSaid(choices).map(({ word, on, says }) => <li key={says} className={on ? 'is-on' : undefined} title={says} aria-label={says}>
+        <Icon name={on ? 'check' : 'x'} size={11} stroke={2} />{word}
       </li>)}
     </ul>
   </div>;

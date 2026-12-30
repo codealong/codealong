@@ -2,7 +2,7 @@
    work teammates see with them, each scrolling by itself; what a change comes to at the foot. */
 .ca-share { flex: 1; display: flex; flex-direction: column; min-height: 0; container: share / inline-size; }
 .ca-share-panes { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
-.ca-share-choices { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-5) var(--space-5); overflow: auto; }
+.ca-share-choices { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-5); overflow: auto; }
 .ca-share-choices > fieldset { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
 .ca-share-choices legend { margin-bottom: var(--space-3); padding: 0; }
 .ca-team .ca-share-option { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--space-2); align-items: start; cursor: pointer; }
@@ -10,6 +10,11 @@
 .ca-team .ca-share-option.is-off { color: var(--ink-3); cursor: default; }
 /* The box sits on the middle of its label's first line. */
 .ca-share-option > .ca-checkbox { margin-top: 2px; }
+.ca-team .ca-share-option.is-amount { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; align-items: center; margin-left: 22px; cursor: default; }
+.ca-share-option.is-amount > span { color: var(--ink); font: var(--type-body-strong); }
+.ca-share-option.is-amount.is-off > span, .ca-share-option .ca-segctl button:disabled { color: var(--ink-3); }
+.ca-share-option .ca-segctl button:disabled { cursor: default; opacity: 0.6; }
+.ca-share-option.is-amount > small { grid-column: 1 / -1; }
 .ca-share-option > small { grid-column: 2; color: var(--ink-3); font: var(--type-meta); }
 
 .ca-share-seen { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: var(--space-4) var(--space-5) var(--space-4) 0; border-radius: var(--radius-md); background: var(--ground); }

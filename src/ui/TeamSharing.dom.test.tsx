@@ -35,9 +35,16 @@ async function sharing(over: Partial<TeamView>, refuse: () => boolean = () => fa
   act(draw);
   await settle();
   const box = (word: string) => [...host.querySelectorAll('label')].find((l) => l.textContent?.startsWith(word))!.querySelector('input')!;
+  const amount = (word: string) => [...host.querySelectorAll('.is-amount')].find((r) => r.querySelector('span')!.textContent === word)?.querySelector('[role=radiogroup]');
   const button = (word: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === word);
   return {
     host, change, button, box,
+    /** The level picked for bots or protected accounts, and those that can't be. */
+    level: (word: string) => {
+      const seg = amount(word);
+      return seg && { on: seg.querySelector('[aria-checked=true]')!.textContent!, off: [...seg.querySelectorAll('button')].filter((b) => b.disabled).map((b) => b.textContent!) };
+    },
+    pick: async (word: string, level: string) => { act(() => [...amount(word)!.querySelectorAll('button')].find((b) => b.textContent === level)!.click()); await settle(); },
     /** The team as it reads now, changed from somewhere else. */
     reads: async (now: Partial<TeamView>) => { view = { ...view, ...now }; act(draw); await settle(); },
     says: () => host.querySelector('[role=status]')?.textContent,
@@ -149,6 +156,36 @@ describe('what this computer shares, in Team settings', () => {
     await s.tick('Conversations');
     expect(s.box('Pictures and files').checked).toBe(false);
     expect(s.says()).toBe('Adds conversations.');
+  });
+
+  it('shares bots by how much is picked, and leaves protected accounts as they were', async () => {
+    engine.answer('team_preview', () => ({ scope: 'seen', feed: feed('northwind/shop', 'one') }));
+    const s = await sharing({ options: { ...on, titlesOnly: true }, boundaries: [{ name: 'Kept', shared: false }] });
+    expect([s.level('Bots')!.on, s.level('Protected accounts')!.on]).toEqual(['Titles', 'Titles']);
+    expect(s.level('Protected accounts')!.off).toEqual(['Everything']);
+    await s.pick('Bots', 'Everything');
+    expect(s.says()).toBe('Adds bots in full.');
+    await s.press('Update sharing');
+    expect(s.change).toHaveBeenCalledWith({ kind: 'publish', options: { ...on, titlesOnly: true, bots: 'all' }, scope: 'seen' });
+  });
+
+  it('never lists the bots themselves for a change to something else', async () => {
+    engine.answer('team_preview', () => ({ scope: 'seen', feed: feed('northwind/shop', 'one') }));
+    const s = await sharing({ options: { ...on, titlesOnly: true } });
+    await s.tick('Todos');
+    await s.press('Update sharing');
+    expect(s.change).toHaveBeenCalledWith({ kind: 'publish', options: { ...on, titlesOnly: true, todos: true }, scope: 'seen' });
+    await s.pick('Bots', 'Titles');
+    expect(s.says()).toBe('Adds your bots’ own sessions by title.');
+  });
+
+  it('has no protected accounts to choose for with no boundary, and no titles without titles', async () => {
+    engine.answer('team_preview', () => ({ scope: 'seen', feed: feed('northwind/shop', 'one') }));
+    const s = await sharing({ options: { ...on, bots: 'titles' } });
+    expect(s.level('Protected accounts')).toBeUndefined();
+    await s.tick('Session titles');
+    expect(s.level('Bots')).toEqual({ on: 'Nothing', off: ['Titles'] });
+    expect(s.says()).toBe('Takes away titles and bots.');
   });
 
   it('is off, with nothing to stop, when nothing is shared', async () => {

@@ -8,9 +8,9 @@ import { count } from '../format';
 import { errorText } from '../report';
 import { mine, people } from '../team';
 import { standIn } from '../teamPrs';
-import { AGENTS_MAY, changeSaid, inEffect, newRepos, NOTHING, SEES, seenRepos, seenStatus, USUAL, type Choice, type SeenRepo, type SeenSession } from '../teamSharing';
-import type { PublishOptions, SharedWorktree, SharePreview, TeamView } from '../types';
-import { Button, CheckBox, cx, Icon, PrChip, SessionEmblem, StatusGlyph } from './primitives';
+import { AGENTS_MAY, canShareAll, changeSaid, inEffect, levelOf, LEVELS, levelSays, newRepos, NOTHING, SEES, seenRepos, seenStatus, USUAL, type Choice, type SeenRepo, type SeenSession } from '../teamSharing';
+import type { PublishOptions, SharedWorktree, ShareLevel, SharePreview, TeamView } from '../types';
+import { Button, CheckBox, cx, Icon, PrChip, Seg, SessionEmblem, StatusGlyph } from './primitives';
 import { Face, type RoomProps } from './ProjectTeam';
 import { TodoGlyph } from './TodoBits';
 
@@ -57,6 +57,23 @@ export function ShareOption({ on, disabled, under = false, label, says, onChange
       <span>{label}</span>
       {says && <small>{says}</small>}
     </label>
+  );
+}
+
+/** One that's shared by how much of it. Picking the level that's on says it for the first time where
+ *  it was only carried over (`botsAsBefore`). */
+function ShareAmount({ level, disabled, label, says, titles, everything, onPick }: { level: ShareLevel; disabled: boolean; label: string; says: string; titles: boolean; everything: boolean; onPick: (level: ShareLevel) => void }) {
+  const id = useId();
+  return (
+    <div className={cx('ca-share-option', 'is-amount', disabled && 'is-off')}>
+      <span id={id}>{label}</span>
+      <Seg<ShareLevel> look="text" labelledBy={id} value={level} disabled={disabled} onPick={onPick} options={[
+        { id: 'off', label: 'Nothing' },
+        { id: 'titles', label: 'Titles', disabled: !titles, title: titles ? undefined : 'Goes with session titles' },
+        { id: 'all', label: 'Everything', disabled: !everything },
+      ]} />
+      <small>{says}</small>
+    </div>
   );
 }
 
@@ -141,6 +158,7 @@ export function TeamSharing({ project, view: v, change, busy, shown }: Props) {
   const changed = !!changeSaid(was, next, []);
   // Dashboards are shared one by one from their own menus, with or without the rest.
   const shares = was.activity || !!v.dashboards;
+  const boundaries = v.boundaries ?? [];
   const others = people(v).filter((m) => !mine(v, m.id));
   const pick = (of: Choice, on: boolean) => setPicked((p) => ({ ...p, [of]: on }));
   async function publish(options: PublishOptions, scope: string) {
@@ -157,7 +175,14 @@ export function TeamSharing({ project, view: v, change, busy, shown }: Props) {
       <div className="ca-share-panes">
         <div className="ca-share-choices">
           <ShareOption label="Share my work from this computer" says="Repositories, branches, PRs with their checks, and how each session stands. Teammates’ agents can read it, titles too." on={next.activity} disabled={busy} onChange={(on) => pick('activity', on)} />
-          <fieldset><legend className="ca-label">Teammates also see</legend>{rows(SEES)}</fieldset>
+          <fieldset><legend className="ca-label">Teammates also see</legend>
+            {rows(SEES)}
+            {/* Accounts are protected by a boundary: with none, there's nothing to choose. */}
+            {LEVELS.filter(({ of }) => of === 'bots' || boundaries.length > 0 || levelOf(next, of) !== 'off').map(({ of, label }) => (
+              <ShareAmount key={of} label={label} says={levelSays(next, of, boundaries)} level={levelOf(next, of)} titles={next.titles} everything={canShareAll(of, boundaries)}
+                disabled={busy || !next.activity} onPick={(level) => setPicked((p) => ({ ...p, [of]: level }))} />
+            ))}
+          </fieldset>
           <fieldset><legend className="ca-label">Your agents can</legend>{rows(AGENTS_MAY)}</fieldset>
         </div>
         <section className="ca-share-seen" aria-labelledby={head}>

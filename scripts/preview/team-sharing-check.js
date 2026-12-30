@@ -5,6 +5,10 @@
 (async function () {
   function button(word) { return all('.ca-team-settings button').find(function (b) { return b.textContent.trim() === word; }); }
   function option(word) { return all('.ca-share-option').find(function (l) { return l.textContent.indexOf(word) === 0; }).querySelector('input'); }
+  function amount(word, level) {
+    var row = all('.ca-share-option.is-amount').find(function (r) { return r.querySelector('span').textContent === word; });
+    return all('[role=radio]', row).find(function (b) { return b.textContent === level; });
+  }
   function rows() { return all('.ca-share-row .ca-share-title strong').map(function (t) { return t.textContent; }); }
   function box(sel) { var r = q(sel).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(); }
   (await waitFor(function () { return q('.ca-rail-btn[aria-label="Team"]') || all('.ca-nav-label').find(function (x) { return x.textContent === 'Team'; }); })).click();
@@ -25,6 +29,7 @@
   function suggested() { return /Suggested by the team settings of kestrel\/storefront\.$/.test(option('Ask teammates').closest('label').textContent); }
   check('a repo’s suggestion isn’t said of what’s on already', !suggested());
   fits('every choice fits without scrolling');
+  check('bots and protected accounts share nothing until picked', amount('Bots', 'Nothing').getAttribute('aria-checked') === 'true' && amount('Protected accounts', 'Nothing').getAttribute('aria-checked') === 'true');
   option('Ask teammates').click();
   await waitFor(suggested);
   fits('with a repo’s suggestion too');
@@ -32,12 +37,12 @@
   await waitFor(function () { return !suggested() && !button('Update sharing'); });
 
   option('Helpers').click();
-  option('Bots’ work').click();
+  amount('Protected accounts', 'Titles').click();
   await waitFor(function () { return rows().length === 6; });
   var helper = all('.ca-share-row.is-helper');
   check('a helper goes under the session that started it', helper.length === 1 && helper[0].previousElementSibling.textContent.includes('Fix the invoice totals'));
   check('what they don’t see yet is marked', all('.ca-share-row em').length === 2 && all('.ca-share-row').filter(function (r) { return r.textContent.includes('Title only'); }).length === 1);
-  check('the foot says what the change comes to', q('.ca-team-foot [role=status]').textContent === 'Adds bots’ work by title and helpers.', q('.ca-team-foot [role=status]').textContent);
+  check('the foot says what the change comes to', q('.ca-team-foot [role=status]').textContent === 'Adds helpers and protected accounts by title.', q('.ca-team-foot [role=status]').textContent);
   check('and nothing went yet', window.teamPublished.length === 0);
   button('Members').click();
   await waitFor('#ca-team-options-members:not([hidden])');
@@ -46,6 +51,17 @@
   button('Cancel').click();
   await waitFor(function () { return rows().length === 4; });
   check('Cancel goes back to what’s shared', !option('Helpers').checked && !button('Update sharing'));
+
+  function closed() { return all('.ca-share-row').filter(function (r) { return r.textContent.includes('Title only'); }).length; }
+  amount('Bots', 'Titles').click();
+  await waitFor(function () { return rows().length === 6; });
+  check('bots by title: each and what it starts, none of which open', closed() === 2 && rows().includes('Sort the new issues'));
+  amount('Bots', 'Everything').click();
+  option('Helpers').click();
+  await waitFor(function () { return rows().length === 7 && closed() === 0; });
+  check('everything of bots goes by the choices above', q('.ca-team-foot [role=status]').textContent === 'Adds helpers and bots in full.', q('.ca-team-foot [role=status]').textContent);
+  button('Cancel').click();
+  await waitFor(function () { return rows().length === 4; });
 
   option('Conversations').click();
   await waitFor(function () { return option('Pictures and files').disabled; });

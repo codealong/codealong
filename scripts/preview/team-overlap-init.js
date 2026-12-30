@@ -61,7 +61,7 @@
     },
     team_preview: function (args) {
       var sessions = [{ id: 'mine', title: 'Fix the invoice totals', status: 'working', at: now, conversation: !!args.options.conversations }];
-      if (args.options.titlesOnly) sessions.push({ id: 'helper', title: 'Rotate the staging API keys', status: 'idle', at: now, conversation: false });
+      if (args.options.bots === 'titles') sessions.push({ id: 'helper', title: 'Rotate the staging API keys', status: 'idle', at: now, conversation: false });
       return { scope: 'scope', feed: { todos: [], worktrees: [{ id: 'l', repo: 'northwind/app', branch: 'billing', pr: null, sessions: sessions }] } };
     }
   });
