@@ -12,9 +12,9 @@
 
 import type { HelperCount } from '../boardLists';
 import { absolute, agoPhrase, duration } from '../format';
-import { helperName, helperStands, type HelperGlance } from '../lanes';
+import { helperName, helperStands, type HelperGlance, type SideStatus } from '../lanes';
 import { HoverCard, type HoverCardState } from './HoverCard';
-import { Button, Icon, Rich, SessionGlyph } from './primitives';
+import { Button, Icon, Rich, SessionGlyph, SideGlyph } from './primitives';
 
 /** What the card does with a helper, by its session's key. */
 export interface HelperActions {
@@ -53,7 +53,7 @@ const KINDS = {
     list: (shown: boolean) => (shown ? 'List none of them under it' : 'List them all under it'),
   },
   sides: {
-    icon: 'help',
+    icon: 'side',
     label: 'Its side conversations',
     head: (n: number) => (n === 1 ? 'Its side conversation' : `Its ${n} side conversations`),
     meta: 'Questions about it that a throwaway copy of its conversation answered: the session never saw them. The one answering is listed under it; a click shows one above its box.',
@@ -112,8 +112,9 @@ export function HelpersCard({ card, helpers: h, now, shown, onToggle, actions, k
                 })
               }
             >
+              {/* A side conversation's status is one of its glyph's (boardLists.ts `sideCounts`). */}
               <button type="button" className="ca-helperscard-main" title={`${g.title}\nClick to show it here`} onClick={() => act(() => actions.show(g.key))}>
-                <SessionGlyph s={g} size={10} />
+                {kind === 'sides' ? <SideGlyph status={g.status as SideStatus} size={11} /> : <SessionGlyph s={g} size={10} />}
                 <span className="ca-helperscard-text">
                   <span className="ca-helperscard-name">{name}</span>
                   <span className="ca-helperscard-stands" title={absolute(g.since)}>

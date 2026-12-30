@@ -2,8 +2,9 @@
 // sides-init.js makes (boardLists.ts `sideCounts`, lanes.ts `sidesListed`, `foldsOf`,
 // SessionsView.tsx `family`, LaneRow.tsx `SidesChip`, `SideRow`, `FoldRow`, lineage.ts
 // `cameLines`): the one answering is listed under the session, set in as a helper at work is,
-// with the working glyph; the session's row counts all three on a chip of their own, whose card
-// names each and where it stands, and a click on one there selects the session and shows that one
+// with a speech bubble where a helper has its status's ring (glyphs.tsx `SideGlyph`); the
+// session's row counts all three on a chip of their own, whose card names each and where it
+// stands, and a click on one there selects the session and shows that one
 // above its box, to read; a click on the row of the one answering selects the session and shows
 // it there; a double-click on the chip lists them all under it, and a row at the end says how
 // many would leave the list and takes them away, as a double-click on the helpers' chip and its
@@ -32,11 +33,11 @@
 
       var side = sideRows()[0];
       check('the one answering is listed under its session, set in, and only it', sideRows().length === 1 && /Can we parallelize this\?/.test(side.textContent) && /answering/.test(side.textContent), sideRows().map(function (el) { return el.textContent; }).join(' | '));
-      check('with the working glyph', !!q('.ca-glyph--working', side));
+      check('with the bubble that says it’s answering, where the helper has the working glyph', !!q('.ca-seg-glyph .ca-sideglyph.is-working', side) && !q('.ca-glyph--working', side) && !!q('.ca-seg-glyph .ca-glyph--working', helperRow(0)) && !q('.ca-sideglyph', helperRow(0)));
       check('the helper at work is listed under it too, the one done isn’t', !!helperRow(0) && helperRow(0).classList.contains('is-nested') && !helperRow(1));
 
       var chip = function () { return q('.ca-sideschip', bossRow()); };
-      check('the session’s row counts its side conversations on a chip of their own', !!chip() && chip().textContent.trim() === '3' && !!q('.ca-glyph--working', chip()), chip() && chip().textContent);
+      check('the session’s row counts its side conversations on a chip of their own', !!chip() && chip().textContent.trim() === '3' && !!q('.ca-sideglyph.is-working', chip()), chip() && chip().textContent);
 
       // Its card: each, the one answering first.
       chip().closest('.ca-helperschip-anchor').dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
@@ -79,7 +80,7 @@
       var texts = function () { return kin().map(function (el) { return el.textContent; }); };
       var at = function (lines, re) { return lines.findIndex(function (t) { return re.test(t); }); };
       var inSight = texts();
-      check('the header’s tree has in sight the side conversation answering and the helper at work', at(inSight, /Can we parallelize this\?/) >= 0 && !!q('.ca-sessinsp-kin.is-side', kin()[at(inSight, /Can we parallelize this\?/)]) && at(inSight, /Review the queue change/) >= 0 && at(inSight, /Check the migration/) < 0, inSight.join(' | '));
+      check('the header’s tree has in sight the side conversation answering and the helper at work', at(inSight, /Can we parallelize this\?/) >= 0 && !!q('.ca-sessinsp-kin.is-side .ca-sideglyph.is-working', kin()[at(inSight, /Can we parallelize this\?/)]) && at(inSight, /Review the queue change/) >= 0 && at(inSight, /Check the migration/) < 0, inSight.join(' | '));
       check('and the rest under Show N finished, the helper that’s done among them', !!more() && /^Show \d+ finished$/.test(more().textContent.trim()) && /Its helper Check the migration/.test(more().title), more() && more().title);
       more().click();
       await until(function () { return at(texts(), /Check the migration/) >= 0; }, 5000, 'what’s finished in the header');

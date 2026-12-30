@@ -954,12 +954,14 @@ closed, and a new copy is told what was asked and answered in it (a closed one s
 the question once it has answered). Asked while the list shows, a question goes to the open one, or
 starts a new one. A
 session's header names each under its title, with the sessions that came of it (*Where a session
-came from*), and a click on one shows it above the box. In Sessions, the one answering is listed
+came from*), and a click on one shows it above the box. Wherever one is listed beside helpers it has
+a speech bubble in place of a session's round status: with dots while it answers, filled blue with
+an answer you haven't seen, and an outline once you have. In Sessions, the one answering is listed
 under its session, set in as a helper at work is, and a click on its row selects the session with
 the side conversation above its box. While one is answering or has an answer you haven't seen, the
-session's row counts them on a chip of their own (a question mark and how many, with the working
-glyph while one answers), and otherwise its right-click menu has Show N side conversations (Hide
-answered side conversations); resting the pointer on it
+session's row counts them on a chip of their own (that bubble and how many), and otherwise its
+right-click menu has Show N side conversations (Hide answered side conversations); resting the
+pointer on it
 brings up a card with each, where it stands since when (*Answering for 1m*, *Answered 2h ago*),
 and a click on one there shows it the same way. A double-click on the chip, or the card's button,
 lists them all under the session, answered ones too, until a row at the end of what's listed,

@@ -1695,12 +1695,14 @@ describe('sideCounts', () => {
   const glance = (id: string, over: Partial<SideGlance> = {}): SideGlance => ({ id, question: `q ${id}`, asked: 1, running: false, open: false, startedAt: NOW - 1000, lastAt: NOW - 500, ...over });
 
   it('counts each session’s side conversations as its helpers are, the one answering first and at work', () => {
-    const counts = sideCounts({ a: [glance('new'), glance('mid', { running: true, open: true, asked: 3 }), glance('old', { question: '' })], b: [] });
+    const counts = sideCounts({ a: [glance('new'), glance('mid', { running: true, open: true, asked: 3, answeredAt: NOW - 400 }), glance('unseen', { answeredAt: NOW - 400 }), glance('old', { question: '' })], b: [] });
     const a = counts.get('a')!;
-    expect([a.count, a.working, a.waiting]).toEqual([3, 1, 0]);
+    expect([a.count, a.working, a.waiting]).toEqual([4, 1, 0]);
     expect(a.each.map((g) => [g.key, g.title, g.status])).toEqual([
       ['mid', 'q mid', 'working'],
       ['new', 'q new', 'idle'],
+      // With an answer you haven't seen.
+      ['unseen', 'q unseen', 'unread'],
       ['old', 'A side conversation', 'idle'],
     ]);
     // A session with none has no chip.

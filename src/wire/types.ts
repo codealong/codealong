@@ -8243,7 +8243,8 @@ open: boolean, startedAt: number,
  */
 lastAt: number, 
 /**
- * When it finished what it was asked, until it's read (`Open::answered_at`).
+ * When it finished what it was asked, until it's read (`Open::answered_at`), and on the board
+ * until you've seen its session since (board.rs `settle_sides`).
  */
 answeredAt?: number | null, };
 

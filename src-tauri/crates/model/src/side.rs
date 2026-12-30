@@ -25,7 +25,8 @@ pub struct Glance {
     pub started_at: i64,
     /// When it was last asked, or what was kept of it was written.
     pub last_at: i64,
-    /// When it finished what it was asked, until it's read (`Open::answered_at`).
+    /// When it finished what it was asked, until it's read (`Open::answered_at`), and on the board
+    /// until you've seen its session since (board.rs `settle_sides`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_at: Option<i64>,
 }

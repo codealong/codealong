@@ -66,7 +66,7 @@
       check('Close asks the engine to close it', calls('side_close').length === 1 && calls('side_close')[0][1].key === key);
       check('and gives the box back to the session at once', !aside() && box().getAttribute('aria-placeholder') !== 'Ask on the side', box().getAttribute('aria-placeholder'));
       await until(function () { return sideLines().length === 1; }, 5000, 'the header naming it');
-      check('the session’s header names it, still answering', /why a queue\?/.test(sideLines()[0].textContent) && !!q('.ca-glyph--working', sideLines()[0]), sideLines()[0].innerHTML.slice(0, 200));
+      check('the session’s header names it, still answering', /why a queue\?/.test(sideLines()[0].textContent) && !!q('.ca-sideglyph.is-working', sideLines()[0]), sideLines()[0].innerHTML.slice(0, 200));
 
       // Its answer starts to come while it's closed.
       var closed = function (answer, running) {
@@ -113,7 +113,7 @@
       check('once answered it reads as a kept one, its answer in it', /closed\. A question below goes on from here/.test(strip().textContent) && turns()[0].indexOf('must keep their order') > 0 && !/still answering/.test(strip().textContent), strip().textContent.slice(0, 200));
       await until(function () { return !!sideLine('why a queue?') || !!q('.ca-sessinsp-head .ca-sessinsp-kids-more'); }, 5000, 'the header');
       var line = sideLine('why a queue?');
-      check('and the header no longer says it’s answering', !line || !q('.ca-glyph--working', line), line && line.innerHTML.slice(0, 200));
+      check('and the header no longer says it’s answering', !line || !q('.ca-sideglyph.is-working', line), line && line.innerHTML.slice(0, 200));
 
       // What the engine said of it before it stopped, arriving late (a window's close is told from
       // another thread than its copy's lines), changes nothing.

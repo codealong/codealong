@@ -10,7 +10,7 @@ import { ALL_PROJECTS } from '../quick';
 import { blankSchedule } from '../schedules';
 import type { ScheduleItem } from '../types';
 import { GroupBlock, type GroupActs } from './Groups';
-import { AgentRow } from './LaneRow';
+import { AgentRow, SidesChip } from './LaneRow';
 import { PinnedSection, snoozedPinsOf } from './PinnedSection';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
 import { RepoChip, WorktreeChip } from './primitives';
@@ -117,6 +117,29 @@ describe('WorktreeChip and RepoChip org icon & worktree naming', () => {
 });
 
 describe('AgentRow signal cleanup', () => {
+  it('counts side conversations beside a speech bubble that says how they stand', () => {
+    const sides = (working: number): SideCount => ({ count: 3, working, waiting: 0, each: [glance(working ? 'working' : 'idle', 's1')] });
+    const view = mount(
+      <>
+        <SidesChip sides={sides(1)} unread now={fx.NOW} />
+        <SidesChip sides={sides(0)} unread now={fx.NOW} />
+        <SidesChip sides={sides(0)} shown now={fx.NOW} />
+        <SidesChip sides={sides(0)} now={fx.NOW} />
+      </>,
+    );
+    try {
+      const chips = [...view.el.querySelectorAll('.ca-sideschip')];
+      // Answering, with an answer you haven't seen, and listed in full though every one is seen.
+      expect(chips.map((c) => [c.querySelector('.ca-sideglyph')?.getAttribute('aria-label'), c.textContent])).toEqual([
+        ['Answering', '3'],
+        ['Answered, and you haven’t seen it', '3'],
+        ['Answered', '3'],
+      ]);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('hides finished helper/side/run chips, strips duplicate working duration, and suppresses Quiet on orchestrators', () => {
     const lane = fx.lane({ project: 'Atlas', repo: 'atlas', callsign: 'enchanted-slug', origin: 'script', reuse: undefined });
     const since = fx.NOW - 16 * 60 * 60_000 - 58 * 60_000;

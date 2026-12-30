@@ -165,7 +165,7 @@
       await until(function () { return more() && /^Show 1 finished$/.test(more().textContent.trim()) && sideLines().length === 0; }, 5000);
       more().click();
       await until(function () { return sideLines().length === 1; }, 5000);
-      check('the header keeps the one kept under Show finished', sideLines()[0].textContent.indexOf('why a queue?') >= 0 && !sideLines()[0].querySelector('.ca-glyph--working'), sideLines()[0].textContent);
+      check('the header keeps the one kept under Show finished', sideLines()[0].textContent.indexOf('why a queue?') >= 0 && !sideLines()[0].querySelector('.ca-sideglyph.is-working'), sideLines()[0].textContent);
       sideLines()[0].click();
       await until(function () { return turns().length === 3; }, 5000);
       check('which a click shows, to read', turns()[0].indexOf('why a queue?') === 0 && q('.ca-sidestrip-title').title.indexOf('closed') > 0, strip().textContent.slice(0, 120));
@@ -218,7 +218,7 @@
       // open one's line comes with the board the engine pushes after, which a busy Mac is slow
       // to read, so wait for that line as well.
       await until(function () { return more() && more().title.indexOf('why a queue?') >= 0 && !!sideLine('once more?'); }, 5000);
-      check('the header names the open one first, answering', sideLines()[0].textContent.indexOf('once more?') >= 0 && !!sideLines()[0].querySelector('.ca-glyph--working'), sideLines()[0].innerHTML.slice(0, 200));
+      check('the header names the open one first, answering', sideLines()[0].textContent.indexOf('once more?') >= 0 && !!sideLines()[0].querySelector('.ca-sideglyph.is-working'), sideLines()[0].innerHTML.slice(0, 200));
       more().click();
       await until(function () { return sideLines().length === 2; }, 5000);
       sideLine('why a queue?').click();

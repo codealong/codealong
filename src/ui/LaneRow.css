@@ -182,12 +182,8 @@
 .ca-lane.is-agent.is-slim .ca-treeline.is-down {
   top: calc(50% + 10px);
 }
-/* A side conversation under its session (LaneRow.tsx `SideRow`): a helper's row, its icon in the
-   quiet ink, and how far it went quieter after what it was asked, giving way to it last. */
-.ca-lane.is-agent.is-side .ca-agentrow-line1 > .ca-icon {
-  flex: none;
-  color: var(--ink-3);
-}
+/* A side conversation under its session (LaneRow.tsx `SideRow`): a helper's row, how far it went
+   quieter after what it was asked, giving way to it last. */
 .ca-sideline-meta {
   flex: 0 1000000 auto;
   min-width: 0;

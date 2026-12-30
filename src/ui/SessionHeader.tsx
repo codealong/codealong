@@ -49,7 +49,7 @@ import { below } from '../contextMenu';
 import { folderTargets, opensInEditor, useEditorIcons } from '../editors';
 import { absolute, ago, agoPhrase, duration, middleTruncate, tildePath } from '../format';
 import { sessionName, sessionPlace } from '../harness';
-import { archivedShows, seenable, setAside, sideTitle, waitingHelpersWords, waitingOnHelpers } from '../lanes';
+import { archivedShows, seenable, setAside, sideStatus, sideTitle, waitingHelpersWords, waitingOnHelpers } from '../lanes';
 import { hearingShows } from '../listening';
 import { cameLineWords, cameTree, cameWord, kinWaits, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
@@ -75,7 +75,7 @@ import { PreviewChip } from './PreviewBits';
 import { HostAppChip } from './HostAppBits';
 import { PrChipCard } from './PrLink';
 import { AheadChips } from './RaisedChips';
-import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, type PanelBackTo } from './primitives';
+import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, PanelBack, STATUS_WORD, SessionEmblem, SessionGlyph, SideGlyph, type PanelBackTo } from './primitives';
 import { runFolder } from './RunButton';
 import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
 import { keysIn } from '../platform';
@@ -377,7 +377,7 @@ function StartingRow({ starting: s, now, onShow, onMenu }: { starting: Starting;
 }
 
 /** A side conversation asked about the session (`Board.sides`), under its title as what came of
- *  it: answering or done, what it was first asked, and when it was last asked. A click shows it
+ *  it: its bubble (`SideGlyph`), what it was first asked, and when it was last asked. A click shows it
  *  above the box (or brings its window forward, out in one). */
 function SideKinRow({ sessionKey, side: g, now }: { sessionKey: string; side: SideGlance; now: number }) {
   const asked = g.asked === 1 ? '1 question' : `${g.asked} questions`;
@@ -389,9 +389,8 @@ function SideKinRow({ sessionKey, side: g, now }: { sessionKey: string; side: Si
       onClick={() => showSide(sessionKey, g)}
     >
       <span className="ca-sessinsp-elbow" aria-hidden="true" />
-      <SessionGlyph s={{ status: g.running ? 'working' : 'idle' }} size={11} />
+      <SideGlyph status={sideStatus(g)} size={11} />
       <span className="ca-sessinsp-kin-title">{sideTitle(g)}</span>
-      <Icon name="help" size={11} />
       <span className="ca-sessinsp-kin-age">{ago(g.lastAt, now)}</span>
     </button>
   );

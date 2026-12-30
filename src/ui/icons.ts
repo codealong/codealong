@@ -2,7 +2,8 @@
 // Their license is in THIRD_PARTY_NOTICES.md.
 // `notch` and `menu-bar` are drawn in their style: a screen with the notch at its top, for the bar
 // docked there, and one with an item in its menu bar, for the bar in the menu bar. So are
-// `pr-failing` and `pr-approved`: a PR's branch beside a ! or a check.
+// `pr-failing` and `pr-approved`: a PR's branch beside a ! or a check. `side` is Tabler's message
+// without its lines: a side conversation, as its status draws it (glyphs.tsx `SideGlyph`).
 export const ICONS: Record<string, string[]> = {
  "microphone": [
   "M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5",
@@ -752,6 +753,9 @@ export const ICONS: Record<string, string[]> = {
  "message": [
   "M8 9h8",
   "M8 13h6",
+  "M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"
+ ],
+ "side": [
   "M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"
  ],
  "mail": [

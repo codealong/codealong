@@ -341,6 +341,13 @@ export function sideTitle(g: Pick<SideGlance, 'question'>): string {
   return g.question || 'A side conversation';
 }
 
+/** Where a side conversation stands, as its glyph draws it (glyphs.tsx `SideGlyph`): answering, with
+ *  an answer you haven't seen, or answered and seen. */
+export type SideStatus = Extract<Status, 'working' | 'unread' | 'idle'>;
+export function sideStatus(g: Pick<SideGlance, 'running' | 'answeredAt'>): SideStatus {
+  return g.running ? 'working' : g.answeredAt != null ? 'unread' : 'idle';
+}
+
 /** Whether you've made it Quiet, or its bot, which is what you hear from: a bot's session is quiet
  *  besides after any turn of its that said nothing to you (the engine's bots/voice.rs). */
 export function madeQuiet(s: Pick<Session, 'quiet' | 'bot'>): boolean {
