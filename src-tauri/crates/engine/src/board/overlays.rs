@@ -599,15 +599,13 @@ pub fn apply_snooze(s: &mut Session, snooze: Option<&Snooze>, seen_at: i64, now:
 }
 
 /// Like `apply_snooze`, for a bot's current session, whose snooze belongs to the bot across
-/// session rotations (`bot:<id>`). A session started after `z.at` by a schedule or helper wake
-/// records its standing prompt as `last_prompt_at`, not a prompt from you, so only a message you
-/// wrote to the bot (`you_at`, from `conversation.jsonl`) ends the snooze there; on a session
-/// already running when snoozed, a prompt typed directly in its terminal ends it too.
+/// session rotations (`bot:<id>`). A bot's own schedules can wake its existing session as
+/// `Sender::You`, advancing `last_prompt_at` without your writing to it, so only a message or
+/// answer you wrote to the bot in Codealong (`you_at`, from `conversation.jsonl`) ends the snooze
+/// here — not a schedule's run or a prompt typed directly into its terminal.
 pub fn apply_bot_snooze(s: &mut Session, snooze: Option<&Snooze>, seen_at: i64, you_at: Option<i64>, now: i64) {
     let Some(z) = snooze else { return };
-    let rotated = s.started_at.is_some_and(|st| st > z.at);
-    let prompted = you_at.is_some_and(|t| t > z.at) || (!rotated && s.last_prompt_at > z.at);
-    if prompted || s.archived || snooze_called_back(s, z.at) {
+    if you_at.is_some_and(|t| t > z.at) || s.archived || snooze_called_back(s, z.at) {
         return;
     }
     apply_snooze_window(s, z, seen_at, now);
@@ -3149,10 +3147,11 @@ mod tests {
         apply_bot_snooze(&mut answered, Some(&z), 0, Some(NOW - 2 * MIN), NOW);
         assert_eq!(answered.snoozed_until, None);
 
-        // Prompting the pre-rotation session directly in its terminal also ends the snooze.
-        let mut direct = Session { last_prompt_at: NOW - 2 * MIN, ..base.clone() };
-        apply_bot_snooze(&mut direct, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
-        assert_eq!(direct.snoozed_until, None);
+        // A schedule you own waking the bot's existing session sends as `Sender::You`, advancing
+        // `last_prompt_at > z.at` without writing `Kind::You`; the bot must stay snoozed.
+        let mut scheduled = Session { last_prompt_at: NOW - 2 * MIN, ..base.clone() };
+        apply_bot_snooze(&mut scheduled, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
+        assert_eq!(scheduled.snoozed_until, Some(z.until), "schedule wake on same session keeps the bot's snooze");
 
         // A brand-new ask posted after z.at wakes the snoozed bot, both between turns and mid-turn.
         let mut new_ask = Session { bot: bot(Some(NOW - 2 * MIN)), ..base.clone() };
