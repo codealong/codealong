@@ -518,10 +518,9 @@ fn prompt_before(path: &Path, end: u64) -> (Option<i64>, Option<String>, Refusal
         if cwd.is_none() {
             cwd = str_of(&v, "cwd").filter(|c| !c.is_empty());
         }
-        if not_your_prompt(&v) {
-            return false;
+        if !not_your_prompt(&v) {
+            at = at.or_else(|| str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms));
         }
-        at = at.or_else(|| str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms));
         begun && at.is_some()
     });
     // Read last first; counted in the order they came.
@@ -1026,11 +1025,10 @@ fn turn_step(v: &Value) -> Option<Option<i64>> {
     }
     let at = || str_of(v, "timestamp").as_deref().and_then(parse_rfc3339_ms);
     match v.get("type").and_then(Value::as_str)? {
-        "assistant" if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) => Some(None),
+        "assistant" if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) || refusals::ended(v) => Some(None),
         // A line still being written has no stop_reason yet, and says nothing.
         "assistant" => match v.pointer("/message/stop_reason").and_then(Value::as_str)? {
-            "tool_use" => at().map(Some),
-            _ if refusals::refused(v) && !refusals::ended(v) => at().map(Some),
+            "tool_use" | "refusal" => at().map(Some),
             _ => Some(None),
         },
         "system" if str_of(v, "subtype").as_deref() == Some("turn_duration") => Some(None),
@@ -2033,6 +2031,10 @@ pub(super) mod tests {
         // Refused for good, that's what its turn ended on.
         let ended = read(&[&prompt, &stopped, &retry, &over]);
         assert!(ended.flagged && ended.unfinished.is_none() && ended.blocked.is_some_and(|b| b.said.starts_with("Opus 5.6 can't help with this.")));
+        // However the error is marked.
+        let denied = json!({"type":"assistant","timestamp":"2026-12-20T10:00:06.000Z","apiError":"dlp_request_denied","message":{"content":[]}});
+        let ended = read(&[&prompt, &stopped, &denied]);
+        assert!(ended.flagged && ended.blocked.is_some() && ended.unfinished.is_none());
         let since = read(&[&prompt, &over, &prompt, &reply]);
         assert!(since.flagged && since.blocked.is_none(), "the flag stays, the block is behind it");
 
