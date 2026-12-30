@@ -892,7 +892,7 @@ mod tests {
 
     #[test]
     fn a_question_asked_since_brings_a_snoozed_pr_back() {
-        let ask = |at: i64| TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at, draft: None };
+        let ask = |at: i64| TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at, card: None, draft: None };
         let links = |at: i64| PrLinks { team_asks: [("o/r#1037".to_string(), vec![ask(at)])].into(), ..PrLinks::default() };
         let snoozed = |at: i64| {
             let mut item = pr_card(&[], &[], "o/r", &HashMap::new(), &pr(PrState::Open, 0), Some("me"), &links(at), &BTreeSet::new());
@@ -909,7 +909,7 @@ mod tests {
     fn a_question_your_bot_is_drafting_a_reply_to_waits_on_you_once_it_has() {
         let card = |holds: bool, review_requested: bool| {
             let draft = Some(crate::model::AskDraft { bot: "b".into(), name: "Triage".into(), session: None, holds, at: 300, text: None, note: None });
-            let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), at: 200, draft };
+            let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Sam".into(), bot: None, text: "Ship it?".into(), card: None, at: 200, draft };
             let raw = PrRaw { review_requested, requested_at: review_requested.then_some(90), ..pr(PrState::Open, 0) };
             let mut item = pr_card(&[], &[], "o/r", &HashMap::new(), &raw, Some("me"), &PrLinks { team_asks: [("o/r#1037".to_string(), vec![ask])].into(), ..PrLinks::default() }, &BTreeSet::new());
             let snooze = Snooze { key: item.key.clone(), at: 100, until: 900, room: false, wake: None };

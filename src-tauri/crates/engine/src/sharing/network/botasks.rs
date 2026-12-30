@@ -275,7 +275,7 @@ pub(super) fn answer_post(ask: &Ask, id: &str, name: &str, text: &str, me: &str)
     }
     TeamPost {
         topic: ask.topic.clone(), body: crate::util::clip(text.trim(), ANSWER_LEN), anchor: Some(anchor), reply: Some(ask.root.clone()),
-        mention: if ask.asker == me { vec![] } else { vec![ask.asker.clone()] }, link: None, action: PostAction::Discuss,
+        mention: if ask.asker == me { vec![] } else { vec![ask.asker.clone()] }, link: None, action: PostAction::Discuss, carries: None,
     }
 }
 
@@ -435,7 +435,7 @@ mod tests {
     }
 
     fn post(topic: TeamTopic, body: &str) -> TeamPost {
-        TeamPost { topic, body: body.into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss }
+        TeamPost { topic, body: body.into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss, carries: None }
     }
 
     fn room() -> Room {

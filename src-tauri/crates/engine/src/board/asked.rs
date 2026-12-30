@@ -4,11 +4,14 @@
 //!
 //! - A bot of yours with a question open about the PR asks it, whatever the reviewer found: it has
 //!   what you told it before to go by, and its card is what's answered.
+//! - A teammate's agent's card (`TeamAsk::card`) asks before the reviewer does: it knows what it
+//!   needs, and offers its own answers.
 //! - Questions a bot already put to you, open since or answered, aren't put to you again in the
 //!   reviewer's words while its reply is on its way to the PR (`SETTLES_MS`).
 //! - A PR that's a bot's, by hand-over, by its work or as the last to ask you about it, has the bot
 //!   told of what's asked, and a while to ask it itself (pranswers.rs `PREPARES_MS`).
-//! - Else they're the reviewer's to show.
+//!   Of a teammate's agent's words, only one you set to draft your replies to those is.
+//! - Else they're yours to answer as they came.
 //!
 //! What you say on the PR yourself answers them, as it does a teammate's agent's question
 //! (teamasks.rs), an approval too where it has words of yours. One without says nothing of them: a PR
@@ -34,7 +37,7 @@ pub(super) fn unanswered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLi
     if spoke(p, key, login, links, q) {
         return None;
     }
-    Some(PrAsked { count: q.questions.len(), at: q.at, questions: q.questions.clone(), agent: Some(q.agent.clone()), session: q.session.clone(), bot: None })
+    Some(PrAsked { count: q.questions.len(), at: q.at, questions: q.questions.clone(), agent: Some(q.agent.clone()), session: q.session.clone(), from: None, bot: None })
 }
 
 /// Whether you, not an agent of yours, said something on the PR since the review that found `q`
@@ -44,13 +47,12 @@ fn spoke(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks, q: &PrQuest
     let near = |a: i64, b: i64| (a - b).abs() <= SLACK_MS;
     let submitted = links.agent_submitted.get(key).map(Vec::as_slice).unwrap_or_default();
     let agents = |s: &crate::github::Said| near(s.at, q.at) || submitted.iter().any(|t| near(s.at, *t)) || s.url.as_ref().is_some_and(|u| links.agent_posts.contains(u) || links.replies.contains(u));
-    let approval = |s: &crate::github::Said| s.url.is_none() && p.last_review.as_ref().is_some_and(|r| r.state == LastReviewState::Approved && !r.words && r.at.is_some_and(|at| near(at, s.at)));
-    p.said.iter().filter(|s| s.asked.is_none() && s.at > q.from && login.is_some_and(|me| s.who.eq_ignore_ascii_case(me))).any(|s| !agents(s) && !approval(s))
+    p.said.iter().filter(|s| s.asked.is_none() && s.at > q.from && login.is_some_and(|me| s.who.eq_ignore_ascii_case(me))).any(|s| !agents(s) && !super::teamasks::approves_only(p, s))
 }
 
 /// Which of a PR's questions are put to you, and by whom, once the board has its bots: a bot's open
-/// card, else what its reviewer found, less what you put away or a bot has seen to. `owner`: the bot
-/// a PR is with (bots/owner.rs), by its id.
+/// card, else a teammate's agent's, else what its reviewer found, less what you put away or a bot
+/// has seen to. `owner`: the bot a PR is with (bots/owner.rs), by its id.
 pub fn who_asks(prs: &mut [PrItem], bots: &[crate::bots::Item], owner: impl Fn(&str) -> Option<String>, kept: &Kept, now: i64) {
     for pr in prs.iter_mut().filter(|p| p.state.is_open()) {
         let key = crate::prlinks::pr_key(&pr.key);
@@ -58,18 +60,31 @@ pub fn who_asks(prs: &mut [PrItem], bots: &[crate::bots::Item], owner: impl Fn(&
             pr.asked = Some(asked);
             continue;
         }
-        let Some(asked) = pr.asked.as_mut() else { continue };
-                let last = bots.iter().filter_map(|b| Some((*b.asked_about.get(&key)?, b))).max_by_key(|(at, _)| *at);
+        let last = bots.iter().filter_map(|b| Some((*b.asked_about.get(&key)?, b))).max_by_key(|(at, _)| *at);
         let seen_to = |since: i64| last.is_some_and(|(at, _)| at >= since && now - at < SETTLES_MS);
-        asked.questions.retain(|q| !kept.is_away(&key, &q.question.question) && !seen_to(q.since));
-        asked.count = asked.questions.len();
-        if asked.questions.is_empty() {
-            pr.asked = None;
-            continue;
-        }
-        let with = owner(&pr.key).and_then(|id| bots.iter().find(|b| b.bot.id == id)).or(last.map(|(_, b)| b)).filter(|b| can_ask(b));
-        asked.bot = with.filter(|b| kept.has_time(&key, &b.bot.id, &asked.questions, now)).map(|b| AskingBot { id: b.bot.id.clone(), name: b.bot.name.clone(), preparing: true });
+        let mut found = pr.team_asks.iter().filter_map(by_teammate).chain(pr.asked.take()).filter_map(|mut a| {
+            // A card you put away is gone from what's asked: only its reviewer's words can come again.
+            let away = |q: &str| a.from.is_none() && kept.is_away(&key, q);
+            a.questions.retain(|q| !away(&q.question.question) && !seen_to(q.since));
+            a.count = a.questions.len();
+            (a.count > 0).then_some(a)
+        });
+        let Some(mut asked) = found.next() else { continue };
+        drop(found);
+        let mine = |b: &&crate::bots::Item| can_ask(b) && (asked.from.is_none() || b.bot.drafts_replies);
+        let drafts = || asked.from.as_ref().and_then(|f| bots.iter().find(|b| mine(b) && b.project.as_deref() == Some(f.project.as_str())));
+        let with = owner(&pr.key).and_then(|id| bots.iter().find(|b| b.bot.id == id)).filter(mine).or(last.map(|(_, b)| b).filter(mine)).or_else(drafts);
+        let bot = with.filter(|b| kept.has_time(&key, &b.bot.id, &asked.questions, now)).map(|b| AskingBot { id: b.bot.id.clone(), name: b.bot.name.clone(), preparing: true });
+        asked.bot = bot;
+        pr.asked = Some(asked);
     }
+}
+
+/// What a teammate's agent asks you with a card, as the PR's.
+fn by_teammate(a: &TeamAsk) -> Option<PrAsked> {
+    let card = a.card.as_ref()?;
+    let from = AskedBy { id: a.id.clone(), name: a.asker(), project: a.project.clone(), text: card.text.clone(), by: card.by.clone() };
+    Some(PrAsked { count: card.questions.len(), at: a.at, questions: card.questions.clone(), agent: None, session: None, from: Some(from), bot: None })
 }
 
 /// Whether a bot can be told of something and ask you about it: here, and neither paused nor put
@@ -89,6 +104,7 @@ fn by_bot(key: &str, bots: &[crate::bots::Item]) -> Option<PrAsked> {
         questions: vec![],
         agent: None,
         session: None,
+        from: None,
         bot: Some(AskingBot { id: b.bot.id.clone(), name: b.bot.name.clone(), preparing: false }),
     })
 }
@@ -224,6 +240,37 @@ mod tests {
         for off in [Item { bot: Bot { paused: true, ..bot("b-1").bot }, ..bot("b-1") }, Item { bot: Bot { archived_at: Some(1), ..bot("b-1").bot }, ..bot("b-1") }] {
             assert_eq!(who(&Kept::default(), &[off], NOW), None);
         }
+    }
+
+    fn card(id: &str, at: i64, texts: &[&str]) -> TeamAsk {
+        let card = codealong_peer::pr::AskCard { text: None, by: Some("2026-12-30".into()), questions: texts.iter().map(|t| question(t, at)).collect() };
+        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: String::new(), at, card: Some(card), draft: None }
+    }
+
+    #[test]
+    fn a_teammates_agents_card_asks_before_the_reviewer_does() {
+        let with = |asks: Vec<TeamAsk>, bots: &[Item], kept: &Kept| {
+            let mut prs = [PrItem { team_asks: asks, ..pr_item_of(&["Five retries?"]) }];
+            who_asks(&mut prs, bots, |_| Some("b-1".into()), kept, NOW);
+            prs[0].asked.clone().unwrap()
+        };
+        let mut kept = Kept::default();
+        let asked = with(vec![card("m-1", NOW, &["Ship it?"])], &[], &kept);
+        let from = asked.from.unwrap();
+        assert_eq!((from.id.as_str(), from.name.as_str(), from.by.as_deref(), asked.questions[0].question.question.as_str()), ("m-1", "Sam’s agent", Some("2026-12-30"), "Ship it?"));
+        // Asked anew in the same words, it's asked: only the reviewer's words stay away.
+        kept.put_away(KEY, &["Ship it?".to_string()], None, NOW);
+        assert!(with(vec![card("m-2", NOW, &["Ship it?"])], &[], &kept).from.is_some());
+        // A teammate's agent's words go to a bot only where you have it draft your replies.
+        let drafts = |on: bool| Item { bot: Bot { drafts_replies: on, ..bot("b-1").bot }, ..bot("b-1") };
+        assert_eq!(with(vec![card("m-1", NOW, &["Ship it?"])], &[drafts(false)], &kept).bot, None);
+        assert!(with(vec![card("m-1", NOW, &["Ship it?"])], &[drafts(true)], &kept).bot.is_some_and(|b| b.preparing));
+        // A bot's own card about the PR goes before it, and what it saw to since isn't asked again.
+        assert!(with(vec![card("m-1", NOW, &["Ship it?"])], &[asking("b-1", NOW, "northwind/shop#12")], &kept).from.is_none());
+        let saw = Item { asked_about: [(KEY.to_string(), NOW)].into(), ..bot("b-1") };
+        let mut prs = [PrItem { team_asks: vec![card("m-1", NOW - MIN, &["Ship it?"])], asked: None, ..pr_item_of(&[]) }];
+        who_asks(&mut prs, &[saw], |_| None, &kept, NOW);
+        assert_eq!(prs[0].asked, None);
     }
 
     #[test]

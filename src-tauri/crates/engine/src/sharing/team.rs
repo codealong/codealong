@@ -169,6 +169,10 @@ pub(super) struct Room {
     /// message: apart from `seen`, as reading one isn't answering it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub answered: BTreeSet<String>,
+    /// The cards agents here sent teammates (network/cards.rs), by message, till they're answered
+    /// and the session that asked is told.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_cards: BTreeMap<String, super::network::cards::Sent>,
     /// The dashboards of the project you share with the team (network/dashboards.rs), by their own
     /// ids. Here rather than in the dashboards: leaving the team ends it, and joining again shares none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -319,7 +323,7 @@ impl Room {
     pub fn create(project: &str, me: &str, name: &str) -> Result<Self> {
         Ok(Self {
             id: peerproto::nonce(), host: me.into(), publication: Publication::new(project), members: vec![person(me, name, true)?],
-            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), dashboards: BTreeSet::new(), drafts: BTreeMap::new(), seen: BTreeSet::new(),
+            identities: Default::default(), people: None, computers: Default::default(), channels: vec!["general".into()], log: vec![], direct: vec![], outbox: vec![], answered: BTreeSet::new(), sent_cards: BTreeMap::new(), dashboards: BTreeSet::new(), drafts: BTreeMap::new(), seen: BTreeSet::new(),
             waiting: None, revoked: false, history: None,
         })
     }

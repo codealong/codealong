@@ -164,6 +164,12 @@ through the list for something to do. What follows is for when they've asked.
   box until they answer on it. It goes at once, named as your user's agent's, without your user
   seeing it first: ask one thing in a sentence or two, with what you'd do unless they say
   otherwise, and nothing secret.
+  For decisions, or more than one thing, send a card: `codealong team ask <name> --pr <pr> --file
+  <questions.json>` (`-` for stdin), each question with two to four answers, the one you'd pick
+  marked `recommended` and why, and `by`, the day you need them. Its `--help` has the JSON. They pick
+  rather than write, and what they pick comes to you as a message. Put a decision there rather than
+  in the PR's description, and say on the PR only that you asked.
+  From a session in a boundary, either is held for your user to let out, and you're told when it goes.
   For a review alone, request one on GitHub instead. Their answer is a comment or a review on the
   PR: have your session told of it (`codealong pr nudge <pr>`) rather than polling. Asking again
   about the PR replaces the question; don't repeat one to hurry them. Only the user can turn this

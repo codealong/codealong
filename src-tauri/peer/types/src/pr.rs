@@ -196,6 +196,35 @@ pub struct PrQuestions {
     pub questions: Vec<PrQuestion>,
 }
 
+/// Questions an agent puts to a teammate about a PR, each with answers to pick
+/// (`codealong team ask --file`): what its message carries beside the words an older build shows.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AskCard {
+    /// What the questions have in common, over them: Markdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub text: Option<String>,
+    /// The day its answers are needed by, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub by: Option<String>,
+    /// Each choice's `recommended` is the asking agent's word.
+    pub questions: Vec<PrQuestion>,
+}
+
+/// An answer to one of them, for the agent that asked.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AskAnswer {
+    /// The question, in its own words.
+    pub question: String,
+    /// The label of the choice picked, or their own words.
+    pub answer: String,
+}
+
 /// A question a PR asks you. Its choices are the answers suggested, the one its reviewer would
 /// pick marked `Choice::recommended`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -216,8 +245,9 @@ pub struct PrQuestion {
 }
 
 /// What a PR asks you that nothing has answered yet, with answers suggested, over its box
-/// (the engine's board/asked.rs), as the windows and your phone (`PrCard::asked`) have it: in the card of a bot of yours that asks you about it, else in the words of the
-/// agent that reviewed it for you (autoreview/questions.rs).
+/// (the engine's board/asked.rs), as the windows and your phone (`PrCard::asked`) have it: in the
+/// card of a bot of yours that asks you about it, else a teammate's agent's (`from`), else in the
+/// words of the agent that reviewed it for you (autoreview/questions.rs).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -239,10 +269,33 @@ pub struct PrAsked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub session: Option<String>,
+    /// The teammate's agent that asks, where `questions` are its card's (`AskCard`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub from: Option<AskedBy>,
     /// The bot of yours that asks you, or that has them to ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub bot: Option<AskingBot>,
+}
+
+/// A teammate's agent that asks you about a PR with a card (`PrAsked::from`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AskedBy {
+    /// Its message, by the engine's `TeamAsk::id`, and who it is in words (`TeamAsk::asker`).
+    pub id: String,
+    pub name: String,
+    /// The project whose team it was asked in.
+    pub project: String,
+    /// What it says over its questions, and the day it needs the answers by (`AskCard`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub by: Option<String>,
 }
 
 /// The bot of yours that asks you what a PR does (`PrAsked::bot`).

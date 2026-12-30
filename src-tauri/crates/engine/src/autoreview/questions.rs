@@ -84,11 +84,12 @@ fn take_one(reply: &str) -> Option<(String, Vec<PrQuestion>)> {
         eprintln!("codealong: a review's questions for you don't read, so they aren't shown: {e}");
         Vec::new()
     });
-    Some((left, questions.iter().filter_map(read).collect()))
+    Some((left, questions.iter().filter_map(question_of).collect()))
 }
 
-/// One of the block's questions, as the windows ask it.
-fn read(v: &serde_json::Value) -> Option<PrQuestion> {
+/// One of the block's questions, as the windows ask it. A teammate's agent's card gives its own the
+/// same way (sharing/network/cards.rs).
+pub fn question_of(v: &serde_json::Value) -> Option<PrQuestion> {
     let text = |v: &serde_json::Value, k: &str, most: usize| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(|t| crate::util::truncate(t, most));
     let mut options: Vec<Choice> = Vec::new();
     let mut replies = Vec::new();
@@ -180,7 +181,7 @@ mod tests {
     const REVIEW: &str = "The register entries match the code.\n\n```questions-for-you\n[{\"header\": \"Retries\", \"question\": \"Is five retries right?\\n\\nThe provider backs off after three.\", \"options\": [{\"label\": \"Keep five\", \"description\": \"Slower to fail.\", \"reply\": \"Five is right: the queue absorbs it.\"}, {\"label\": \"Three\", \"reply\": \"Please make it three.\", \"recommended\": true}, {\"label\": \"Three\", \"recommended\": true}], \"unchecked\": \"The provider's limits page.\"}, {\"question\": \"Ship before the freeze?\", \"options\": []}, {\"header\": \"No words\"}]\n```\n\nVerdict: approve";
 
     fn asked(texts: &[&str]) -> Vec<PrQuestion> {
-        texts.iter().map(|t| read(&serde_json::json!({ "question": t, "options": [{ "label": "Yes" }] })).unwrap()).collect()
+        texts.iter().map(|t| question_of(&serde_json::json!({ "question": t, "options": [{ "label": "Yes" }] })).unwrap()).collect()
     }
 
     fn texts(q: &PrQuestions) -> Vec<(&str, i64)> {

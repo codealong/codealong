@@ -433,8 +433,9 @@ export function prsAhead(prs: PrItem[], changes: Ahead[]): PrItem[] {
     if (at !== undefined && p.state !== 'merged' && p.state !== 'closed') next = { ...next, state: 'merged', mergedAt: at, closedAt: at, reviewRequested: false, teamAsks: undefined, asked: undefined, snoozedUntil: null };
     const review = done.get(p.key);
     if (review && next.reviewRequested) next = { ...next, reviewRequested: false };
-    // It answers what teammates' agents had asked by then (board/teamasks.rs).
-    if (review && next.teamAsks?.some((a) => a.at < review.at)) next = { ...next, teamAsks: next.teamAsks.filter((a) => a.at >= review.at) };
+    // It answers what teammates' agents had asked by then (board/teamasks.rs), but an approval, which
+    // may have none of your words, not a card's questions.
+    if (review && next.teamAsks?.some((a) => a.at < review.at)) next = { ...next, teamAsks: next.teamAsks.filter((a) => a.at >= review.at || (!!a.card && review.state === 'approved')) };
     // And what it asked you itself, but for a bot's card, which only its answer closes; an approval
     // says nothing of it (board/asked.rs).
     if (review && review.state !== 'approved' && next.asked && next.asked.at < review.at && (!next.asked.bot || next.asked.bot.preparing)) next = { ...next, asked: undefined };

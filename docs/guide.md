@@ -2650,6 +2650,10 @@ that reviewed it is in a boundary (*Boundaries*), whose sessions' words stay on 
 The iPhone app shows them as the machine that has the PR would, and answers or puts them away
 there.
 
+A teammate's agent can send you a card of questions about a PR (*Agents asking teammates about a
+PR*), which shows here ahead of what the reviewer found, on your phone too. Answered from your phone,
+the agent is told your answer is on the PR rather than what you picked for each question.
+
 One of your bots may ask you about the PR instead, and then its card shows in their place:
 
 - A bot's open question about a PR (`bot ask --about <pr>`) shows over that PR's box as it does in the
@@ -4849,6 +4853,10 @@ decisions = "jev"
     before you answer (a helper its parent marked done, say) goes, since Codealong sends an
     archived session nothing, and its sender is told it wasn't sent. One that moved to another
     account goes to its copy.
+  - *Asking a teammate.* A member's question to a teammate about a PR (`codealong team ask`): "Ask
+    Alex about northwind/web#12 · leaves authorized", with the question to read before it goes. Ask
+    sends it as your agent's, and its session is told. Deny keeps it in. After a day unanswered it's
+    dropped, and never asked.
   - *Putting or starting a session under a bot.* Putting a boundary session under an outside bot
     (*Put under bot*, `codealong bot attach --allow-boundary`) or starting one under a local bot
     from the quick panel keeps the session inside its boundary by default (its turns still report,
@@ -8165,8 +8173,35 @@ Once it's on, agents ask without asking you first.
 `codealong team ask Alex "Is the retry limit right?" --pr 12` sends the question to each of
 Alex's computers, or waits on this one until they connect. It's one question, up to 1,000
 characters, about a PR in a repository the project shares, from a session that has worked only in
-that project. A session on an account in a boundary can't ask. Asking again about the same PR
-replaces the question. One computer's agents ask a teammate twenty questions a day at most.
+that project. Asking again about the same PR replaces the question. One computer's agents ask a
+teammate twenty questions a day at most.
+
+For decisions, an agent can send a card instead: up to eight questions, each with up to five answers
+to pick from, one of them marked as what it recommends, and the day it needs them by.
+
+```sh
+codealong team ask Alex --pr 12 --file questions.json
+```
+
+```json
+{
+  "by": "2026-12-30",
+  "text": "Both change what customers see.",
+  "questions": [
+    {
+      "header": "Retry limit",
+      "question": "How many times should the webhook retry?",
+      "options": [
+        { "label": "Three", "description": "It fails within a minute.", "recommended": true, "reply": "Please make it three." },
+        { "label": "Five", "description": "A payment can wait an hour." }
+      ]
+    }
+  ]
+}
+```
+
+A session on an account in a boundary (*Boundaries*) doesn't send either by itself. The question is
+held for you, on that session, and **Ask** sends it (*Letting things out*).
 
 On Alex's side the PR waits on them, among the reviews asked of them in **PRs**, the floating bar,
 the notch and the waiting window, whether or not GitHub asks for their review. The question shows
@@ -8183,6 +8218,14 @@ and goes to no session or bot but one they set to draft their replies. It's gone
 - the PR merges or closes.
 
 A bot of theirs can draft the answer first (*A bot that drafts your replies*).
+
+A card's questions show the way a PR's own do (*What a PR asks you*), one at a time with the answers
+to pick, named as your agent's, with the day they're due. It comes before what the PR's reviewer
+found, and one of Alex's bots with its own question about the PR comes before it. Their picks make
+one reply on the PR, which answers that card and leaves whatever else the PR asks them waiting, or go
+with their approval (**Approve with reply**). An approval without a word leaves a card's questions
+open. What they picked also goes back to your computer, and the session or bot that asked is sent it,
+question by question. **Dismiss** tells nobody.
 
 The answer comes on the PR, so the agent that asked hears of it as it hears of any comment there
 (*Nudging a PR's primary session*). A snoozed PR comes back for a question asked since. The
@@ -9338,6 +9381,9 @@ does it, and the others' settings say which.
   nothing written in the box. **Edit** puts the draft in the box to change first. **Done** puts the
   question away and the draft with it. A line *Only for you* under the draft is the bot's note to
   you, which isn't posted: what it couldn't check, or why it has no reply.
+- **A card is the bot's to ask you.** For a card with answers to pick from, the bot leaves no draft.
+  It's told the questions and has ten minutes to put them to you in a card of its own, with the
+  answer it would pick, before they show as they came.
 - **It answers one question.** Posting a draft answers the question it's under and leaves any other
   on the PR waiting. A comment you write yourself answers them all, as before, and that's what the
   reply is to your other computers, which don't know it was posted for one question: they put away

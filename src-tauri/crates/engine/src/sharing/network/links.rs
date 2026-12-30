@@ -99,7 +99,7 @@ impl Room {
             "This session link is already queued or was sent recently.");
         let post = TeamPost {
             topic: TeamTopic::Direct { to: recipient.id.clone() }, body: body.into(), link: Some(link),
-            anchor: None, reply: None, mention: vec![], action: PostAction::Discuss,
+            anchor: None, reply: None, mention: vec![], action: PostAction::Discuss, carries: None,
         };
         self.direct_all(me, &recipient.id, &devices, post, now)?;
         result.queued = true;

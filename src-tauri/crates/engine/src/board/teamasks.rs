@@ -5,6 +5,9 @@
 //! A comment posted as the reply to one question, your bot's draft (drafts.rs `reply`), puts that
 //! one away and answers no other: you were asked about each.
 //!
+//! A card's questions (`TeamAsk::card`) take more than an approval: one without words of yours leaves
+//! them open, as it does what a PR asks you itself (asked.rs).
+//!
 //! What Codealong's agent posts or submits for you reads as yours on GitHub and answers nobody: a
 //! question it cleared would go unanswered with nobody told. This machine knows its own agent's
 //! posts and submissions. Of another machine's it knows only the latest, so once one of those has
@@ -20,16 +23,17 @@ const SLACK_MS: i64 = 30_000;
 /// it's merged or closed, nor those you've spoken on it since.
 pub(super) fn unanswered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks) -> Vec<TeamAsk> {
     let Some(asks) = links.team_asks.get(key).filter(|_| p.state.is_open()) else { return vec![] };
-    let mut left: Vec<TeamAsk> = asks.iter().filter(|a| !answered(p, key, login, links, a.at)).cloned().collect();
+    let mut left: Vec<TeamAsk> = asks.iter().filter(|a| !answered(p, key, login, links, a.at, a.card.is_some())).cloned().collect();
     left.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
     left
 }
 
-/// Whether you, not an agent of yours, said something on the PR after `at`.
-fn answered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks, at: i64) -> bool {
+/// Whether you, not an agent of yours, said something on the PR after `at`: for a card's questions
+/// (`words`), more than an approval alone.
+fn answered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks, at: i64, words: bool) -> bool {
     let submitted = links.agent_submitted.get(key).map(Vec::as_slice).unwrap_or_default();
     let yours = |t: i64| t > at && !submitted.iter().any(|s| (t - s).abs() <= SLACK_MS);
-    if p.last_review.as_ref().and_then(|r| r.at).is_some_and(yours) {
+    if p.last_review.as_ref().filter(|r| !(words && wordless(r))).and_then(|r| r.at).is_some_and(yours) {
         return true;
     }
     if links.reviewed_elsewhere.get(key).is_some_and(|t| *t > at) {
@@ -38,7 +42,18 @@ fn answered(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks, at: i64)
     p.said.iter()
         .filter(|s| s.asked.is_none() && login.is_some_and(|me| s.who.eq_ignore_ascii_case(me)))
         .filter(|s| !s.url.as_ref().is_some_and(|u| links.agent_posts.contains(u) || links.replies.contains(u)))
-        .any(|s| yours(s.at))
+        .any(|s| yours(s.at) && !(words && approves_only(p, s)))
+}
+
+/// An approval of yours with no words of your own.
+fn wordless(r: &LastReview) -> bool {
+    r.state == LastReviewState::Approved && !r.words
+}
+
+/// What you said on the PR is that approval: a review has no link of its own, and is dated as your
+/// last one is.
+pub(super) fn approves_only(p: &PrRaw, s: &crate::github::Said) -> bool {
+    s.url.is_none() && p.last_review.as_ref().is_some_and(|r| wordless(r) && r.at.is_some_and(|at| (at - s.at).abs() <= SLACK_MS))
 }
 
 #[cfg(test)]
@@ -50,7 +65,7 @@ mod tests {
     const KEY: &str = "northwind/shop#12";
 
     fn ask(id: &str, at: i64) -> TeamAsk {
-        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: "Is the retry limit right?".into(), at, draft: None }
+        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: "Is the retry limit right?".into(), at, card: None, draft: None }
     }
 
     fn links(asks: Vec<TeamAsk>) -> PrLinks {
@@ -84,6 +99,16 @@ mod tests {
             assert!(ids(&PrRaw { state, ..pr() }, &l).is_empty());
         }
         assert!(unanswered(&pr(), "northwind/shop#13", Some("gwen"), &l).is_empty());
+    }
+
+    #[test]
+    fn an_approval_without_a_word_leaves_a_cards_questions_open() {
+        let card = codealong_peer::pr::AskCard { text: None, by: None, questions: vec![] };
+        let l = links(vec![TeamAsk { card: Some(card), ..ask("card", 100_000) }, ask("plain", 100_000)]);
+        let approved = |words: bool| PrRaw { said: vec![said("gwen", 200_000, None)], last_review: Some(LastReview { state: LastReviewState::Approved, commit: None, at: Some(200_000), words }), ..pr() };
+        assert_eq!(ids(&approved(false), &l), ["card"]);
+        assert!(ids(&approved(true), &l).is_empty(), "one with your answers in it does");
+        assert!(ids(&reviewed(200_000), &l).is_empty(), "as a comment does");
     }
 
     #[test]

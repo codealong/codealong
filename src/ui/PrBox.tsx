@@ -49,7 +49,7 @@ import { agentsVerdict, agentsWords, type PrTab } from '../agentReview';
 import { prSideAsk } from '../api';
 import { agoPhrase } from '../format';
 import { commentsWord, notReviewedWords, readAgain, reviewedWords, saysSomething, useYourReview, verdictWords } from '../prDraft';
-import { mayApprove, yourApproval, yourReview, yourVerdictStands } from '../prStatus';
+import { mayApprove, wordedAsks, yourApproval, yourReview, yourVerdictStands } from '../prStatus';
 import { reloadWindow } from '../reload';
 import { errorText, type Report } from '../report';
 import { againFor, againTitle, approvedWords, askAccounts, askOn, reAskedWords, reviewLineWords, sinceWords, suggestWords, tryAgain, type ReviewLineWords } from '../review';
@@ -243,7 +243,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, bots, onSent, onFaile
   // it needs nothing written, the review saying it (agentReview.ts `agentsVerdict`).
   const agents = agentsVerdict(pr, !!draft);
   const teamAsks = usePrAsks(pr, report, onAsksLeft);
-  const asked = usePrAsked(pr, bots);
+  const asked = usePrAsked(pr, bots, onAsksLeft);
   const saying = [asked.reply, reviewText.trim()].filter(Boolean).join('\n\n');
   const reply = agents === 'comment' || saysSomething('comment', saying, draft) ? null : (teamAsks.asks.find((a) => a.draft?.text) ?? null);
   const review = (verdict: Verdict) => {
@@ -469,7 +469,7 @@ function verdictsLine(pr: PrItem, on: { asked: Asked; agents: Verdict | null; re
   if (agents === 'request-changes') return `Request changes sends the agent’s review${onward} · ${keys.approve} approves anyway · ${keys.comment} comments`;
   if (agents === 'comment') return `${keys.comment} comments with the agent’s review${onward} · ${keys.approve} approves anyway`;
   if (!stillOpen) return 'It’s closed; a comment still goes to the PR';
-  if (pr.teamAsks?.length) return `${keys.comment} posts ${on.reply ? 'the draft reply' : 'your answer'}${withDraft}${onward}${reviewable ? ` · ${keys.approve} approves` : ''}`;
+  if (wordedAsks(pr).length) return `${keys.comment} posts ${on.reply ? 'the draft reply' : 'your answer'}${withDraft}${onward}${reviewable ? ` · ${keys.approve} approves` : ''}`;
   if (reviewable) return `${keys.approve} approves${on.approvedNow ? ' again' : ''}${withDraft}${onward} · ${keys.comment} comments`;
   return `${on.notReviewable}; ${keys.comment} comments${withDraft}`;
 }
@@ -563,7 +563,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
   // button: Approve steps back, as it does beside the agent's own verdict, for an answer being
   // written not to go as an approval. With a bot's draft of one and nothing written, Post reply is
   // the filled one, over the box.
-  const question = !!pr.teamAsks?.length;
+  const question = wordedAsks(pr).length > 0;
   const writing = saysSomething('comment', b.reviewText, null);
   const lead = leadVerdict(b, question, writing);
   const onward = after ? ` and goes ${after}` : '';

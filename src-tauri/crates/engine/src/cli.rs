@@ -810,7 +810,7 @@ enum AnalyticsCmd {
 
 #[derive(Subcommand, Debug)]
 enum TeamCmd {
-    /// Ask a teammate one question about a PR: something only they can say (a decision, a check of something they own), when a review request on GitHub wouldn't tell them what you need. The PR waits on them in Codealong with your question over its box, said to be an agent's, until they answer on the PR or put it away. Their answer comes on the PR: `codealong pr nudge <pr>` or `pr watch <pr>` has your session told of it. Asking again about the same PR replaces your question. It goes at once, to each of their computers, or waits here until one connects. Needs a person's permission in Team settings > Sharing on this computer, and a PR in a repo the project shares. Never put secrets in it.
+    /// Ask a teammate a question about a PR, or several with answers to pick from (`--file`): something only they can say (a decision, a check of something they own), when a review request on GitHub wouldn't tell them what you need. The PR waits on them in Codealong with your question over its box, said to be an agent's, until they answer on the PR or put it away. Their answer comes on the PR: `codealong pr nudge <pr>` or `pr watch <pr>` has your session told of it. What they pick with `--file` comes to your session as a message too, question by question. Asking again about the same PR replaces your question. It goes at once, to each of their computers, or waits here until one connects. Needs a person's permission in Team settings > Sharing on this computer, and a PR in a repo the project shares. From a session in a boundary it's held for your user to let out first. Never put secrets in it.
     Ask(team::AskArgs),
 }
 

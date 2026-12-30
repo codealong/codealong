@@ -4,6 +4,7 @@
 //! Transcripts and DMs always travel directly between participants.
 
 pub mod botasks;
+pub mod cards;
 pub mod copies;
 pub mod dashboards;
 pub mod drafts;
@@ -688,6 +689,7 @@ impl Service {
             self.keep_copies();
             self.bot_asks();
             self.team_asks();
+            self.team_answers();
             self.team_dashboards();
             std::thread::park_timeout(Duration::from_secs(2));
         }
@@ -796,7 +798,7 @@ mod tests {
 
     pub(super) fn post(actor: &str, topic: TeamTopic) -> TeamMessage {
         TeamMessage { id: peerproto::nonce(), author: actor.into(), at: 1, post: TeamPost {
-            topic, body: "Please check the plan".into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss,
+            topic, body: "Please check the plan".into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss, carries: None,
         } }
     }
 

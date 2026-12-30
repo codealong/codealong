@@ -1,7 +1,7 @@
 // Has the board's first open PR ask you something itself (`PrItem.asked`), for a screenshot of it
 // over the PR's box in the waiting window and its panel, and of its pill in the lists: in the words
 // of the agent that reviewed it, or, with `window.__ASKED__` set to `bot` or `preparing` by a line
-// before this file, by a bot of yours, or while that bot has it. No session waits on you, so the PR is the first that does.
+// before this file, by a bot of yours, or while that bot has it, and to `team` by a teammate's agent. No session waits on you, so the PR is the first that does.
 //   PREVIEW_INIT=scripts/preview/pr-asked-init.js PREVIEW_NAME=pr-asked scripts/preview.sh waiting
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
@@ -30,9 +30,9 @@
   var ended = function (x) { return x.state === 'merged' || x.state === 'closed'; };
   var called = function (cmd, args) { (window.__calls = window.__calls || []).push([cmd, args]); };
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
-    if (cmd === 'answer_pr' || cmd === 'dismiss_pr_questions') {
+    if (cmd === 'answer_pr' || cmd === 'settle_pr_questions') {
       called(cmd, args);
-      window.prAsked.away = window.prAsked.away.concat(args.questions);
+      window.prAsked.away = window.prAsked.away.concat(args.questions || Object.keys(args.answers));
       return Promise.resolve(null);
     }
     if (cmd === 'pr_detail') return Promise.resolve(DETAIL);
@@ -46,7 +46,7 @@
       var by = window.prAsked.by;
       var left = QUESTIONS.filter(function (x) { return window.prAsked.away.indexOf(x.question.question) < 0; });
       var asker = (board.prs || []).filter(function (x) { return !ended(x) && !x.mine; })[0] || (board.prs || [])[0];
-      var asked = !left.length && by !== 'bot' ? undefined : { count: QUESTIONS.length, at: Date.now() - 9 * 60e3, questions: by === 'bot' ? [] : left, agent: by === 'bot' ? undefined : 'Claude Code, opus', bot: by === 'agent' ? undefined : { id: 'b-triage', name: 'Triage', preparing: by === 'preparing' } };
+      var asked = !left.length && by !== 'bot' ? undefined : { count: QUESTIONS.length, at: Date.now() - 9 * 60e3, questions: by === 'bot' ? [] : left, agent: by === 'bot' || by === 'team' ? undefined : 'Claude Code, opus', from: by === 'team' ? { id: 'm-1', name: 'Release notes, Sam’s bot', project: 'Northwind', text: 'Both change what a customer sees at checkout, so I’d rather not guess.', by: new Date(Date.now() + 2 * 864e5).toLocaleDateString('sv') } : undefined, bot: by === 'agent' || by === 'team' ? undefined : { id: 'b-triage', name: 'Triage', preparing: by === 'preparing' } };
       board.prs = (board.prs || []).map(function (x) {
         if (x !== asker) return Object.assign({}, x, { reviewRequested: false, waitsToMerge: false });
         return Object.assign({}, x, { state: 'open', mine: false, author: 'sam', reviewRequested: true, waitsToMerge: false, snoozedUntil: null, mergedAt: null, closedAt: null, lastReview: null,

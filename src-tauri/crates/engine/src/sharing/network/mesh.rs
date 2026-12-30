@@ -298,7 +298,7 @@ mod tests {
         fn grant(&mut self) { let key = self.key.clone(); self.edit().issue(&key).unwrap(); }
         fn post(&mut self, topic: TeamTopic, text: &str) -> Result<()> {
             let (me, key) = (self.id(), self.key.clone());
-            let p = TeamPost { topic, body: text.into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss };
+            let p = TeamPost { topic, body: text.into(), anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss, carries: None };
             self.edit().write(&me, &key, p, 1234)
         }
         fn say(&mut self, text: &str) { self.post(TeamTopic::Channel { name: "general".into() }, text).unwrap(); }
@@ -969,7 +969,7 @@ mod tests {
         let (mut a, mut b, _) = team();
         let (id, key) = (a.id(), a.key.clone());
         let post = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, body: "fast clock".into(),
-            anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss };
+            anchor: None, reply: None, mention: vec![], link: None, action: PostAction::Discuss, carries: None };
         a.edit().write(&id, &key, post, 1_000_000_000).unwrap();
         a.talk(&mut b);
         b.say("now");
