@@ -3121,7 +3121,10 @@ sessions has one emblem, picked or drawn once from its name and prompt, shown on
 Every session of its runs shows it, those from before it had one too, in place of one of its own,
 so its runs read as one thing and a schedule that runs daily costs one question or one drawing
 rather than one a day. A session of a schedule your machines share shows the same emblem on each
-of them. A session its run started is also named after the schedule (a bot's after the bot), in
+of them. Schedules that don't start sessions of their own show what they wake instead: one that
+wakes a bot shows the bot's face (or a robot icon when it has none), one that sends to an existing
+session (or a harness schedule that wakes one) shows that session's emblem, and one that runs a
+shell command shows a terminal icon. A session its run started is also named after the schedule (a bot's after the bot), in
 place of the title its harness makes up from the same prompt each time: from its start where its
 harness takes a name then (Claude Code, in a terminal or the background, and Codex in Codealong),
 else half a minute after its first prompt, where its harness can be renamed (Codex, OpenCode,

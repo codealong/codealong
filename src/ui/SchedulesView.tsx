@@ -20,9 +20,9 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
-import { doesWords, foldingSectionOf, lookFailed, nextWords, OUTCOME_WORD, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
+import { doesWords, foldingSectionOf, lookFailed, nextWords, OUTCOME_WORD, scheduleMark, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleMark, type ScheduleSection, type ScheduleSort } from '../schedules';
 import { neverRan, runsIn, scheduleWakes, scheduleWhen } from '../rowEnds';
-import type { HarnessSchedule, ScheduleItem, UnreadSchedule } from '../types';
+import type { BotItem, HarnessSchedule, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { rowsOptions, type ListOption } from './ListBar';
 import { ProjectTile } from './RowEnd';
@@ -70,8 +70,12 @@ export interface SchedulesViewProps {
   sessionShown: boolean;
   /** A session's title by its key, for what a schedule sends to. */
   sessionTitle: (key: string) => string | null;
+  /** A session by its key, for the emblem of one a schedule sends to or a harness wakes. */
+  sessionOf?: (key: string) => { session: Session } | null;
   /** A bot's name by its id, for a schedule that wakes one (`To::Bot`). */
   botName?: (id: string) => string | null;
+  /** A bot by its id, for the face of one a schedule wakes (`To::Bot`). */
+  botOf?: (id: string) => BotItem | undefined;
   /** The project a schedule is in (schedules.ts `scheduleProject`). */
   projectOf?: (item: ScheduleItem) => string | null;
   /** The finished schedules are listed, not folded away. */
@@ -147,9 +151,22 @@ function LineEnd({ chips, next, title, project, children }: { chips: ReactNode; 
   );
 }
 
+/** What sits before a schedule's name on its row (schedules.ts `scheduleMark`): the emblem of what
+ *  it wakes, or a quiet 16px icon slot where there is none (a shell command, or a bot with no face). */
+function ScheduleRowMark({ mark }: { mark: ScheduleMark | null }) {
+  if (!mark) return null;
+  if (mark.kind === 'emblem') return <SessionEmblem emblem={mark.emblem} of={mark.of} />;
+  return (
+    <span className="ca-schedmark" title={mark.title} aria-hidden="true">
+      <Icon name={mark.icon} size={14} />
+    </span>
+  );
+}
+
 /** One a harness keeps itself, read only: a click selects it, and a double-click opens it where it
  *  lives. */
-function HarnessRow({ h, now, slim, selected, onSelect, onOpenHarness }: { h: HarnessSchedule; now: number; slim: boolean; selected: boolean; onSelect: (id: string) => void; onOpenHarness: (h: HarnessSchedule) => void }) {
+function HarnessRow({ h, now, slim, selected, sessionOf, onSelect, onOpenHarness }: { h: HarnessSchedule; now: number; slim: boolean; selected: boolean; sessionOf?: (key: string) => { session: Session } | null; onSelect: (id: string) => void; onOpenHarness: (h: HarnessSchedule) => void }) {
+  const target = h.session ? sessionOf?.(h.session) : null;
   const next = h.paused ? 'Paused' : nextWords({ paused: false, nextAt: h.nextAt, when: { kind: 'time', rule: '' } }, now);
   const does = (
     <span className="ca-schedrow-does" title={`${h.lasts}\n\n${h.prompt}`}>
@@ -181,6 +198,7 @@ function HarnessRow({ h, now, slim, selected, onSelect, onOpenHarness }: { h: Ha
       </div>
       <div className="ca-seg ca-seg-main">
         <div className="ca-lane-line1">
+          {target?.session.emblem && <SessionEmblem emblem={target.session.emblem} of={target.session.key} />}
           <span className="ca-lane-headline ca-schedrow-name">{h.name}</span>
           <ScheduleDetail when={h.whenWords} wakes={slim ? `${HARNESS_WORD[h.harness]} ${h.kind.toLowerCase()}` : null} title={`${h.lasts}\n\n${h.prompt}`} />
           {slim && <LineEnd chips={chips} next={runsIn(h, now)} title={next} project={null} />}
@@ -226,7 +244,7 @@ function UnreadRow({ item: u, slim, selected, botName, onSelect }: { item: Unrea
 }
 
 export function SchedulesView(props: SchedulesViewProps) {
-  const { listing, groupActs, sort, slim, harnessItems, unreadItems = [], problem, now, selectedId, sessionShown, sessionTitle, botName, projectOf, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
+  const { listing, groupActs, sort, slim, harnessItems, unreadItems = [], problem, now, selectedId, sessionShown, sessionTitle, sessionOf, botName, botOf, projectOf, showFinished, onToggleFinished, onSelect, onEdit, onMenu, onOpenHarness } = props;
   const list = useRef<HTMLDivElement>(null);
   const { grouped } = listing;
   const allGroups = grouped ? groupsOf(grouped) : [];
@@ -324,7 +342,7 @@ export function SchedulesView(props: SchedulesViewProps) {
         </div>
         <div className="ca-seg ca-seg-main">
           <div className="ca-lane-line1">
-            <SessionEmblem emblem={s.emblem} of={s.id} />
+            <ScheduleRowMark mark={scheduleMark(s, { botOf, sessionOf })} />
             <span className="ca-lane-headline ca-schedrow-name">{s.name}</span>
             {slim ? <ScheduleDetail when={scheduleWhen(s, now)} wakes={scheduleWakes(s, sessionTitle, botName)} title={`${s.whenWords} · ${doesWords(s, sessionTitle, botName)}\n\n${s.run.prompt}`} /> : <ScheduleDetail when={s.whenWords} />}
             {slim && (
@@ -384,7 +402,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           <FoldingSection label="Repeating" count={section('active').length} folded={shut('active')} onFold={foldFor('active')} rows={() => rowsOf('active')} />
           <FoldingSection label="One-off" count={section('oneOff').length} folded={shut('oneOff')} onFold={foldFor('oneOff')} rows={() => rowsOf('oneOff')} />
           <FoldingSection label="Paused" count={section('paused').length} folded={shut('paused')} onFold={foldFor('paused')} rows={() => rowsOf('paused')} />
-          <FoldingSection label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" folded={shut('harness')} onFold={foldFor('harness')} rows={() => harnessItems.map((h) => <HarnessRow key={h.key} h={h} now={now} slim={slim} selected={h.key === selectedId && !sessionShown} onSelect={onSelect} onOpenHarness={onOpenHarness} />)} />
+          <FoldingSection label="Kept by their harnesses" count={harnessItems.length} hint="Read only: change them where they live" folded={shut('harness')} onFold={foldFor('harness')} rows={() => harnessItems.map((h) => <HarnessRow key={h.key} h={h} now={now} slim={slim} selected={h.key === selectedId && !sessionShown} sessionOf={sessionOf} onSelect={onSelect} onOpenHarness={onOpenHarness} />)} />
           <FoldingSection label="Finished" count={finished.length} folded={shut('finished')} onFold={foldFor('finished')} rows={() => rowsOf('finished')} />
           {groupDrag.ghost}
         </div>

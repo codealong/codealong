@@ -578,7 +578,9 @@ export function MainBoardList(p: MainBoardListProps) {
             selectedId={selectedKey}
             sessionShown={!!scheduleSessionShown}
             sessionTitle={sessionTitle}
+            sessionOf={(key) => lists.homes.get(key) ?? lists.allHomes.get(key) ?? null}
             botName={(id) => board.bots?.find((b) => b.id === id)?.name ?? null}
+            botOf={(id) => board.bots?.find((b) => b.id === id)}
             projectOf={(s) => scheduleProject(s, board.lanes, board.bots)}
             showFinished={showFinished}
             onToggleFinished={() => setShowFinished(!showFinished)}
