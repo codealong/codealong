@@ -234,6 +234,26 @@ pub struct TeamPost {
     pub mention: Vec<String>,
     pub link: Option<TeamTopic>,
     pub action: PostAction,
+    /// What it carries for a computer that can show more than its words. One from before
+    /// 2026-12-29 drops it, and has the words; only a direct message has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub carries: Option<Box<Carried>>,
+}
+
+/// What a direct message carries (`TeamPost::carries`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct Carried {
+    /// An agent's questions about the PR it links to, with answers to pick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub asks: Option<codealong_peer_types::pr::AskCard>,
+    /// The answers to the questions of the message it replies to; empty where they were given in
+    /// words of the teammate's own on the PR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub answers: Option<Vec<codealong_peer_types::pr::AskAnswer>>,
 }
 
 /// Suggestions and review decisions are addressed to people. No variant executes a command.

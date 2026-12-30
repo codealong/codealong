@@ -126,7 +126,7 @@ impl Room {
         if let Some(body) = note.filter(|_| !mention.is_empty()) {
             self.write(me, key, TeamPost {
                 topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss,
-                body, anchor: None, reply: None, mention, link: None,
+                body, anchor: None, reply: None, mention, link: None, carries: None,
             }, now)?;
         }
         Ok(id)
@@ -137,7 +137,7 @@ impl Room {
         ensure!(self.waiting.is_none(), "Wait for team approval.");
         let mut post = TeamPost {
             topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss,
-            body: String::new(), anchor: None, reply: None, mention: Vec::new(), link: None,
+            body: String::new(), anchor: None, reply: None, mention: Vec::new(), link: None, carries: None,
         };
         let (field, after, marker, body) = match edit {
             TeamTodoEdit::Create { title, .. } => ("", None, "create".into(), format!("{TITLE}{}", valid_title(&title)?)),
@@ -338,7 +338,7 @@ mod tests {
         let (me, other) = (peerproto::key_hex(&key.public()), peerproto::key_hex(&SecretKey::generate().public()));
         let mut room = Room::create("Work", &me, "Sam").unwrap();
         room.members.push(ProjectMember { name: "Alex".into(), id: other.clone(), comment: true });
-        let post = |topic| TeamPost { topic, body: "Does it need a test?".into(), reply: None, mention: vec![], link: None, action: PostAction::Discuss, anchor: None };
+        let post = |topic| TeamPost { topic, body: "Does it need a test?".into(), reply: None, mention: vec![], link: None, action: PostAction::Discuss, anchor: None, carries: None };
         let pull = TeamTopic::Pull { repo: "northwind/shop".into(), number: 4 };
         room.post(&other, post(pull.clone()), 1).unwrap();
         room.post(&other, post(TeamTopic::Channel { name: "general".into() }), 2).unwrap();

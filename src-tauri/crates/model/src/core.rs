@@ -12,7 +12,7 @@ pub use codealong_peer_types::model::*;
 /// Whose move an open PR is, where its review state doesn't say: GitHub keeps a request for
 /// changes until its reviewer approves or dismisses it, whatever comes after (`board::turn_of`).
 /// A PR's card tells your other devices of it in this shape, so it's codealong-peer's.
-pub use codealong_peer_types::pr::{AskingBot, PrAsked, PrimaryBy, Turn, TurnKind};
+pub use codealong_peer_types::pr::{AskedBy, AskingBot, PrAsked, PrimaryBy, Turn, TurnKind};
 
 /// The app-wide mark: attention wins over unread results, then running sessions.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -316,6 +316,11 @@ pub struct TeamAsk {
     pub text: String,
     /// When it reached this machine.
     pub at: i64,
+    /// Its questions with answers to pick, where the agent gave them that way: they show as the PR's
+    /// (board/asked.rs), and `text` only sums them up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub card: Option<codealong_peer_types::pr::AskCard>,
     /// What your bot that drafts replies makes of it; none without such a bot in its project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]

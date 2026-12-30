@@ -525,6 +525,30 @@ function refreshRemoteRun(key: string, answer: 'allow' | 'deny' | 'always', term
   if (answer === 'allow' && terminal && shortOf(key)) refreshTheirs(key);
 }
 
+/** The copy for what would leave the boundary its session is in: a message to a session outside it,
+ *  or a question to a teammate, which names no session (letout.rs `Question`). */
+function leavesCopy({ key, group }: NonNullable<Pending['leaves']>): ReturnType<typeof approvalCopy> {
+  const shared = { icon: 'lock', head: null, prose: true, warn: false, alwaysLabel: 'Always', allowIcon: 'send' } as const;
+  if (!key) {
+    return {
+      ...shared,
+      says: `Your teammate is outside the boundary ${group} this session is in. Ask sends them this question, as your agent’s.`,
+      denies: 'Keep it in the boundary: its agent is told it wasn’t asked, or write below what to do instead',
+      allows: 'Ask your teammate this',
+      allowLabel: 'Ask',
+      busy: 'Asking…',
+    };
+  }
+  return {
+    ...shared,
+    says: `It’s outside the boundary ${group} this session is in. Send lets this message out to it, in Codealong’s name.`,
+    denies: 'Keep it in the boundary: its agent is told it wasn’t sent, or write below what to do instead',
+    allows: 'Send this message out of the boundary to that session',
+    allowLabel: 'Send',
+    busy: 'Sending…',
+  };
+}
+
 /** Head icon/title, footer note, warning state, and button copy for an approval card; `opened`,
  *  whether the box opened the link it asks you to open (`useLinkAsk`); `deviceName`, the linked
  *  Mac's name when the session isn't on this Mac. */
@@ -611,21 +635,7 @@ function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?
       busy: 'Answering…',
     };
   }
-  if (pending.leaves) {
-    return {
-      icon: 'lock',
-      head: null,
-      prose: true,
-      says: `It’s outside the boundary ${pending.leaves.group} this session is in. Send lets this message out to it, in Codealong’s name.`,
-      warn: false,
-      denies: 'Keep it in the boundary: its agent is told it wasn’t sent, or write below what to do instead',
-      allows: 'Send this message out of the boundary to that session',
-      allowLabel: 'Send',
-      alwaysLabel: 'Always',
-      allowIcon: 'send',
-      busy: 'Sending…',
-    };
-  }
+  if (pending.leaves) return leavesCopy(pending.leaves);
   if (pending.wake) {
     const w = pending.wake;
     const live = s.live;

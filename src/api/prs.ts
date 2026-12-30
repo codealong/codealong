@@ -53,18 +53,18 @@ export async function prSince(repo: string, from: string, to: string): Promise<S
   return serverCall('pr_since', { repo, from, to });
 }
 
-/** Posts `text`, your answers to `questions` the PR asks you as the window shows them, as your
- *  comment on it, and puts them away (pranswers.rs). */
-export async function answerPr(pr: string, questions: string[], text: string): Promise<void> {
+/** Posts `text`, your `answers` (by question) to what the PR asks you as the window shows them, as
+ *  your comment on it, and puts the questions away (pranswers.rs). */
+export async function answerPr(pr: string, answers: Record<string, string>, text: string): Promise<void> {
   if (!inTauri) return;
-  await serverCall('answer_pr', { pr, questions, text });
+  await serverCall('answer_pr', { pr, answers, text });
 }
 
-/** Puts questions a PR asks you away, by their words: it asks you them no more, and nobody is
- *  told. */
-export async function dismissPrQuestions(pr: string, questions: string[]): Promise<void> {
+/** Puts questions a PR asks you away, by their words: dismissed, which nobody is told, or, with
+ *  `answers`, answered by a review you gave (none in it for words of your own). */
+export async function settlePrQuestions(pr: string, questions: string[], answers?: Record<string, string>): Promise<void> {
   if (!inTauri) return;
-  await serverCall('dismiss_pr_questions', { pr, questions });
+  await serverCall('settle_pr_questions', { pr, questions, ...(answers && { answers }) });
 }
 
 /** The reviews Codealong's agent wrote of a PR, the latest first (autoreview.rs `written`). */

@@ -322,7 +322,7 @@ impl Room {
             Some(parent) => format!("{PREFIX}{what}/{}", short(parent)?),
             None => format!("{PREFIX}{what}"),
         };
-        let post = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss, body, anchor: Some(anchor), reply: about, mention: vec![], link: None };
+        let post = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss, body, anchor: Some(anchor), reply: about, mention: vec![], link: None, carries: None };
         ensure!(said(&post).is_some(), "Couldn’t write that for the team.");
         self.write(me, key, post, now)?;
         self.latest_own(me)
@@ -480,7 +480,7 @@ mod tests {
         assert!(t.write(&sam, Edit::Stop { bot: bot.clone() }, 2).is_err());
         // One written anyway, by a computer that didn't check, stops nothing.
         let forged = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss, body: STOPPED.into(),
-            anchor: Some(format!("{PREFIX}stop/{}", &bot[..20])), reply: Some(bot.clone()), mention: vec![], link: None };
+            anchor: Some(format!("{PREFIX}stop/{}", &bot[..20])), reply: Some(bot.clone()), mention: vec![], link: None, carries: None };
         t.room.write(&id(&sam), &sam, forged, 3).unwrap();
         assert_eq!(t.one().id, bot);
         assert!(!t.room.stopped_sharing(&bot).is_some());
@@ -496,7 +496,7 @@ mod tests {
         let bot = t.write(&alex, Edit::Share(deploys("One.")), 1).unwrap();
         let entry = t.write(&alex, Edit::Know { bot: bot.clone(), text: "A thing.".into(), from: String::new(), by_hand: true, thread: String::new() }, 2).unwrap();
         for (of, anchor) in [(&bot, "share".to_string()), (&bot, format!("written/{}", &bot[..20])), (&entry, format!("written/{}", &bot[..20]))] {
-            let post = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss, body: "Nice".into(), anchor: Some(format!("{PREFIX}{anchor}")), reply: Some(of.clone()), mention: vec![], link: None };
+            let post = TeamPost { topic: TeamTopic::Channel { name: "general".into() }, action: PostAction::Discuss, body: "Nice".into(), anchor: Some(format!("{PREFIX}{anchor}")), reply: Some(of.clone()), mention: vec![], link: None, carries: None };
             t.room.write(&id(&sam), &sam, post, 3).unwrap();
         }
         assert_eq!(t.room.view(&id(&alex), &Live::default(), 5).messages.len(), 3);

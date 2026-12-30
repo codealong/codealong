@@ -4,6 +4,9 @@
 // the PR, in the box or on GitHub, which takes them all away; Done puts one away without a word,
 // and nobody is told.
 //
+// A card of several with answers to pick (`TeamAsk.card`) isn't here: it shows as what the PR asks
+// you (PrAsked.tsx).
+//
 // Where a bot of yours drafts your replies (`TeamAsk.draft`), its draft shows under the question,
 // as it would be posted, with its note to you apart. Post reply posts just those words as your
 // comment and answers that question alone; Edit puts them in the box, for you to change and post
@@ -12,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { teamAskReply, teamAsksDone } from '../api';
 import { absolute, ago } from '../format';
-import { askerOf } from '../prStatus';
+import { askerOf, wordedAsks } from '../prStatus';
 import { errorText, type Report } from '../report';
 import type { PrItem, TeamAsk } from '../types';
 import { prIsOpen } from './PrsView';
@@ -44,7 +47,7 @@ export function usePrAsks(pr: PrItem, report: Report, onLeft?: AsksLeft): PrAsks
     return () => void (up.current = false);
   }, []);
   useEffect(() => setError(''), [pr.key]);
-  const asks = prIsOpen(pr) ? (pr.teamAsks ?? []).filter((a) => !away.includes(a.id)) : [];
+  const asks = prIsOpen(pr) ? wordedAsks(pr).filter((a) => !away.includes(a.id)) : [];
   const failed = (why: string) => (up.current ? setError(why) : report.error(why));
   const done = (id: string) => {
     setError('');

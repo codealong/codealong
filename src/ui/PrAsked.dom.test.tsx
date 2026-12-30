@@ -28,7 +28,7 @@ async function card(over: Partial<PrItem>, bots: BotItem[] = []) {
   engine.answer('pr_draft', { draft: null });
   engine.answer('review_pr', { draft: null });
   engine.answer('answer_pr', () => undefined);
-  engine.answer('dismiss_pr_questions', () => undefined);
+  engine.answer('settle_pr_questions', () => undefined);
   engine.answer('bot_op', () => ({}));
   const pr = fx.prItem({ reviewRequested: true, headOid: 'c0ffee1', asked: ASKED, ...over });
   const now: { box: PrBox | null } = { box: null };
@@ -78,7 +78,7 @@ describe('what a PR asks you, over its box', () => {
     expect(c.el.querySelector('.ca-prasked-reply')?.textContent).toContain('Three, please.');
     expect(c.filled()).toEqual(['Post reply']);
     await c.key();
-    expect(engine.sent('answer_pr')).toEqual([{ pr: 'northwind/shop#1', questions: ['How many retries?', 'Ship it now?'], text: reply }]);
+    expect(engine.sent('answer_pr')).toEqual([{ pr: 'northwind/shop#1', answers: { 'How many retries?': 'Three', 'Ship it now?': 'Wait' }, text: reply }]);
     expect(engine.sent('review_pr')).toEqual([]);
     expect(c.el.querySelector('.ca-prasked')).toBeNull();
     expect(c.filled()).toEqual(['Approve']);
@@ -94,7 +94,7 @@ describe('what a PR asks you, over its box', () => {
     act(() => c.now.box?.setReviewText('Thanks for the numbers.'));
     await c.press('Approve with reply');
     expect(engine.sent('review_pr')).toMatchObject([{ verdict: 'approve', body: '- **Retries:** Three, please.\n- **Freeze:** Yes, please.\n\nThanks for the numbers.' }]);
-    expect(engine.sent('dismiss_pr_questions')).toEqual([{ pr: 'northwind/shop#7', questions: ['How many retries?', 'Ship it now?'] }]);
+    expect(engine.sent('settle_pr_questions')).toEqual([{ pr: 'northwind/shop#7', questions: ['How many retries?', 'Ship it now?'], answers: { 'How many retries?': 'Three', 'Ship it now?': 'Yes' } }]);
     expect(engine.sent('answer_pr')).toEqual([]);
     expect(c.el.querySelector('.ca-prasked')).toBeNull();
   });
@@ -107,7 +107,7 @@ describe('what a PR asks you, over its box', () => {
     await c.pick('Five');
     await c.pick('Wait');
     await c.press('Approve with reply');
-    expect(engine.sent('dismiss_pr_questions')).toEqual([]);
+    expect(engine.sent('settle_pr_questions')).toEqual([]);
     expect(c.el.querySelector('.ca-prasked-reply')?.textContent).toContain('Five, please.');
     expect(c.el.textContent).toContain('Approve with reply');
   });
@@ -128,7 +128,7 @@ describe('what a PR asks you, over its box', () => {
     await c.pick('Three');
     await c.press('Approve');
     expect(engine.sent('review_pr')).toMatchObject([{ verdict: 'approve', body: '' }]);
-    expect(engine.sent('dismiss_pr_questions')).toEqual([]);
+    expect(engine.sent('settle_pr_questions')).toEqual([]);
     expect(c.el.querySelector('.ca-prasked')).not.toBeNull();
   });
 
@@ -156,17 +156,17 @@ describe('what a PR asks you, over its box', () => {
     expect(engine.sent('answer_pr')).toEqual([]);
     // Once, though the picks it was made of were every one there was.
     expect(engine.sent('review_pr')).toMatchObject([{ verdict: 'comment', body: 'Five, please.' }]);
-    expect(engine.sent('dismiss_pr_questions')).toHaveLength(1);
+    expect(engine.sent('settle_pr_questions')).toHaveLength(1);
   });
 
   it('puts the questions away without a word, and has them back with why when it can’t', async () => {
     const c = await card({ key: 'northwind/shop#4' });
-    engine.answer('dismiss_pr_questions', () => {
+    engine.answer('settle_pr_questions', () => {
       throw new Error('The file is locked.');
     });
     await c.press('Dismiss');
     expect(c.el.querySelector('.ca-prasked .ca-composer-note')?.textContent).toBe('The file is locked.');
-    engine.answer('dismiss_pr_questions', () => undefined);
+    engine.answer('settle_pr_questions', () => undefined);
     await c.press('Dismiss');
     expect(c.el.querySelector('.ca-prasked')).toBeNull();
     expect(engine.sent('answer_pr')).toEqual([]);
@@ -183,6 +183,29 @@ describe('what a PR asks you, over its box', () => {
     await c.key();
     expect(engine.sent('bot_op')).toMatchObject([{ op: { op: 'answer', id: 'b-1', ask_id: 'ask-1', answers: { 'How many retries?': ['Three'] } } }]);
     expect(engine.sent('review_pr')).toEqual([]);
+  });
+
+  describe('from a teammate’s agent', () => {
+    const from = { id: 'm-1', name: 'Triage, Sam’s bot', project: 'Northwind', by: '2026-09-22' };
+    const teamAsk = (over: object = {}) => ({ id: 'm-1', project: 'Northwind', from: 'Sam', bot: 'Triage', text: '2 questions: Retries, Freeze', at: fx.NOW, card: { questions: ASKED.questions }, ...over });
+
+    it('says who asks and by when, and sends them what you picked', async () => {
+      const c = await card({ key: 'northwind/shop#20', reviewRequested: false, asked: { ...ASKED, agent: undefined, from }, teamAsks: [teamAsk()] });
+      expect(c.el.querySelector('.ca-botask-title')?.textContent).toBe('Triage, Sam’s bot asks you 2 questions');
+      expect(c.el.querySelector('.ca-prasked-due')?.textContent).toMatch(/^Due /);
+      expect(c.el.querySelector('.ca-teamask')).toBeNull();
+      await c.pick('Five');
+      await c.pick('Yes');
+      await c.key();
+      expect(engine.sent('answer_pr')).toMatchObject([{ answers: { 'How many retries?': 'Five', 'Ship it now?': 'Yes' } }]);
+    });
+
+    it('tells them your own words are on the PR where that’s how you answered', async () => {
+      const c = await card({ key: 'northwind/shop#21', asked: { ...ASKED, agent: undefined, from }, teamAsks: [teamAsk()] });
+      act(() => c.now.box?.setReviewText('Neither: ask Ana.'));
+      await c.press('Comment');
+      expect(engine.sent('settle_pr_questions')).toEqual([{ pr: 'northwind/shop#21', questions: ['How many retries?', 'Ship it now?'], answers: {} }]);
+    });
   });
 
   it('says which bot has them, with the reviewer’s a click away, and leaves Approve its key', async () => {

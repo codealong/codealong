@@ -157,10 +157,13 @@ export const askerOf = (a: TeamAsk): string => (a.bot ? `${a.bot}, ${a.from}’s
 /** What teammates' agents asked you about it, each on a line, for a title. */
 const questionWords = (asks: TeamAsk[]) => asks.map((a) => `${askerOf(a)} asks: ${a.text}${a.draft?.text ? ` ${a.draft.name} drafted a reply.` : ''}`).join('\n');
 
+/** The ones asked in words, to answer in yours: a card's show as the PR's own (`PrItem.asked`). */
+export const wordedAsks = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => (pr.teamAsks ?? []).filter((a) => !a.card);
+
 /** A teammate's agent waits on your answer, ahead of where its review stands: someone's waiting
  *  for your words, which no review state says. */
 export function questionPill(pr: PrFacts): PrPill | null {
-  const asks = questions(pr);
+  const asks = questions({ teamAsks: wordedAsks(pr) });
   if (!asks.length || !isOpen(pr.state)) return null;
   const drafted = asks.every((a) => a.draft?.text);
   const one = drafted ? 'Reply drafted' : 'Question';
@@ -168,8 +171,8 @@ export function questionPill(pr: PrFacts): PrPill | null {
   return reviewPillOf('attn', asks.length === 1 ? one : many, questionWords(asks), 'help');
 }
 
-/** The PR asks you something its review doesn't answer: a bot of yours puts it to you, or the agent
- *  that reviewed it suggests answers, over its box (PrAsked.tsx). It goes before what the agent
+/** The PR asks you something its review doesn't answer, over its box (PrAsked.tsx): a bot of yours
+ *  puts it to you, a teammate's agent does, or the agent that reviewed it suggests answers. It goes before what the agent
  *  makes of the PR, which says nothing of it: one approved with it open is a decision nobody made. */
 export function askedPill(pr: PrFacts): PrPill | null {
   const a = pr.asked;
@@ -177,6 +180,7 @@ export function askedPill(pr: PrFacts): PrPill | null {
   const n = plural(a.count, 'question');
   if (a.bot?.preparing) return reviewPillOf('plain', 'Answers coming', `It asks you ${n}. ${a.bot.name} has ${a.count === 1 ? 'it' : 'them'}, to put to you with its answers`, 'robot');
   if (a.bot) return reviewPillOf('attn', `${a.bot.name} asks you`, `${a.bot.name} asks you ${n} about it`, 'help');
+  if (a.from) return reviewPillOf('attn', n, `${a.from.name} asks you ${n} about it, with answers to pick from`, 'help');
   return reviewPillOf('attn', 'Answers ready', `It asks you ${n}. The agent that reviewed it suggests answers`, 'help');
 }
 

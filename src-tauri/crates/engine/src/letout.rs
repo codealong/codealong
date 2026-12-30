@@ -26,6 +26,9 @@
 //! sender is told. One that moved to another account, archived where it was, isn't gone: Send
 //! goes to its copy, as Codealong's word does (send.rs `resolve_moved_target`).
 //!
+//! A member's question to a teammate about a PR (`codealong team ask`) is held the same way
+//! (`hold_question`), for a person rather than a session: Allow asks them, as your agent.
+//!
 //! Either way the session that asked waits on you once the turn it asked in has ended (`overlay`),
 //! with a card naming the session across the boundary and the group (`Pending::read`,
 //! `Pending::leaves`, with the message as its `input`). A held message's card is on its sender, a
@@ -75,7 +78,8 @@ pub struct Ask {
     pub id: String,
     /// The session that asks, by its key: the one that would read, or the message's sender.
     pub asker: String,
-    /// The session across the boundary, by its key: the one it would read, or send to.
+    /// The session across the boundary, by its key: the one it would read, or send to. Empty for a
+    /// question to a teammate (`question`).
     pub key: String,
     /// What that session was called when it asked.
     #[serde(default)]
@@ -92,8 +96,31 @@ pub struct Ask {
     /// What the session that asks was called, which a message it sends is said to be from.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub asker_title: String,
+    /// The question it would ask a teammate, with `text` the same in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Question>,
     /// When it asked (epoch ms).
     pub at: i64,
+}
+
+/// A question to a teammate about a PR, held for you to let out (sharing/network/requests.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Question {
+    pub pr: String,
+    /// The teammate as the agent named them, and as the team does.
+    pub to: String,
+    pub recipient: String,
+    pub what: crate::sharing::network::requests::What,
+}
+
+impl Question {
+    /// It in words, to read before you let it out.
+    fn words(&self) -> String {
+        match &self.what {
+            crate::sharing::network::requests::What::Words(t) => t.trim().to_string(),
+            crate::sharing::network::requests::What::Card(c) => crate::sharing::network::cards::in_words(c),
+        }
+    }
 }
 
 /// What you allowed: `reader` may read `key`, as the boundary group `group` keeps it.
@@ -280,6 +307,7 @@ impl Ask {
     fn label(&self) -> String {
         match self.text {
             None => format!("Read {} · kept in {}", quoted(&self.title), self.group),
+            Some(_) if self.question.is_some() => format!("Ask {} · leaves {}", self.title, self.group),
             Some(_) => format!("Send to {} · leaves {}", quoted(&self.title), self.group),
         }
     }
@@ -525,7 +553,7 @@ fn keep(engine: &Handle, a: Ask) -> Result<Asked, String> {
 /// says what its agent is told.
 pub fn hold_read(engine: &Handle, reader: &str, key: &str, title: &str, group: &str) -> Result<String, String> {
     let at = now_ms();
-    let a = Ask { id: next_id(at), asker: reader.into(), key: key.into(), title: title.into(), group: group.into(), text: None, fyi: false, asker_title: String::new(), at };
+    let a = Ask { id: next_id(at), asker: reader.into(), key: key.into(), title: title.into(), group: group.into(), text: None, fyi: false, asker_title: String::new(), question: None, at };
     let q = quoted(title);
     match keep(engine, a).map_err(|e| format!("{q} is in the boundary {group}, which your session isn't in, so what it says stays there. {e}"))? {
         Asked::Asked => Ok(format!("{q} is in the boundary {group}, which your session isn't in, so what it says stays there unless your user lets you read it. Codealong has asked them, on your session once this turn ends. If they allow it you'll be sent a message saying so, and `codealong session transcript {key}` reads it then. Don't ask again meanwhile.")),
@@ -539,12 +567,24 @@ pub fn hold_read(engine: &Handle, reader: &str, key: &str, title: &str, group: &
 pub fn hold_send(engine: &Handle, from: &str, to: &str, title: &str, group: &str, text: &str, fyi: bool) -> anyhow::Result<Sent> {
     let at = now_ms();
     let asker_title = engine.board().session(from).map(|(_, s)| s.title.trim().to_string()).unwrap_or_default();
-    let a = Ask { id: next_id(at), asker: from.into(), key: to.into(), title: title.into(), group: group.into(), text: Some(text.into()), fyi, asker_title, at };
+    let a = Ask { id: next_id(at), asker: from.into(), key: to.into(), title: title.into(), group: group.into(), text: Some(text.into()), fyi, asker_title, question: None, at };
     let q = quoted(title);
     match keep(engine, a).map_err(|e| anyhow::anyhow!("{q} is outside the boundary {group} your session is in, so nothing was sent. {e}"))? {
         Asked::Asked => Ok(crate::send::sent(format!("{q} is outside the boundary {group} your session is in, so Codealong holds your message for your user to let out (for up to a day), on your session once this turn ends. If they do, it's sent to {q} in Codealong's name, saying it's from you; you'll be told either way. Don't send it again."))),
         Asked::Already => Ok(crate::send::sent(format!("Codealong already holds that message to {q} for your user to let out of the boundary {group}, so it wasn't held twice."))),
         Asked::Full => anyhow::bail!("{q} is outside the boundary {group} your session is in, and {MOST} asks of yours wait on your user already, so nothing was sent."),
+    }
+}
+
+/// Holds the session `from`'s question to a teammate for you to let out of `group`.
+pub fn hold_question(engine: &Handle, from: &str, group: &str, q: Question) -> anyhow::Result<()> {
+    let at = now_ms();
+    let a = Ask { id: next_id(at), asker: from.into(), key: String::new(), title: format!("{} about {}", q.recipient, q.pr), group: group.into(), text: Some(q.words()), fyi: false, asker_title: String::new(), question: Some(q), at };
+    let title = a.title.clone();
+    match keep(engine, a).map_err(|e| anyhow::anyhow!("Your session is in the boundary {group}, which keeps what it says from the team, so nothing was sent. {e}"))? {
+        Asked::Asked => Ok(()),
+        Asked::Already => anyhow::bail!("Codealong already holds that question (to {title}) for your user to let out of the boundary {group}, so it wasn't held twice."),
+        Asked::Full => anyhow::bail!("Your session is in the boundary {group}, and {MOST} asks of yours wait on your user already, so nothing was sent."),
     }
 }
 
@@ -622,6 +662,8 @@ trait Says {
     /// Sends the session `key` a message you let out: whether it went or waits for its turn
     /// (outbox.rs), or why neither.
     fn relay(&self, engine: &Handle, key: &str, text: &str) -> anyhow::Result<SendOutcome>;
+    /// Asks a teammate the question of the session `key`.
+    fn ask(&self, engine: &Handle, key: &str, q: &Question) -> anyhow::Result<()>;
 }
 
 /// Codealong's own voice.
@@ -636,6 +678,10 @@ impl Says for Codealong {
 
     fn relay(&self, engine: &Handle, key: &str, text: &str) -> anyhow::Result<SendOutcome> {
         crate::outbox::send_or_hold_codealong_outcome(engine, key, text)
+    }
+
+    fn ask(&self, engine: &Handle, key: &str, q: &Question) -> anyhow::Result<()> {
+        crate::sharing::network::requests::ask_let_out(engine, key, &q.pr, &q.to, q.what.clone()).map(|_| ())
     }
 }
 
@@ -667,8 +713,10 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
             says.tell(engine, key, format!("Your user let you read {q} ({}), which is in the boundary {group}: `codealong session transcript {}` reads it, now and from now on.", a.key, a.key));
             return Ok(Value::String(format!("Let it read {q}.")));
         }
+        (Some(_), true) if a.question.is_some() => return ask_teammate(engine, says, key, &a),
         (Some(text), true) => return relay(engine, says, key, &a, text),
         (None, false) => (format!("Kept {q} in {group}."), format!("Your user kept {q} ({}) in its boundary, {group}: you can't read it. Don't ask again unless they tell you to.", a.key)),
+        (Some(_), false) if a.question.is_some() => (format!("Kept the question in {group}."), format!("Your user kept your question to {} in the boundary {group}: it wasn't asked. Don't ask it again unless they tell you to.", a.title)),
         (Some(_), false) => (format!("Kept the message in {group}."), format!("Your user kept your message to {q} ({}) in the boundary {group}: it wasn't sent. Don't send it again unless they tell you to.", a.key)),
     };
     says.tell(engine, key, told);
@@ -677,6 +725,31 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
         Some(words) => crate::actions::sent_after(engine, c, key, words, &said),
         None => Ok(Value::String(said)),
     }
+}
+
+/// Asks a teammate what the session `key` would, once you've let it out, and tells the session it
+/// went. One that couldn't is held again, as a message is (`relay`).
+fn ask_teammate(engine: &Handle, says: &impl Says, key: &str, a: &Ask) -> Result<Value, String> {
+    let (Some(question), title, group) = (&a.question, &a.title, a.group.as_str()) else { return Err("It asks nothing.".into()) };
+    match says.ask(engine, key, question) {
+        Ok(()) => {
+            let answer = if matches!(question.what, crate::sharing::network::requests::What::Card(_)) { "What they pick is sent to you, and is on the PR." } else { "Their answer comes on the PR." };
+            says.tell(engine, key, format!("Your user let your question to {title} out of the boundary {group}, and it was asked. {answer}"));
+            Ok(Value::String(format!("Asked {}.", question.recipient)))
+        }
+        Err(e) => Err(format!("Couldn't ask {}, so it's held for you still{}. {e:#}", question.recipient, held_again(engine, a))),
+    }
+}
+
+/// Holds `a` once more, in its old place, and says what of that couldn't be saved.
+fn held_again(engine: &Handle, a: &Ask) -> String {
+    let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
+    let i = st.asks.iter().position(|o| o.at > a.at).unwrap_or(st.asks.len());
+    st.asks.insert(i, a.clone());
+    let kept = save(&st).map_or_else(|e| format!(", until Codealong quits: it couldn't save let-out.json ({e:#})"), |()| String::new());
+    drop(st);
+    engine.hosted_changed();
+    kept
 }
 
 /// Sends on the message `a` of the session `key` once you've let it out, and only then tells its
@@ -697,15 +770,7 @@ fn relay(engine: &Handle, says: &impl Says, key: &str, a: &Ask, text: &str) -> R
             says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary {group}, and Codealong couldn't tell whether it arrived. Don't send it again."));
             return Err(format!("{e:#}"));
         }
-        Err(e) => {
-            let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
-            let i = st.asks.iter().position(|o| o.at > a.at).unwrap_or(st.asks.len());
-            st.asks.insert(i, a.clone());
-            let kept = save(&st).map_or_else(|e| format!(", until Codealong quits: it couldn't save let-out.json ({e:#})"), |()| String::new());
-            drop(st);
-            engine.hosted_changed();
-            return Err(format!("Couldn't send it to {q}, so it's held for you still{kept}. {e:#}"));
-        }
+        Err(e) => return Err(format!("Couldn't send it to {q}, so it's held for you still{}. {e:#}", held_again(engine, a))),
     };
     says.tell(engine, key, format!("Your user let your message to {q} ({to}) out of the boundary {group}: {went}, in Codealong's name, saying it's from you."));
     Ok(Value::String(said))
@@ -717,7 +782,7 @@ mod tests {
     use crate::fixtures::{lane, session};
 
     fn ask(id: &str, asker: &str, key: &str, at: i64) -> Ask {
-        Ask { id: format!("letout-{id}"), asker: asker.into(), key: key.into(), title: "Astra review".into(), group: "authorized".into(), text: None, fyi: false, asker_title: String::new(), at }
+        Ask { id: format!("letout-{id}"), asker: asker.into(), key: key.into(), title: "Astra review".into(), group: "authorized".into(), text: None, fyi: false, asker_title: String::new(), question: None, at }
     }
 
     fn message(id: &str, from: &str, to: &str, text: &str, at: i64) -> Ask {
@@ -746,12 +811,43 @@ mod tests {
             self.tell(engine, key, text.to_string());
             Ok(SendOutcome::Sent(crate::send::sent(String::new())))
         }
+
+        fn ask(&self, engine: &Handle, _: &str, q: &Question) -> anyhow::Result<()> {
+            if self.unreachable.load(Ordering::SeqCst) {
+                anyhow::bail!("Asking teammates is off.");
+            }
+            self.tell(engine, &q.to, q.words());
+            Ok(())
+        }
     }
 
     impl Told {
         fn take(&self) -> Vec<(String, String)> {
             std::mem::take(&mut *self.told.lock().unwrap())
         }
+    }
+
+    /// A question to a teammate is held as a message is, for a person: its card names them and no
+    /// session, Allow asks them, and one that can't be asked waits on.
+    #[test]
+    fn a_question_to_a_teammate_goes_once_you_let_it_out() {
+        use crate::sharing::network::requests::What;
+        let q = Question { pr: "northwind/web#12".into(), to: "sam".into(), recipient: "Sam Smith".into(), what: What::Words("Ship it?".into()) };
+        let a = Ask { key: String::new(), title: "Sam Smith about northwind/web#12".into(), text: Some(q.words()), question: Some(q), ..ask("9", SECRET, "", 1_000) };
+        let p = a.pending();
+        assert_eq!((p.label.as_str(), p.input.as_deref()), ("Ask Sam Smith about northwind/web#12 · leaves authorized", Some("Ship it?")));
+        assert_eq!(p.leaves.as_ref().map(|c| c.key.as_str()), Some(""));
+        let back: Ask = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+        assert_eq!(back, a, "it's kept across a relaunch");
+        let mut st = Store::default();
+        assert_eq!((st.ask(a.clone()), st.ask(a.clone())), (Asked::Asked, Asked::Already));
+        assert!(st.unsendable(|_| false).is_empty());
+        let engine = Handle::for_tests_extracted(Board::default());
+        let says = Told::default();
+        ask_teammate(&engine, &says, SECRET, &a).unwrap();
+        let told = says.take();
+        assert_eq!((told[0].0.as_str(), told[0].1.as_str()), ("sam", "Ship it?"));
+        assert!(told[1].0 == SECRET && told[1].1.contains("it was asked"), "{told:?}");
     }
 
     #[test]

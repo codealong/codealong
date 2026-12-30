@@ -82,6 +82,10 @@ pub(super) fn pr_review(engine: &Handle, c: &Call) -> Result<Value, String> {
     draft_shown(found.as_ref().map(|d| (d.stamp(), d.count as u64, d.comments.len() as u64)), p.draft.as_deref(), p.number)?;
     let reviewed = crate::github::review_with(&p.repo, p.number, verdict, &p.body, found.as_ref()).map_err(words)?;
     engine.approved(&p.repo, p.number, verdict, reviewed.commit.clone());
+    // A window says which answers went with it (calls.rs `settle_pr_questions`); a phone doesn't.
+    if matches!(c.from, From::Phone) && !p.body.trim().is_empty() {
+        crate::pranswers::reviewed_with_words(engine, &format!("{}#{}", p.repo, p.number));
+    }
     serde_json::to_value(codealong_peer::pr::Reviewed { draft: reviewed.draft.map(|n| n as u64) }).map_err(words)
 }
 
@@ -104,15 +108,15 @@ pub(super) fn answers_are_yours(_: &Value) -> Result<(), String> {
 pub(super) fn pr_answer(engine: &Handle, c: &Call) -> Result<Value, String> {
     yours_to_answer(c.from)?;
     let p: params::PrAnswer = c.read()?;
-    crate::pranswers::answer(engine, &p.pr, &p.questions, &p.text).map_err(words)?;
+    crate::pranswers::answer(engine, &p.pr, &p.questions, &Default::default(), &p.text).map_err(words)?;
     Ok(Value::Null)
 }
 
-/// Puts what a PR asks you away, as Dismiss on that card does (calls.rs `dismiss_pr_questions`).
+/// Puts what a PR asks you away, as Dismiss on that card does (calls.rs `settle_pr_questions`).
 pub(super) fn pr_questions_away(engine: &Handle, c: &Call) -> Result<Value, String> {
     yours_to_answer(c.from)?;
     let p: params::PrQuestionsAway = c.read()?;
-    crate::pranswers::put_away(engine, &p.pr, &p.questions).map_err(words)?;
+    crate::pranswers::put_away(engine, &p.pr, &p.questions, None).map_err(words)?;
     Ok(Value::Null)
 }
 

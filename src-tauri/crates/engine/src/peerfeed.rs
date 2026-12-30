@@ -442,7 +442,8 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             turn: p.turn.clone(),
             bot: board.pr_bots.get(&p.key).cloned(),
             // By whose session the reviewer's words are is this machine's own to know.
-            asked: p.asked.clone().map(|a| PrAsked { session: None, ..a }),
+            // A phone says who suggests the answers by `agent` alone, so a teammate's agent goes there.
+            asked: p.asked.clone().map(|a| PrAsked { session: None, agent: a.agent.or_else(|| Some(a.from.as_ref()?.name.clone())), ..a }),
         })
         .collect()
 }
@@ -2077,7 +2078,7 @@ mod tests {
         // Whether the feed of a device that `knows` the archive or not has them, of a review by session `by`.
         let sent = |cfg: Option<&crate::config::Config>, by: Option<&str>, archived: bool, trusted: bool| {
             let asks = PrQuestions { from: 1, at: 2, agent: "Codex".into(), session: by.map(String::from), questions: vec![] };
-            let asked = PrAsked { count: 1, at: 2, questions: vec![], agent: Some("Codex".into()), session: by.map(String::from), bot: None };
+            let asked = PrAsked { count: 1, at: 2, questions: vec![], agent: Some("Codex".into()), session: by.map(String::from), from: None, bot: None };
             let pr = crate::model::PrItem { shared_review: SharedReview { last_done: Some(2), asks: Some(asks), ..SharedReview::default() }, asked: Some(asked.clone()), ..pr(1, crate::model::PrState::Open, true, None) };
             let b = Board { prs: vec![pr], ..board(vec![lane("/p/work", vec![session("claude:work:s", Status::Idle)])]) };
             let snap = snapshot_with_archived_for(&b, &crate::archived::ArchivedIndex::default(), info("Book"), true, true, true, cfg);
@@ -2098,6 +2099,15 @@ mod tests {
             assert!(sent(Some(&cfg), Some("claude:work:rev"), archived, true), "your phone");
             assert!(sent(Some(&crate::config::Config::default()), None, archived, false), "no boundary");
         }
+    }
+
+    /// Your phone names who suggests the answers it shows: a teammate's agent, on its own card.
+    #[test]
+    fn a_phone_is_told_which_teammates_agent_asks() {
+        let from = crate::model::AskedBy { id: "m-1".into(), name: "Sam’s agent".into(), project: "Northwind".into(), text: None, by: None };
+        let asked = PrAsked { count: 1, at: 2, questions: vec![], agent: None, session: None, from: Some(from), bot: None };
+        let b = Board { prs: vec![crate::model::PrItem { asked: Some(asked), ..pr(1, crate::model::PrState::Open, true, None) }], ..board(vec![]) };
+        assert_eq!(pr_cards(&b)[0].asked.as_ref().unwrap().agent.as_deref(), Some("Sam’s agent"));
     }
 
     #[test]

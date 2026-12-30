@@ -14,11 +14,19 @@
 //! A bot of theirs set to is given the question first and drafts their reply (drafts.rs), which is
 //! the one way it reaches an agent, and only they post it.
 //!
+//! A question can be a card instead: several, each with answers to pick (cards.rs), which show as
+//! what the PR asks them.
+//!
+//! A session a boundary group keeps doesn't send one itself: it's held for its user to let out
+//! (letout.rs), as its messages to sessions outside the group are.
+//!
 //! What's open is published for the board to take (`open`), which never waits on this service.
 
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use codealong_peer::pr::AskCard;
+
 use crate::config::Config;
 use crate::model::{Board, TeamAsk};
 use crate::prlinks::pr_key;
@@ -68,17 +76,40 @@ pub struct Asked {
     pub online: bool,
     /// It took the place of what this agent asked about the PR before.
     pub again: bool,
+    /// The boundary group its session is in, which holds it for its user to let out: not sent yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub held: Option<String>,
 }
 
-/// Who asks: an id of this publication's, and the name of the bot it is.
+/// What an agent asks: a question in words, or a card of them.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub enum What {
+    Words(String),
+    Card(AskCard),
+}
+
+/// Who asks: an id of this publication's, the name of the bot it is, who's told the answers
+/// (`cards::Sent::by`), and the boundary group that keeps what it says.
 struct Asker {
     id: String,
     bot: Option<String>,
+    by: Option<String>,
+    kept: Option<String>,
 }
 
-/// Asks teammate `to` the question `text` about PR `pr` (`owner/name#number`), for the agent's
-/// session `caller`.
-pub fn ask(engine: &Handle, caller: Option<&str>, pr: &str, to: &str, text: &str) -> Result<Asked> {
+/// Asks teammate `to` about PR `pr` (`owner/name#number`), for the agent's session `caller`: held
+/// for its user where a boundary group keeps what that session says.
+pub fn ask(engine: &Handle, caller: Option<&str>, pr: &str, to: &str, what: What) -> Result<Asked> {
+    ask_as(engine, caller, pr, to, what, false)
+}
+
+/// `ask` for a session whose user let the question out of its boundary group (letout.rs).
+pub fn ask_let_out(engine: &Handle, caller: &str, pr: &str, to: &str, what: What) -> Result<Asked> {
+    ask_as(engine, Some(caller), pr, to, what, true)
+}
+
+fn ask_as(engine: &Handle, caller: Option<&str>, pr: &str, to: &str, what: What, let_out: bool) -> Result<Asked> {
     let service = started(engine)?;
     let cfg = config::current()?;
     let board = engine.board();
@@ -91,7 +122,13 @@ pub fn ask(engine: &Handle, caller: Option<&str>, pr: &str, to: &str, text: &str
     let asker = asker(&room.publication, &cfg, &board, caller)?;
     let live = state.live.get(&room.id);
     let now = now_ms();
-    let asked = room.ask_about(&me, &asker, (slug, number), to, text, now, |id| live.is_some_and(|l| l.online(id, now)))?;
+    let asked = room.ask_about(&me, &asker, (slug, number), to, &what, now, |id| live.is_some_and(|l| l.online(id, now)))?;
+    if let (Some(group), Some(key), false) = (&asker.kept, caller, let_out) {
+        // It would go: nothing of what that did to `local` is kept.
+        drop(state);
+        crate::letout::hold_question(engine, key, group, crate::letout::Question { pr: pr.into(), to: to.into(), recipient: asked.recipient.clone(), what })?;
+        return Ok(Asked { held: Some(group.clone()), ..asked });
+    }
     local.save(&service.path)?;
     state.local = local;
     service.prompt();
@@ -117,15 +154,13 @@ fn project_of(local: &Local, board: &Board, caller: Option<&str>, slug: &str) ->
     }
 }
 
-/// The session that asks, when it may: one of this project's alone, whose words no boundary group
-/// keeps, and which has worked in no other project's folder, nor in a repo of this one's that isn't
-/// shared (`Session::work`: a session started here can edit another's checkout and still be listed
-/// here alone). A folder in no worktree is nobody's: scratch, or a bot's own notes. A bot may
+/// The session that asks, when it may: one of this project's alone, which has worked in no other
+/// project's folder, nor in a repo of this one's that isn't shared (`Session::work`: a session
+/// started here can edit another's checkout and still be listed here alone). A folder in no worktree is nobody's: scratch, or a bot's own notes. A bot may
 /// ask, though its session is never published: what it asks is all that leaves.
 fn asker(publication: &Publication, cfg: &Config, board: &Board, caller: Option<&str>) -> Result<Asker> {
-    let Some(key) = caller else { return Ok(Asker { id: publication.id("asker", ""), bot: None }) };
+    let Some(key) = caller else { return Ok(Asker { id: publication.id("asker", ""), bot: None, by: None, kept: None }) };
     let (_, s) = crate::decisions::own_row(&board.lanes, key).ok_or_else(|| anyhow!("Ask from a session on this computer."))?;
-    ensure!(crate::boundary::group_of(cfg, &s.account).is_none(), "This session's account is in a boundary, which keeps what it says from the team.");
     ensure!(crate::decisions::session_projects(cfg, &board.lanes, key) == Some(vec![Some(publication.project().to_string())]),
         "Ask from a session that has worked only in {}.", publication.project());
     let strayed = std::iter::once(&s.cwd).chain(&s.work).any(|at| board.lanes.iter()
@@ -134,7 +169,9 @@ fn asker(publication: &Publication, cfg: &Config, board: &Board, caller: Option<
     ensure!(!strayed, "This session has worked in a repository the {} team doesn’t share. Ask from one that hasn’t.", publication.project());
     // A bot goes on asking as itself from its next session.
     let id = s.bot.as_ref().map_or(key, |b| b.id.as_str());
-    Ok(Asker { id: publication.id("asker", id), bot: s.bot.as_ref().map(|b| b.name.trim().to_string()).filter(|n| !n.is_empty()) })
+    let by = s.bot.as_ref().map_or_else(|| key.to_string(), |b| crate::bots::stand_in_key(&b.id));
+    let kept = crate::boundary::group_of(cfg, &s.account).map(|b| b.name.trim().to_string());
+    Ok(Asker { id: publication.id("asker", id), by: Some(by), kept, bot: s.bot.as_ref().map(|b| b.name.trim().to_string()).filter(|n| !n.is_empty()) })
 }
 
 /// A question's anchor, cut to what a message takes.
@@ -148,7 +185,7 @@ fn anchor(asker: &Asker) -> String {
 }
 
 /// What goes before the question, for a computer that shows it as any other message.
-fn intro(bot: Option<&str>, slug: &str, number: u64) -> String {
+pub(super) fn intro_of(bot: Option<&str>, slug: &str, number: u64) -> String {
     let who = bot.map_or_else(|| "An agent".to_string(), |b| format!("{b}, a bot,"));
     format!("{who} asks about {slug}#{number}: ")
 }
@@ -165,32 +202,39 @@ fn read(m: &TeamMessage) -> Option<(String, String, TeamAsk)> {
     let (id, bot) = m.post.anchor.as_deref()?.strip_prefix(ASK)?.split_once('/')?;
     let Some(TeamTopic::Pull { repo, number }) = &m.post.link else { return None };
     let bot = Some(bot.trim()).filter(|b| !b.is_empty());
-    let said = m.post.body.strip_prefix(&intro(bot, repo, *number)).unwrap_or(&m.post.body);
-    let ask = TeamAsk { id: m.id.clone(), project: String::new(), from: String::new(), bot: bot.map(String::from), text: crate::util::clip(said.trim(), TEXT), at: m.at, draft: None };
+    let said = m.post.body.strip_prefix(&intro_of(bot, repo, *number)).unwrap_or(&m.post.body);
+    let card = m.post.carries.as_ref().and_then(|c| c.asks.as_ref()).and_then(|c| cards::tidy(c, m.at));
+    let text = card.as_ref().map_or_else(|| crate::util::clip(said.trim(), TEXT), cards::sums_up);
+    let ask = TeamAsk { id: m.id.clone(), project: String::new(), from: String::new(), bot: bot.map(String::from), text, at: m.at, card, draft: None };
     Some((id.to_string(), pr_key(&format!("{repo}#{number}")), ask))
 }
 
 impl Room {
-    fn ask_about(&mut self, me: &str, asker: &Asker, (slug, number): (&str, u64), to: &str, text: &str, now: i64, online: impl Fn(&str) -> bool) -> Result<Asked> {
+    fn ask_about(&mut self, me: &str, asker: &Asker, (slug, number): (&str, u64), to: &str, what: &What, now: i64, online: impl Fn(&str) -> bool) -> Result<Asked> {
         self.member(me)?;
         ensure!(self.waiting.is_none() && self.publication.options.agent_asks,
             "Asking teammates is off. Only a person can let agents ask, in Team settings → Sharing on this computer.");
-        let text = text.trim();
-        ensure!(!text.is_empty(), "Say what you're asking.");
-        ensure!(text.chars().count() <= TEXT, "Ask one question, in up to {TEXT} characters. The PR has the rest.");
+        let (body, card) = match what {
+            What::Words(text) => {
+                let text = text.trim();
+                ensure!(!text.is_empty(), "Say what you're asking.");
+                ensure!(text.chars().count() <= TEXT, "Ask one question, in up to {TEXT} characters, or several with answers to pick from in `--file`. The PR has the rest.");
+                (format!("{}{text}", intro_of(asker.bot.as_deref(), slug, number)), None)
+            }
+            What::Card(card) => (cards::body(asker.bot.as_deref(), slug, number, card), Some(card.clone())),
+        };
         let (recipient, devices) = self.reaches(me, to)?;
         let anchor = anchor(asker);
         let to_them = |m: &TeamMessage| m.author == me && matches!(&m.post.topic, TeamTopic::Direct { to } if devices.contains_key(to))
             && asks(m);
         let link = TeamTopic::Pull { repo: slug.into(), number };
         let before = |m: &TeamMessage| to_them(m) && m.post.anchor.as_ref() == Some(&anchor) && m.post.link.as_ref() == Some(&link);
-        let body = format!("{}{text}", intro(asker.bot.as_deref(), slug, number));
         let latest = self.direct.iter().chain(&self.outbox).filter(|m| before(m)).max_by_key(|m| m.at);
         ensure!(latest.is_none_or(|m| m.post.body != body), "You've asked {} that already. Their answer comes on the PR.", recipient.name);
         let again = latest.is_some();
         let today: BTreeSet<&str> = self.direct.iter().chain(&self.outbox).filter(|m| m.at >= now - DAY_MS && to_them(m)).map(|m| m.id.as_str()).collect();
         ensure!(today.len() < DAILY, "This computer's agents have asked {} {DAILY} questions in a day already. Ask your user.", recipient.name);
-        let post = TeamPost { topic: TeamTopic::Direct { to: recipient.id.clone() }, body, anchor: Some(anchor.clone()), reply: None, mention: vec![], link: Some(link.clone()), action: PostAction::Discuss };
+        let post = TeamPost { topic: TeamTopic::Direct { to: recipient.id.clone() }, body, anchor: Some(anchor.clone()), reply: None, mention: vec![], link: Some(link.clone()), action: PostAction::Discuss, carries: card.map(|c| Box::new(Carried { asks: Some(c), ..Carried::default() })) };
         let mut kept = self.outbox.clone();
         // One not delivered yet goes no further: this one says it better.
         kept.retain(|m| !before(m));
@@ -199,7 +243,10 @@ impl Room {
             self.outbox = kept;
             return Err(e);
         }
-        Ok(Asked { project: self.publication.project().into(), recipient: recipient.name, computers: devices.len(), online: devices.keys().any(|d| online(d)), again })
+        if let (Some(by), What::Card(_)) = (&asker.by, what) {
+            self.note_sent(by, &recipient.id, format!("{slug}#{number}"), now);
+        }
+        Ok(Asked { project: self.publication.project().into(), recipient: recipient.name, computers: devices.len(), online: devices.keys().any(|d| online(d)), again, held: None })
     }
 
     /// What teammates' agents asked computer `me` and you haven't put away: each agent's latest
@@ -244,7 +291,9 @@ pub(super) fn all(local: &Local, board: &Board, now: i64) -> Open {
     for (project, room) in local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none()) {
         let by = drafts::drafter(board, project);
         for (pr, ask) in room.asked_of(project, &local.me) {
-            out.asks.entry(pr).or_default().push(room.with_draft(ask, by.as_ref(), now));
+            // A card has its answers with it: a bot asks you what it makes of them itself (pranswers.rs).
+            let ask = if ask.card.is_some() { ask } else { room.with_draft(ask, by.as_ref(), now) };
+            out.asks.entry(pr).or_default().push(ask);
         }
     }
     out.asks.values_mut().for_each(|asks| asks.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id))));
@@ -315,12 +364,15 @@ impl Service {
 /// is told.
 pub fn done(engine: &Handle, ids: Vec<String>) -> Result<()> {
     let s = started(engine)?;
-    let mut state = s.lock();
-    s.put_away(&mut state, &ids.into_iter().collect())?;
-    let now = all(&state.local, &engine.board(), now_ms());
-    drop(state);
-    s.show(now);
+    s.put_away(&mut s.lock(), &ids.into_iter().collect())?;
+    look(&s);
     Ok(())
+}
+
+/// Has the board show what's asked now.
+pub(super) fn look(s: &Service) {
+    let now = all(&s.lock().local, &s.engine.board(), now_ms());
+    s.show(now);
 }
 
 #[cfg(test)]
@@ -341,11 +393,11 @@ mod tests {
     }
 
     fn agent(id: &str) -> Asker {
-        Asker { id: id.into(), bot: None }
+        Asker { id: id.into(), bot: None, by: Some(format!("claude:claude:{id}")), kept: None }
     }
 
     fn send(r: &mut Room, asker: &Asker, n: u64, text: &str, now: i64) -> Result<Asked> {
-        r.ask_about("a", asker, ("test/r", n), "sam", text, now, |_| false)
+        r.ask_about("a", asker, ("test/r", n), "sam", &What::Words(text.into()), now, |_| false)
     }
 
     /// Everything Alex's computer queued, as it reaches Sam's.
@@ -376,12 +428,12 @@ mod tests {
     #[test]
     fn a_bot_asks_by_its_name() {
         let (_, _, mut r) = room();
-        let bot = Asker { id: "s1".into(), bot: Some("Triage".into()) };
+        let bot = Asker { bot: Some("Triage".into()), ..agent("s1") };
         send(&mut r, &bot, 12, "Ship it?", NOW).unwrap();
         assert_eq!(r.outbox[0].post.body, "Triage, a bot, asks about test/r#12: Ship it?");
         let (_, ask) = at_sams(&r).asked_of("P", "b").remove(0);
         assert_eq!((ask.text.as_str(), ask.asker().as_str()), ("Ship it?", "Triage, Alex’s bot"));
-        let long = Asker { id: "c".repeat(32), bot: Some("界".repeat(60)) };
+        let long = Asker { id: "c".repeat(32), bot: Some("界".repeat(60)), ..agent("s1") };
         assert!(anchor(&long).len() <= 128);
     }
 
@@ -394,7 +446,7 @@ mod tests {
         r.publication.options.agent_asks = true;
         assert!(send(&mut r, &agent("s1"), 12, "  ", NOW).is_err());
         assert!(send(&mut r, &agent("s1"), 12, &"x".repeat(TEXT + 1), NOW).is_err());
-        assert!(r.ask_about("a", &agent("s1"), ("test/r", 12), "Alex", "Hi?", NOW, |_| false).is_err(), "nor asks its own user");
+        assert!(r.ask_about("a", &agent("s1"), ("test/r", 12), "Alex", &What::Words("Hi?".into()), NOW, |_| false).is_err(), "nor asks its own user");
         assert!(r.outbox.is_empty());
         assert!(!serde_json::from_str::<PublishOptions>(r#"{"activity":true,"titles":true,"conversations":true,"todos":false,"agentLinks":true}"#).unwrap().agent_asks);
     }
@@ -452,8 +504,37 @@ mod tests {
         assert!(gone.asked_of("P", "b").is_empty(), "nor someone's who left the team");
     }
 
+    /// A card goes with its questions in words, shows as its questions, and its answers come back to
+    /// the session that asked, from whichever of the teammate's computers, once.
     #[test]
-    fn a_session_asks_only_from_the_project_alone_and_outside_a_boundary_group() {
+    fn a_cards_answers_go_back_to_the_session_that_asked() {
+        let (_, _, mut r) = room();
+        let card = cards::tests::card();
+        let what = What::Card(card.clone());
+        let ask = |r: &mut Room, now: i64| r.ask_about("a", &agent("s1"), ("test/r", 12), "sam", &what, now, |_| false);
+        assert_eq!(ask(&mut r, NOW).unwrap().held, None);
+        assert!(ask(&mut r, NOW + 1).unwrap_err().to_string().contains("already"));
+        assert!(r.outbox[0].post.body.starts_with("An agent asks about test/r#12: 2 questions: Retry limit, Can the old address go?"), "{}", r.outbox[0].post.body);
+        let mut there = at_sams(&r);
+        r.direct.append(&mut r.outbox);
+        let (_, asked) = there.asked_of("P", "b").remove(0);
+        assert_eq!((asked.text.as_str(), asked.card.as_ref().map(|c| c.questions.len())), ("2 questions: Retry limit, Can the old address go?", Some(2)));
+        // Answered: Sam's message goes to Alex's computer, and says it in words too.
+        let first = card.questions[0].question.question.clone();
+        there.answer_card("b", &asked.id, vec![codealong_peer::pr::AskAnswer { question: first, answer: "Three".into() }], NOW + 5).unwrap();
+        assert_eq!(there.outbox[0].post.body, "Answered on test/r#12:\n- Retry limit: Three");
+        assert!(there.asked_of("P", "b").iter().all(|(_, a)| a.id == asked.id), "an answer asks nothing");
+        assert!(r.answered_cards("a").is_empty());
+        r.direct.push(TeamMessage { author: "a".into(), ..there.outbox[0].clone() });
+        assert!(r.answered_cards("a").is_empty(), "not from the teammate asked");
+        r.direct.push(there.outbox[0].clone());
+        let (id, by, said) = r.answered_cards("a").remove(0);
+        assert_eq!((id, by.as_str()), (asked.id, "claude:claude:s1"));
+        assert!(said.contains("Sam Smith answered") && said.contains("- Retry limit: Three"), "{said}");
+    }
+
+    #[test]
+    fn a_session_asks_only_from_the_project_alone() {
         let (mut cfg, b, r) = room();
         let key = b.lanes[0].sessions[0].key.clone();
         let of = |cfg: &Config, b: &Board, key: &str| asker(&r.publication, cfg, b, Some(key));
@@ -474,12 +555,13 @@ mod tests {
         assert_eq!(of(&cfg, &bots, &key).unwrap().bot.as_deref(), Some("Triage"));
         let account = b.lanes[0].sessions[0].account.clone();
         cfg.boundaries = vec![crate::config::BoundaryCfg { name: "kept".into(), accounts: vec![account], ..Default::default() }];
-        assert!(of(&cfg, &b, &key).err().unwrap().to_string().contains("boundary"));
+        let kept = of(&cfg, &b, &key).unwrap();
+        assert_eq!((kept.kept.as_deref(), kept.by.as_deref()), (Some("kept"), Some(key.as_str())), "its user lets it out");
     }
 
     #[test]
     fn a_question_is_kept_answered_only_once_the_board_showed_it_and_has_stopped_for_a_while() {
-        let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW, draft: None };
+        let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW, card: None, draft: None };
         let open = Open { asks: [("test/r#12".to_string(), vec![ask.clone()])].into(), ..Open::default() };
         let board = |prs: Vec<crate::model::PrItem>| Board { prs, ..Board::default() };
         let pr = |asks: Vec<TeamAsk>| -> crate::model::PrItem {

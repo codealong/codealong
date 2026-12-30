@@ -312,6 +312,34 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
+  it('holds a question to a teammate for you, and asks it on click', async () => {
+    const held: Pending = {
+      id: 'letout-3',
+      label: 'Ask Sam Smith about northwind/web#12 · leaves authorized',
+      input: 'Retry limit: how many times should the webhook retry?',
+      cannot: null,
+      leaves: { key: '', title: 'Sam Smith about northwind/web#12', group: 'authorized' },
+    };
+    engine.answer('session_pending', () => held);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Asked Sam Smith.');
+    const { host, unmount } = renderReply(waiting({ key: 'codex:codex-work:5e1f0a2b', account: 'codex-work', need: 'approval' }));
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval');
+    expect(box?.querySelector('.ca-approval-plan')?.textContent).toContain('how many times should the webhook retry?');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('Your teammate is outside the boundary authorized this session is in. Ask sends them this question, as your agent’s.');
+    const footButtons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
+    expect(footButtons.map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Deny', 'Ask']);
+
+    act(() => (footButtons.find((b) => b.textContent?.includes('Ask')) as HTMLElement).click());
+    await settle();
+    const call = engine.calls.filter((c) => c.cmd === 'session_answer').at(-1);
+    expect(call?.args).toMatchObject({ key: 'codex:codex-work:5e1f0a2b', id: 'letout-3', answer: 'allow' });
+    unmount();
+  });
+
   it('highlights permission escalation on a held wake and switches to Deliver once the session is live', async () => {
     const wakePending: Pending = {
       id: 'wake-2',

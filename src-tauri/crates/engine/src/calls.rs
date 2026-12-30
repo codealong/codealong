@@ -838,17 +838,19 @@ calls! {
         Ok(done)
     }
 
-    // Posts `text`, your answers to `questions` a PR asks you as the window showed them, as your
-    // comment on it (pranswers.rs): your click's alone, as it speaks for you on GitHub.
-    fn answer_pr(c, pr: String, questions: Vec<String>, text: String) -> Result<(), String> {
+    // Posts `text`, your `answers` (by question) to what a PR asks you as the window showed them, as
+    // your comment on it (pranswers.rs): your click's alone, as it speaks for you on GitHub.
+    fn answer_pr(c, pr: String, answers: std::collections::BTreeMap<String, String>, text: String) -> Result<(), String> {
         app_only(c, "Only your click in Codealong's own window answers a pull request as you.")?;
-        crate::pranswers::answer(&c.engine, &pr, &questions, &text).map_err(words)
+        let questions: Vec<String> = answers.keys().cloned().collect();
+        crate::pranswers::answer(&c.engine, &pr, &questions, &answers, &text).map_err(words)
     }
 
-    // Puts questions a PR asks you away, answered or not worth one: yours to do, never an agent's.
-    fn dismiss_pr_questions(c, pr: String, questions: Vec<String>) -> Result<(), String> {
+    // Puts questions a PR asks you away: dismissed, or, with `answers`, answered by a review you gave
+    // with them (none in it for words of your own). Yours to do, never an agent's.
+    fn settle_pr_questions(c, pr: String, questions: Vec<String>, answers: Option<std::collections::BTreeMap<String, String>>) -> Result<(), String> {
         app_only(c, "Only your click in Codealong's own window puts a pull request's questions away.")?;
-        crate::pranswers::put_away(&c.engine, &pr, &questions).map_err(words)
+        crate::pranswers::put_away(&c.engine, &pr, &questions, answers.as_ref()).map_err(words)
     }
 
     /// Your review of a PR on GitHub, for its Review tab (github.rs `your_review`).
@@ -1201,11 +1203,16 @@ calls! {
         crate::sharing::network::links::request(&c.engine, caller.as_deref(), &key, &to, send.as_deref()).map_err(words)
     }
 
-    // An agent's question to a teammate about a PR, in its own words, where its user lets agents
-    // ask (sharing/network/requests.rs).
-    fn team_ask(c, pr: String, to: String, text: String) -> Result<crate::sharing::network::requests::Asked, String> {
+    // An agent's question to a teammate about a PR, in its own words or as a `card` of several with
+    // answers to pick, where its user lets agents ask (sharing/network/requests.rs).
+    fn team_ask(c, pr: String, to: String, text: String, card: Option<serde_json::Value>) -> Result<crate::sharing::network::requests::Asked, String> {
+        use crate::sharing::network::{cards, requests};
         let caller = caller_session(c)?;
-        crate::sharing::network::requests::ask(&c.engine, caller.as_deref(), &pr, &to, &text).map_err(words)
+        let what = match &card {
+            Some(v) => requests::What::Card(cards::from_json(v).map_err(words)?),
+            None => requests::What::Words(text),
+        };
+        requests::ask(&c.engine, caller.as_deref(), &pr, &to, what).map_err(words)
     }
 
     // Puts away what teammates' agents asked you: yours to do, never an agent's.

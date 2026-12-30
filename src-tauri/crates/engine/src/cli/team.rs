@@ -34,8 +34,12 @@ pub(super) fn share(c: &mut Client, args: ShareArgs, json: bool) -> Result<()> {
 pub(super) struct AskArgs {
     /// A unique teammate name or first name, with or without @.
     to: String,
-    /// The question: what you need from them and why, in a sentence or two (up to 1,000 characters).
-    question: String,
+    /// The question: what you need from them and why, in a sentence or two (up to 1,000 characters). Leave it out with `--file`.
+    #[arg(required_unless_present = "file", conflicts_with = "file")]
+    question: Option<String>,
+    /// Several questions at once, each with answers to pick, as JSON from a file (or `-` for stdin): `{"by": "2026-12-30", "text": "<what they share, if anything>", "questions": [{"header": "<1–3 words>", "question": "<what's asked, with the facts to decide it, in Markdown>", "options": [{"label": "<an answer>", "description": "<what picking it means>", "recommended": true, "reply": "<what it says on the PR as their words>"}]}]}`. `by` is the day you need it. Only `question` is required of each. Up to 8 questions of 5 answers. They can write an answer of their own to any.
+    #[arg(long)]
+    file: Option<String>,
     /// The PR: its URL, owner/name#number, or a number (#123) in the repo of the current folder's worktree.
     #[arg(long)]
     pr: String,
@@ -51,11 +55,24 @@ struct AskOut {
 /// `team ask`: what came of it, with where the answer will come.
 pub(super) fn ask(c: &mut Client, args: AskArgs, json: bool) -> Result<()> {
     let pr = super::pr::resolve_pr(c, &args.pr)?;
-    let asked: crate::sharing::network::requests::Asked = c.call_server_typed("team_ask", serde_json::json!({"pr": pr, "to": args.to, "text": args.question}))?;
+    let card = args.file.as_deref().map(card_from).transpose()?;
+    let picks = card.is_some();
+    let asked: crate::sharing::network::requests::Asked = c.call_server_typed("team_ask", serde_json::json!({"pr": pr, "to": args.to, "text": args.question.unwrap_or_default(), "card": card}))?;
     if json { return print_json(&AskOut { pr, asked }); }
-    println!("{} {} about {pr} in {}. {} Their answer comes on the PR.", if asked.again { "Asked again:" } else { "Asked" }, cell(&asked.recipient), cell(&asked.project),
-        if asked.online { "It’s on its way." } else { "It goes once one of their computers connects while this one is on." });
+    if let Some(group) = &asked.held {
+        println!("Not asked yet: this session is in the boundary {}, so your user lets it out first, on this session once this turn ends. You'll be told either way. Don't ask it again.", cell(group));
+        return Ok(());
+    }
+    println!("{} {} about {pr} in {}. {} Their answer comes on the PR{}.", if asked.again { "Asked again:" } else { "Asked" }, cell(&asked.recipient), cell(&asked.project),
+        if asked.online { "It’s on its way." } else { "It goes once one of their computers connects while this one is on." },
+        if picks { ", and what they pick comes to you as a message" } else { "" });
     Ok(())
+}
+
+/// The JSON `team ask --file` names. The server checks what's in it (cards.rs `from_json`).
+fn card_from(file: &str) -> Result<serde_json::Value> {
+    let text = if file == "-" { std::io::read_to_string(std::io::stdin()).context("Couldn't read the questions from stdin")? } else { std::fs::read_to_string(file).with_context(|| format!("Couldn't read {file}"))? };
+    serde_json::from_str(&text).with_context(|| format!("{} isn't JSON", if file == "-" { "What came on stdin" } else { file }))
 }
 
 #[derive(Args, Debug)]
@@ -164,7 +181,10 @@ mod tests {
     fn a_question_names_its_teammate_and_its_pr() {
         let ask = |args: &[&str]| Cli::try_parse_from([&["codealong", "team", "ask"], args].concat());
         let Cmd::Team { cmd: TeamCmd::Ask(a) } = ask(&["Sam", "Is the retry limit right?", "--pr", "#12"]).unwrap().cmd else { panic!() };
-        assert_eq!((&*a.to, &*a.question, &*a.pr), ("Sam", "Is the retry limit right?", "#12"));
+        assert_eq!((&*a.to, a.question.as_deref(), &*a.pr), ("Sam", Some("Is the retry limit right?"), "#12"));
+        let Cmd::Team { cmd: TeamCmd::Ask(a) } = ask(&["Sam", "--pr", "#12", "--file", "-"]).unwrap().cmd else { panic!() };
+        assert_eq!((a.question, a.file.as_deref()), (None, Some("-")));
+        assert!(ask(&["Sam", "Now?", "--pr", "#12", "--file", "-"]).is_err(), "one or the other");
         assert!(ask(&["Sam", "Is the retry limit right?"]).is_err(), "every question is about a PR");
         assert!(ask(&["Sam", "--pr", "#12"]).is_err());
     }

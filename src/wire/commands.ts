@@ -7,7 +7,7 @@ export interface ServerCommands {
   agents_status: { args: Record<string, never>; result: AgentsStatus };
   analytics_report: { args: { days: number; account?: string | null }; result: Analytics };
   answer_link: { args: { key: string; accept: boolean }; result: void };
-  answer_pr: { args: { pr: string; questions: Array<string>; text: string }; result: void };
+  answer_pr: { args: { pr: string; answers: { [key in string]: string }; text: string }; result: void };
   archive_delete_s3_credentials: { args: { target: string }; result: void };
   archive_inspect: { args: { session: string }; result: InspectReport };
   archive_run: { args: { project?: string | null; session?: string | null; dryRun?: boolean | null; backfill?: boolean | null; force?: boolean | null }; result: ArchiveRunSummary };
@@ -62,7 +62,6 @@ export interface ServerCommands {
   device_sign_in_state: { args: { device: string; id: string }; result: SignInRun };
   device_start_options: { args: { device: string }; result: StartOptions };
   devices: { args: Record<string, never>; result: DevicesView };
-  dismiss_pr_questions: { args: { pr: string; questions: Array<string> }; result: void };
   dismiss_suggestions: { args: { key: string }; result: number | null };
   dismiss_todo_hint: { args: { id: string }; result: void };
   draft_bot: { args: { ask: BotDraftAsk }; result: BotDraft };
@@ -188,6 +187,7 @@ export interface ServerCommands {
   set_session_accept_all: { args: { key: string; on: boolean }; result: string };
   set_session_done_after: { args: { key: string; armed: boolean }; result: string };
   set_theme: { args: { theme: Theme }; result: void };
+  settle_pr_questions: { args: { pr: string; questions: Array<string>; answers?: { [key in string]: string } | null }; result: void };
   setup_chrome: { args: { name: string; kind: ChromeSetupKind }; result: string };
   setup_needed: { args: Record<string, never>; result: boolean };
   setup_view: { args: Record<string, never>; result: SetupView };
@@ -217,7 +217,7 @@ export interface ServerCommands {
   switch_session_model: { args: { key: string; model: string }; result: string };
   switch_session_place: { args: { key: string; place: Place; later?: boolean | null; stop?: boolean | null }; result: Sent };
   take_team_settings: { args: { repo: string; branch: string }; result: void };
-  team_ask: { args: { pr: string; to: string; text: string }; result: Asked };
+  team_ask: { args: { pr: string; to: string; text: string; card?: JsonValue | null }; result: Asked };
   team_ask_draft: { args: { ask: string; text: string; note: string; session?: string | null }; result: Drafted };
   team_ask_reply: { args: { id: string; pr: string; text: string }; result: void };
   team_asks_done: { args: { ids: Array<string> }; result: void };

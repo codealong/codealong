@@ -6343,15 +6343,18 @@ The people you share a project with (Team). `sessions team` lists what they shar
 Usage: codealong team [OPTIONS] <COMMAND>
 
 Commands:
-  ask   Ask a teammate one question about a PR: something only they can say (a decision,
-        a check of something they own), when a review request on GitHub wouldn't tell
-        them what you need. The PR waits on them in Codealong with your question over
-        its box, said to be an agent's, until they answer on the PR or put it away.
-        Their answer comes on the PR: `codealong pr nudge <pr>` or `pr watch <pr>` has
-        your session told of it. Asking again about the same PR replaces your question.
-        It goes at once, to each of their computers, or waits here until one connects.
-        Needs a person's permission in Team settings > Sharing on this computer, and a
-        PR in a repo the project shares. Never put secrets in it
+  ask   Ask a teammate a question about a PR, or several with answers to pick from
+        (`--file`): something only they can say (a decision, a check of something they
+        own), when a review request on GitHub wouldn't tell them what you need. The PR
+        waits on them in Codealong with your question over its box, said to be an
+        agent's, until they answer on the PR or put it away. Their answer comes on the
+        PR: `codealong pr nudge <pr>` or `pr watch <pr>` has your session told of it.
+        What they pick with `--file` comes to your session as a message too, question by
+        question. Asking again about the same PR replaces your question. It goes at
+        once, to each of their computers, or waits here until one connects. Needs a
+        person's permission in Team settings > Sharing on this computer, and a PR in a
+        repo the project shares. From a session in a boundary it's held for your user to
+        let out first. Never put secrets in it
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -6371,26 +6374,39 @@ Options:
 ## codealong team ask
 
 ```
-Ask a teammate one question about a PR: something only they can say (a decision, a check
-of something they own), when a review request on GitHub wouldn't tell them what you
-need. The PR waits on them in Codealong with your question over its box, said to be an
-agent's, until they answer on the PR or put it away. Their answer comes on the PR:
-`codealong pr nudge <pr>` or `pr watch <pr>` has your session told of it. Asking again
-about the same PR replaces your question. It goes at once, to each of their computers,
-or waits here until one connects. Needs a person's permission in Team settings > Sharing
-on this computer, and a PR in a repo the project shares. Never put secrets in it
+Ask a teammate a question about a PR, or several with answers to pick from (`--file`):
+something only they can say (a decision, a check of something they own), when a review
+request on GitHub wouldn't tell them what you need. The PR waits on them in Codealong
+with your question over its box, said to be an agent's, until they answer on the PR or
+put it away. Their answer comes on the PR: `codealong pr nudge <pr>` or `pr watch <pr>`
+has your session told of it. What they pick with `--file` comes to your session as a
+message too, question by question. Asking again about the same PR replaces your
+question. It goes at once, to each of their computers, or waits here until one connects.
+Needs a person's permission in Team settings > Sharing on this computer, and a PR in a
+repo the project shares. From a session in a boundary it's held for your user to let out
+first. Never put secrets in it
 
-Usage: codealong team ask [OPTIONS] --pr <PR> <TO> <QUESTION>
+Usage: codealong team ask [OPTIONS] --pr <PR> <TO> [QUESTION]
 
 Arguments:
   <TO>
           A unique teammate name or first name, with or without @
 
-  <QUESTION>
+  [QUESTION]
           The question: what you need from them and why, in a sentence or two (up to
-          1,000 characters)
+          1,000 characters). Leave it out with `--file`
 
 Options:
+      --file <FILE>
+          Several questions at once, each with answers to pick, as JSON from a file (or
+          `-` for stdin): `{"by": "2026-12-30", "text": "<what they share, if
+          anything>", "questions": [{"header": "<1–3 words>", "question": "<what's
+          asked, with the facts to decide it, in Markdown>", "options": [{"label": "<an
+          answer>", "description": "<what picking it means>", "recommended": true,
+          "reply": "<what it says on the PR as their words>"}]}]}`. `by` is the day you
+          need it. Only `question` is required of each. Up to 8 questions of 5 answers.
+          They can write an answer of their own to any
+
       --json
           JSON output. The default when stdout isn't a terminal
 

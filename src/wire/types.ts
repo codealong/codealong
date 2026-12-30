@@ -631,6 +631,16 @@ command?: string | null, };
 
 export type AsideProfile = { id: number, name: string, email: string | null, };
 
+export type AskAnswer = { 
+/**
+ * The question, in its own words.
+ */
+question: string, 
+/**
+ * The label of the choice picked, or their own words.
+ */
+answer: string, };
+
 export type AskArchive = { 
 /**
  * The choice it rides on, by its label: the bot's words.
@@ -665,6 +675,20 @@ at: number,
  * worktree made by hand or in a reusable one, whose folder stays whatever is in it.
  */
 worktree?: boolean, };
+
+export type AskCard = { 
+/**
+ * What the questions have in common, over them: Markdown.
+ */
+text?: string, 
+/**
+ * The day its answers are needed by, `YYYY-MM-DD`.
+ */
+by?: string, 
+/**
+ * Each choice's `recommended` is the asking agent's word.
+ */
+questions: Array<PrQuestion>, };
 
 export type AskDraft = { 
 /**
@@ -733,7 +757,25 @@ online: boolean,
 /**
  * It took the place of what this agent asked about the PR before.
  */
-again: boolean, };
+again: boolean, 
+/**
+ * The boundary group its session is in, which holds it for its user to let out: not sent yet.
+ */
+held?: string, };
+
+export type AskedBy = { 
+/**
+ * Its message, by the engine's `TeamAsk::id`, and who it is in words (`TeamAsk::asker`).
+ */
+id: string, name: string, 
+/**
+ * The project whose team it was asked in.
+ */
+project: string, 
+/**
+ * What it says over its questions, and the day it needs the answers by (`AskCard`).
+ */
+text?: string, by?: string, };
 
 export type AskingBot = { 
 /**
@@ -2391,6 +2433,17 @@ asked: Array<string>,
 opened: number, open: string | null, };
 
 export type CallQueueAsk = { call: string, cancel: string | null, now: string | null, show: string | null, };
+
+export type Carried = { 
+/**
+ * An agent's questions about the PR it links to, with answers to pick.
+ */
+asks?: AskCard, 
+/**
+ * The answers to the questions of the message it replies to; empty where they were given in
+ * words of the teammate's own on the PR.
+ */
+answers?: Array<AskAnswer>, };
 
 export type Checks = { passed: number, failed: number, pending: number, skipped: number, 
 /**
@@ -5466,6 +5519,10 @@ agent?: string,
  * (boundary.rs `veil_drafts`); none for one on another machine of yours.
  */
 session?: string, 
+/**
+ * The teammate's agent that asks, where `questions` are its card's (`AskCard`).
+ */
+from?: AskedBy, 
 /**
  * The bot of yours that asks you, or that has them to ask.
  */
@@ -8853,6 +8910,11 @@ bot?: string, text: string,
  */
 at: number, 
 /**
+ * Its questions with answers to pick, where the agent gave them that way: they show as the PR's
+ * (board/asked.rs), and `text` only sums them up.
+ */
+card?: AskCard, 
+/**
  * What your bot that drafts replies makes of it; none without such a bot in its project.
  */
 draft?: AskDraft, };
@@ -8961,7 +9023,12 @@ thread?: string, byHand: boolean, who: Who, at: number, };
 
 export type TeamMessage = { id: string, author: string, at: number, post: TeamPost, };
 
-export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, reply: string | null, mention: Array<string>, link: TeamTopic | null, action: PostAction, };
+export type TeamPost = { topic: TeamTopic, body: string, anchor: string | null, reply: string | null, mention: Array<string>, link: TeamTopic | null, action: PostAction, 
+/**
+ * What it carries for a computer that can show more than its words. One from before
+ * 2026-12-29 drops it, and has the words; only a direct message has any.
+ */
+carries?: Carried, };
 
 export type TeamPresence = { looking: TeamTopic | null, typing: boolean, 
 /**
