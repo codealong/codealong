@@ -236,12 +236,14 @@ impl Engine {
             pr.review_first = board.repo_settings.pull_requests(&self.cfg.pull_requests, pr).reviews_first;
         }
         board.team_files = self.team_files.files();
+        let teams = crate::sharing::network::requests::open();
         for f in &mut board.team_files {
             let Some(team) = &f.settings else { continue };
             let mine = board.repo_settings.mine_of(&f.repo);
             let reviews = config::reviews_for(&self.cfg.reviews, Some(team), mine);
             let prs = config::pull_requests_for(&self.cfg.pull_requests, Some(team), mine);
             f.offers = config::suggestions_left(&team.suggests, &reviews, &prs);
+            f.offers_asking = team.suggests_asking && teams.asking_off.contains(&f.repo.to_lowercase());
         }
 
         board.pinned_worktrees = self.seen.pinned_worktrees.clone();

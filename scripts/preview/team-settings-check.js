@@ -48,7 +48,7 @@
         press(tab('Reviews'));
         await until(function () { return !!q('.ca-agentrev-offer'); }, 5000, 'the Reviews tab has no offer from the team');
         var offer = q('.ca-agentrev-offer');
-        check('the Reviews tab says what the team suggests', /suggests: an agent reviews each pull request that waits on your review; an agent on another model reviews the pull requests your sessions open; a pull request’s primary session told what happens on it\./.test(offer.textContent), offer.textContent);
+        check('the Reviews tab says what the team suggests', /suggests: an agent reviews each pull request that waits on your review; an agent on another model reviews the pull requests your sessions open; a pull request’s primary session told what happens on it; agents on this computer ask teammates about a pull request, in their own words and without asking you first\./.test(offer.textContent), offer.textContent);
         check('in place of what an empty one says', !q('.ca-agentrev .ca-empty'), '');
         press(button('Use them', offer));
         await until(function () { return calls('take_team_settings').length > 0; }, 3000, 'Use them sent nothing');
@@ -91,7 +91,7 @@
       check('the team’s settings say where they’re read from', head.indexOf('.codealong/config.toml on ' + team.base + ' at 1a2b3c4') >= 0, head);
       check('and that approvals are never submitted', /never has an approval submitted for anyone/.test(q('.ca-settings-team').textContent), q('.ca-settings-team').textContent);
       var offers = all('.ca-settings-team-offer li').map(function (l) { return l.textContent; });
-      check('and what they suggest that you don’t have', offers.length === 3 && offers[0] === 'An agent reviews each pull request that waits on your review', offers.join(' | '));
+      check('and what they suggest that you don’t have', offers.length === 4 && offers[0] === 'An agent reviews each pull request that waits on your review' && /^Agents on this computer ask teammates about a pull request/.test(offers[3]), offers.join(' | '));
       press(button('Use them', q('.ca-settings-team')));
       await until(function () { return calls('take_team_settings').length > 0; }, 3000, 'Use them sent nothing');
       check('Use them takes them', JSON.stringify(calls('take_team_settings')[0][1]) === JSON.stringify({ repo: team.repo, branch: team.base }), JSON.stringify(calls('take_team_settings')[0][1]));

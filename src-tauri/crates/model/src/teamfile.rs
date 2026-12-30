@@ -28,6 +28,11 @@ pub struct TeamCfg {
     pub reviews_first: Option<bool>,
     /// What the team suggests each person turns on, for them to take or not.
     pub suggests: RepoCfg,
+    /// It suggests they let their agents ask teammates about its pull requests (`[team] agents_ask`):
+    /// apart from `suggests`, as that's a switch of their project's team on each computer, not
+    /// config.toml's.
+    #[serde(default)]
+    pub suggests_asking: bool,
 }
 
 /// A branch's team file as the windows get it (`Board::team_files`).
@@ -52,6 +57,10 @@ pub struct TeamFile {
     /// What it suggests that isn't how things go for you in its repo now: what Use them would
     /// change (`config::suggestions_left`). Set by the engine.
     pub offers: RepoCfg,
+    /// Use them would let this computer's agents ask teammates about its pull requests: the file
+    /// suggests it, and a team here that shares the repo has it off. Set by the engine.
+    #[serde(default)]
+    pub offers_asking: bool,
 }
 
 /// Each repo's settings where they aren't yours everywhere, for what acts on its pull requests:

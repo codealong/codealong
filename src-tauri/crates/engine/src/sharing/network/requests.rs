@@ -56,6 +56,9 @@ pub struct Open {
     pub asks: HashMap<String, Vec<TeamAsk>>,
     /// The comments you posted as the reply to one question (drafts.rs `reply`), by link.
     pub replies: HashSet<String>,
+    /// The repos (lower case) a team here shares from this computer without letting its agents ask
+    /// teammates about them: where a repo's team file can offer that (teamfile.rs `offers_asking`).
+    pub asking_off: BTreeSet<String>,
 }
 
 static OPEN: Mutex<Option<Arc<Open>>> = Mutex::new(None);
@@ -143,7 +146,7 @@ pub(super) fn parts(pr: &str) -> Result<(&str, u64)> {
 /// The project whose team hears about a PR in `slug`: one that shares the repo, the asking
 /// session's own where several do.
 fn project_of(local: &Local, board: &Board, caller: Option<&str>, slug: &str) -> Result<String> {
-    let shares = |r: &Room| r.publication.sources.iter().any(|s| s.strip_prefix("repo:").is_some_and(|s| s.eq_ignore_ascii_case(slug)));
+    let shares = |r: &Room| r.publication.repos().any(|s| s.eq_ignore_ascii_case(slug));
     let found: Vec<&String> = local.rooms.iter().filter(|(_, r)| r.waiting.is_none() && !r.revoked && shares(r)).map(|(p, _)| p).collect();
     let own = caller.and_then(|k| crate::decisions::own_row(&board.lanes, k)).map(|(l, _)| &l.project);
     match found.as_slice() {
@@ -210,6 +213,18 @@ fn read(m: &TeamMessage) -> Option<(String, String, TeamAsk)> {
 }
 
 impl Room {
+    /// This computer shares repos here and doesn't let its agents ask teammates about them.
+    fn asking_off(&self) -> bool {
+        self.publication.options.activity && !self.publication.options.agent_asks
+    }
+
+    /// The repos shared here whose team file, on their default branch, suggests letting agents ask
+    /// (`TeamView::asking_suggested`).
+    pub(super) fn asking_suggested(&self, files: &[crate::teamfile::TeamFile]) -> Vec<String> {
+        files.iter().filter(|f| f.default && f.settings.as_ref().is_some_and(|t| t.suggests_asking)).map(|f| &f.repo)
+            .filter(|repo| self.publication.repos().any(|s| s.eq_ignore_ascii_case(repo))).cloned().collect()
+    }
+
     fn ask_about(&mut self, me: &str, asker: &Asker, (slug, number): (&str, u64), to: &str, what: &What, now: i64, online: impl Fn(&str) -> bool) -> Result<Asked> {
         self.member(me)?;
         ensure!(self.waiting.is_none() && self.publication.options.agent_asks,
@@ -289,6 +304,9 @@ impl Room {
 pub(super) fn all(local: &Local, board: &Board, now: i64) -> Open {
     let mut out = Open { replies: drafts::posted(local), ..Open::default() };
     for (project, room) in local.rooms.iter().filter(|(_, r)| !r.revoked && r.waiting.is_none()) {
+        if room.asking_off() {
+            out.asking_off.extend(room.publication.repos().map(str::to_lowercase));
+        }
         let by = drafts::drafter(board, project);
         for (pr, ask) in room.asked_of(project, &local.me) {
             // A card has its answers with it: a bot asks you what it makes of them itself (pranswers.rs).
@@ -367,6 +385,35 @@ pub fn done(engine: &Handle, ids: Vec<String>) -> Result<()> {
     s.put_away(&mut s.lock(), &ids.into_iter().collect())?;
     look(&s);
     Ok(())
+}
+
+/// Lets this computer's agents ask teammates about PRs in `slug`, in each team here that shares it:
+/// the switch in Team settings › Sharing, taken from the repo's team file. Everything else shared
+/// stays as it is.
+pub fn let_ask(engine: &Handle, slug: &str) -> Result<()> {
+    let s = started(engine)?;
+    {
+        let mut state = s.lock();
+        let mut local = state.local.clone();
+        ensure!(turn_on(&mut local, slug), "No team here shares {slug} from this computer. Share it in Team settings → Sharing first.");
+        local.save(&s.path)?;
+        state.local = local;
+    }
+    s.prompt();
+    look(&s);
+    Ok(())
+}
+
+/// Turns asking on wherever `slug` is shared with it off. False where it's shared nowhere.
+fn turn_on(local: &mut Local, slug: &str) -> bool {
+    let mut shared = false;
+    for r in local.rooms.values_mut().filter(|r| r.waiting.is_none() && !r.revoked && r.publication.options.activity) {
+        if r.publication.repos().any(|s| s.eq_ignore_ascii_case(slug)) {
+            r.publication.options.agent_asks = true;
+            shared = true;
+        }
+    }
+    shared
 }
 
 /// Has the board show what's asked now.
@@ -449,6 +496,31 @@ mod tests {
         assert!(r.ask_about("a", &agent("s1"), ("test/r", 12), "Alex", &What::Words("Hi?".into()), NOW, |_| false).is_err(), "nor asks its own user");
         assert!(r.outbox.is_empty());
         assert!(!serde_json::from_str::<PublishOptions>(r#"{"activity":true,"titles":true,"conversations":true,"todos":false,"agentLinks":true}"#).unwrap().agent_asks);
+    }
+
+    /// What a repo's team file suggests is offered where this computer shares the repo and has asking
+    /// off, and taking it turns that on and nothing else.
+    #[test]
+    fn a_repos_suggestion_turns_asking_on_where_its_shared() {
+        let (_, b, mut r) = room();
+        r.publication.options.agent_asks = false;
+        let before = r.publication.options.clone();
+        let mut l = Local { me: "a".into(), rooms: [("P".to_string(), r)].into(), ..Local::default() };
+        let off = |l: &Local| all(l, &b, NOW).asking_off.into_iter().collect::<Vec<_>>();
+        assert_eq!(off(&l), ["test/r"]);
+        assert!(!turn_on(&mut l, "test/other") && !l.rooms["P"].publication.options.agent_asks);
+        assert!(turn_on(&mut l, "Test/R"));
+        assert_eq!(l.rooms["P"].publication.options, PublishOptions { agent_asks: true, ..before });
+        assert!(off(&l).is_empty());
+        // Said beside the switch too, by the file on the repo's default branch alone.
+        let file = |repo: &str, default: bool| crate::teamfile::TeamFile {
+            repo: repo.into(), branch: "main".into(), default, commit: String::new(), error: None, skipped: vec![], offers: Default::default(), offers_asking: false,
+            settings: Some(crate::teamfile::TeamCfg { suggests_asking: true, ..Default::default() }),
+        };
+        assert_eq!(l.rooms["P"].asking_suggested(&[file("test/r", true), file("test/r", false), file("test/other", true)]), ["test/r"]);
+        // Nothing shared, or not in the team yet: there's nobody to ask.
+        l.rooms.get_mut("P").unwrap().publication.options = PublishOptions::default();
+        assert!(off(&l).is_empty() && !turn_on(&mut l, "test/r"));
     }
 
     #[test]

@@ -422,7 +422,7 @@ function TeamOffer({ file, onDismiss }: { file: TeamFile; onDismiss: () => void 
       <Icon name="users" size={12} />
       <div className="ca-agentrev-offer-body">
         <p>
-          {file.repo}’s team suggests: {offerWords(file.offers).join('; ')}.
+          {file.repo}’s team suggests: {offerWords(file).join('; ')}.
         </p>
         <p className="ca-agentrev-offer-more">Use them to have that for this repo; Settings › Automation shows them with {file.repo} picked.</p>
         <Button size="sm" variant="primary" disabled={taking} onClick={take}>

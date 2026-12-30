@@ -183,7 +183,9 @@ pub fn view(engine: &Handle, project: &str, expected: Option<&str>, presence: Op
     if r.member(&local.me).is_ok() {
         view.contacts = local.contacts(r);
         let cfg = config::current()?;
-        let own = r.publication.project_view(&cfg, &engine.board());
+        let board = engine.board();
+        view.asking_suggested = r.asking_suggested(&board.team_files);
+        let own = r.publication.project_view(&cfg, &board);
         view.local_keys = own.keys;
         view.active.retain(|a| a.member != local.me);
         view.active.push(TeamActivity { member: local.me.clone(), feed: own.feed, presence: r.presence(l, now) });

@@ -1275,14 +1275,18 @@ impl Handle {
     }
 
     /// Takes what repo `slug`'s team suggests in its file on `branch` and you don't have yet (the
-    /// file's `offers` on the board), writing it into your table for that repo in config.toml.
+    /// file's `offers` on the board), writing it into your table for that repo in config.toml, and
+    /// lets this computer's agents ask teammates where it offers that (`offers_asking`).
     pub fn take_team_settings(&self, slug: &str, branch: &str) -> Result<()> {
-        let offers = self.read(|b| b.team_files.iter().find(|f| f.repo == slug && f.branch == branch).map(|f| f.offers.clone()));
-        let offers = offers.ok_or_else(|| anyhow!("{slug} has no team settings on {branch} to take."))?;
-        if offers.is_empty() {
-            return Ok(());
+        let offers = self.read(|b| b.team_files.iter().find(|f| f.repo == slug && f.branch == branch).map(|f| (f.offers.clone(), f.offers_asking)));
+        let (offers, asking) = offers.ok_or_else(|| anyhow!("{slug} has no team settings on {branch} to take."))?;
+        if !offers.is_empty() {
+            config::take_suggestions(slug, &offers)?;
         }
-        config::take_suggestions(slug, &offers)
+        if asking {
+            crate::sharing::network::requests::let_ask(self, slug)?;
+        }
+        Ok(())
     }
 
     /// Opens a lane's target where it lives (`open_here_with_restore`), unarchiving resumed

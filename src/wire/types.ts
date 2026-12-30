@@ -9018,7 +9018,13 @@ reviewsFirst?: boolean | null,
 /**
  * What the team suggests each person turns on, for them to take or not.
  */
-suggests: RepoCfg, };
+suggests: RepoCfg, 
+/**
+ * It suggests they let their agents ask teammates about its pull requests (`[team] agents_ask`):
+ * apart from `suggests`, as that's a switch of their project's team on each computer, not
+ * config.toml's.
+ */
+suggestsAsking: boolean, };
 
 export type TeamChange = { "kind": "todo", id: string | null, edit: TeamTodoEdit, mention?: Array<string>, } | { "kind": "create", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "createReplicated", name: string, computers?: boolean, sessions?: boolean, } | { "kind": "join", name: string, code: string, computers?: boolean, sessions?: boolean, } | { "kind": "includeComputers", enabled: boolean, } | { "kind": "allowComputers", id: string, } | { "kind": "invite", comment: boolean, } | { "kind": "invitePerson", comment: boolean, source: string, alias: string, } | { "kind": "directAll", person: string, recipients: { [key in string]: string }, post: TeamPost, } | { "kind": "requestIdentity", owner: string, } | { "kind": "confirmIdentity", device: string, code: string, } | { "kind": "unlinkIdentity", device: string, } | { "kind": "direct", person: string, post: TeamPost, } | { "kind": "admit", id: string, allow: boolean, computers?: boolean, } | { "kind": "remove", id: string, } | { "kind": "role", id: string, comment: boolean, } | { "kind": "publish", options: PublishOptions, scope: string, } | { "kind": "channel", name: string, } | { "kind": "post", post: TeamPost, } | { "kind": "seen", ids: Array<string>, } | { "kind": "dashboard", id: string, shared: boolean, } | { "kind": "leave" };
 
@@ -9053,7 +9059,12 @@ skipped: Array<string>,
  * What it suggests that isn't how things go for you in its repo now: what Use them would
  * change (`config::suggestions_left`). Set by the engine.
  */
-offers: RepoCfg, };
+offers: RepoCfg, 
+/**
+ * Use them would let this computer's agents ask teammates about its pull requests: the file
+ * suggests it, and a team here that shares the repo has it off. Set by the engine.
+ */
+offersAsking: boolean, };
 
 export type TeamIdentityView = { former?: { [key in string]: string }, verified?: { [key in string]: string }, admissions?: { [key in string]: string }, previous?: { [key in string]: string }, owners: { [key in string]: string }, requests: Array<string>, requesting: string | null, };
 
@@ -9116,6 +9127,11 @@ export type TeamTodoStatus = "todo" | "inProgress" | "done";
 export type TeamTopic = { "kind": "channel", name: string, } | { "kind": "session", owner: string, id: string, } | { "kind": "pull", repo: string, number: number, } | { "kind": "direct", to: string, };
 
 export type TeamView = { me: string, host: string, room: string, waiting: boolean, online: boolean, replicated?: boolean, cached?: Array<TeamActivity>, identity?: TeamIdentityView, includeComputers?: boolean, joinedFrom?: string, automatic?: { [key in string]: string }, sponsors?: Array<string>, contacts?: Array<TeamContact>, pending: Array<ProjectMember>, members: Array<ProjectMember>, channels: Array<string>, active: Array<TeamActivity>, todos?: Array<TeamTodo>, todoPeople?: { [key in string]: string }, messages: Array<TeamMessage>, queued: Array<string>, unread: Array<string>, options: PublishOptions, 
+/**
+ * The repos shared here whose team file suggests letting agents ask teammates about their pull
+ * requests (`[team] agents_ask`).
+ */
+askingSuggested?: Array<string>, 
 /**
  * How many dashboards this computer shares with the team, whether or not it shares its work.
  */

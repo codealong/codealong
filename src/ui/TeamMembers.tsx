@@ -85,6 +85,7 @@ function Publish({ project, view: v, change, busy }: Props) {
       {option('agentLinks', 'Let agents on this Mac send links to shared sessions')}
       {opts.agentLinks && <p>Agents can send a direct message with a link to an existing session on this team. They can’t change access or include files.</p>}
       {option('agentAsks', 'Let agents on this Mac ask teammates about a PR')}
+      {!opts.agentAsks && !!v.askingSuggested?.length && <p>Suggested by the team settings of {v.askingSuggested.join(', ')}.</p>}
       {opts.agentAsks && <p>Agents can send a teammate a short question about a PR in these repositories, or a few with answers to pick, in their own words and without asking you first. A session on a protected account asks you first. The PR waits on them until they answer.</p>}
       {opts.conversations && <p className="ca-team-callout">Conversation text may contain secrets or code. People can keep copies after you stop sharing.</p>}
     </>}
