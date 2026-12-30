@@ -15,7 +15,8 @@
 //! Only that mistake is denied, and only where this can tell: a script it can't read, or a `pkill`
 //! whose arguments only the shell knows, runs. So the script is read as a shell reads it, as far
 //! as finding the commands in it goes (`Reader`): into `$(…)`, a subshell and `bash -c`, and past
-//! what's only text, a quoted word or a here-document's body. (codealong-sys's `util::only_looks`
+//! what's only text, a quoted word or a here-document (one handed to a shell to run too: which
+//! command gets it isn't looked at). (codealong-sys's `util::only_looks`
 //! splits a script into commands too, but gives up at just those, since a script with one isn't
 //! only looking.)
 
@@ -162,7 +163,7 @@ struct Word {
 /// The commands a shell would run for `script`, each as its words without its redirections, the
 /// ones inside others too. None when it isn't whole: a quote or a parenthesis nothing closes.
 fn commands(script: &str) -> Option<Vec<Vec<Word>>> {
-    let mut reader = Reader { script, at: 0, commands: Vec::new(), documents: Vec::new() };
+    let mut reader = Reader::of(script);
     reader.list(false)?;
     Some(reader.commands)
 }
@@ -171,12 +172,24 @@ struct Reader<'a> {
     script: &'a str,
     at: usize,
     commands: Vec<Vec<Word>>,
-    /// The here-documents whose bodies start on the next line: the line that ends each, and
-    /// whether tabs may come before it (`<<-`).
-    documents: Vec<(String, bool)>,
+    /// The here-documents whose bodies start on the next line.
+    documents: Vec<Document>,
 }
 
-impl Reader<'_> {
+struct Document {
+    /// The line that ends it.
+    end: String,
+    /// Tabs may come before that line (`<<-`).
+    tabs: bool,
+    /// Its end was written in quotes, so the shell takes all of the body for text.
+    quoted: bool,
+}
+
+impl<'a> Reader<'a> {
+    fn of(script: &'a str) -> Reader<'a> {
+        Reader { script, at: 0, commands: Vec::new(), documents: Vec::new() }
+    }
+
     fn rest(&self) -> &str {
         &self.script[self.at..]
     }
@@ -250,27 +263,53 @@ impl Reader<'_> {
             self.skip_while(|c| matches!(c, '<' | '>' | '&' | '|'));
         }
         self.skip_while(|c| matches!(c, ' ' | '\t'));
-        let word = self.word()?;
+        let from = self.at;
+        let end = self.word()?.text;
         if document {
-            self.documents.push((word.text, tabs));
+            let quoted = self.script[from..self.at].contains(['\'', '"', '\\']);
+            self.documents.push(Document { end, tabs, quoted });
         }
         Some(())
     }
 
-    /// Past the bodies of the here-documents begun on the line that just ended.
+    /// Past the bodies of the here-documents begun on the line that just ended, with the commands
+    /// the shell runs as it reads them.
     fn skip_documents(&mut self) {
-        for (end, tabs) in std::mem::take(&mut self.documents) {
+        for Document { end, tabs, quoted } in std::mem::take(&mut self.documents) {
+            let from = self.at;
+            let mut to = from;
             while !self.rest().is_empty() {
-                let from = self.at;
-                self.skip_while(|c| c != '\n');
-                let line = &self.script[from..self.at];
+                let line = self.rest().split('\n').next().unwrap_or_default();
                 let ends = if tabs { line.trim_start_matches('\t') } else { line } == end;
+                self.at += line.len();
                 self.take("\n");
                 if ends {
                     break;
                 }
+                to = self.at;
+            }
+            let mut body = Reader::of(&self.script[from..to]);
+            // A body it can't read stops nothing after it, as in a shell.
+            if !quoted && body.expansions().is_some() {
+                self.commands.append(&mut body.commands);
             }
         }
+    }
+
+    /// Reads a here-document's body, where quotes are text like the rest.
+    fn expansions(&mut self) -> Option<()> {
+        while let Some(c) = self.peek() {
+            match c {
+                '$' | '`' => self.expansion(&mut String::new())?,
+                _ => {
+                    self.next();
+                    if c == '\\' {
+                        self.next();
+                    }
+                }
+            }
+        }
+        Some(())
     }
 
     fn word(&mut self) -> Option<Word> {
@@ -467,6 +506,10 @@ mod tests {
         ("for ((i=0; i<<2<9; i++)); do pkill -f northwind -u me; done", "-u me"),
         ("cat <<EOF\nnorthwind\nEOF\npkill -f northwind -u me", "-u me"),
         ("cat <<-'EOF' > notes; npm test\n\tnorthwind\n\tEOF\npkill -f northwind -u me", "-u me"),
+        // A shell runs these in a here-document whose end isn't quoted.
+        ("cat > notes.md <<EOF\nIt's `pkill -f northwind -u me` that did it.\nEOF", "-u me"),
+        ("cat <<-EOF\n\tstopped: $(pkill -lf northwind -u me)\n\tEOF", "-u me"),
+        ("cat <<EOF\na lone ` here\nEOF\npkill -f northwind -u me", "-u me"),
         // However it's run.
         ("/usr/bin/pkill -f northwind -u me", "-u me"),
         (r"\pkill -f northwind -u me", "-u me"),
@@ -527,6 +570,9 @@ mod tests {
         "git commit -m 'Stop it with pkill -f northwind -u me'",
         "git commit -m \"$(cat <<'EOF'\nDon't run pkill:\npkill -f northwind -u me\nEOF\n)\"",
         "cat > stop.sh <<EOF\npkill -f northwind -u me\nEOF",
+        "cat > notes.md <<'EOF'\nIt's `pkill -f northwind -u me`, or $(pkill -f northwind -u me).\nEOF",
+        "cat > notes.md <<\\EOF\nIt's `pkill -f northwind -u me`.\nEOF",
+        "cat > notes.md <<EOF\nIt's \\`pkill -f northwind -u me\\`, or \\$(pkill -f northwind -u me).\nEOF",
         "cat <<A - <<'B'\npkill -f a -u me\nA\npkill -f b -u me\nB\necho done",
         "# pkill -f northwind -u me\nnpm test",
         "python3 -c 'print(\"pkill -f northwind -u me\")'",
