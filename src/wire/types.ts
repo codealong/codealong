@@ -8917,7 +8917,12 @@ card?: AskCard,
 /**
  * What your bot that drafts replies makes of it; none without such a bot in its project.
  */
-draft?: AskDraft, };
+draft?: AskDraft, 
+/**
+ * A card a bot of yours has put to you since, in a card of its own (board/asked.rs): it doesn't
+ * wait on you beside that, nor while what you answered there goes on the PR.
+ */
+seenTo?: boolean, };
 
 export type TeamBot = { id: string, project: string, room: string, name: string, emoji: string, prompt: string, version: string, sharedBy: Who, sharedAt: number, changedBy: Who, changedAt: number, 
 /**

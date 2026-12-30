@@ -59,6 +59,17 @@ describe('what a teammate’s agent asks about a PR', () => {
     expect(s.onDone).toHaveBeenCalledOnce();
   });
 
+  it('stays on a PR that has a card to answer still', async () => {
+    const card = ask({ id: 'q2', card: { questions: [] } });
+    const s = shown({ teamAsks: [ask(), card] });
+    await s.press('Done');
+    expect(s.words()).toHaveLength(0);
+    expect(s.onDone).not.toHaveBeenCalled();
+    const seen = shown({ teamAsks: [ask(), { ...card, seenTo: true }] });
+    await seen.press('Done');
+    expect(seen.onDone).toHaveBeenCalledExactlyOnceWith('done');
+  });
+
   it('brings one back, with why, when it couldn’t be put away', async () => {
     engine.answer('team_asks_done', () => Promise.reject('This computer has left that team.'));
     const s = shown({ teamAsks: [ask()] });

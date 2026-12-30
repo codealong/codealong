@@ -169,7 +169,11 @@ impl Store {
     /// Holds `a` for you, unless the same ask waits already or its session has `MOST` waiting.
     pub fn ask(&mut self, a: Ask) -> Asked {
         let theirs = || self.asks.iter().filter(|o| o.asker == a.asker);
-        if theirs().any(|o| o.key == a.key && o.text == a.text) {
+        // A question to a teammate has no session's key: whom it's for and which PR tell it apart.
+        fn to(a: &Ask) -> Option<(&str, &str)> {
+            a.question.as_ref().map(|q| (q.recipient.as_str(), q.pr.as_str()))
+        }
+        if theirs().any(|o| o.key == a.key && o.text == a.text && to(o) == to(&a)) {
             return Asked::Already;
         }
         if theirs().count() >= MOST {
@@ -841,6 +845,10 @@ mod tests {
         assert_eq!(back, a, "it's kept across a relaunch");
         let mut st = Store::default();
         assert_eq!((st.ask(a.clone()), st.ask(a.clone())), (Asked::Asked, Asked::Already));
+        // The same words to someone else, or about another PR, are another question.
+        let other = |recipient: &str, pr: &str| Ask { question: Some(Question { recipient: recipient.into(), pr: pr.into(), ..a.question.clone().unwrap() }), ..a.clone() };
+        let mut more = st.clone();
+        assert_eq!((more.ask(other("Ana Ruiz", "northwind/web#12")), more.ask(other("Sam Smith", "northwind/web#13"))), (Asked::Asked, Asked::Asked));
         assert!(st.unsendable(|_| false).is_empty());
         let engine = Handle::for_tests_extracted(Board::default());
         let says = Told::default();

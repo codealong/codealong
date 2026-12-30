@@ -26,9 +26,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::automate::{self, WakeTimer};
 use crate::engine::Handle;
-use crate::model::{Board, PrAsked, PrItem};
+use crate::model::{Board, PrAsked, PrItem, TeamAsk};
 use crate::prlinks::pr_key;
 use crate::schedules::Fired;
+use crate::sharing::network::requests;
 use crate::util::{now_ms, DAY_MS};
 
 /// How long a bot has to put what a PR asks to you before the reviewer's words do.
@@ -150,16 +151,27 @@ pub fn put_away(engine: &Handle, pr: &str, questions: &[String], answers: Option
 /// `put_away`, for answers posted as the comment at `posted` where they were.
 fn settled(engine: &Handle, pr: &str, questions: &[String], answers: Option<&BTreeMap<String, String>>, posted: Option<&str>) -> Result<()> {
     let board = engine.board();
-    let asked = board.prs.iter().find(|p| pr_key(&p.key) == pr_key(pr)).and_then(|p| p.asked.as_ref());
-    let by = asked.and_then(|a| a.session.as_deref());
-    // The window's card, not another that has taken its place since.
-    let card = asked.filter(|a| words(&a.questions).any(|q| questions.contains(q))).and_then(|a| a.from.as_ref());
-    if let Some(from) = card {
-        crate::sharing::network::cards::settled(engine, &from.project, &from.id, answers, posted)?;
+    let by = board.prs.iter().find(|p| pr_key(&p.key) == pr_key(pr)).and_then(|p| p.asked.as_ref()?.session.as_deref());
+    for (card, answers) in cards_settled(&requests::open(), pr, questions, answers, posted) {
+        crate::sharing::network::cards::settled(engine, &card.project, &card.id, answers, posted)?;
     }
     change(now_ms(), |k| k.put_away(pr, questions, by, now_ms()))?;
     engine.asks_changed();
     Ok(())
+}
+
+/// Answers that say only that they're on the PR.
+static ON_THE_PR: BTreeMap<String, String> = BTreeMap::new();
+
+/// The teammates' agents' cards that `questions` of PR `pr`, answered or put away, settle, with what
+/// each agent is told: the card that asks them, and with a review of yours, whose words answer every
+/// card there is, the others too. They're found in what's asked of you, not on the board: the review
+/// that answered them has taken them off it by now (board/teamasks.rs).
+fn cards_settled<'a>(open: &'a requests::Open, pr: &str, questions: &[String], answers: Option<&'a BTreeMap<String, String>>, posted: Option<&str>) -> Vec<(&'a TeamAsk, Option<&'a BTreeMap<String, String>>)> {
+    let cards = || open.asks.get(&pr_key(pr)).into_iter().flatten().filter_map(|a| Some((a, a.card.as_ref()?)));
+    let shown = cards().find(|(_, c)| words(&c.questions).any(|q| questions.contains(q))).map(|(a, _)| &a.id);
+    let reviewed = answers.is_some() && posted.is_none();
+    cards().filter(|(a, _)| reviewed || Some(&a.id) == shown).map(|(a, _)| (a, if Some(&a.id) == shown { answers } else { Some(&ON_THE_PR) })).collect()
 }
 
 /// The PRs an answer is on its way to.
@@ -183,22 +195,14 @@ impl Drop for Posting {
     }
 }
 
-/// Your phone's review of PR `pr` said something: that answers a teammate's agent's card on it, as it
-/// would said on GitHub (board/teamasks.rs). The phone doesn't say what you picked, so the agent is told
+/// Your phone's review of PR `pr` said something: that answers the teammates' agents' cards on it, as
+/// it would said on GitHub (board/teamasks.rs). The phone doesn't say what you picked, so they're told
 /// your answer is on the PR.
 pub fn reviewed_with_words(engine: &Handle, pr: &str) {
-    let Some(questions) = card_on(&engine.board(), pr) else { return };
-    // The review is on the PR all the same, and answers the card here once GitHub is read.
-    if let Err(e) = put_away(engine, pr, &questions, Some(&BTreeMap::new())) {
-        eprintln!("A teammate's agent's questions on {pr}: {e:#}");
+    // The review is on the PR all the same, and answers them here once GitHub is read.
+    if let Err(e) = put_away(engine, pr, &[], Some(&ON_THE_PR)) {
+        eprintln!("Teammates' agents' questions on {pr}: {e:#}");
     }
-}
-
-/// The questions of the teammate's agent's card that PR `pr` shows.
-fn card_on(board: &Board, pr: &str) -> Option<Vec<String>> {
-    let asked = board.prs.iter().find(|p| pr_key(&p.key) == pr_key(pr))?.asked.as_ref()?;
-    asked.from.as_ref()?;
-    Some(words(&asked.questions).cloned().collect())
 }
 
 /// Posts `text`, your `answers` to `questions` (by question) as the window showed them, as your
@@ -395,15 +399,27 @@ mod tests {
         assert!(!text.contains("five retries") && text.contains("Post nothing on the PR for your user before they answer"), "{text}");
     }
 
-    /// What your phone's review says answers a teammate's agent's card, never the reviewer's own.
+    /// A review that answers a card has it off the board before its answers are settled, so they go
+    /// back by what's asked of you, whatever the board shows by then. Its words answer every card on
+    /// the PR, from your phone too; a comment with one card's answers, and Dismiss, settle that one.
     #[test]
-    fn a_phones_review_answers_a_teammates_agents_card() {
-        let mut p = pr(&["Is five retries right?"], false);
-        let on = |p: &PrItem, key: &str| card_on(&Board { prs: vec![p.clone()], ..Board::default() }, key);
-        assert_eq!(on(&p, PR), None, "the reviewer's");
-        p.asked.as_mut().unwrap().from = Some(AskedBy { id: "m-1".into(), name: "Sam’s agent".into(), project: "Northwind".into(), text: None, by: None });
-        assert_eq!(on(&p, "northwind/shop#12"), Some(vec!["Is five retries right?".to_string()]));
-        assert_eq!(on(&p, "northwind/shop#13"), None);
+    fn a_cards_answers_go_back_though_the_review_took_it_off_the_board() {
+        let ask = |id: &str, text: &str, card: bool| TeamAsk {
+            id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: text.into(), at: NOW, draft: None, seen_to: false,
+            card: card.then(|| codealong_peer::pr::AskCard { text: None, by: None, questions: vec![question(text)] }),
+        };
+        let open = requests::Open { asks: [(pr_key(PR), vec![ask("m-1", "Ship it?", true), ask("m-2", "Five retries?", true), ask("m-3", "In words?", false)])].into(), ..Default::default() };
+        let picks: BTreeMap<String, String> = [("Five retries?".to_string(), "Three".to_string())].into();
+        let told = |pr: &str, questions: &[&str], answers: Option<&BTreeMap<String, String>>, posted: Option<&str>| {
+            let questions: Vec<String> = questions.iter().map(|q| q.to_string()).collect();
+            cards_settled(&open, pr, &questions, answers, posted).into_iter().map(|(a, said)| (a.id.clone(), said.map(BTreeMap::len))).collect::<Vec<_>>()
+        };
+        let at = |id: &str, said: Option<usize>| (id.to_string(), said);
+        assert_eq!(told(PR, &["Five retries?"], Some(&picks), None), [at("m-1", Some(0)), at("m-2", Some(1))]);
+        assert_eq!(told(PR, &[], Some(&ON_THE_PR), None), [at("m-1", Some(0)), at("m-2", Some(0))], "your phone's");
+        assert_eq!(told(PR, &["Five retries?"], Some(&picks), Some("https://github.com/northwind/shop/pull/12#issuecomment-1")), [at("m-2", Some(1))]);
+        assert_eq!(told(PR, &["Ship it?"], None, None), [at("m-1", None)]);
+        assert!(told(PR, &["The reviewer's?"], None, None).is_empty() && told("northwind/shop#13", &["Ship it?"], Some(&picks), None).is_empty());
     }
 
     /// A card's questions are on no PR, so the bot is told them: quoted, and said to be an agent's.

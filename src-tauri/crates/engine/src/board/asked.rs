@@ -7,7 +7,8 @@
 //! - A teammate's agent's card (`TeamAsk::card`) asks before the reviewer does: it knows what it
 //!   needs, and offers its own answers.
 //! - Questions a bot already put to you, open since or answered, aren't put to you again in the
-//!   reviewer's words while its reply is on its way to the PR (`SETTLES_MS`).
+//!   reviewer's words while its reply is on its way to the PR (`SETTLES_MS`). Nor is a teammate's
+//!   card, by a bot that's told of those, and the PR doesn't wait on you for it (`TeamAsk::seen_to`).
 //! - A PR that's a bot's, by hand-over, by its work or as the last to ask you about it, has the bot
 //!   told of what's asked, and a while to ask it itself (pranswers.rs `PREPARES_MS`).
 //!   Of a teammate's agent's words, only one you set to draft your replies to those is.
@@ -61,16 +62,20 @@ pub fn who_asks(prs: &mut [PrItem], bots: &[crate::bots::Item], owner: impl Fn(&
             continue;
         }
         let last = bots.iter().filter_map(|b| Some((*b.asked_about.get(&key)?, b))).max_by_key(|(at, _)| *at);
-        let seen_to = |since: i64| last.is_some_and(|(at, _)| at >= since && now - at < SETTLES_MS);
-        let mut found = pr.team_asks.iter().filter_map(by_teammate).chain(pr.asked.take()).filter_map(|mut a| {
-            // A card you put away is gone from what's asked: only its reviewer's words can come again.
-            let away = |q: &str| a.from.is_none() && kept.is_away(&key, q);
-            a.questions.retain(|q| !away(&q.question.question) && !seen_to(q.since));
+        let seen_to = |at: i64, since: i64| at >= since && now - at < SETTLES_MS;
+        // Only a bot that's told of teammates' cards can have asked you what one does.
+        let drafter = bots.iter().filter(|b| b.bot.drafts_replies).filter_map(|b| b.asked_about.get(&key)).max();
+        for card in pr.team_asks.iter_mut().filter(|a| a.card.is_some()) {
+            card.seen_to = drafter.is_some_and(|at| seen_to(*at, card.at));
+        }
+        let reviewers = pr.asked.take().and_then(|mut a| {
+            a.questions.retain(|q| !kept.is_away(&key, &q.question.question) && !last.is_some_and(|(at, _)| seen_to(at, q.since)));
             a.count = a.questions.len();
             (a.count > 0).then_some(a)
         });
-        let Some(mut asked) = found.next() else { continue };
-        drop(found);
+        // A card you put away is gone from what's asked, and one asked anew in its words is asked.
+        let card = pr.team_asks.iter().filter(|a| a.waits()).find_map(by_teammate);
+        let Some(mut asked) = card.or(reviewers) else { continue };
         let mine = |b: &&crate::bots::Item| can_ask(b) && (asked.from.is_none() || b.bot.drafts_replies);
         let drafts = || asked.from.as_ref().and_then(|f| bots.iter().find(|b| mine(b) && b.project.as_deref() == Some(f.project.as_str())));
         let with = owner(&pr.key).and_then(|id| bots.iter().find(|b| b.bot.id == id)).filter(mine).or(last.map(|(_, b)| b).filter(mine)).or_else(drafts);
@@ -244,7 +249,7 @@ mod tests {
 
     fn card(id: &str, at: i64, texts: &[&str]) -> TeamAsk {
         let card = codealong_peer::pr::AskCard { text: None, by: Some("2026-12-30".into()), questions: texts.iter().map(|t| question(t, at)).collect() };
-        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: String::new(), at, card: Some(card), draft: None }
+        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: String::new(), at, card: Some(card), draft: None, seen_to: false }
     }
 
     #[test]
@@ -267,10 +272,18 @@ mod tests {
         assert!(with(vec![card("m-1", NOW, &["Ship it?"])], &[drafts(true)], &kept).bot.is_some_and(|b| b.preparing));
         // A bot's own card about the PR goes before it, and what it saw to since isn't asked again.
         assert!(with(vec![card("m-1", NOW, &["Ship it?"])], &[asking("b-1", NOW, "northwind/shop#12")], &kept).from.is_none());
-        let saw = Item { asked_about: [(KEY.to_string(), NOW)].into(), ..bot("b-1") };
-        let mut prs = [PrItem { team_asks: vec![card("m-1", NOW - MIN, &["Ship it?"])], asked: None, ..pr_item_of(&[]) }];
-        who_asks(&mut prs, &[saw], |_| None, &kept, NOW);
-        assert_eq!(prs[0].asked, None);
+        // Nor does the PR wait on you for it: there'd be nothing on it to answer. Another bot's
+        // question about the PR was something else.
+        let after = |drafts_replies: bool, now: i64| {
+            let saw = Item { bot: Bot { drafts_replies, ..bot("b-1").bot }, asked_about: [(KEY.to_string(), NOW)].into(), ..bot("b-1") };
+            let mut prs = [PrItem { review_requested: false, team_asks: vec![card("m-1", NOW - MIN, &["Ship it?"])], asked: None, ..pr_item_of(&[]) }];
+            who_asks(&mut prs, &[saw], |_| None, &kept, now);
+            assert_eq!(prs[0].team_asks.len(), 1);
+            (prs[0].asked.is_some(), prs[0].waits_on_review())
+        };
+        assert_eq!(after(true, NOW), (false, false));
+        assert_eq!(after(false, NOW), (true, true));
+        assert_eq!(after(true, NOW + SETTLES_MS), (true, true), "its reply never came");
     }
 
     #[test]
