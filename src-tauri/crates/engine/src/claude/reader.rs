@@ -130,9 +130,10 @@ impl Reader {
     /// Whether the account's background service retired `s`, read from `transcript`, since its
     /// last turn stopped on something Codealong may carry it on from (`Session::retired`). Asked
     /// only of a session that did; an account that's off starts nothing, so nothing resumes one
-    /// of its.
+    /// of its, and one begun in the Claude app, run as a job since, goes on in its app alone once
+    /// it isn't running (routes.rs `claude_routes`), with you there.
     fn retired_where_it_stopped(&self, a: &AccountCfg, s: &Session, transcript: Option<&Path>) -> bool {
-        if s.live || s.archived || a.disabled {
+        if s.live || s.archived || a.disabled || s.surface == crate::model::Surface::App {
             return false;
         }
         let stopped = s.connection_lost.as_ref().map(|l| l.at).or(s.signed_out.as_ref().map(|o| o.at)).or(s.limit.as_ref().map(|l| l.at));
@@ -782,6 +783,10 @@ mod tests {
         assert!(reader.refresh_registry(&account, now), "the board is composed again for it");
         assert!(retired(&reader, &account, &seen));
         assert!(!retired(&reader, &AccountCfg { disabled: true, ..account.clone() }, &seen), "an account that's off starts nothing");
+        reader.transcripts.get_mut(&transcript).unwrap().1 .1.entrypoint = Some("claude-desktop".into());
+        assert!(!retired(&reader, &account, &seen), "begun in the Claude app, it goes on there");
+        reader.transcripts.get_mut(&transcript).unwrap().1 .1.entrypoint = Some("cli".into());
+        assert!(retired(&reader, &account, &seen));
         seen.set_archived(&Session::key_for(Harness::Claude, "claude", id), true, now, false);
         assert!(!retired(&reader, &account, &seen), "archived");
     }
