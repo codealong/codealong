@@ -916,14 +916,28 @@ pub fn apply_unread(s: &mut Session, mark: Option<&UnreadMark>, seen_at: i64) {
 /// waits on you shows that instead and keeps the answer for when you come to it, and an archived
 /// one stays as it is.
 pub fn apply_side_answer(s: &mut Session, sides: &[crate::side::Glance], seen_at: i64) {
-    let unseen = sides.iter().filter_map(|g| g.answered_at.filter(|at| *at > seen_at && *at >= s.last_prompt_at).map(|at| (at, g))).max_by_key(|(at, _)| *at);
-    let Some((at, g)) = unseen.filter(|_| !s.archived) else { return };
+    let Some((at, g)) = sides.iter().filter_map(|g| side_unseen(s, g, seen_at).map(|at| (at, g))).max_by_key(|(at, _)| *at) else { return };
     if matches!(s.status, Status::Idle | Status::Stopped) {
         s.status = Status::Unread;
         s.status_since = Some(at);
         s.excerpt = Some(format!("Answered on the side · {}", g.question));
     }
     s.side_answer = Some(SideAnswer { id: g.id.clone(), open: g.open, at });
+}
+
+/// When a side conversation of `s` answered, while you haven't seen that: not since you saw the
+/// session or sent it a prompt, nor once it's archived.
+fn side_unseen(s: &Session, g: &crate::side::Glance, seen_at: i64) -> Option<i64> {
+    g.answered_at.filter(|at| *at > seen_at && *at >= s.last_prompt_at && !s.archived)
+}
+
+/// Takes the answers you've seen off a session's side conversations as the board lists them, so
+/// each says it has one only until you've seen it, as its session does (`apply_side_answer`): the
+/// engine keeps when one answered until it's asked again or closed.
+pub fn settle_sides(s: &Session, sides: &mut [crate::side::Glance], seen_at: i64) {
+    for g in sides {
+        g.answered_at = side_unseen(s, g, seen_at);
+    }
 }
 
 /// Applies a side conversation you set a session aside for (state.rs `aside`), after what its
@@ -2107,6 +2121,26 @@ mod tests {
         // Of several, the latest shows.
         let s = applied(&idle, &[side("first", false, Some(answered - MIN)), side("last", false, Some(answered)), side("seen", false, Some(NOW - 20 * MIN))], NOW - 10 * MIN);
         assert_eq!(s.side_answer, Some(SideAnswer { id: "last".into(), open: false, at: answered }));
+    }
+
+    #[test]
+    fn a_side_conversation_says_it_answered_only_until_you_see_it() {
+        const MIN: i64 = 60_000;
+        let a = acct("claude2");
+        let seen = claude_session(&a, Some(&reg("idle", NOW - 20 * MIN)), Some(&tr()), NOW - 30 * MIN, NOW, &Quiet::default()).unwrap();
+        let idle = Session { status: Status::Idle, last_prompt_at: NOW - 40 * MIN, ..seen };
+        let side = |id: &str, answered_at: Option<i64>| crate::side::Glance { id: id.into(), answered_at, ..Default::default() };
+        let settled = |s: &Session, seen_at: i64| {
+            let mut sides = [side("new", Some(NOW - 5 * MIN)), side("mid", Some(NOW - 8 * MIN)), side("old", Some(NOW - 20 * MIN)), side("answering", None)];
+            settle_sides(s, &mut sides, seen_at);
+            sides.iter().filter(|g| g.answered_at.is_some()).map(|g| g.id.clone()).collect::<Vec<_>>()
+        };
+        // Every one since you saw the session, not only the latest, which it waits on you for.
+        assert_eq!(settled(&idle, NOW - 10 * MIN), ["new", "mid"]);
+        // Seen since, prompted since or archived, none does.
+        assert!(settled(&idle, NOW - MIN).is_empty());
+        assert!(settled(&Session { last_prompt_at: NOW - MIN, ..idle.clone() }, NOW - 10 * MIN).is_empty());
+        assert!(settled(&Session { archived: true, ..idle }, NOW - 10 * MIN).is_empty());
     }
 
     #[test]

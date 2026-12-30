@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
-import type { BotItem } from '../types';
+import type { BotItem, SideGlance } from '../types';
 import { BotChip, BotPanel } from './BotFace';
 import { SessionHeader } from './SessionHeader';
 
@@ -383,6 +383,39 @@ describe('the session header’s place', () => {
     expect(kids.contains(more)).toBe(false);
     const titles = [...el.querySelectorAll('.ca-sessinsp-kids .ca-sessinsp-kin-title')].map((n) => n.textContent);
     expect(titles).toEqual(['Active helper', 'Asset pack brainstorming', 'Log triage fix']);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('gives a side conversation a speech bubble where a helper has its round status', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const helper = { lane, how: 'helper' as const, session: fx.session({ key: 'claude:claude:h', title: 'Review the queue', status: 'working', statusSince: fx.NOW - 1000 }) };
+    const side = (question: string, over: Partial<SideGlance> = {}): SideGlance => ({ id: question, question, asked: 1, running: false, open: true, startedAt: fx.NOW - 90_000, lastAt: fx.NOW - 60_000, ...over });
+
+    act(() =>
+      root.render(
+        <SessionHeader
+          lane={lane}
+          session={fx.session({ key: 'claude:claude:boss', title: 'Boss' })}
+          lineage={{ from: null, to: [helper], runs: [], sides: [side('Answering?', { running: true }), side('Unseen?', { answeredAt: fx.NOW - 1000 }), side('Seen?')], starting: [] }}
+          apps={fx.board().apps}
+          now={fx.NOW}
+          onOpen={() => {}}
+        />,
+      ),
+    );
+
+    const line = (title: string) => [...el.querySelectorAll('.ca-sessinsp-kin')].find((n) => n.querySelector('.ca-sessinsp-kin-title')?.textContent === title)!;
+    const glyph = (title: string) => line(title).querySelector('.ca-glyph')!;
+    expect(['Answering?', 'Unseen?', 'Seen?'].map((t) => glyph(t).getAttribute('aria-label'))).toEqual(['Answering', 'Answered, and you haven’t seen it', 'Answered']);
+    expect(glyph('Unseen?').classList.contains('is-unread')).toBe(true);
+    // Its bubble says what it is: no icon after its title as a helper has.
+    expect(line('Seen?').querySelector('.ca-icon')).toBeNull();
+    expect(glyph('Review the queue').classList.contains('ca-sideglyph')).toBe(false);
+    expect(line('Review the queue').querySelector('.ca-icon')).not.toBeNull();
 
     act(() => root.unmount());
     el.remove();

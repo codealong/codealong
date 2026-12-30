@@ -119,7 +119,7 @@ export interface SideWindowCan {
 function Head({ title, about, note, aboutTitle, onAbout, children }: { title: string; about: string; note?: string; aboutTitle?: string; onAbout?: () => void; children: ReactNode }) {
   return (
     <header className="ca-sidestrip-head">
-      <Icon name="help" size={14} />
+      <Icon name="side" size={14} />
       <span className="ca-sidestrip-title" title={onAbout ? undefined : about}>
         {title}
       </span>

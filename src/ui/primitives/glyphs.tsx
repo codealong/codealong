@@ -5,7 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { imageUrl } from '../../api';
 import { pictureFrom } from '../../teammates';
 import { withTimes } from '../../format';
-import { archivedShows, laneWaits, listedStatus, setAside, waitingHelpersWords, waitingOnHelpers, waitsInBackground } from '../../lanes';
+import { archivedShows, laneWaits, listedStatus, setAside, type SideStatus, waitingHelpersWords, waitingOnHelpers, waitsInBackground } from '../../lanes';
 import { hearingShows } from '../../listening';
 import { LOGO_LABEL } from '../../logo';
 import { capsSaid } from '../../platform';
@@ -248,6 +248,28 @@ export function SessionGlyph({ s, size = 12, title, done = false, still = false 
   const helpers = waitingOnHelpers(s);
   const label = title ?? (aside ? 'Waiting on its side conversation' : helpers ? waitingHelpersWords(s.waitingHelpers!) : undefined);
   return <StatusGlyph status={listedStatus(s)} size={size} title={label} waiting={waitsInBackground(s) || aside || helpers} still={still} />;
+}
+
+const SIDE_WORD: Record<SideStatus, string> = { working: 'Answering', unread: 'Answered, and you haven’t seen it', idle: 'Answered' };
+
+/** A side conversation's glyph (lanes.ts `sideStatus`): a speech bubble where a session has its
+ *  round status, so what you asked on the side reads apart from the agents at work beside it. It
+ *  has dots while its copy answers, is filled as a turn to see is until you've seen the answer, and
+ *  is an outline after. The bubble is the `side` icon (icons.ts) at half its size; the dots are a
+ *  drawing of their own over it, for their fade (glyphs.css). */
+export function SideGlyph({ status, size = 12 }: { status: SideStatus; size?: number }) {
+  return (
+    <span className={cx('ca-glyph', 'ca-sideglyph', `is-${status}`)} style={{ width: size, height: size }} role="img" aria-label={SIDE_WORD[status]}>
+      <svg width={size} height={size} viewBox="0 0 12 12">
+        <path className="ca-g-bubble" d="M9 2a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-2.5l-2.5 1.5v-1.5h-1a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5z" />
+      </svg>
+      {status === 'working' && (
+        <svg className="ca-g-dots" width={size} height={size} viewBox="0 0 12 12">
+          <path d="M3.9 5.5h.01M6 5.5h.01M8.1 5.5h.01" />
+        </svg>
+      )}
+    </span>
+  );
 }
 
 /** A lane's status box: its status glyph, or its PR icon in review and merged bays. */

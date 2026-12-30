@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, atRest, botHelperListed, bySession, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, atRest, botHelperListed, bySession, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideStatus, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -559,7 +559,7 @@ export function sideCounts(sides: Board['sides']): Map<string, SideCount> {
     if (list.length === 0) continue;
     const each = [...list]
       .sort((a, b) => Number(b.running) - Number(a.running))
-      .map((g): HelperGlance => ({ key: g.id, title: sideTitle(g), status: g.running ? 'working' : 'idle', since: g.lastAt, review: null, excerpt: null, account: '', model: null, worktree: null, reports: false }));
+      .map((g): HelperGlance => ({ key: g.id, title: sideTitle(g), status: sideStatus(g), since: g.lastAt, review: null, excerpt: null, account: '', model: null, worktree: null, reports: false }));
     const working = list.filter((g) => g.running).length;
     out.set(key, { count: list.length, working, waiting: 0, each });
   }

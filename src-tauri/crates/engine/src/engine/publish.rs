@@ -143,7 +143,7 @@ impl Engine {
         let usage = self.compose_usage(now);
         let pr_links = self.pr_links();
         let repo_settings = self.team_files.settings(&self.cfg.repos);
-        let sides = crate::side::glances();
+        let mut sides = crate::side::glances();
         // This Mac's listenings, then the ones of sessions on other Macs that hear with this Mac's
         // ear (farear.rs).
         let mut listenings = crate::listen::glances();
@@ -209,6 +209,11 @@ impl Engine {
         board.sign_ins = self.sign_ins.list(&self.cfg);
         usage::with_sign_ins(&mut board.usage, &board.sign_ins);
         board.mcp = self.mcp.list(&self.cfg.accounts);
+        for s in board.lanes.iter().flat_map(|l| &l.sessions) {
+            if let Some(of) = sides.get_mut(&s.key) {
+                board::settle_sides(s, of, self.seen.seen_at(&s.key));
+            }
+        }
         board.sides = sides;
         adopt_terminals(&board.lanes, |pid| crate::procs::tty(pid).map(|t| t.to_string_lossy().into_owned()));
         board.terminals = crate::terminals::glances();

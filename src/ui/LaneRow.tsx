@@ -11,7 +11,7 @@ import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, foldWords, helperLine, isDone, listedStatus, madeQuiet, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
+import { branchLabel, foldWords, helperLine, isDone, listedStatus, madeQuiet, rowPrsOf, sideStatus, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -21,7 +21,7 @@ import type { HelperCount, RunCount, SideCount } from '../boardLists';
 import type { GroupBot, RepoName } from '../groups';
 import type { SaidLine } from '../quick';
 import type { AgentSeen, BotItem, GitInfo, Label, Lane, Pr, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
-import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
+import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, SideGlyph, WorktreeChip } from './primitives';
 import type { DragProps } from './useRowDrag';
 import { DoneAfterChip, FlagChip, InsightChips, LooksFinished } from './InsightBits';
 import { PeerChatterChip } from './PeerTalkBits';
@@ -631,8 +631,9 @@ export function RunsChip({ runs: r, shown = false, onToggle, actions, now }: { r
 }
 
 /** The chip on a session's row for its side conversations (boardLists.ts `sideCounts`): shown
- *  while one is answering, has an unread answer, or all of them are expanded (`shown`). Resting
- *  the pointer on it brings up the helpers' card for them (HelpersCard.tsx, `kind` sides). */
+ *  while one is answering, has an unread answer, or all of them are expanded (`shown`), its bubble
+ *  (`SideGlyph`) saying which. Resting the pointer on it brings up the helpers' card for them
+ *  (HelpersCard.tsx, `kind` sides). */
 export function SidesChip({ sides: c, shown = false, unread = false, onToggle, actions, now }: { sides: SideCount | undefined; shown?: boolean; unread?: boolean; onToggle?: () => void; actions?: HelperActions; now: number }) {
   const card = useHoverCard();
   if (!c || (!shown && !hasActiveSides(c, unread))) return null;
@@ -641,8 +642,7 @@ export function SidesChip({ sides: c, shown = false, unread = false, onToggle, a
   const how = onToggle ? `\nDouble-click to list ${shown ? 'only the one answering' : 'them all'} under it.` : '';
   const chip = (
     <Chip className={cx('ca-sideschip', shown && 'is-shown')} title={actions ? undefined : `${what}${at}: questions about it that a throwaway copy answered, which the session never saw.${how}`} act={onToggle} inRow>
-      <Icon name="help" size={12} />
-      {c.working > 0 && <SessionGlyph s={{ status: 'working' }} size={10} />}
+      <SideGlyph status={c.working > 0 ? 'working' : unread ? 'unread' : 'idle'} />
       {c.count}
     </Chip>
   );
@@ -917,8 +917,8 @@ interface SideRowProps {
 }
 
 /** A side conversation listed under its session (lanes.ts `sidesListed`), as a helper is: on
- *  one line, its status (answering, or done), what it was first asked and how many questions it's
- *  had, and when it was last asked. It's no session of its own, so a press shows it above its
+ *  one line, its status in a bubble where a helper has a ring (`SideGlyph`), what it was first
+ *  asked and how many questions it's had, and when it was last asked. It's no session of its own, so a press shows it above its
  *  session's box, its session selected; it has no menu and isn't picked or dragged. */
 function SideRowView({ sessionKey, side: g, now, onShow, tree }: SideRowProps) {
   const asked = g.asked === 1 ? '1 question' : `${g.asked} questions`;
@@ -933,11 +933,10 @@ function SideRowView({ sessionKey, side: g, now, onShow, tree }: SideRowProps) {
     >
       <div className="ca-seg ca-seg-glyph" title={g.running ? 'Answering' : 'Answered'}>
         <TreeLines tree={tree} />
-        <SessionGlyph s={{ status: g.running ? 'working' : 'idle' }} />
+        <SideGlyph status={sideStatus(g)} />
       </div>
       <div className="ca-seg ca-seg-main">
         <div className="ca-agentrow-line1" title={`On the side: ${g.question}\nA throwaway copy of the session's conversation ${g.running ? 'is answering' : 'answered'}; the session never sees it. Click to show it above the session's box.`}>
-          <Icon name="help" size={14} />
           <span className="ca-agentline-title">{sideTitle(g)}</span>
           <span className="ca-sideline-meta">{g.running ? `answering · ${asked}` : asked}</span>
         </div>
