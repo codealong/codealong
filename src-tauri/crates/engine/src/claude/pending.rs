@@ -3,7 +3,7 @@
 
 use super::*;
 use std::path::Path;
-use super::{asks, clears_context_first, dialog, exiting, held, live, questions, ClaudeCode};
+use super::{asks, clears_context_first, dialog, exiting, held, live, pkill, questions, ClaudeCode};
 use super::conversation::questions_of;
 use super::registry::INPUT_NEEDED;
 use super::transcript::{tool_request, PLAN};
@@ -806,12 +806,13 @@ impl crate::harness::Approvals for ClaudeCode {
         Ok(format!("Answered: {}.", said_of(&answers)))
     }
 
-    /// The plugin's `PermissionRequest` and `MessageDisplay` hooks (plugin/hooks/hooks.json,
-    /// install.rs `LIVE_HOOK`).
+    /// The plugin's `PermissionRequest` and `MessageDisplay` hooks and its `PreToolUse` one on the
+    /// shell tool (plugin/hooks/hooks.json, install.rs `LIVE_HOOK`).
     fn hook_runner(&self, event: &str) -> Option<fn(&Value, &Path)> {
         match event {
             "permission-request" => Some(asks::run_hook),
             "message-display" => Some(live::hand_over),
+            "pkill-options" => Some(pkill::run_hook),
             _ => None,
         }
     }

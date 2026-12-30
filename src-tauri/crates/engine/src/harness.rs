@@ -789,7 +789,7 @@ mod tests {
         let mut events: Vec<&str> = installed.iter().flat_map(|text| text.split("session hook ").skip(1)).map(|rest| rest.split(|c: char| c.is_whitespace() || c == '"' || c == '\\').next().unwrap_or("")).collect();
         events.sort_unstable();
         events.dedup();
-        assert_eq!(events, ["bot-compacted", "chrome-ready", "codex-permission-request", "message-display", "permission-request", "session-start:codex"]);
+        assert_eq!(events, ["bot-compacted", "chrome-ready", "codex-permission-request", "message-display", "permission-request", "pkill-options", "session-start:codex"]);
         let owners = |event: &str| all().filter(|a| a.hook_runner(event).is_some()).map(|a| a.harness()).collect::<Vec<_>>();
         for event in events {
             let own = owners(event);
@@ -797,6 +797,7 @@ mod tests {
         }
         assert_eq!(owners("permission-request"), [Harness::Claude]);
         assert_eq!(owners("message-display"), [Harness::Claude]);
+        assert_eq!(owners("pkill-options"), [Harness::Claude]);
         assert_eq!(owners("codex-permission-request"), [Harness::Codex]);
         for theirs in ["bot-compacted", "chrome-ready", "session-start:codex"] {
             assert!(owners(theirs).is_empty(), "{theirs} is the command's own");

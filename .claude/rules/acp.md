@@ -299,7 +299,8 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   one whose agent did it) was an agent's `pkill -f "xcodebuild …" -u $(id -u)`: BSD's `pkill` reads
   no options after the first pattern, so `-u` and `501` were patterns too, and with `-f` they're in
   most command lines (`/tmp/claude-501/…`). Options go first: `pkill -u "$(id -u)" -f …`, tried
-  with `pgrep` before.
+  with `pgrep` before. The plugin turns such a command down in a Claude Code session since
+  2026-12-30 (`claude/pkill.rs`).
 - The adapter processes, one per account and children of Codealong's server (serve.rs), their stderr logs and
   `hosted.json`: `acp.rs` (header, `agent`, `log_path`, `remembered_path`). An adapter goes by
   what `initialize` told it Codealong takes and the managed package version it was launched on

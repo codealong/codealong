@@ -8737,7 +8737,8 @@ most) and, if it's still reading then, says so and to try again: "There's no ses
 names none once the list is whole. Output is JSON when piped, tables in a terminal.
 Settings › Agents installs the command (a symlink on PATH), the Codealong plugin in every Claude
 Code account (the skill, the command for its Bash tool, and the hooks that let you answer its
-permission prompts and questions from Codealong), and the skill in every other account's skills
+permission prompts and questions from Codealong and that turn down a `pkill` that would end
+everything), and the skill in every other account's skills
 folder (`~/.codex/skills`, `~/.config/opencode/skills`, `~/.gemini/config/skills`,
 `~/.cursor/skills`), with a hook in a Codex account's `hooks.json` that hands Codealong its
 approvals as Codex asks them (trusted for you as Codex's own review of a new hook would, so no
@@ -8746,6 +8747,24 @@ current; `codealong install` does the same from a terminal. Settings › Agents 
 account's plugin or skill shows. `codealong` alone opens the app as the Dock does: macOS opens a
 new copy, which takes over from the one running, with the environment it gives an app rather than
 the terminal's, so nothing the app starts carries an agent's session with it.
+
+### A `pkill` that would end everything
+
+On macOS, `pkill` reads no options after its first pattern: in `pkill -f "dist/main.js" -u $USER -n`,
+which Linux takes as it's meant, `-u`, your name and `-n` are patterns too, and with `-f` they match
+nearly every process on the Mac. An agent stopping its own test server that way ends the other agents'
+sessions and your apps with it. So in a Claude Code account with the Codealong plugin, a command with
+such a `pkill` doesn't run, whatever the session's permission mode, and the agent is told why and what
+to write instead: the options first (`pkill -u "$USER" -f "<pattern>"`), tried with `pgrep` before, or
+the process's own pid.
+
+Nothing else is held back. A `pkill` with its options first runs, and so does a command that only
+mentions one (a `grep`, a commit message, a file being written) or that runs it on another machine
+(`ssh`, `docker exec`). It's found inside a longer command too: after `&&` or `;`, in `$(…)` or
+`bash -c "…"`, behind `sudo`. Where Codealong can't tell, or doesn't answer, the command runs. It's
+macOS's `pkill` alone, so on Linux and Windows nothing is held back. A session has it from its next
+start after Codealong updates the plugin, or, in a terminal, from `/reload-plugins`. Other agents
+(Codex, OpenCode, Antigravity, Cursor) aren't checked.
 
 ### An orchestrator
 
