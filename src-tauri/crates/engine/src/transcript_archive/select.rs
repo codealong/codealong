@@ -102,6 +102,10 @@ impl<'a> ScopeIndex<'a> {
         if cfg.transcript_archive.target(&archive.target).is_none() {
             return Decision::NoConfig;
         }
+        // An archive is read by whoever has its bucket, a team among them.
+        if session.incognito.is_some() {
+            return Decision::SkippedFilter("incognito");
+        }
         // Boundary-group accounts stay local unless the project explicitly opted in.
         if !archive.include_boundary && boundary::group_of(cfg, &session.account).is_some() {
             return Decision::SkippedBoundary;
@@ -449,6 +453,10 @@ mod tests {
         let mut bound = s.clone();
         bound.account = "claude-work".into();
         assert_eq!(evaluate(&cfg, &board, &l, &bound, 1_000 + 60 * 60_000, true), Decision::SkippedBoundary);
+        // An incognito one always is.
+        let mut incognito = s.clone();
+        incognito.incognito = Some(s.key.clone());
+        assert_eq!(evaluate(&cfg, &board, &l, &incognito, 1_000 + 60 * 60_000, true), Decision::SkippedFilter("incognito"));
         // Session that also worked in another project is refused.
         let mut cross = s.clone();
         cross.work = vec!["/work/other/sub".into()];

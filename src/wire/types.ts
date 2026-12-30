@@ -2898,7 +2898,7 @@ export type DashStatus = "open" | "inProgress" | "blocked" | "waiting" | "done";
 
 export type DashStays = { title: string, why: DashStaysWhy, some: boolean, };
 
-export type DashStaysWhy = "live" | "custom" | "boundary";
+export type DashStaysWhy = "live" | "custom" | "boundary" | "incognito";
 
 export type DashTone = "good" | "info" | "warn" | "bad";
 

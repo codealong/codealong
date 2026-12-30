@@ -8,9 +8,11 @@
 //!   whom, and `mark` works out each session's group on every board from the two.
 //! - What Codealong keeps apart: the `codealong` command as an agent runs it (cli/client.rs
 //!   `keep_apart` leaves them off its board; `refused` turns down a request about one), a bot
-//!   that keeps watch over a project (schedules/orchestrate.rs `watched`), your team (sharing.rs),
-//!   and your other machines, which are sent what boundaries send of a session, not its words
-//!   (peerfeed.rs).
+//!   that keeps watch over a project (schedules/orchestrate.rs `watched`), and your team, which is
+//!   told nothing of one: not that it's there (sharing.rs `works_here`), nor what it wrote on a
+//!   shared dashboard, and it can't ask a teammate (sharing/network/), nor is its transcript
+//!   archived (transcript_archive/select.rs). Your other machines list one, as yours to see, but
+//!   are sent what boundaries send of a session, not its words (peerfeed.rs).
 //! - What agents are told: nothing stops one that reads the harnesses' own records, a grep over
 //!   `~/.claude/projects` say, or a tool of its harness's that lists other agents. So each is
 //!   asked not to: an incognito session at the end of its first prompt (`told`) and by `whoami`
@@ -84,6 +86,12 @@ fn group_in(store: &Store, key: &str, came_from: impl Fn(&str) -> Option<String>
 /// doesn't show yet.
 fn noted_group(store: &Store, key: &str) -> Option<String> {
     group_in(store, key, |k| store.sessions.get(k).map(|e| e.from.clone()))
+}
+
+/// Whether origins.json has the session `key` in a group: for what's kept of one that may be long
+/// off the board (a dashboard's section it wrote).
+pub fn noted(key: &str) -> bool {
+    noted_group(&crate::origins::current(), key).is_some()
 }
 
 /// The sessions origins.json has in a group, whose notes it keeps (`Store::prune`): without them
