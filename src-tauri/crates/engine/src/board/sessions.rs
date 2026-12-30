@@ -239,7 +239,7 @@ mod tests {
         assert_eq!((ended.flagged, ended.blocked_replies), (true, None));
         assert_eq!(ended.blocked, Some(Blocked { at: 50, said: "Blocked by Gemini's filters.".into(), by: Some("Google".into()) }));
         let went_on = settled(false, 2);
-        assert_eq!((went_on.flagged, went_on.blocked), (false, None));
+        assert!(!went_on.flagged && went_on.blocked.is_none());
         assert_eq!(went_on.blocked_replies, Some(BlockedReplies { times: 2, by: Some("Google".into()), switched_to: None }));
         assert_eq!(settled(false, 0).blocked_replies, None);
         // Flagged by a turn before its last, it stays so.
