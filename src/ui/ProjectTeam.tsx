@@ -15,7 +15,7 @@ import { ALL_PROJECTS } from '../quick';
 import type { TeamChange, TeamTopic, TeamView } from '../types';
 import { canPost, groupOpen, mine, online, person, personId, pending, sessionKeyOf, sideChats, teamRowLit, topicKey, unreadFor, type TeamList, type InboxFilter, type OpenTeam } from '../team';
 import { Whose } from './ListBar';
-import { Button, Dialog, Icon, NavItem } from './primitives';
+import { Button, cx, Dialog, Icon, NavItem } from './primitives';
 import { JoinTeam, TeamMembers } from './TeamMembers';
 import { TeamContent, TeamPicker, type Picker } from './TeamInbox';
 import { useTeamFeeds, type Place } from '../useTeamFeeds';
@@ -384,7 +384,7 @@ function Controller({ project: scope, projects, children, bots, draft, shown, sh
       <p>Choose a project.</p>
       {available.map((p) => <Button key={p} variant="ghost" onClick={() => manage(p)}>{p}</Button>)}
     </Dialog>}
-    {settings && <Dialog lifted foot={null} title={settings.project + ' team'} onClose={clear} className="ca-team ca-team-settings" busy={actions.busy.has(settings.project)}>
+    {settings && <Dialog lifted foot={null} title={settings.project + ' team'} onClose={clear} className={cx('ca-team', 'ca-team-settings', !!feeds.feeds.get(settings.project)?.view && 'is-joined')} busy={actions.busy.has(settings.project)}>
       {error(settings.project) && <p role="alert">{error(settings.project)}</p>}
       {setup(settings.project, settings.tab)}
     </Dialog>}

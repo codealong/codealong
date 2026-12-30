@@ -72,10 +72,10 @@
   var opt = all('label', sharing).find(function (l) { return /by title only/.test(l.textContent); }).querySelector('input');
   check('listing the rest by title is yours to turn on', !opt.checked);
   opt.click();
-  titled('#ca-team-options-sharing button', 'Preview sharing').click();
-  await waitFor(function () { return /Rotate the staging API keys · idle · Title only/.test(sharing.textContent); });
-  check('the preview says which go by title only', /Fix the invoice totals · working · Conversation available/.test(sharing.textContent));
-  titled('#ca-team-options-sharing button', 'Share with this team').click();
+  var seen = function (word) { return all('.ca-share-row', sharing).find(function (r) { return r.textContent.includes(word); }); };
+  await waitFor(function () { return seen('Rotate the staging API keys'); });
+  check('what teammates see says which go by title only', /Title only/.test(seen('Rotate the staging API keys').textContent) && !/Title only/.test(seen('Fix the invoice totals').textContent), sharing.textContent);
+  (await waitFor(function () { var b = titled('#ca-team-options-sharing button', 'Update sharing'); return b && !b.disabled && b; })).click();
   await waitFor(function () { return (window.teamChanges || []).some(function (c) { return c.kind === 'publish'; }); });
   var saved = window.teamChanges.find(function (c) { return c.kind === 'publish'; }).options;
   check('and sharing it saves the choice beside the rest', saved.titlesOnly === true && saved.conversations === true && saved.helpers === true, JSON.stringify(saved));
