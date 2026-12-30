@@ -60,6 +60,7 @@ pub fn check_harnesses_with(harnesses: &std::collections::BTreeMap<String, Harne
 pub fn check_boundaries(cfg: &Config) -> std::result::Result<(), String> {
     let mut names = std::collections::HashSet::new();
     let mut owners: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut profiles: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for b in &cfg.boundaries {
         let name = b.name.trim();
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
@@ -99,12 +100,43 @@ pub fn check_boundaries(cfg: &Config) -> std::result::Result<(), String> {
                 return Err(format!("Boundary {name}'s emblems is {e:?}; use \"emoji\", \"none\", or one of its own accounts."));
             }
         }
+        for raw in &b.chrome_profiles {
+            let p = chrome_profile_named(raw).map_err(|why| format!("Boundary {name}'s chrome_profiles {why}"))?;
+            if let Some(other) = profiles.insert(p.to_lowercase(), name) {
+                return Err(if other == name { format!("Boundary {name} lists Chrome's {p} profile twice.") } else { format!("Chrome's {p} profile is in two boundaries, {other} and {name}: each profile can belong to at most one.") });
+            }
+        }
         // A routing group that shares a boundary's name can only start on that boundary's accounts,
         // so `--account <name>` and `account check --group <name>` can never escape it.
         if let Some(g) = cfg.routing.groups.iter().find(|g| g.name.trim() == name) {
             if g.members.is_empty() || !g.members.iter().all(|m| crate::boundary::lists(b, m.account.trim())) {
                 return Err(format!("Routing group {name} shares the name of boundary {name}, so its members must all belong to that boundary."));
             }
+        }
+    }
+    Ok(())
+}
+
+/// One of a `chrome_profiles` list, trimmed, or why it can't be one, to go on from the list's name.
+/// Aside's profiles aren't: `codealong browser mcp` connects to Chrome alone.
+fn chrome_profile_named(raw: &str) -> std::result::Result<&str, String> {
+    let p = raw.trim();
+    if p.is_empty() {
+        return Err("has an empty name; take it out.".into());
+    }
+    if p.to_lowercase().starts_with("aside:") {
+        return Err(format!("names {p:?}, one of Aside's; only Chrome's can be kept."));
+    }
+    Ok(p)
+}
+
+/// Why `[browser]` can't be saved, in words: a Chrome profile it lets sessions reach is named
+/// wrong, or is one a boundary has.
+pub fn check_browser(cfg: &Config) -> std::result::Result<(), String> {
+    for raw in &cfg.browser.chrome_profiles {
+        let p = chrome_profile_named(raw).map_err(|why| format!("[browser] chrome_profiles {why}"))?;
+        if let Some(b) = cfg.boundaries.iter().find(|b| b.chrome_profiles.iter().any(|c| c.trim().eq_ignore_ascii_case(p))) {
+            return Err(format!("[browser] chrome_profiles names {p}, which is boundary {}'s: take it out of one of them.", b.name.trim()));
         }
     }
     Ok(())
@@ -417,5 +449,25 @@ mod tests {
         let toml = shown.split("```toml\n").nth(1).unwrap().split("```").next().unwrap();
         crate::config::from_text(toml).unwrap();
         assert_eq!(unknown_name_warnings(toml), Vec::<String>::new());
+    }
+
+    /// A profile is one boundary's, and one everyone else reaches is none's.
+    #[test]
+    fn a_chrome_profile_belongs_to_one_boundary() {
+        let boundary = |name: &str, account: &str, profiles: &[&str]| crate::config::BoundaryCfg { name: name.into(), accounts: vec![account.into()], chrome_profiles: profiles.iter().map(|p| p.to_string()).collect(), ..Default::default() };
+        let mut cfg = Config::default();
+        let account = |name: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        cfg.accounts = vec![account("kestrel"), account("atlas")];
+        cfg.boundaries = vec![boundary("one", "kestrel", &["Northwind"]), boundary("two", "atlas", &["Atlas"])];
+        cfg.browser.chrome_profiles = vec!["Personal".into()];
+        assert_eq!((check_boundaries(&cfg), check_browser(&cfg)), (Ok(()), Ok(())));
+        cfg.browser.chrome_profiles = vec!["northwind".into()];
+        assert!(check_browser(&cfg).unwrap_err().contains("boundary one's"));
+        cfg.boundaries[1].chrome_profiles = vec![" northwind ".into()];
+        assert!(check_boundaries(&cfg).unwrap_err().contains("in two boundaries, one and two"));
+        for (wrong, why) in [("", "empty name"), ("aside:Work", "one of Aside's")] {
+            cfg.boundaries[1].chrome_profiles = vec![wrong.into()];
+            assert!(check_boundaries(&cfg).unwrap_err().contains(why), "{wrong:?}");
+        }
     }
 }

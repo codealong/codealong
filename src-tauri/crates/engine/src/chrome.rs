@@ -271,6 +271,17 @@ pub fn open(url: &str, profile: &Profile) -> Result<()> {
     opened.map_err(|e| anyhow!("Couldn't open {url} in {}'s {} profile: {e}", profile.browser.word(), profile.name))
 }
 
+/// `open` behind the window you're in, as far as Chrome lets it: one that's running may still bring
+/// its own window forward (`open_profile_background`).
+pub fn open_background(url: &str, profile: &Profile) -> Result<()> {
+    if os::current() != Os::MacOs {
+        return open(url, profile);
+    }
+    let dir = format!("--profile-directory={}", profile.dir);
+    let opened = os::open::launch_background(App::Id(profile.browser.bundle_id()), true, &[&dir, url], Duration::from_secs(10));
+    opened.map_err(|e| anyhow!("Couldn't open {url} in {}'s {} profile: {e}", profile.browser.word(), profile.name))
+}
+
 /// Opens a browser window for `profile` without navigating to a URL, using `open -g -n` on macOS
 /// so a cold browser launch stays in the background. When Chrome is already running, its own
 /// singleton handoff can still bring the new window forward (macOS doesn't let a background hook

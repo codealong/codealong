@@ -1651,6 +1651,7 @@ impl Engine {
                     crate::settings::check_sounds(&cfg.sounds)
                         .and_then(|()| config::check_queue(&cfg.queue))
                         .and_then(|()| config::check_boundaries(&cfg))
+                        .and_then(|()| config::check_browser(&cfg))
                         .err(),
                 );
                 self.cfg = cfg;

@@ -2310,7 +2310,15 @@ privacy?: PrivacyLevel,
  * service. Off, the link opens Queue and names none. Never its title or words, either way.
  * In config.toml only: Settings keeps it but has no control for it.
  */
-session_link?: boolean, };
+session_link?: boolean, 
+/**
+ * Chrome's profiles that are this boundary's, by the name its profile picker shows, the
+ * account signed in or the folder: through `codealong browser mcp`, its sessions reach these
+ * alone, and a session outside it never does. Empty, it has none of its own, and its sessions
+ * reach what a session outside any boundary does (boundary.rs `chrome_rule`). In config.toml
+ * only: Settings keeps it but has no control for it.
+ */
+chrome_profiles?: Array<string>, };
 
 export type BrowserCfg = { 
 /**
@@ -2326,7 +2334,12 @@ devtools_mcp: boolean,
  * from one a `codealong browser mcp` started (devtools/allow.rs). macOS only, with
  * Accessibility allowed for the app. Off by default.
  */
-allow_own_connections: boolean, };
+allow_own_connections: boolean, 
+/**
+ * The only Chrome profiles a session on no boundary's profiles reaches through `codealong
+ * browser mcp`, named as a boundary's `chrome_profiles` are; empty, every one no boundary has.
+ */
+chrome_profiles?: Array<string>, };
 
 export type BrowserKind = "chrome" | "aside";
 

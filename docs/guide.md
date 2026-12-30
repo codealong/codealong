@@ -4792,6 +4792,7 @@ require_commercial = true
 decisions = "jev"
 # emblems = ""  # "", a drawing account in this boundary, "emoji", or "none"
 # session_link = false  # alerts on your phone may link to its sessions
+# chrome_profiles = ["Work"]  # Chrome profiles its sessions alone reach
 ```
 
 - **Disjoint from routing groups.** Routing groups (`[[routing.groups]]`) pick where new sessions
@@ -4907,6 +4908,10 @@ decisions = "jev"
   another provider, and a fallback never takes them anywhere else. Where a member's session is in
   a project that names another model, its words go to none. Settings › Boundaries' form has the
   choice.
+- **Chrome profiles.** `chrome_profiles` names the Chrome profiles that are the boundary's: through
+  Chrome DevTools (*Which Chrome profiles sessions reach*) its sessions reach only those, and no
+  session outside it does. Set it in config.toml: Settings › Boundaries keeps the line but has no
+  control for it.
 - **What it doesn't do.** It holds the ways Codealong hands one session another's words: the
   `codealong` command as a session runs it, what Codealong sends sessions by itself, and Jev. It
   isn't the operating system's: an agent that can read another account's folder on disk reads its
@@ -6660,10 +6665,11 @@ the PATH your shell has in a terminal, your .zshrc read, so a Node.js from fnm o
 agent in an app opened from the Dock too) connected to the Chrome you have open, with
 its sign-ins: turn on remote debugging at
 `chrome://inspect/#remote-debugging`, and allow the connection when Chrome asks (or have Codealong
-allow its own, below). It reaches Chrome's
-default profile only, opens its pages in the background, and leaves chrome-devtools-mcp's usage
+allow its own, below). It reaches every
+profile Chrome has a window of unless you say which (*Which Chrome profiles sessions reach*, below),
+opens its pages in the background, and leaves chrome-devtools-mcp's usage
 statistics off; arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile
-of its own). Every tab of that profile is in its list, yours among them, so a session's chips are
+of its own). Every tab of those profiles is in its list, yours among them, so a session's chips are
 only the pages it opened, picked or acted on: those open now, the latest first, or the last one it
 drove, outlined, once they're closed; for a session that runs it, they take the place of the pages
 its transcript lists. `codealong browser mcp` passes everything between the harness
@@ -6721,6 +6727,53 @@ what goes through Codealong's relay, whose pages show on the session's card, tho
 running as you could start one of those too.
 Chrome asks you to allow the connection each time a server makes one, so after a quiet spell it
 asks again.
+
+#### Which Chrome profiles sessions reach
+
+One connection to Chrome has the tabs of every profile with a window open, work and personal alike,
+and can read and act in each with its sign-ins. Two settings in config.toml hold sessions to some of
+them:
+
+```toml
+[[boundaries]]
+name = "authorized"
+accounts = ["claude-work", "codex-work"]
+chrome_profiles = ["Work"]        # this boundary's own
+
+[browser]
+devtools_mcp = true
+chrome_profiles = ["Personal"]    # optional: the only ones every other session reaches
+```
+
+- A boundary's `chrome_profiles` are its sessions' alone. A session on one of its accounts, with a
+  sign-in that qualifies, reaches those profiles and no other; a session outside never reaches
+  them. A boundary without the line has no profile of its own, and its sessions reach what a
+  session outside any boundary does. A profile belongs to at most one boundary.
+- `[browser] chrome_profiles` are the only ones every other session reaches. Without it, they reach
+  every profile no boundary has.
+- Profiles are named as Chrome's profile picker shows them, or by the account signed in or the
+  folder. A name Chrome doesn't have (you renamed the profile, say) closes: while a boundary names
+  one, sessions outside it reach no profile at all, and `codealong config check` warns of it.
+
+A profile that isn't a session's is left out whole: its tabs aren't listed, can't be picked, read,
+clicked or closed, and its cookies can't be asked for. An incognito window is hidden from every
+session held this way. The session is told which profiles it reaches when something is turned down.
+Which account's session is asking is found as `codealong account check` finds it; one that can't be
+found counts as outside. A change to these settings holds from a session's next browser call, or
+within half a minute in one already connected this way.
+
+Chrome opens a debugger's new tab only in the profile whose window you used last. When that isn't
+one of the session's, Codealong opens the tab through Chrome's own command line, in the account's
+Chrome profile when it's one of them, else one with a window open, which can bring Chrome forward.
+For the same reason a tab can show for a moment, once a profile each time Chrome has started, while
+Codealong finds out which tabs are that profile's.
+
+This holds `codealong browser mcp` with the Chrome you have open. Claude in Chrome is an extension in
+each profile, with its own list of sites, and isn't held by it; nor is a chrome-devtools-mcp of your
+own, or any program you let in when Chrome asks. With `allow_own_connections` on, Codealong then
+presses Allow only for connections held this way, and only while Chrome has no other open: one a
+session made before you changed the settings leaves the prompt to you until it ends, at that
+session's next browser call or after its 15 idle minutes.
 
 ### Aside Browser
 
@@ -9739,7 +9792,8 @@ conversations' history (the latest 300) in `sides.json`, throwaway
 Antigravity side conversation IDs kept off the board in `antigravity-sides.json`, and side
 conversations a previous build of the server started that still run, in `side-copies.json`; the
 pages each session drove through Chrome DevTools, for a month, in `browser-pages.json`, and cached
-Chrome DevTools MCP initialize/tools answers for lazy startup in `browser-mcp.json`; each command you
+Chrome DevTools MCP initialize/tools answers for lazy startup in `browser-mcp.json`, and which of the
+open Chrome's contexts is which profile in `browser-contexts.json`; each command you
 allowed an agent to run in your terminal, with what it printed, for a week in `terminal-runs/`;
 what `codealong changes` saw at each of its last dozen looks, for a week, in `changes.json`; an
 agent's messages held for a
