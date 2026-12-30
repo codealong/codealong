@@ -8761,7 +8761,7 @@ the process's own pid.
 Nothing else is held back. A `pkill` with its options first runs, and so does a command that only
 mentions one (a `grep`, a commit message, a file being written) or that runs it on another machine
 (`ssh`, `docker exec`). It's found inside a longer command too: after `&&` or `;`, in `$(…)` or
-`bash -c "…"`, behind `sudo`. Where Codealong can't tell, or doesn't answer, the command runs. It's
+`bash -c "…"`, behind `sudo`; in a script handed to a shell as a here-document it isn't. Where Codealong can't tell, or doesn't answer, the command runs. It's
 macOS's `pkill` alone, so on Linux and Windows nothing is held back. A session has it from its next
 start after Codealong updates the plugin, or, in a terminal, from `/reload-plugins`. Other agents
 (Codex, OpenCode, Antigravity, Cursor) aren't checked.
