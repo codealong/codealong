@@ -598,7 +598,7 @@ fn watcher(bot: &str) -> String {
 /// The schedules with what's happened to them, as the app's Schedules view has them: read from the
 /// files, so a change just made is there, with where each your machines share runs and their runs
 /// of it, which only the app knows, from the app's.
-fn schedule_items(c: &mut Client) -> Result<Vec<crate::schedules::Item>> {
+pub(super) fn schedule_items(c: &mut Client) -> Result<Vec<crate::schedules::Item>> {
     let (file, runs) = (crate::schedules::load()?, crate::schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
     let board = c.board()?;
@@ -682,7 +682,7 @@ fn unread_shown(u: &crate::schedules::unread::Unread, json: bool) -> Result<Stri
 }
 
 /// A schedule just saved, in a line: when it runs, when next, and whether it's paused.
-fn saved_line(c: &mut Client, name: &str, paused: bool) -> Result<String> {
+pub(super) fn saved_line(c: &mut Client, name: &str, paused: bool) -> Result<String> {
     use crate::schedules::{clock_text, rule::Local};
     let item = schedule_items(c)?.into_iter().find(|i| i.schedule.name == name);
     let next = item.as_ref().and_then(|i| i.next_at).map(|at| format!(" Next: {}.", clock_text(at, &Local))).unwrap_or_default();

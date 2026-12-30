@@ -2,11 +2,12 @@
 //! written to. A change is an `Op` (`bots::apply_op`), made from here; the server's scheduler takes
 //! what's sent to a bot to its session, so with no server what's sent waits for one.
 //! `with_bot_options` reads what `bot add` and `bot edit` were given onto a bot: each option given
-//! changes what it names, and the rest stay.
+//! changes what it names, and the rest stay. `bot add` makes the bot with the schedules that wake it
+//! (`Op::Make`), all or none.
 
 use anyhow::{anyhow, bail, Result};
 
-use crate::bots::{self, Bot, Heard, Op, OpResult};
+use crate::bots::{self, make::Wake, Bot, Heard, Op, OpResult};
 use crate::config::Config;
 use crate::model::Board;
 use crate::schedules::{self, rule::Local, Ended};
@@ -41,7 +42,7 @@ pub(super) enum BotCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills until its context grows past 300k tokens, when the next message starts another from its notes, as it does sooner where --fresh-after says how long one goes on. It has a folder of its own for its notes and whatever else it keeps (runbooks, state files, scripts, reports, scratch), which moves with it (`bot move`). Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
+    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and go on in one session that's compacted as it fills until its context grows past 300k tokens, when the next message starts another from its notes, as it does sooner where --fresh-after says how long one goes on. It has a folder of its own for its notes and whatever else it keeps (runbooks, state files, scripts, reports, scratch), which moves with it (`bot move`). Wake it at set times (--at and --each-run, with --run-now for a first run now), with other schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it, with the schedules made to wake it.
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
     Edit(BotEditArgs),
@@ -173,6 +174,23 @@ pub(super) struct BotAddArgs {
     pub(super) name: String,
     #[command(flatten)]
     pub(super) options: BotOptions,
+    /// Wake it at these times (see `schedule times`): `weekdays 9:00`, `every 2h`. Each is a schedule named as the bot is, made along with it: where one can't be made, neither is the bot. Give it more than once for more. For one that runs on something else (a watch, a PR that merges), or wants something else of it, use `schedule add --to-bot` once the bot is there.
+    #[arg(long, value_name = "TIME", requires = "each_run", conflicts_with = "watch")]
+    pub(super) at: Vec<String>,
+    /// With --at: what each of those runs wants of it. Who it is and how it goes about its work is its standing prompt's.
+    #[arg(long, value_name = "TEXT", requires = "at", allow_hyphen_values = true)]
+    pub(super) each_run: Option<String>,
+    /// With --at: run the first of those now as well, as its time coming would.
+    #[arg(long, requires = "at")]
+    pub(super) run_now: bool,
+}
+
+impl BotAddArgs {
+    /// The schedules it's made with, one a time, the first of them run right away for --run-now.
+    fn wakes(&self) -> Vec<Wake> {
+        let prompt = self.each_run.clone().unwrap_or_default();
+        self.at.iter().enumerate().map(|(i, rule)| Wake { name: self.name.clone(), rule: rule.clone(), prompt: prompt.clone(), right_away: self.run_now && i == 0 }).collect()
+    }
 }
 
 #[derive(Args, Debug)]
@@ -330,12 +348,11 @@ fn move_bot(c: &mut Client, json: bool, bot: String, device: String, account: Op
 
 pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let now = now_ms();
-    // What `bot add` or `bot edit` said it keeps watch over, done once it's saved (`keep_watch`),
-    // and asked of its face past what `with_bot_options` sets (`save_with_face`).
+    // What `bot edit` said it keeps watch over, done once it's saved (`keep_watch`), and asked of
+    // its face past what `with_bot_options` sets (`save_with_face`), with the rest of what it said,
+    // made again of the bot as it is once its face is drawn (`edited_now`).
     let mut watch = None;
     let mut face = None;
-    // What `bot edit` said, made again of the bot as it is once its face is drawn (`edited_now`).
-    let mut edit = None;
     let op = match cmd {
         BotCmd::Move { bot, cancel: true, .. } => {
             let message: String = c.call_server_typed("cancel_bot_move", serde_json::json!({ "bot": bot, "ticket": null }))?;
@@ -399,20 +416,14 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             }
             return Ok(());
         }
-        BotCmd::Add(a) => {
-            watch = a.options.watch.clone();
-            face = FaceAsk::of(&a.options);
-            let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
-            only_yours_wakes(c, None, &b)?;
-            Op::Save { bot: b }
-        }
+        BotCmd::Add(a) => return add(c, a, json),
         BotCmd::Edit(e) => {
             watch = e.options.watch.clone();
-            face = FaceAsk::of(&e.options);
+            let ask = FaceAsk::of(&e.options);
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
             let asked = Edit::of(&was, e.name, e.options)?;
             let b = edited(c, &was, &asked)?;
-            edit = face.is_some().then_some(asked);
+            face = ask.map(|ask| (ask, asked));
             if b == was && face.is_none() {
                 if let Some(w) = watch {
                     return keep_watch(c, &was, &w, json);
@@ -471,7 +482,6 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         BotCmd::Mcp { bot, n } => std::process::exit(super::mcp::bot_mcp(&bot, n)),
     };
     let by = match &op {
-        Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,
         Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } | Op::DismissAsk { .. } | Op::HandOver { .. } => find_me(c)?.0,
         _ => None,
     };
@@ -483,8 +493,8 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let cfg = c.cfg()?.clone();
     let board = c.board()?.clone();
     let (done, face_said) = match (op, face) {
-        (Op::Save { bot }, Some(ask)) => {
-            let (b, said) = save_with_face(c, bot, ask, edit.as_ref(), by.as_deref(), &board, &cfg, now)?;
+        (Op::Save { bot }, Some((ask, asked))) => {
+            let (b, said) = save_with_face(c, bot, ask, Saving::Edited(&asked), by.as_deref(), &board, &cfg, now)?;
             (OpResult::Bot(b), Some(said))
         }
         (op, _) => (bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?, None),
@@ -499,6 +509,49 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         };
     }
     print_op_result(done, c.app.is_some(), had_session);
+    if let Some(said) = face_said {
+        println!("{said}");
+    }
+    Ok(())
+}
+
+/// What `bot add` prints: the bot, with the schedules made to wake it (`--at`), each as `schedule
+/// list` has it.
+#[derive(serde::Serialize)]
+struct Added {
+    #[serde(flatten)]
+    bot: Bot,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    schedules: Vec<schedules::Item>,
+}
+
+/// `bot add`: the bot, the schedules that wake it and its first run, made together (`Op::Make`).
+fn add(c: &mut Client, a: BotAddArgs, json: bool) -> Result<()> {
+    let (watch, face, wakes) = (a.options.watch.clone(), FaceAsk::of(&a.options), a.wakes());
+    let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
+    only_yours_wakes(c, None, &b)?;
+    let by = find_me(c)?.0;
+    let (cfg, board, now) = (c.cfg()?.clone(), c.board()?.clone(), now_ms());
+    let timed = !wakes.is_empty();
+    let (bot, face_said) = match face {
+        Some(ask) => save_with_face(c, b, ask, Saving::New(wakes), by.as_deref(), &board, &cfg, now).map(|(b, said)| (b, Some(said)))?,
+        None => (saved(bots::apply_op(Op::Make { bot: b, wakes, first: String::new() }, by.as_deref(), Some(&board), &cfg, now)?)?, None),
+    };
+    if let Some(w) = watch {
+        return keep_watch(c, &bot, &w, json);
+    }
+    let mut waking = if timed { schedule_items(c)? } else { Vec::new() };
+    waking.retain(|i| i.schedule.run.to == schedules::To::Bot && i.schedule.run.bot == bot.id);
+    if json {
+        return print_json(&Added { bot, schedules: waking });
+    }
+    print_op_result(OpResult::Bot(bot), c.app.is_some(), false);
+    for i in &waking {
+        println!("Woken by {}", super::schedule::saved_line(c, &i.schedule.name, i.schedule.paused)?);
+    }
+    if a.run_now {
+        println!("Its first run goes within a few seconds{}. `codealong bot show` has how it went.", if c.app.is_some() { "" } else { " of the server starting" });
+    }
     if let Some(said) = face_said {
         println!("{said}");
     }
@@ -558,12 +611,18 @@ fn edited_now(c: &mut Client, file: &bots::File, e: &Edit) -> Result<Bot> {
     edited(c, &was, e)
 }
 
+/// What's saved with a face: a new bot, with the schedules that wake it, or one edited.
+enum Saving<'a> {
+    New(Vec<Wake>),
+    Edited(&'a Edit),
+}
+
 /// Saves bot `b` with the face `ask` says, through Codealong's server, which keeps the pictures
 /// and asks the decision model: a picture from a file, or one drawn now, is its face before it's
-/// saved (calls.rs `bot_op`), and a new bot is saved here first, as the session that made it; a
-/// bot edited (`edit`) is saved as it is once the face is there (`edited_now`). The bot as saved,
-/// and what its face is now, in a line.
-fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, edit: Option<&Edit>, by: Option<&str>, board: &Board, cfg: &Config, now: i64) -> Result<(Bot, String)> {
+/// saved (calls.rs `bot_op`), and a new bot is made here first, as the session that made it; a
+/// bot edited is saved as it is once the face is there (`edited_now`). The bot as saved, and what
+/// its face is now, in a line.
+fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, how: Saving, by: Option<&str>, board: &Board, cfg: &Config, now: i64) -> Result<(Bot, String)> {
     if c.app.is_none() {
         bail!("A bot's picture, or the emoji the decision model picks for it, needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
@@ -572,7 +631,11 @@ fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, edit: Option<&Edit>,
             let ranked: Vec<String> = c.call_server_typed("bot_emoji", serde_json::json!({ "bot": b }))?;
             b.emoji = ranked.into_iter().next().ok_or_else(|| anyhow!("The decision model picked no emoji for it: give one with --emoji."))?;
             b.drawn = None;
-            let b = saved(bots::apply_op(Op::Save { bot: b }, by, Some(board), cfg, now)?)?;
+            let op = match how {
+                Saving::New(wakes) => Op::Make { bot: b, wakes, first: String::new() },
+                Saving::Edited(_) => Op::Save { bot: b },
+            };
+            let b = saved(bots::apply_op(op, by, Some(board), cfg, now)?)?;
             let said = format!("Its face is {}, as the decision model picked it for its name and standing prompt.", b.emoji);
             return Ok((b, said));
         }
@@ -586,11 +649,10 @@ fn save_with_face(c: &mut Client, mut b: Bot, ask: FaceAsk, edit: Option<&Edit>,
             c.call_server_typed_within("draw_bot_face", serde_json::json!({ "bot": b, "ask": ask }), crate::emblems::DRAW_WAIT.saturating_add(std::time::Duration::from_secs(20)))?
         }
     };
-    if let Some(e) = edit {
-        b = edited_now(c, &bots::load()?, e)?;
-    } else if b.id.is_empty() {
-        b = saved(bots::apply_op(Op::Save { bot: b }, by, Some(board), cfg, now)?)?;
-    }
+    b = match how {
+        Saving::New(wakes) => saved(bots::apply_op(Op::Make { bot: b, wakes, first: String::new() }, by, Some(board), cfg, now)?)?,
+        Saving::Edited(e) => edited_now(c, &bots::load()?, e)?,
+    };
     let said = match &face.asked {
         Some(words) => format!("Its face is a picture of {}, drawn as “{words}” ({}{}).", face.name, crate::attachments::IMAGES, face.picture),
         None => format!("Its face is a picture of {} ({}{}).", face.name, crate::attachments::IMAGES, face.picture),
@@ -1082,6 +1144,27 @@ mod tests {
         let args = ["codealong", "bot", "move", "patrol", "--device", "Mac mini", "--account", "work", "--worktree", "/mini/api", "--dry-run"];
         let Cmd::Bot { cmd: BotCmd::Move { bot, device: Some(device), account, worktree, dry_run, cancel: false } } = Cli::try_parse_from(args).unwrap().cmd else { panic!() };
         assert_eq!((bot.as_str(), device.as_str(), account.as_deref(), worktree.as_deref(), dry_run), ("patrol", "Mac mini", Some("work"), Some("/mini/api"), true));
+    }
+
+    /// `bot add` with its times: a schedule for each, all told the same, the first run now.
+    #[test]
+    fn a_bot_is_added_with_its_times_what_each_wants_and_a_first_run() {
+        let add = |rest: &[&str]| {
+            let args = ["codealong", "bot", "add", "Morning brief", "--prompt", "Tell me what changed.", "--chat"];
+            Cli::try_parse_from(args.iter().chain(rest)).map(|cli| match cli.cmd {
+                Cmd::Bot { cmd: BotCmd::Add(a) } => a.wakes(),
+                _ => panic!(),
+            })
+        };
+        let wake = |rule: &str, right_away| Wake { name: "Morning brief".into(), rule: rule.into(), prompt: "Write today's brief.".into(), right_away };
+        let each = ["--each-run", "Write today's brief."];
+        assert_eq!(add(&[&["--at", "weekdays 9:00", "--at", "fri 16:00", "--run-now"], &each[..]].concat()).unwrap(), [wake("weekdays 9:00", true), wake("fri 16:00", false)]);
+        assert_eq!(add(&[&["--at", "weekdays 9:00"], &each[..]].concat()).unwrap(), [wake("weekdays 9:00", false)]);
+        assert!(add(&[]).unwrap().is_empty(), "one that only a message wakes");
+        for lacking in [&["--at", "weekdays 9:00"][..], &["--run-now"], &each] {
+            assert!(add(lacking).is_err(), "{lacking:?}");
+        }
+        assert!(add(&[&["--at", "weekdays 9:00", "--watch", "all"], &each[..]].concat()).is_err(), "an orchestrator is woken by what happens");
     }
 
     /// A bot edited with a face drawn for it is saved as it is once the face is there, with what

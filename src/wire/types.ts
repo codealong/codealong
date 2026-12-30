@@ -2270,7 +2270,11 @@ name: string,
 /**
  * Its time, as a schedule's is written (rule.rs): `weekdays 9:00`.
  */
-rule: string, prompt: string, };
+rule: string, prompt: string, 
+/**
+ * Run once as soon as it's made too, as `schedule run` would.
+ */
+right_away?: boolean, };
 
 export type BoundaryCfg = { name: string, 
 /**

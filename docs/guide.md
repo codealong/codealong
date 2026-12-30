@@ -8972,6 +8972,8 @@ where its sessions start, on what account, and what it may do; Codealong keeps o
 going at a time, gives it a folder for notes it keeps between its sessions, and takes to it what's
 sent to it: by the schedules that wake it, by you, by other sessions and by the helpers it starts.
 `codealong bot add <name> --prompt …` makes one in the worktree you're in (`--worktree`, `--chat`),
+with the times that wake it when it's given them (`--at "weekdays 9:00" --each-run "<what each run
+wants of it>"`, and `--run-now` for a first run), all of it or none, as New bot's page does;
 `bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|attach|remove` do the rest.
 So rather than use New bot, you can start a session and ask it for the bot you want, as New
 bot's page says: it makes one with these.
