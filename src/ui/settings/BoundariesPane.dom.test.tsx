@@ -262,4 +262,48 @@ describe('BoundariesPane', () => {
     expect(saved[1].boundaries?.[0]).not.toHaveProperty('privacy');
     expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Privacy');
   });
+
+  it('selects and clears project teams allowed to share a boundary', async () => {
+    const saved: Config[] = [];
+    const withProjects = () => ({
+      ...baseConfig(),
+      projects: [
+        { name: 'Northwind', repos: ['github.com/northwind/*'], folders: [] },
+        { name: 'Atlas', repos: ['github.com/atlas/*'], folders: [] },
+      ],
+    }) as unknown as Config;
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    }, [], withProjects);
+    await settle();
+
+    expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Team sharing');
+
+    act(() => button('Edit').click());
+    const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const teamCheck = (name: string) =>
+      Array.from(modal.querySelectorAll<HTMLLabelElement>('label.ca-check'))
+        .find((l) => l.textContent?.trim() === name)!
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    act(() => teamCheck('Northwind').click());
+    act(() => button('Save boundary', modal).click());
+    await settle();
+
+    expect(saved[0].boundaries?.[0]).toMatchObject({ name: 'authorized', share_teams: ['Northwind'] });
+    expect(document.querySelector('.ca-ucard')?.textContent).toContain('Team sharingNorthwind');
+
+    // Clearing all teams drops the share_teams field cleanly.
+    act(() => button('Edit').click());
+    const modal2 = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+    const clearCheck = Array.from(modal2.querySelectorAll<HTMLLabelElement>('label.ca-check'))
+      .find((l) => l.textContent?.trim() === 'Northwind')!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    act(() => clearCheck.click());
+    act(() => button('Save boundary', modal2).click());
+    await settle();
+
+    expect(saved[1].boundaries?.[0]).not.toHaveProperty('share_teams');
+    expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Team sharing');
+  });
 });

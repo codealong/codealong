@@ -2318,7 +2318,12 @@ session_link?: boolean,
  * reach what a session outside any boundary does (boundary.rs `chrome_rule`). In config.toml
  * only: Settings keeps it but has no control for it.
  */
-chrome_profiles?: Array<string>, };
+chrome_profiles?: Array<string>, 
+/**
+ * Projects whose teams may receive this boundary's shared sessions, dashboard sections,
+ * agent PR questions, and shared bot team memory (empty by default: stays inside the boundary).
+ */
+share_teams?: Array<string>, };
 
 export type BrowserCfg = { 
 /**
@@ -6144,11 +6149,21 @@ export type PublishOptions = { activity: boolean, titles: boolean, conversations
  */
 files?: boolean, helpers: boolean, 
 /**
- * Lists, by title alone, the work the rest leaves out for whose it is: what your bots start or
- * you put under one, and sessions on a boundary group's accounts. With `titles`; its
- * conversations never open.
+ * Legacy switch (pre-`bots`/`protected`): carried over as `ShareLevel::Titles` for any of
+ * `bots` or `protected` that hasn't been set explicitly. Never auto-upgrades to `All`.
  */
-titlesOnly?: boolean, todos: boolean, agentLinks: boolean, agentAsks: boolean, };
+titlesOnly?: boolean, 
+/**
+ * How much of this computer's bots (their current sessions and work) is shared with the team:
+ * `off`, `titles`, or `all`. When absent, carries over from `titles_only`.
+ */
+bots?: ShareLevel, 
+/**
+ * How much of sessions on protected (`[[boundaries]]`) accounts is shared with the team:
+ * `off`, `titles`, or `all` (full sharing only for boundaries listing this project in
+ * `share_teams`; other boundaries stay title-only). When absent, carries over from `titles_only`.
+ */
+protected?: ShareLevel, todos: boolean, agentLinks: boolean, agentAsks: boolean, };
 
 export type PullRequestsCfg = { 
 /**
@@ -8212,9 +8227,20 @@ export type ShareChoices = {
  */
 activity: boolean, titles: boolean, conversations: boolean, files: boolean, helpers: boolean, 
 /**
- * The work of its bots and protected accounts, by title alone.
+ * Legacy flag kept populated for older peers: true when bots or protected accounts share at
+ * least titles.
  */
-titlesOnly: boolean, todos: boolean, };
+titlesOnly: boolean, 
+/**
+ * How much of its bots' own sessions and work this computer shares.
+ */
+bots: ShareLevel, 
+/**
+ * How much of its protected (boundary) accounts' sessions this computer shares.
+ */
+protected: ShareLevel, todos: boolean, };
+
+export type ShareLevel = "off" | "titles" | "all";
 
 export type SharePreview = { scope: string, feed: ProjectFeed, };
 
@@ -9023,6 +9049,8 @@ export type TeamBotOp = { "op": "share", bot: string, room: string, prompt: stri
 
 export type TeamBots = { teams: Array<BotTeam>, bots: Array<TeamBot>, };
 
+export type TeamBoundary = { name: string, shared: boolean, };
+
 export type TeamCfg = { 
 /**
  * Added to what the reviewer of a PR here that waits on your review is told (`[reviews]`).
@@ -9165,7 +9193,12 @@ askingSuggested?: Array<string>,
 /**
  * How many dashboards this computer shares with the team, whether or not it shares its work.
  */
-dashboards?: number, localKeys: { [key in string]: string }, error: string | null, };
+dashboards?: number, 
+/**
+ * Boundaries configured on this computer, and whether each allows sharing with this project's
+ * team (`share_teams`), so Sharing can say which protected accounts open.
+ */
+boundaries?: Array<TeamBoundary>, localKeys: { [key in string]: string }, error: string | null, };
 
 export type Teammate = { person: string, name: string, };
 

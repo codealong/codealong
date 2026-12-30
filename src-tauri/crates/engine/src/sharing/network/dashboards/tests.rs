@@ -235,12 +235,14 @@ fn what_stays_here_is_left_out_and_said_before_its_shared() {
 
 #[test]
 fn what_an_incognito_session_wrote_stays() {
-    let cfg = on();
+    let mut cfg = on();
     let incognito = |key: &str| matches!(session("claude"), Writer::Session { key: of, .. } if of == key);
-    assert_eq!(why_kept(&cfg, &session("claude"), incognito), Some(Why::Incognito));
-    assert_eq!(why_kept(&cfg, &session("claude"), |_| false), None);
-    assert_eq!(why_kept(&cfg, &session("kept"), |_| true), Some(Why::Boundary));
-    assert_eq!(why_kept(&cfg, &Writer::You, |_| true), None);
+    assert_eq!(why_kept(&cfg, "Northwind", &session("claude"), incognito), Some(Why::Incognito));
+    assert_eq!(why_kept(&cfg, "Northwind", &session("claude"), |_| false), None);
+    assert_eq!(why_kept(&cfg, "Northwind", &session("kept"), |_| true), Some(Why::Boundary));
+    assert_eq!(why_kept(&cfg, "Northwind", &Writer::You, |_| true), None);
+    cfg.boundaries[0].share_teams = vec!["Northwind".into()];
+    assert_eq!(why_kept(&cfg, "Northwind", &session("kept"), |_| true), Some(Why::Incognito));
 }
 
 #[test]
@@ -254,7 +256,7 @@ fn what_a_boundary_group_keeps_stays_however_long_others_go_on_writing_beside_it
     // A feed written whole says nothing of whose each entry is, until another writer adds to it.
     alex.put(&id, "activity", serde_json::from_value(serde_json::json!({ "kind": "feed", "entries": [{ "at": T0, "text": "secret entry" }] })).unwrap(), session("kept"));
     stat("Secret number", 1, session("kept"), 0);
-    assert_eq!(stays(&cfg, &dash::find_in(&alex.dir, &id).unwrap().unwrap().sections[0]), Some((Why::Boundary, false)));
+    assert_eq!(stays(&cfg, "Northwind", &dash::find_in(&alex.dir, &id).unwrap().unwrap().sections[0]), Some((Why::Boundary, false)));
     // Past every version either keeps, a different writer each time.
     for n in 1..=2 * dash::KEEP_VERSIONS as i64 {
         let by = if n % 2 == 0 { session("claude") } else { Writer::You };
@@ -265,8 +267,8 @@ fn what_a_boundary_group_keeps_stays_however_long_others_go_on_writing_beside_it
         assert!(!text.to_lowercase().contains("secret"), "after {n}: {text}");
     }
     let d = dash::find_in(&alex.dir, &id).unwrap().unwrap();
-    assert!(d.sections.iter().all(|s| s.history.iter().all(|v| kept_inside(&cfg, &v.written.by).is_none())), "no version left says so");
-    assert!(d.sections.iter().all(|s| stays(&cfg, s) == Some((Why::Boundary, true))));
+    assert!(d.sections.iter().all(|s| s.history.iter().all(|v| kept_inside(&cfg, "Northwind", &v.written.by).is_none())), "no version left says so");
+    assert!(d.sections.iter().all(|s| stays(&cfg, "Northwind", s) == Some((Why::Boundary, true))));
     // The feed read and written whole again, by one outside, says no more of whose it is than it did.
     let mut feed = d.section("activity").unwrap().body.content.clone();
     if let Content::Feed { entries } = &mut feed { entries.iter_mut().for_each(|e| e.by = None); }
@@ -274,7 +276,17 @@ fn what_a_boundary_group_keeps_stays_however_long_others_go_on_writing_beside_it
     assert!(!sent().contains("secret entry"));
     // Numbers written whole are their writer's: what was kept is gone with them.
     alex.put(&id, "numbers", serde_json::from_value(serde_json::json!({ "kind": "stats", "stats": [{ "label": "Open", "value": 2 }] })).unwrap(), Writer::You);
-    assert_eq!(stays(&cfg, dash::find_in(&alex.dir, &id).unwrap().unwrap().section("numbers").unwrap()), None);
+    assert_eq!(stays(&cfg, "Northwind", dash::find_in(&alex.dir, &id).unwrap().unwrap().section("numbers").unwrap()), None);
+
+    // Allowing Northwind in the boundary's share_teams lets its sections travel to Northwind's team
+    // while still keeping them from any other project's team.
+    let mut shared_cfg = cfg.clone();
+    shared_cfg.boundaries[0].share_teams = vec!["Northwind".into()];
+    let d = dash::find_in(&alex.dir, &id).unwrap().unwrap();
+    assert_eq!(stays(&shared_cfg, "Northwind", d.section("activity").unwrap()), None);
+    assert_eq!(stays(&shared_cfg, "Other", d.section("activity").unwrap()), Some((Why::Boundary, true)));
+    let shared_text = page(&shared_cfg, d, &"a".repeat(32)).unwrap().1;
+    assert!(shared_text.contains("secret entry"), "{shared_text}");
 }
 
 #[test]
@@ -288,7 +300,7 @@ fn numbers_and_entries_from_before_each_said_whose_it_is_go_by_the_versions_kept
         s["id"] = "part".into();
         s["history"] = serde_json::json!([part(one, "kept", 1)]);
         let s: Section = serde_json::from_value(s).unwrap();
-        assert_eq!(kept_parts(&cfg, &s), [Some(Why::Boundary), None]);
+        assert_eq!(kept_parts(&cfg, "Northwind", &s), [Some(Why::Boundary), None]);
     }
 }
 

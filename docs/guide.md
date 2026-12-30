@@ -4793,6 +4793,7 @@ decisions = "jev"
 # emblems = ""  # "", a drawing account in this boundary, "emoji", or "none"
 # session_link = false  # alerts on your phone may link to its sessions
 # chrome_profiles = ["Work"]  # Chrome profiles its sessions alone reach
+# share_teams = ["Acme"]  # projects whose teams may receive its shared content
 ```
 
 - **Disjoint from routing groups.** Routing groups (`[[routing.groups]]`) pick where new sessions
@@ -4862,6 +4863,12 @@ decisions = "jev"
   config.toml: Settings › Boundaries keeps the line but has no control for it. A notification through
   Codealong for iPhone (*A notification when a session asks you something*) isn't held to it: no
   service can read what one says.
+- **Sharing with project teams.** `share_teams` (Settings › Boundaries → *Share with project
+  teams*) names the configured projects whose teams may receive full content from this boundary:
+  sessions and conversations (when **Team settings › Sharing** also enables full sharing for
+  protected accounts), dashboard sections written by its accounts, agent PR questions without a
+  let-out prompt, and shared bot team memory (`codealong bot remember`). It starts empty, and naming
+  one project keeps the boundary closed to every other project's team and to local personal accounts.
 - **Letting things out.** What the boundary keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
   card naming the session across the boundary (a link to it) and the boundary. Only you answer it,
@@ -8428,10 +8435,10 @@ their own on an item, which quotes it as what the dashboard says. While your com
 have its last copy. Their agents aren't given it.
 
 - **What stays with you.** Live sections and custom pages, what a session on an account in a
-  boundary wrote (*Boundaries*; of headline numbers and feeds, the numbers and entries it
-  added, whoever adds to them since), who wrote each section and where it's from, earlier
-  versions and the lines drawn from them, its keeper, links to your sessions and todos, and which
-  items are flagged, since a flag is for you.
+  boundary wrote unless that boundary lists this project in `share_teams` (*Boundaries*; of headline
+  numbers and feeds, the numbers and entries it added, whoever adds to them since), who wrote each
+  section and where it's from, earlier versions and the lines drawn from them, its keeper, links to
+  your sessions and todos, and which items are flagged, since a flag is for you.
 - **Shared** on its bar says that the team has it, and a click there, or **Stop sharing with
   the team…** in its menu, stops it. Moving it to another project stops it too, and so do deleting
   it, leaving the team, and **Stop sharing** in Team settings, which stops them all. Each

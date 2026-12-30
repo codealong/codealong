@@ -565,11 +565,16 @@ pub struct BoundaryCfg {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub chrome_profiles: Vec<String>,
+    /// Projects whose teams may receive this boundary's shared sessions, dashboard sections,
+    /// agent PR questions, and shared bot team memory (empty by default: stays inside the boundary).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub share_teams: Vec<String>,
 }
 
 impl Default for BoundaryCfg {
     fn default() -> Self {
-        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new() }
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new(), share_teams: Vec::new() }
     }
 }
 
@@ -1496,6 +1501,7 @@ mod tests {
                 privacy: Some(PrivacyLevel::NoTelemetry),
                 session_link: true,
                 chrome_profiles: vec!["Work".into()],
+                share_teams: vec!["Spruce".into()],
             }],
             routing: RoutingCfg {
                 auto: "reviewers".into(),

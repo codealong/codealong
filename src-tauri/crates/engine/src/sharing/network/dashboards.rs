@@ -129,36 +129,40 @@ impl Publication {
     }
 }
 
-/// Why what `by` wrote is kept from the team, where it is: `incognito` says whether a session is.
-/// One whose account can't be told is kept while there's any boundary to keep it.
-fn why_kept(cfg: &Config, by: &Writer, incognito: impl Fn(&str) -> bool) -> Option<Why> {
+/// Why what `by` wrote is kept from `project`'s team, where it is: `incognito` says whether a
+/// session is. One whose account can't be told is kept while any boundary doesn't allow
+/// `project`'s team.
+fn why_kept(cfg: &Config, project: &str, by: &Writer, incognito: impl Fn(&str) -> bool) -> Option<Why> {
     let Writer::Session { key, .. } = by else { return None };
-    let bound = boundary::account_of_key(key).map_or_else(|| boundary::any(cfg), |account| boundary::group_of(cfg, account).is_some());
+    let bound = match boundary::account_of_key(key) {
+        Some(account) => !boundary::allows_team(cfg, account, project),
+        None => !boundary::all_allow_team(cfg, project),
+    };
     if bound { Some(Why::Boundary) } else { incognito(key).then_some(Why::Incognito) }
 }
 
-fn kept_inside(cfg: &Config, by: &Writer) -> Option<Why> {
-    why_kept(cfg, by, crate::incognito::noted)
+fn kept_inside(cfg: &Config, project: &str, by: &Writer) -> Option<Why> {
+    why_kept(cfg, project, by, crate::incognito::noted)
 }
 
 /// Why each of the headline numbers or entries section `s` holds is kept, or none, in order:
 /// several writers can add to one section, so each goes by its own.
-fn kept_parts(cfg: &Config, s: &Section) -> Vec<Option<Why>> {
+fn kept_parts(cfg: &Config, project: &str, s: &Section) -> Vec<Option<Why>> {
     match &s.body.content {
-        Content::Stats { stats } => stats.iter().map(|x| kept_inside(cfg, s.stat_by(x))).collect(),
-        Content::Feed { entries } => entries.iter().map(|x| kept_inside(cfg, s.entry_by(x))).collect(),
+        Content::Stats { stats } => stats.iter().map(|x| kept_inside(cfg, project, s.stat_by(x))).collect(),
+        Content::Feed { entries } => entries.iter().map(|x| kept_inside(cfg, project, s.entry_by(x))).collect(),
         _ => vec![],
     }
 }
 
 /// Why the team doesn't get section `s`, and whether that's only some of what it holds; none when
 /// they get it whole.
-fn stays(cfg: &Config, s: &Section) -> Option<(Why, bool)> {
-    let parts = kept_parts(cfg, s);
+fn stays(cfg: &Config, project: &str, s: &Section) -> Option<(Why, bool)> {
+    let parts = kept_parts(cfg, project, s);
     match &s.body.content {
         Content::Live { .. } => Some((Why::Live, false)),
         Content::Custom { .. } => Some((Why::Custom, false)),
-        _ if parts.is_empty() => kept_inside(cfg, &s.written.by).map(|why| (why, false)),
+        _ if parts.is_empty() => kept_inside(cfg, project, &s.written.by).map(|why| (why, false)),
         _ => parts.iter().flatten().next().map(|why| (*why, parts.contains(&None))),
     }
 }
@@ -178,11 +182,11 @@ fn plain(d: Dashboard) -> Result<Dashboard> {
 /// What the team gets of dashboard `d`, which it knows as `id`: its digest and its text. The
 /// project is called what each teammate calls theirs, so its name here isn't said.
 fn page(cfg: &Config, mut d: Dashboard, id: &str) -> Result<(String, String)> {
+    let project = std::mem::take(&mut d.project);
     d.id = id.into();
-    d.project = String::new();
-    d.sections.retain(|s| !matches!(stays(cfg, s), Some((_, false))));
+    d.sections.retain(|s| !matches!(stays(cfg, &project, s), Some((_, false))));
     for s in &mut d.sections {
-        let mut kept = kept_parts(cfg, s).into_iter();
+        let mut kept = kept_parts(cfg, &project, s).into_iter();
         let mut goes = || matches!(kept.next(), Some(None));
         match &mut s.body.content {
             Content::Stats { stats } => stats.retain(|_| goes()),
@@ -569,7 +573,7 @@ fn sharing_in(cfg: &Config, r: &Room, me: &str, d: &Dashboard) -> Sharing {
     let (mut goes, mut here) = (vec![], vec![]);
     for s in &d.sections {
         let title = s.body.title.clone();
-        let back = stays(cfg, s);
+        let back = stays(cfg, &d.project, s);
         if !matches!(back, Some((_, false))) { goes.push(title.clone()); }
         here.extend(back.map(|(why, some)| Stays { title, why, some }));
     }

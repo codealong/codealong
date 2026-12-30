@@ -1315,9 +1315,17 @@ start = \" terminal \"
         assert_eq!(check(&cfg), Ok(()));
         // What's in config.toml alone stays through a save.
         cfg.boundaries[0].session_link = true;
+        cfg.boundaries[0].share_teams = vec![cfg.projects[0].name.clone()];
+        assert_eq!(check(&cfg), Ok(()));
         let out = with_config(&out, &cfg).unwrap();
         assert!(out.contains("session_link = true"), "{out}");
+        assert!(out.contains("share_teams = [\""), "{out}");
         assert_eq!(parse(&out).unwrap(), cfg);
+        cfg.boundaries[0].share_teams = vec!["Unknown".into()];
+        assert!(check(&cfg).unwrap_err().contains("isn't one of the [[projects]]"));
+        cfg.boundaries[0].share_teams = vec![cfg.projects[0].name.clone(), cfg.projects[0].name.clone()];
+        assert!(check(&cfg).unwrap_err().contains("twice"));
+        cfg.boundaries[0].share_teams.clear();
         cfg.boundaries[0].emblems = Some("orbit-team".into());
         assert!(check(&cfg).unwrap_err().contains("use \"emoji\", \"none\", or one of its own accounts"));
     }

@@ -169,6 +169,26 @@ pub fn may_send(cfg: &Config, from: &str, to: &str, to_qualifies: bool) -> bool 
     cfg.boundaries.iter().filter(|b| lists(b, from)).all(|b| lists(b, to) && qualifies(b, to_qualifies))
 }
 
+/// Whether `account` belongs to no boundary, or every boundary listing `account` names `project`
+/// in `share_teams`, allowing its sessions, dashboard sections, PR questions and shared bot memory
+/// to be shared with that project's team.
+pub fn allows_team(cfg: &Config, account: &str, project: &str) -> bool {
+    let project = project.trim();
+    cfg.boundaries
+        .iter()
+        .filter(|b| lists(b, account))
+        .all(|b| !project.is_empty() && b.share_teams.iter().any(|p| p.trim() == project))
+}
+
+/// Whether every configured boundary allows sharing with `project`'s team (trivially true when no
+/// boundaries are configured). Used when a writer's account can't be determined.
+pub fn all_allow_team(cfg: &Config, project: &str) -> bool {
+    let project = project.trim();
+    cfg.boundaries
+        .iter()
+        .all(|b| !project.is_empty() && b.share_teams.iter().any(|p| p.trim() == project))
+}
+
 /// Whether a session on `to` is on the same side of the boundaries as one on `from`: in the
 /// boundary `from` is listed in and qualifying (`may_send`), or, `from` being in none, in none
 /// either. A bot's next session keeps to its last one's side while an account there has room
@@ -920,5 +940,30 @@ mod tests {
         assert!(s.blocked.as_ref().is_some_and(|e| e.at == 127 && e.said.is_empty()));
         let serialized = serde_json::to_string(&s).unwrap();
         assert!(!serialized.contains("sk-secret-org-key") && !serialized.contains("tenant-acme-secret"), "{serialized}");
+    }
+
+    #[test]
+    fn share_teams_allows_only_named_project_teams_for_boundary_accounts() {
+        let mut c = cfg();
+        // Outside any boundary: always allowed.
+        assert!(allows_team(&c, "claude", "Northwind"));
+        assert!(allows_team(&c, "claude", ""));
+        // Inside a boundary with empty share_teams: denied everywhere.
+        assert!(!allows_team(&c, "claude-work", "Northwind"));
+        assert!(!all_allow_team(&c, "Northwind"));
+
+        c.boundaries[0].share_teams = vec!["Northwind".into()];
+        assert!(allows_team(&c, "claude-work", "Northwind"));
+        assert!(allows_team(&c, "codex-work", "Northwind"));
+        assert!(!allows_team(&c, "claude-work", "Other"));
+        assert!(!allows_team(&c, "claude-work", ""));
+        assert!(all_allow_team(&c, "Northwind"));
+        assert!(!all_allow_team(&c, "Other"));
+
+        // A second boundary without Northwind denies unknown-account writers and its own accounts.
+        c.boundaries.push(BoundaryCfg { name: "client".into(), accounts: vec!["claude".into()], ..Default::default() });
+        assert!(!allows_team(&c, "claude", "Northwind"));
+        assert!(!all_allow_team(&c, "Northwind"));
+        assert!(allows_team(&c, "claude-work", "Northwind"));
     }
 }

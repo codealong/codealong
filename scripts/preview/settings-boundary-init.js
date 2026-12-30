@@ -14,7 +14,7 @@
           if (view && view.config && (!view.config.boundaries || !view.config.boundaries.length)) {
             var next = Object.assign({}, view.config, {
               boundaries: [
-                { name: 'authorized', accounts: ['claude', 'codex'], require_commercial: true, decisions: 'jev', emblems: 'codex' },
+                { name: 'authorized', accounts: ['claude', 'codex'], require_commercial: true, decisions: 'jev', emblems: 'codex', share_teams: ['Northwind'] },
                 { name: 'client-alpha', accounts: ['claude2'], require_commercial: false, decisions: 'none', emblems: 'emoji' },
               ],
             });

@@ -23,11 +23,24 @@
       var modal = await until(function () { return q('.ca-routingdlg'); }, 5000, 'the new boundary modal');
       type(q('input[placeholder="authorized"]', modal), 'work');
       var checks = all('input[type="checkbox"]', modal);
+      var checkOf = function (text) {
+        return all('label', modal).filter(function (l) { return l.textContent.indexOf(text) >= 0; })[0].querySelector('input[type="checkbox"]');
+      };
       check('lists accounts and commercial toggle', checks.length >= 3, 'checkboxes=' + checks.length);
-      // Select first two accounts (claude, claude2 on fixture) and turn off require_commercial.
+      // Select first two accounts (claude, claude2 on fixture), turn off require_commercial, and
+      // opt the first project team into boundary sharing if projects are configured.
       checks[0].click();
       checks[1].click();
-      checks[checks.length - 1].click();
+      checkOf('Require verified commercial plan').click();
+      var teamChecks = all('.ca-field', modal).filter(function (f) { return f.textContent.indexOf('Share with project teams') === 0; });
+      var sharedProject = null;
+      if (teamChecks.length) {
+        var firstTeam = all('label.ca-check', teamChecks[0])[0];
+        if (firstTeam) {
+          sharedProject = firstTeam.textContent.trim();
+          firstTeam.querySelector('input[type="checkbox"]').click();
+        }
+      }
       var selects = all('select', modal);
       pick(selects[1], 'emoji');
 
@@ -36,13 +49,15 @@
       await until(function () { return calls('save_config').length > saves; }, 5000, 'boundary saved');
       var saved = lastSave();
       var created = (saved.boundaries || []).filter(function (b) { return b.name === 'work'; })[0];
-      check('saves boundary with accounts, require_commercial=false, emblems=emoji',
-        created && created.accounts.length === 2 && created.require_commercial === false && created.emblems === 'emoji',
+      check('saves boundary with accounts, require_commercial=false, emblems=emoji, share_teams',
+        created && created.accounts.length === 2 && created.require_commercial === false && created.emblems === 'emoji'
+          && (!sharedProject || (created.share_teams && created.share_teams.indexOf(sharedProject) >= 0)),
         JSON.stringify(created));
 
       var card = await until(function () { return all('.ca-settings-pane .ca-ucard').filter(function (c) { var n = c.querySelector('.ca-ucard-name'); return n && n.textContent.trim() === 'work'; })[0]; }, 5000, 'work boundary card');
-      check('card shows Any plan tag and Decisions/Emblems rows',
-        /Any plan/.test(card.textContent) && /Decisions/.test(card.textContent) && /Emblems/.test(card.textContent) && /emoji/.test(card.textContent),
+      check('card shows Any plan tag and Decisions/Emblems/Team sharing rows',
+        /Any plan/.test(card.textContent) && /Decisions/.test(card.textContent) && /Emblems/.test(card.textContent) && /emoji/.test(card.textContent)
+          && (!sharedProject || (card.textContent.indexOf('Team sharing') >= 0 && card.textContent.indexOf(sharedProject) >= 0)),
         card.textContent);
 
       // Opening Add boundary again disables accounts already owned by `work`.
