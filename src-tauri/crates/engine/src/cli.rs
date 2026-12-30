@@ -494,7 +494,9 @@ enum SessionCmd {
     /// hands Claude Code's permission request to the app, to be answered from Codealong as well
     /// as the prompt, and prints the answer for Claude Code. It prints nothing, and exits 0,
     /// when the app isn't running or nobody answers there. `message-display` hands the app a
-    /// batch of a reply as Claude Code shows it, and prints nothing. `chrome-ready` ensures the
+    /// batch of a reply as Claude Code shows it, and prints nothing. `pkill-options` prints a denial
+    /// for a shell command with a `pkill` whose options come after its pattern, on macOS, and
+    /// nothing for any other. `chrome-ready` ensures the
     /// account's configured Chrome profile has an open window (in the background) before a Claude
     /// in Chrome tool runs. `codex-permission-request` notes Codex's approval request for the
     /// app, and prints nothing; `session-start:<harness>` prints what `whoami --context` would for

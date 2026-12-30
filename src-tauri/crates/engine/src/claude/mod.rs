@@ -4,8 +4,8 @@
 //! read for the board. Beside it: the live registry and the background service's records
 //! (registry.rs), transcripts (transcript.rs) and the conversation one holds (conversation.rs),
 //! the permission mode a session runs in (mode.rs), the requests the plugin's hook hands the app
-//! (asks.rs) and the replies its `MessageDisplay` hook hands it as they're written (live.rs), the
-//! Claude app's own records (app.rs), the ways a prompt gets in (routes.rs, by
+//! (asks.rs), the replies its `MessageDisplay` hook hands it as they're written (live.rs) and the
+//! `pkill` its `PreToolUse` hook turns down (pkill.rs), the Claude app's own records (app.rs), the ways a prompt gets in (routes.rs, by
 //! the background service's socket in daemon.rs, a session's own in peer.rs, or the app), starting,
 //! forking and stopping (start.rs), names (names.rs), side conversations (side.rs), what a
 //! session's Bash tool is running (shells.rs), the folders an account trusts (trust.rs), the skills it
@@ -30,6 +30,7 @@ mod mode;
 mod names;
 pub mod peer;
 mod pending;
+mod pkill;
 mod privacy;
 mod reader;
 mod questions;

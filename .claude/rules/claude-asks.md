@@ -5,6 +5,8 @@ paths:
   - "src-tauri/crates/engine/src/claude/questions.rs"
   - "src-tauri/crates/engine/src/claude/mode.rs"
   - "src-tauri/crates/engine/src/claude/live.rs"
+  - "src-tauri/crates/engine/src/claude/pkill.rs"
+  - "plugin/hooks/hooks.json"
   - "src-tauri/crates/engine/src/claude/dialog.rs"
   - "src-tauri/crates/engine/src/claude/exiting.rs"
   - "src-tauri/crates/engine/src/claude/teardown.rs"
@@ -13,7 +15,7 @@ paths:
 # What a Claude Code session asks you
 
 What Claude Code asks and how it's answered from outside: a permission prompt and its keys, the
-Codealong plugin's hooks (`PermissionRequest`, `MessageDisplay`), a question's dialog, the
+Codealong plugin's hooks (`PermissionRequest`, `MessageDisplay`, `PreToolUse`), a question's dialog, the
 permission mode a session runs in, and the dialog `/exit` brings up over a worktree the session
 made, with how that worktree is removed. Found by reading its code and testing on this Mac; read
 it before changing how Codealong answers a session, or ends one that holds a worktree. Paths are
@@ -120,6 +122,33 @@ under `src-tauri/crates/engine/src/`.
   `AskUserQuestion` says `input needed`). The call's own transcript line can be missing while
   its prompt is up, written only with its result once it's answered, so the keypress path in
   `claude/pending.rs` may not find it there until then; the hook has it.
+- A `PreToolUse` hook on the shell tool, as the plugin has one to turn down a `pkill` with options
+  after its pattern (`claude/pkill.rs`; all of it seen on 2.1.358, 2026-12-30, in `-p` sessions on
+  a stand-in API that hands out the calls):
+  - Its deny holds in every permission mode (`bypassPermissions`, `default`, `acceptEdits`, `plan`,
+    `dontAsk`, `auto`; its docs say so too), and over an allow rule for the command. The call's
+    result is `PreToolUse:Bash hook error: <reason>`, an error the turn goes on from.
+  - It fails open: past its `timeout`, or with no `codealong` there or one that doesn't know the
+    event, the call ran (the line ends in `|| true`, since an exit of 2 is a deny).
+  - A `Bash` matcher takes the Monitor tool's commands too, given to it as `tool_name: "Bash"`, its
+    `if` rule matched as for Bash.
+  - `if` (one permission rule, checked before anything is started) is tried on each command of a
+    compound one, on the ones in `$(…)`, backticks, a loop or a subshell, and with its assignments
+    and a wrapper (`sudo`, `timeout`, `xargs`) taken off. `Bash(pkill *)` misses `/usr/bin/pkill` and
+    `bash -c "pkill …"`; `Bash(*pkill*)` has them. Where Claude Code can't take a command apart the
+    hook runs whatever the rule: for `Bash(*pkill*)`, also any with a `$(…)`, a `for` loop, a
+    function, or a here-document whose end isn't quoted (its docs say a `$VAR` too, but `echo $HOME`
+    didn't run it). So the hook's own line looks for the word before it starts `codealong`.
+  - What it costs, by the time from a call to its result: nothing measurable for a command the `if`
+    turns away (38 ms with the hook and 39 without, for an `echo`), 5 ms for one it lets through with
+    no `pkill` in it (a `sh` that reads the call with its own `read`, where `$(cat)` takes 4 ms more
+    and `grep` 14), and some 20 ms more where `codealong` is started.
+  - A running session keeps the hooks it started with: after `claude plugin update` the old
+    version's went on running, over the next prompt too, until `/reload-plugins` in its terminal or
+    the session's next start (`--continue` had the new ones).
+- macOS's `pkill` (adv_cmds 241, the options it takes `DF:G:ILP:U:ac:d:fg:ilnoqt:u:vx`) reads a
+  signal only as its first argument, then options up to the first pattern. procps-ng's (4.0.4) and
+  BusyBox's take options anywhere (`pgrep -f <pattern> -u root` in containers, 2026-12-30).
 - While a turn runs, Claude Code's writer holds back every line from the first assistant line
   whose `stop_reason` is still null (2.1.291's code). An `AskUserQuestion`'s message often stays
   so until it's answered: its thinking, the text written before the question and the call all
@@ -147,8 +176,8 @@ under `src-tauri/crates/engine/src/`.
   environment has `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_SESSION_ID`. A message's batches put
   together are its text block exactly as the transcript writes it, a background subagent's
   messages fired none, and with each batch's hook a process of its own they arrive out of order
-  (index 1 before 0). Hooks are read once when a session starts, and a hook's `if` filters only
-  tool calls, so one can't be turned on for a single running session. Any such hook changes the
+  (index 1 before 0). Hooks are read once when a session starts, or on `/reload-plugins`, and a
+  hook's `if` filters only tool calls, so one can't be turned on for a single running session. Any such hook changes the
   terminal for every session that has it: Claude Code shows the reply from the hook's batches,
   so a Markdown paragraph, one line, shows whole once it's finished, `"async": true` or not
   (2.1.291 with an `http` hook answering at once, 2026-10-06: three paragraphs 1.8 s apart where

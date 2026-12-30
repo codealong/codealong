@@ -24,6 +24,17 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*pkill*)",
+            "command": "IFS= read -r call; case $call in *pkill*) printf %s \"$call\" | \"${CLAUDE_PLUGIN_ROOT}/bin/codealong\" session hook pkill-options 2>/dev/null || true;; esac",
+            "timeout": 15
+          }
+        ]
+      },
+      {
         "matcher": "^mcp__claude-in-chrome__",
         "hooks": [
           {

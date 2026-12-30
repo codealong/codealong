@@ -621,8 +621,9 @@ the drift.
 bot-compacted` to remind a compacted bot session of its standing prompt and notes, a `PreToolUse`
 hook on Claude in Chrome's tools that runs the hidden `codealong session
 hook chrome-ready`, which opens the account's Chrome profile in the background when it has no
-window, and a `PermissionRequest` hook that runs the hidden `codealong session hook
-permission-request`), and `.claude-plugin/marketplace.json` makes the repo a marketplace. The app
+window, one on the shell tool that turns down a `pkill` with options after its pattern
+(`codealong session hook pkill-options`, `claude/pkill.rs`), and a `PermissionRequest` hook that
+runs the hidden `codealong session hook permission-request`), and `.claude-plugin/marketplace.json` makes the repo a marketplace. The app
 ships the marketplace too (`Resources/plugin-marketplace`, with the skill from
 `Resources/skills`) and installs the plugin in each Claude Code account with `claude plugin`,
 from a copy it keeps in `~/Library/Application Support/Codealong/plugin-marketplace`: the plugin
