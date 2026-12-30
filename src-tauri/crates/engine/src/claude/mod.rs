@@ -71,7 +71,7 @@ use held::held_in;
 use mode::permission_mode;
 pub use mode::session_mode;
 use names::name_transcript;
-use registry::{read_registry, registry_of, session_entry, Forks, PERMISSION_PROMPT};
+use registry::{read_registry, registry_of, session_entry, Forks, Retired, PERMISSION_PROMPT};
 use side::SideCopy;
 use start::{default_effort, default_model, fork_args, move_name, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, transcript_cwd, transcript_files, typed_text, Parsed};

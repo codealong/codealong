@@ -1,6 +1,6 @@
 //! Claude Code's live sessions: the registry (`<home>/sessions/<pid>.json`), and what the
 //! account's background service says of its jobs (`<home>/daemon/roster.json`,
-//! `<home>/jobs/<job>/state.json`).
+//! `<home>/jobs/<job>/state.json`), and which it retired by itself (`<home>/daemon.log`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::model::Session;
 use crate::procs;
-use crate::util::mtime_ms;
+use crate::util::{mtime_ms, parse_rfc3339_ms, read_tail};
 
 /// What a session that says it's `waiting` waits on (`waitingFor`): its permission prompt.
 pub const PERMISSION_PROMPT: &str = "permission prompt";
@@ -246,6 +246,89 @@ impl Forks {
     }
 }
 
+/// How much of the end of the service's log is read the first time. It grows by a few KB a day
+/// (576 KB in five months on one Mac), and only a stop of the last day is carried on from.
+const LOG_TAIL: u64 = 1024 * 1024;
+
+/// The background jobs an account's service retired by itself for sitting idle, and that haven't
+/// run since, from its log. Only the log tells one from a job you ended (2.1.358, 2026-12-30):
+/// stopping a job whose `state.json` says `failed` or `done` leaves that as it was, as retiring
+/// it does. The log has a retirement as
+/// `bg retire <job>: idle-prompt, idle 61m`, before the process ends, then `bg settled <job>
+/// (done)`; `claude stop` is `bg settled <job> (killed)` alone, and `/stop` `bg settled <job>
+/// (done)` alone. All 622 retirements in five months of one account's log read so, and none of its
+/// 659 kills came after one.
+#[derive(Default, Debug)]
+pub struct Retired {
+    /// How far the log has been read.
+    read: u64,
+    /// By job, when it was retired, and when its process had ended, once the log says so.
+    jobs: HashMap<String, (i64, Option<i64>)>,
+}
+
+impl Retired {
+    /// Reads what the log says since it was last read. Returns whether that changed which jobs
+    /// are retired.
+    pub fn refresh(&mut self, home: &Path) -> bool {
+        let log = home.join("daemon.log");
+        let Ok(len) = std::fs::metadata(&log).map(|m| m.len()) else { return false };
+        if len == self.read {
+            return false;
+        }
+        let before = self.jobs.clone();
+        // Read for the first time, or begun anew, its earlier lines in `daemon.log.1`.
+        if self.read == 0 || len < self.read {
+            self.read_from(&home.join("daemon.log.1"), None);
+            self.read = self.read_from(&log, None).unwrap_or(0);
+        } else if let Some(end) = self.read_from(&log, Some(self.read)) {
+            self.read = end;
+        }
+        self.jobs != before
+    }
+
+    /// Takes in the whole lines of `log` after `from`, or of its last `LOG_TAIL`, and says how far
+    /// that goes.
+    fn read_from(&mut self, log: &Path, from: Option<u64>) -> Option<u64> {
+        let from = from.or_else(|| Some(std::fs::metadata(log).ok()?.len().saturating_sub(LOG_TAIL)))?;
+        let tail = read_tail(log, from).ok()?;
+        String::from_utf8_lossy(&tail.bytes).lines().for_each(|l| self.line(l));
+        Some(tail.end)
+    }
+
+    fn line(&mut self, line: &str) {
+        let Some((at, said)) = line.strip_prefix('[').and_then(|l| l.split_once("] [bg] bg ")) else { return };
+        let Some(at) = parse_rfc3339_ms(at) else { return };
+        let mut words = said.split_whitespace();
+        let (Some(what), Some(job)) = (words.next(), words.next().map(|j| j.trim_end_matches(':'))) else { return };
+        if !is_job_id(job) {
+            return;
+        }
+        match (what, words.next()) {
+            ("retire", _) => {
+                self.jobs.insert(job.to_string(), (at, None));
+            }
+            ("settled", Some("(done)")) if self.jobs.get(job).is_some_and(|(_, ended)| ended.is_none()) => {
+                self.jobs.entry(job.to_string()).and_modify(|(_, ended)| *ended = Some(at));
+            }
+            // Started again (`claimed-spare`, `spawned`), or ended another way.
+            _ => {
+                self.jobs.remove(job);
+            }
+        }
+    }
+
+    /// Whether the service retired the job of the session `id` after its turn stopped at
+    /// `stopped`, and the job is as that left it: its record is there (`claude rm` deletes it),
+    /// and nothing has written to its `transcript` since its process ended, as a terminal it's
+    /// resumed in does whether or not you type there. The job's own process writes its last lines
+    /// before the log says it ended.
+    pub fn since(&self, home: &Path, id: &str, stopped: i64, transcript: &Path) -> bool {
+        let Some((job, &(at, ended))) = id.get(..8).and_then(|job| self.jobs.get_key_value(job)) else { return false };
+        let record = || std::fs::read(home.join("jobs").join(job).join("state.json")).ok().and_then(|b| parse_job_state(&b));
+        at >= stopped && ended.is_none_or(|ended| mtime_ms(transcript).is_some_and(|m| m <= ended)) && record().is_some_and(|(session, _)| session == id)
+    }
+}
+
 /// The session whose background job's own folder `path` is in, by its ID: `<home>/jobs/<job>/`,
 /// where the job's agent keeps its temporary files (`CLAUDE_JOB_DIR`), named for its session by
 /// the job's record. Known by the folder's shape rather than the accounts' homes, so it needs no
@@ -446,6 +529,93 @@ mod tests {
         job("fresh", r#"{"sessionId":"cccc","forkParentSessionId":"dddd"}"#);
         assert!(forks.refresh(&home, crate::util::now_ms()));
         assert_eq!(forks.parent_of("cccc"), Some("dddd"));
+    }
+
+    /// The lines the service wrote as jobs were retired, stopped with `claude stop`, stopped with
+    /// `/stop` in the job and started again (2.1.358, 2026-12-30), their ids made up.
+    #[test]
+    fn only_a_job_its_service_retired_is_open_where_it_stopped() {
+        let home = crate::fixtures::scratch("job-retired");
+        let (job, id) = ("1a2b3c4d", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d");
+        std::fs::create_dir_all(home.join("jobs").join(job)).unwrap();
+        let record = home.join("jobs").join(job).join("state.json");
+        std::fs::write(&record, serde_json::json!({ "state": "blocked", "tempo": "blocked", "sessionId": id }).to_string()).unwrap();
+        let at = |time: &str| parse_rfc3339_ms(&format!("2026-12-30T{time}Z")).unwrap();
+        let transcript = home.join("said.jsonl");
+        std::fs::write(&transcript, "{}\n").unwrap();
+        let written = |time: &str| {
+            let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at(time) as u64);
+            std::fs::File::options().write(true).open(&transcript).unwrap().set_modified(when).unwrap();
+        };
+        written("12:47:12.300");
+        let line = |time: &str, said: &str| format!("[2026-12-30T{time}Z] [bg] bg {said}\n");
+        let started = line("11:40:00.000", "claimed-spare 1a2b3c4d (shell)");
+        let retired = line("12:47:12.000", "retire 1a2b3c4d: idle-prompt, idle 61m");
+        let ended = line("12:47:12.500", "settled 1a2b3c4d (done)");
+        let stopped = at("11:46:00.000");
+        // What a log says of the job whose turn stopped at `stopped`, read in one go.
+        let open = |log: &[&str]| {
+            std::fs::write(home.join("daemon.log"), log.concat()).unwrap();
+            let mut jobs = Retired::default();
+            jobs.refresh(&home);
+            jobs.since(&home, id, stopped, &transcript)
+        };
+        assert!(open(&[&started, &retired]), "being retired, its process about to leave the registry");
+        assert!(open(&[&started, &retired, &ended]));
+        assert!(!open(&[&started]), "nothing says why it isn't running: the Mac restarted, say");
+        assert!(!open(&[&started, &line("12:47:12.500", "settled 1a2b3c4d (killed)")]), "`claude stop`");
+        assert!(!open(&[&started, &ended]), "`/stop` in the job");
+        assert!(!open(&[&started, &retired, &ended, &line("13:00:00.000", "claimed-spare 1a2b3c4d (fleet)"), &line("13:05:00.000", "settled 1a2b3c4d (killed)")]), "resumed since, then stopped");
+        assert!(!open(&[&started, &line("12:47:12.000", "retire 5e6f7a8b: settled, idle 8h"), &line("12:47:12.500", "settled 5e6f7a8b (done)")]), "another job's");
+
+        // Retired after an earlier turn, then resumed in a terminal, which the log says nothing of,
+        // where the turn that stopped ran: closing that was you.
+        std::fs::write(home.join("daemon.log"), [&*started, &retired, &ended].concat()).unwrap();
+        let mut jobs = Retired::default();
+        assert!(jobs.refresh(&home));
+        assert!(!jobs.since(&home, id, at("14:00:00.000"), &transcript));
+        // Opened in a terminal since, and closed there without a word.
+        written("13:10:00.000");
+        assert!(!jobs.since(&home, id, stopped, &transcript));
+        written("12:47:12.300");
+        assert!(jobs.since(&home, id, stopped, &transcript));
+        // Removed (`claude rm`), its record goes.
+        std::fs::remove_file(&record).unwrap();
+        assert!(!jobs.since(&home, id, stopped, &transcript));
+    }
+
+    /// The log is read on from where it was read to, as it grows and once it's begun anew.
+    #[test]
+    fn the_services_log_is_read_as_it_grows_and_begins_anew() {
+        let home = crate::fixtures::scratch("job-log");
+        let log = home.join("daemon.log");
+        let line = |job: &str, said: &str| format!("[2026-12-30T12:47:12.000Z] [bg] bg {said} {job}\n");
+        let mut jobs = Retired::default();
+        assert!(!jobs.refresh(&home), "no log: the account never ran a job");
+        std::fs::write(home.join("daemon.log.1"), line("0a0a0a0a:", "retire")).unwrap();
+        std::fs::write(&log, format!("[2026-12-30T11:00:00.000Z] [supervisor] workers=0\n{}", line("1b1b1b1b:", "retire"))).unwrap();
+        assert!(jobs.refresh(&home));
+        let known = |jobs: &Retired| {
+            let mut known: Vec<String> = jobs.jobs.keys().cloned().collect();
+            known.sort();
+            known
+        };
+        assert_eq!(known(&jobs), ["0a0a0a0a", "1b1b1b1b"], "with what it said before it was begun anew");
+        assert!(!jobs.refresh(&home), "nothing new");
+        let append = |text: &str| std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&log).unwrap(), text.as_bytes()).unwrap();
+        // A line still being written is taken once it's whole.
+        let (half, rest) = ("[2026-12-30T12:50:00.000Z] [bg] bg retire 2c2c", "2c2c: settled, idle 8h\n");
+        append(half);
+        assert!(!jobs.refresh(&home));
+        append(rest);
+        assert!(jobs.refresh(&home));
+        append(&line("1b1b1b1b", "claimed-spare"));
+        assert!(jobs.refresh(&home));
+        assert_eq!(known(&jobs), ["0a0a0a0a", "2c2c2c2c"]);
+        std::fs::rename(&log, home.join("daemon.log.1")).unwrap();
+        std::fs::write(&log, line("3d3d3d3d:", "retire")).unwrap();
+        assert!(jobs.refresh(&home));
+        assert_eq!(known(&jobs), ["0a0a0a0a", "2c2c2c2c", "3d3d3d3d"]);
     }
 
     /// A background job's agent ran test chats in tmux in its own folder, which nothing tied to
