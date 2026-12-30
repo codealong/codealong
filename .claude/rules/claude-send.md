@@ -163,12 +163,16 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   `toolUseResult.backgroundedToDeliverMessage`, and the prompt goes in a second later as a
   `queued_command` attachment with `origin: {kind: "human"}`. With the box empty it sends the
   prompts already queued, which is what its terminal offers under them ("ctrl+x ctrl+s send
-  now"), and Codealong's Send now on a held message (`claude/routes.rs` `steer_queued`); that stops
-  the step it's on instead, as Escape does: a running command's result is "User rejected tool use"
-  and `[Request interrupted by user for tool use]`, then a `dequeue` and the held prompt as a new
-  turn's `user` line (2.1.307, a background job through `attach`, 2026-10-21), where the key after
-  a typed prompt moved the same command to the background (`remove`, `reason:
-  "absorbed_mid_turn"`). Ctrl+X Enter
+  now"), and Codealong's Send now on a held message and ⌃⏎ in its empty reply box
+  (`claude/routes.rs` `steer_queued`), all it holds going at once. On 2.1.358 (2026-12-30, two
+  held) that moves a running command to the background as the key after a typed prompt does
+  (`backgroundedToDeliverMessage` on its result), the prompts going in as `queued_command`
+  attachments after a `remove` each (`reason: "absorbed_mid_turn"`) in tmux, and as `user` lines
+  after a `dequeue` each in a background job through `attach`; while it's only writing, the reply
+  is cut off where it was, with no mark of it in the record, and the prompts are `user` lines.
+  On 2.1.307 it stopped a running command as Escape does ("User rejected tool use",
+  `[Request interrupted by user for tool use]`; a background job through `attach`, 2026-10-21).
+  Ctrl+X Enter
   (`chat:queueSubmit`) queues one for after the turn. What it holds, by its transcript's
   `queue-operation` lines, and how a send finds the one it made: `claude/transcript.rs`
   (`queue_step`, `queued_as`). 128 of 9,493 `enqueue`s here had no `content`, and three held a

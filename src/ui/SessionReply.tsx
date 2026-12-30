@@ -10,7 +10,7 @@
 // The box supports slash commands (`/fork`, `/side`) and session skills (`skills.ts`), `!` shell
 // commands (`runCommand` or ⌥⏎ into the session's shell), voice dictation and calls (`VoiceButtons`), stop
 // shortcuts (⌘. or Escape twice, `useStopControl.ts`), suggested replies (`SuggestedReplies`),
-// and mid-turn send-now (`⌃⏎`).
+// and mid-turn send-now (`⌃⏎`), which in an empty box sends what you have queued (`useSendHeld`).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
@@ -35,6 +35,7 @@ import type { Attachment, DeviceView, Sent, Session, StartPlace } from '../types
 import { bangCommand } from './RunButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { ModeControls, nextMode } from './ModeLabel';
+import { useSendHeld } from './QueuedMessages';
 import { BoxText, cx, OneLine } from './primitives';
 import { BoxPlace, offersResume, SessionAgent } from './SessionAgent';
 import { ContextMeter } from './ContextMeter';
@@ -761,6 +762,8 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const keysAlways = useKeysAlways();
   // Into the turn it's taking at once, where it can be reached that way.
   const canSendNow = aside ? sideRun.running : !!s.steerable && !waiting;
+  // (A side conversation's box, whose queue is its own, never gets as far as this in its keys.)
+  const sendHeld = useSendHeld(canSendNow ? s : null, onFailed);
   const said = (text: string, keys = false, keysOnly = keys): BoxSays => ({ text, error: false, keys, keysOnly });
   const keys = hint(waiting, !!advance?.hasNext, !!onAllow, denies, !empty, !!suggested && !text);
   const says: BoxSays | null = stopsAgain
@@ -937,9 +940,11 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
               return;
             }
             // ⌃⏎ sends it now; the engine sends it as usual where it can't, or the turn has ended.
+            // With nothing written, it sends what you have queued.
             if (sendNow) {
               e.preventDefault();
-              send(true);
+              if (!empty) send(true);
+              else if (sendHeld()) setNote(null);
               return;
             }
             // While it waits on a call answered here, ⌘⏎ answers it and goes on: what you wrote

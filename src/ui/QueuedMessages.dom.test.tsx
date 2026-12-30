@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { act, settle } from '../testing/dom';
-import { createElement } from 'react';
+import { act, engine, settle } from '../testing/dom';
+import { createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { writeDraft } from '../drafts';
+import { noteSide } from '../side';
 import { session } from '../testing/fixtures';
 import type { QueuedMessage, Session } from '../types';
 import { QueuedMessagesList, useQueuedMessages } from './QueuedMessages';
+import { Reply } from './SessionReply';
 import { queuedFor } from './ThreadRows';
 
 beforeAll(() => {
@@ -84,5 +87,122 @@ describe('QueuedMessagesList', () => {
     expect(card()?.textContent).toBe('Queued 1h 59m');
     expect(said('q-yours')).toBe('Queued 8m, until its current step ends');
     expect(said('q-fresh')).toBe('Queued 2m, until its current step ends');
+  });
+});
+
+describe('⌃⏎ in the empty reply box', () => {
+  const first: QueuedMessage = { id: 'q-1', at: NOW - 2 * MIN, text: 'Then run the atlas tests.' };
+  const second: QueuedMessage = { id: 'q-2', at: NOW - MIN, text: 'And the changelog.' };
+  // Codealong's own and a schedule's, which aren't yours to send.
+  const news: QueuedMessage = { id: 'q-news', at: NOW - 3 * MIN, text: '[Codealong · PR news · not from your user]\n\nChecks passed.', own: { said: 'Checks passed.', glance: { about: 'pr', parts: [{ line: 'Checks passed' }] } } };
+  const sweep: QueuedMessage = { id: 'q-sweep', at: NOW - 3 * MIN, text: 'Run sweep.\n\nThis comes from the schedule “Weekday sweep”: 9:00.' };
+  let n = 0;
+  const held = (over: Partial<Session>): Session => {
+    n += 1;
+    return session({ key: `codex:codex:held-${n}`, harness: 'codex', account: 'codex', status: 'working', live: true, steerable: true, queuedAt: second.at, queued: [news, sweep, first, second], ...over });
+  };
+
+  /** The conversation's queue with its reply box, and what each steer waits on to go. */
+  async function box(s: Session) {
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Ghostty' }));
+    engine.answer('side_get', () => null);
+    engine.answer('side_windows', () => []);
+    engine.answer('send_to_session', () => ({ message: 'Sent.', opened: false }));
+    const asked: string[] = [];
+    const ends: { go: () => void; fail: (why: string) => void }[] = [];
+    engine.answer('session_steer', (a: { id: string }) => {
+      asked.push(a.id);
+      return new Promise<string>((res, rej) => ends.push({ go: () => res('Sent.'), fail: (why) => rej(new Error(why)) }));
+    });
+    writeDraft(s.key, '');
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(createElement(Fragment, null, createElement(Queue, { s, now: NOW }), createElement(Reply, { session: s, terminal: 'Ghostty', onOpen: () => {} }))));
+    await settle();
+    const field = host.querySelector<HTMLTextAreaElement>('.ca-composer textarea')!;
+    const press = async (init: KeyboardEventInit) => {
+      act(() => void field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })));
+      await settle();
+    };
+    const queued = () => [...host.querySelectorAll('[data-prompt^="queued:"]')].map((el) => el.getAttribute('data-prompt')!.slice('queued:'.length));
+    return { host, asked, ends, press, queued };
+  }
+
+  it('sends each of yours into the turn, oldest first, one once the one before it went', async () => {
+    const { asked, ends, press, queued } = await box(held({}));
+    await press({ ctrlKey: true });
+    // Both leave the queue at once; pressed again meanwhile, nothing goes twice.
+    expect(queued()).not.toContain('q-1');
+    expect(queued()).not.toContain('q-2');
+    await press({ ctrlKey: true });
+    expect(asked).toEqual(['q-1']);
+    act(() => ends[0].go());
+    await settle();
+    expect(asked).toEqual(['q-1', 'q-2']);
+    act(() => ends[1].go());
+    await settle();
+    expect(asked).toEqual(['q-1', 'q-2']);
+  });
+
+  it('asks Claude Code once, whose own send-now sends all it holds', async () => {
+    const { asked, ends, press, queued } = await box(held({ key: 'claude:claude:held-at-once', harness: 'claude', account: 'claude' }));
+    await press({ ctrlKey: true });
+    act(() => ends[0].go());
+    await settle();
+    expect(asked).toEqual(['q-1']);
+    expect(queued()).not.toContain('q-2');
+    // One Codealong runs itself holds them in Codealong, which sends the one it's asked for.
+    const hosted = await box(held({ key: 'claude:claude:held-hosted', harness: 'claude', account: 'claude', hosted: true }));
+    await hosted.press({ ctrlKey: true });
+    act(() => hosted.ends[0].go());
+    await settle();
+    expect(hosted.asked).toEqual(['q-1', 'q-2']);
+  });
+
+  it('leaves the rest queued when one doesn’t go, and says why in the box', async () => {
+    const { host, asked, ends, press, queued } = await box(held({}));
+    await press({ ctrlKey: true });
+    act(() => ends[0].fail('Codex didn’t take it into the turn.'));
+    await settle();
+    expect(asked).toEqual(['q-1']);
+    expect(queued()).toEqual(expect.arrayContaining(['q-1', 'q-2']));
+    expect(host.querySelector('.ca-composer-note.is-error')?.textContent).toBe('Codex didn’t take it into the turn.');
+  });
+
+  it('sends what’s written instead when there is some, and nothing on ⏎ or where the turn can’t take it', async () => {
+    const s = held({});
+    const typed = await box(s);
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    const field = typed.host.querySelector<HTMLTextAreaElement>('.ca-composer textarea')!;
+    act(() => {
+      set.call(field, 'Stop at the first failure.');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await typed.press({ ctrlKey: true });
+    expect(typed.asked).toEqual([]);
+    expect(engine.sent('send_to_session').at(-1)).toMatchObject({ key: s.key, text: 'Stop at the first failure.', now: true });
+
+    const plain = await box(held({}));
+    await plain.press({});
+    expect(plain.asked).toEqual([]);
+    const later = await box(held({ steerable: false }));
+    await later.press({ ctrlKey: true });
+    expect(later.asked).toEqual([]);
+    const others = await box(held({ queued: [news, sweep] }));
+    await others.press({ ctrlKey: true });
+    expect(others.asked).toEqual([]);
+  });
+
+  it('leaves them alone while the box is a side conversation’s, and the bolt doesn’t offer it then', async () => {
+    const s = held({});
+    const { host, asked, press } = await box(s);
+    const bolt = () => host.querySelector<HTMLButtonElement>('[data-prompt="queued:q-1"] .ca-thread-sendnow')!.title;
+    expect(bolt()).toContain('in the empty box sends all you have queued');
+    act(() => noteSide({ id: 'side-1', key: s.key, turns: [{ id: 't1', question: 'Why?', answer: '', done: false }], running: true, ended: false }));
+    await settle();
+    expect(bolt()).not.toContain('in the empty box');
+    await press({ ctrlKey: true });
+    expect(asked).toEqual([]);
   });
 });

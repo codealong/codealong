@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCOUNT_HARNESSES, EDITS, FRESH_SIDES, HARNESSES, HARNESS_APP, HARNESS_WORD, MOVES_ACCOUNTS, MOVES_FOLDERS, NAME_KEPT, TAKES_BETWEEN_STEPS, draws, drawersSaid, editsHeld, harnessOfKey, nameShown, removesHeld, renames, sendsHeldNow, sessionName, sessionPlace, usageNote } from './harness';
+import { ACCOUNT_HARNESSES, EDITS, FRESH_SIDES, HARNESSES, HARNESS_APP, HARNESS_WORD, MOVES_ACCOUNTS, MOVES_FOLDERS, NAME_KEPT, TAKES_BETWEEN_STEPS, draws, drawersSaid, editsHeld, harnessOfKey, nameShown, removesHeld, renames, sendsAllHeld, sendsHeldNow, sessionName, sessionPlace, usageNote } from './harness';
 import { setPlatform } from './platform';
 import type { Session, Usage } from './types';
 
@@ -10,6 +10,25 @@ describe('what a held message’s buttons say', () => {
       expect(editsHeld(harness)).toMatch(/^Edit/);
       expect(removesHeld(harness)).toMatch(/^Remove/);
     }
+  });
+
+  it('says ⌃⏎ in the empty box sends them too, as this platform has it, only where that box is', () => {
+    setPlatform('mac');
+    expect(sendsHeldNow('codex')).not.toContain('⌃⏎');
+    expect(sendsHeldNow('codex', true)).toBe('Send now: into the turn it’s taking, rather than once this turn ends. ⌃⏎ in the empty box sends all you have queued');
+    expect(sendsHeldNow('claude', true)).toMatch(/\. ⌃⏎ in the empty box sends all you have queued$/);
+    setPlatform('linux');
+    expect(sendsHeldNow('claude', true)).toContain('Ctrl+Shift+Enter in the empty box');
+    setPlatform(null);
+  });
+
+  it('says Claude Code sends all it holds, and doesn’t cut a command short', () => {
+    expect(sendsAllHeld('claude')).toBe(true);
+    expect(sendsAllHeld('codex')).toBe(false);
+    // One Codealong runs itself, whose queue Codealong holds.
+    expect(sendsAllHeld(null)).toBe(false);
+    expect(sendsHeldNow('claude')).toContain('everything it holds');
+    expect(sendsHeldNow('claude')).toContain('goes on in the background');
   });
 
   it('says what Claude Code does to the rest, as it gives back all it holds', () => {

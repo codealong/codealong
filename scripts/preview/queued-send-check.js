@@ -7,7 +7,7 @@
 // after it; one queued elsewhere shows too, after the turn; and they go as the queue empties. While
 // the turn can take what's held sooner (`steerable`), each held message has Send now, which asks
 // for it by its id and shows it once, as sent, in its place; one that doesn't go stays held, saying
-// why. Beside it, Remove takes one out: gone from the thread at once and asked for by its id, the
+// why; ⌃⏎ in the empty box does so for all of them. Beside it, Remove takes one out: gone from the thread at once and asked for by its id, the
 // others' buttons waiting until it's done, back with why when it's still held, and one of yours that went back in after it under a new id (Claude
 // Code gives back everything it holds) still showing once, as held. Between them, Edit takes one
 // out the same way and its words come to the box, after what's written there and with the cursor,
@@ -272,6 +272,23 @@
       var why = q('.ca-thread-askrow', u.el).textContent;
       check('one that didn’t go is still held, saying why', u.says === QUEUED && why.indexOf('its turn had ended') >= 0, u.says + ' / ' + why);
       steerFails = null;
+      var at = Date.now();
+      push({ queuedAt: at, queued: [{ id: 'app-6', at: at - 1000, text: 'Check the links' }, { id: 'app-7', at: at, text: 'And the headings' }] });
+      return until(function () { return !!sendNow('And the headings'); }, 5000, 'two to send from the box');
+    })
+    .then(function () {
+      // ⌃⏎ with nothing written: Send now on both, which Claude Code is asked for once.
+      check('the bolt says ⌃⏎ in the empty box sends them too', /⌃⏎ in the empty box/.test(sendNow('Check the links').title), sendNow('Check the links').title);
+      var before = sent('session_steer').length;
+      box().focus();
+      key(box(), { key: 'Enter', ctrlKey: true });
+      return until(function () { return ['Check the links', 'And the headings'].every(function (w) { var u = saying(w); return u && u.says === 'Sent'; }); }, 5000, 'both sent from the empty box').then(function () {
+        var asked = sent('session_steer').slice(before);
+        check('⌃⏎ in the empty box sends what’s queued, asked for once by the first', asked.length === 1 && asked[0].id === 'app-6', JSON.stringify(asked));
+        check('each showing once, as sent', sayingAll('Check the links').length === 1 && sayingAll('And the headings').length === 1);
+      });
+    })
+    .then(function () {
       var at = Date.now();
       push({ queuedAt: at, queued: [{ id: 'app-4', at: at - 1000, text: 'Then the release notes' }, { id: 'app-5', at: at, text: 'And a line in the changelog' }] });
       return until(function () { return !!saying('And a line in the changelog'); }, 5000, 'two queued');

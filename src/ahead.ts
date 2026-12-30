@@ -40,7 +40,7 @@
 import { useSyncExternalStore } from 'react';
 import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, loudSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, urgentSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
-import { nameShown } from './harness';
+import { nameShown, sendsAllHeld } from './harness';
 import { stuckMidTurn, waitsOnYou } from './lanes';
 import type { AnswerResult, Answers, Label, MergeOp, PrItem, Question, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
 import { recorded, settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
@@ -729,6 +729,41 @@ export function startedAhead(key: string | null | undefined, prompt: string, at:
  * when it doesn't go it's still held, and rejects with why.
  */
 export function steerAhead(s: Session, m: QueuedMessage): Promise<string> {
+  const shown = steering(s, m);
+  return sessionSteer(s.key, m.id).then(
+    (said) => {
+      shown.went();
+      return said;
+    },
+    (e: unknown) => {
+      shown.back();
+      throw e;
+    },
+  );
+}
+
+/**
+ * Sends all of `held`, in the order they wait, into the turn the session's taking now, each shown
+ * at once as `steerAhead` shows one. Each is asked for once the one before it has gone, so they
+ * go in in order; where asking for one sends all its harness holds (`sendsAllHeld`), only the
+ * first is. When one doesn't go, it and those after it are still held, and it rejects with why.
+ */
+export async function steerAllAhead(s: Session, held: readonly QueuedMessage[]): Promise<void> {
+  const left = held.map((m) => ({ id: m.id, ...steering(s, m) }));
+  const atOnce = sendsAllHeld(s.hosted ? null : s.harness);
+  try {
+    while (left.length > 0) {
+      await sessionSteer(s.key, left[0].id);
+      for (const m of left.splice(0, atOnce ? left.length : 1)) m.went();
+    }
+  } catch (e) {
+    for (const m of left) m.back();
+    throw e;
+  }
+}
+
+/** Shows `m` as sent into the turn, until its record has it (`went`) or it's held again (`back`). */
+function steering(s: Session, m: QueuedMessage): { went: () => void; back: () => void } {
   // One of yours it holds is still its send's, which the thread hides behind the queue's row (by
   // `queuedAs`): this takes its place, its words as you wrote them, and gives it back if it
   // doesn't go.
@@ -738,17 +773,13 @@ export function steerAhead(s: Session, m: QueuedMessage): Promise<string> {
   const a = made({ kind: 'send', key: s.key, text, working: true, starts: false, steers: m.id, ...(m.said != null && { held: m }), ...(afterAt != null && { afterAt }) });
   if (was) drop(was.id, true);
   put(a, true);
-  return sessionSteer(s.key, m.id).then(
-    (said) => {
-      answered(a.id, null);
-      return said;
-    },
-    (e: unknown) => {
+  return {
+    went: () => answered(a.id, null),
+    back: () => {
       drop(a.id, true);
       if (was) put(was, true);
-      throw e;
     },
-  );
+  };
 }
 
 /**

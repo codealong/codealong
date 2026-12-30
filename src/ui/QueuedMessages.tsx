@@ -1,10 +1,11 @@
 // Queued messages waiting on a session's running turn, shared by a session's full record
 // (`SessionThread.tsx`) and a bot's conversation (`BotConversation.tsx`): optimistic send/unqueue
 // tracking (`ahead.ts`), how long each has waited (`queuedFor`, by the window's ticking `now`), Send
-// now, Edit (back into the reply box), Remove, and failure recovery.
+// now, Edit (back into the reply box), Remove, and failure recovery. ⌃⏎ in the empty reply box is
+// Send now on all of yours (`useSendHeld`).
 
 import { Fragment, useCallback, useMemo, useState } from 'react';
-import { fromCodealong, heldWords, steerAhead, unqueueAhead, useAhead, type Ahead } from '../ahead';
+import { fromCodealong, heldWords, steerAhead, steerAllAhead, unqueueAhead, useAhead, type Ahead } from '../ahead';
 import { awayActs, type Away } from '../away';
 import type { MenuSpec } from '../contextMenu';
 import { addToDraft } from '../drafts';
@@ -14,6 +15,7 @@ import { errorText } from '../report';
 import { useAside } from '../side';
 import type { QueuedMessage, Session } from '../types';
 import { Button } from './primitives';
+import { land } from './replyWays';
 import { SentCard, heldItem, NotYetSaid, queuedKey, queuedState, queuedWord, uneditable, YourText } from './ThreadRows';
 
 export interface UnheldError {
@@ -126,6 +128,22 @@ export function useQueuedMessages(session: Session | null, { userOnly = false }:
   return { sends, queued, removing, aside, unheld, steer, unqueue, edit, clearUnheld, visibleSends };
 }
 
+/** Send now on all of yours that wait on `session`'s turn, oldest first, for ⌃⏎ in its empty reply
+ *  box; none for null, where that isn't offered. Says whether there was anything to send. Where one
+ *  doesn't go, it and those after it are still held, and its box says why, or `onFailed` hears it
+ *  where no box on the session shows any more. */
+export function useSendHeld(session: Session | null, onFailed?: (why: string) => void): () => boolean {
+  const { queued, removing } = useQueuedMessages(session, { userOnly: true });
+  return () => {
+    if (!session || removing || queued.length === 0) return false;
+    steerAllAhead(session, queued).catch((e: unknown) => {
+      const why = errorText(e);
+      if (!land(session.key, { text: why, error: true })) onFailed?.(why);
+    });
+    return true;
+  };
+}
+
 export interface QueuedMessagesListProps {
   session: Session;
   queue: SessionQueueState;
@@ -150,7 +168,7 @@ export function QueuedMessagesList({ session: s, queue, now, answeredBelow = fal
       {queued.map((m) => {
         const words = heldWords(sends, m);
         const noEdit = uneditable(words, aside);
-        const sendNow = s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={says(sendsHeldNow(queueHarness))} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />;
+        const sendNow = s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={says(sendsHeldNow(queueHarness, answeredBelow && !aside && isUserQueued(m)))} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />;
         const remove = <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={says(removesHeld(queueHarness))} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />;
         const why = unheld?.id === m.id && (
           <div className="ca-thread-askrow" role="alert">

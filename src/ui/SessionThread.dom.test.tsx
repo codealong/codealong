@@ -420,7 +420,7 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     expect(queued).not.toBeNull();
     const btn = queued?.querySelector('.ca-thread-sendnow') as HTMLButtonElement | null;
     expect(btn).not.toBeNull();
-    expect(btn?.title).toBe('Send now: into the turn it’s taking, rather than once this turn ends');
+    expect(btn?.title).toMatch(/^Send now: into the turn it’s taking, rather than once this turn ends\. ⌃⏎ in the empty box /);
 
     act(() => btn?.click());
     await settle();
