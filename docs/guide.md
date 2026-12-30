@@ -4865,8 +4865,9 @@ decisions = "jev"
   service can read what one says.
 - **Sharing with project teams.** `share_teams` (Settings › Boundaries → *Share with project
   teams*) names the configured projects whose teams may receive content from this boundary:
-  dashboard sections written by its accounts, agent PR questions without a let-out prompt, and
-  shared bot team memory (`codealong bot remember`). It starts empty, and naming one project
+  its sessions, where **Team settings › Sharing** shares everything of protected accounts (*What
+  others can see*), dashboard sections written by its accounts, agent PR questions without a let-out
+  prompt, and shared bot team memory (`codealong bot remember`). It starts empty, and naming one project
   keeps the boundary closed to every other project's team and to local personal accounts.
 - **Letting things out.** What the boundary keeps in, Codealong asks you about rather than only
   turning it down. The session that asks waits on you once the turn it asked in has ended, with a
@@ -8175,17 +8176,28 @@ an emblem goes with its session’s title, since it's picked from the title and 
 Agents on teammates’ computers can read shared session summaries, including branch names
 and any titles you share. Agents may send those details to their model providers. The
 team command doesn’t give them access to your conversation text.
-To let teammates tell when they're on the same work as your bots, choose **Bots’ work and
-protected accounts, by title only** in **Sharing**. It's off until you do.
-It lists what your bots start, helpers included, what you put under a bot, and your sessions on a boundary's accounts
-(*Boundaries*), each with its title, repository, branch, PR, status and activity time. Their
-conversations never open, their emblems aren't shown, and a bot's own conversation, reviews of pull requests and headless runs
-stay off the list. For you to see a teammate's, they choose it on their computer.
+
+**Bots** and **Protected accounts** (your sessions on a boundary's accounts, *Boundaries*) each share
+**Nothing**, as they start, **Titles** or **Everything**:
+
+- **Titles** lets teammates tell when they're on the same work. Each session is listed with its title,
+  repository, branch, PR, status and activity time. Its conversation never opens and its emblem isn't
+  shown. It goes with session titles.
+- **Everything** shares them as your own sessions are, by the choices above: their conversations with
+  **Conversations**, what a bot starts with **Helpers**, and so on.
+
+Bots are each one's current session, what it starts, helpers included, and what you put under it.
+Its earlier sessions, reviews of pull requests and headless runs stay off the list. Protected
+accounts share everything only from a boundary that names this project under **Share with project
+teams** in **Settings › Boundaries**; the others' sessions stay by title, and the row says whose. The
+row shows only when you have a boundary. If you had chosen bots' work and protected accounts by title
+before each had its own, that stays as it was, without the bots' own sessions, until you pick a
+level. For you to see a teammate's, they choose it on their computer.
+
 Personal todo titles and completion remain off unless selected. Approval covers
 existing and future work in those repositories, including new worktrees. A new repository
 matched by a project pattern waits in **Sharing**, marked **New**, until you approve it there. Todo sharing includes unlinked project
-todos. Work linked outside the approved scope, sessions on linked devices, protected accounts
-and bot sessions are excluded, but for the titles that option lists.
+todos. Work linked outside the approved scope and sessions on linked devices are excluded.
 
 Conversation sharing makes **earlier turns too** available to everyone in the team. Codealong
 shows plain prompt and response text. It omits structured tool output, terminal controls,
@@ -8207,8 +8219,8 @@ Downloads, say) opens only on your computer, since its question would come up on
 come straight from your computer while it's online, as conversations do.
 
 **See what each teammate shares** under their name in **Team settings › Members**: how many
-sessions, and which of Sharing's choices are on (titles, conversations, files, helpers, bots' work by
-title, todos). Everyone sees everyone's, yours included, and only you change yours. Each computer
+sessions, and which of Sharing's choices are on (titles, conversations, files, helpers, todos, and bots
+and protected accounts, by title or whole). Everyone sees everyone's, yours included, and only you change yours. Each computer
 says its own while it's online; one that's away shows them as it last said, until Codealong
 restarts. For one on a Codealong before 0.66 it shows how many sessions it shares, and nothing of its
 choices. What you let your own agents do isn't shown.

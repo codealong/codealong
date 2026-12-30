@@ -69,8 +69,9 @@
   (await waitFor(function () { return q('button[aria-label="Team settings"]') || titled('.ca-team button', 'Team settings'); })).click();
   (await waitFor(function () { return titled('.ca-team-settings [role=tab]', 'Sharing'); })).click();
   var sharing = await waitFor('#ca-team-options-sharing:not([hidden])');
-  var opt = all('label', sharing).find(function (l) { return /by title only/.test(l.textContent); }).querySelector('input');
-  check('listing the rest by title is yours to turn on', !opt.checked);
+  var bots = all('.is-amount', sharing).find(function (r) { return r.querySelector('span').textContent === 'Bots'; });
+  var opt = all('[role=radio]', bots).find(function (b) { return b.textContent === 'Titles'; });
+  check('listing bots by title is yours to turn on', opt.getAttribute('aria-checked') === 'false');
   opt.click();
   var seen = function (word) { return all('.ca-share-row', sharing).find(function (r) { return r.textContent.includes(word); }); };
   await waitFor(function () { return seen('Rotate the staging API keys'); });
@@ -78,6 +79,6 @@
   (await waitFor(function () { var b = titled('#ca-team-options-sharing button', 'Update sharing'); return b && !b.disabled && b; })).click();
   await waitFor(function () { return (window.teamChanges || []).some(function (c) { return c.kind === 'publish'; }); });
   var saved = window.teamChanges.find(function (c) { return c.kind === 'publish'; }).options;
-  check('and sharing it saves the choice beside the rest', saved.titlesOnly === true && saved.conversations === true && saved.helpers === true, JSON.stringify(saved));
+  check('and sharing it saves the choice beside the rest', saved.bots === 'titles' && saved.conversations === true && saved.helpers === true, JSON.stringify(saved));
   done();
 })().catch(stopped);

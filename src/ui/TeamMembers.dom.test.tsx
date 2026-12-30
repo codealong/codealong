@@ -29,7 +29,7 @@ function settings(over: Partial<TeamView>) {
 describe('what each member shares, in Team settings', () => {
   const session = (id: string) => ({ id, title: 'Retry failed charges', status: 'idle', at: 1, conversation: true });
   const tree = (id: string, ...sessions: string[]) => ({ id, repo: 'northwind/shop', branch: 'main', pr: null, sessions: sessions.map(session) });
-  const choices = { activity: true, titles: true, conversations: true, files: false, helpers: true, titlesOnly: false, todos: false };
+  const choices = { activity: true, titles: true, conversations: true, files: false, helpers: true, titlesOnly: true, bots: 'titles', protected: 'off', todos: false };
   const at = (member: string, sessions: ReturnType<typeof tree>[], presence = {}) => ({ member, presence: { looking: null, typing: false, ...presence }, feed: { worktrees: sessions, todos: [] } });
   /** Members, as `says` has Sam's computer: online, or as it last was (`cached`). */
   function members(over: Partial<Record<'active' | 'cached', unknown[]>>) {
@@ -42,7 +42,7 @@ describe('what each member shares, in Team settings', () => {
     const says = members({ active: [at('sam', [tree('a', 's1', 's2'), tree('b', 's1')], { shares: choices })] });
     expect(says.querySelector('span')?.textContent).toBe('Shares 2 sessions');
     expect([...says.querySelectorAll('li')].map((l) => l.getAttribute('aria-label'))).toEqual([
-      'Titles: shared', 'Bots’ work: not shared', 'Conversations: shared', 'Files: not shared', 'Helpers: shared', 'Todos: not shared',
+      'Session titles and emblems: shared', 'Conversations: shared', 'Pictures and files: not shared', 'Helpers: shared', 'Todos: not shared', 'Bots: by title only', 'Protected accounts: not shared',
     ]);
   });
 

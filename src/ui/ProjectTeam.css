@@ -190,7 +190,7 @@
 .ca-team-settings .ca-team-start, .ca-team-picker.ca-dialog { overflow: auto; }
 /* A team's settings are one size whichever tab shows, so the tabs stay where they are; each tab
    scrolls under them. */
-.ca-team-settings.is-joined { width: min(880px, 100%); height: min(736px, calc(100vh - 48px)); }
+.ca-team-settings.is-joined { width: min(880px, 100%); height: min(788px, calc(100vh - 48px)); }
 .ca-team-settings .ca-team-members { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: var(--space-2); }
 .ca-team-members > .ca-tabs { flex: none; padding-inline: var(--space-5); }
 .ca-team-members > [role="tabpanel"]:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
