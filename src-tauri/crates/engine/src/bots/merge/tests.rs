@@ -61,8 +61,8 @@ fn as_the_bot_asks_github_says_what_it_merges_and_the_bot_hears_what_it_cant() {
     // Through a queue, the queue picks the method, whatever the bot said.
     let queued = offer(&asked_for(), &MergeBox { queue: true, ..ready() }).unwrap();
     assert_eq!((queued.method, queued.queue), (None, true));
-    assert_eq!(described(&queued), "Codealong adds northwind/web#12 “Add teams” at 1a2b3c4 to its merge queue under your GitHub sign-in, picked in Codealong on the bot's machine.");
-    assert_eq!(described(&m), "Codealong squash-merges northwind/web#12 “Add teams” at 1a2b3c4 under your GitHub sign-in, picked in Codealong on the bot's machine.");
+    assert_eq!(described(&queued), "Codealong adds northwind/web#12 “Add teams” at 1a2b3c4 to its merge queue under your GitHub sign-in, picked in Codealong on the bot's machine or on your phone.");
+    assert_eq!(described(&m), "Codealong squash-merges northwind/web#12 “Add teams” at 1a2b3c4 under your GitHub sign-in, picked in Codealong on the bot's machine or on your phone.");
 }
 
 fn question(options: &[&str], multi: bool) -> Question {

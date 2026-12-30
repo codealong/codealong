@@ -9,7 +9,8 @@
 //!   that merges through a queue picks the method itself, and the choice adds the PR to the queue.
 //!   The title is GitHub's, and the choice's description becomes Codealong's words for what it
 //!   does (`described`), which a device that doesn't know a merge shows in its place.
-//! - At your click (`pick_in`; calls.rs `bot_merge`, refused to an agent's session), or your word for it
+//! - At your click (`pick_in`; calls.rs `bot_merge`, refused to an agent's session), your tap on your
+//!   phone (actions/bots.rs `bot_ask_merge`), or your word for it
 //!   on a talk with your queue, with its time to stop it over (call/queue.rs), GitHub is
 //!   asked again, not a kept board, and it merges only while the PR is open, not a draft, at that
 //!   head, with no changes asked for and no review still required, its required checks passed
@@ -164,7 +165,7 @@ pub fn described(m: &AskMerge) -> String {
         _ => "merges",
     };
     let into = if m.queue { " to its merge queue" } else { "" };
-    format!("Codealong {what} {} “{}” at {}{into} under your GitHub sign-in, picked in Codealong on the bot's machine.", m.key(), m.title, short(&m.head))
+    format!("Codealong {what} {} “{}” at {}{into} under your GitHub sign-in, picked in Codealong on the bot's machine or on your phone.", m.key(), m.title, short(&m.head))
 }
 
 /// What the bot is told as its ask goes: what its merge's choice does once picked.
@@ -364,7 +365,7 @@ pub fn refuses_answer(bot: &str, asked: &voice::OpenAsk, answers: &BTreeMap<Stri
         .values()
         .flatten()
         .any(|v| v.trim() == m.option)
-        .then(|| format!("“{}” merges {}: it's picked on the ask's own card in Codealong on the bot's machine, which merges it as you. Nothing else picks it.", m.option, m.key()))
+        .then(|| format!("“{}” merges {}: it's picked on the ask's own card in Codealong, on the bot's machine or on your phone, which merges it as you. Nothing else picks it.", m.option, m.key()))
 }
 
 /// What a click came to, as the window that asked shows it.

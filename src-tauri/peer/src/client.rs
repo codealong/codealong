@@ -520,6 +520,12 @@ impl Client {
         self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_ASKS))
     }
 
+    /// Whether `device` merges the PR a bot's ask offers from here (`proto::PHONE_MERGES`): not while it's
+    /// away.
+    pub fn takes_merges(&self, device: &str) -> bool {
+        self.0.lock().conns.iter().any(|(key, c)| (key == device || short_of(key) == device) && c.knows.iter().any(|k| k == proto::PHONE_MERGES))
+    }
+
     /// Whether `device` can talk with you about everything that waits on you (`proto::QUEUE_TALK`): a
     /// call to `calls::QUEUE` there.
     pub fn talks_queue(&self, device: &str) -> bool {
@@ -910,22 +916,22 @@ impl Client {
     /// Posts `text`, your answers to `questions` that `pr` (`owner/name#12`) asks you, as your comment
     /// on it through `device`'s `gh`, and puts them away there.
     pub fn pr_answer(&self, device: &str, pr: &str, questions: &[String], text: &str) -> std::result::Result<(), String> {
-        self.asks_taken(device, "to answer what a pull request asks from here")?;
+        self.taken(device, proto::PHONE_ASKS, "to answer what a pull request asks from here")?;
         self.ask(device, api::PR_ANSWER, of(params::PrAnswer { pr: pr.into(), questions: questions.to_vec(), text: text.into() }), PR_WAIT).map(|_| ())
     }
 
     /// Puts `questions` that `pr` asks you away on `device`, telling nobody.
     pub fn pr_questions_away(&self, device: &str, pr: &str, questions: &[String]) -> std::result::Result<(), String> {
-        self.asks_taken(device, "to put a pull request's questions away from here")?;
+        self.taken(device, proto::PHONE_ASKS, "to put a pull request's questions away from here")?;
         self.ask(device, api::PR_QUESTIONS_AWAY, of(params::PrQuestionsAway { pr: pr.into(), questions: questions.to_vec() }), ACT_WAIT).map(|_| ())
     }
 
-    /// Why a connected `device` isn't asked what takes `proto::PHONE_ASKS`: it's from before. One
-    /// that's away or not linked is left to `ask` to say so.
-    fn asks_taken(&self, device: &str, to: &str) -> std::result::Result<(), String> {
+    /// Why a connected `device` isn't asked what takes `word`: it's from before. One that's away or not
+    /// linked is left to `ask` to say so.
+    fn taken(&self, device: &str, word: &str, to: &str) -> std::result::Result<(), String> {
         let st = self.0.lock();
         match st.conns.iter().find(|(key, _)| *key == device || short_of(key) == device) {
-            Some((_, c)) if !c.knows.iter().any(|k| k == proto::PHONE_ASKS) => Err(format!("Update Codealong on {} {to}.", c.name)),
+            Some((_, c)) if !c.knows.iter().any(|k| k == word) => Err(format!("Update Codealong on {} {to}.", c.name)),
             _ => Ok(()),
         }
     }
@@ -1235,8 +1241,16 @@ impl Client {
     /// Archives `keys` (sessions there) of those bot `bot`'s open ask `ask_id` on `device` offers, at
     /// your tap. Says what was archived and what was kept open; refused when nothing could be.
     pub fn bot_ask_archive(&self, device: &str, bot: &str, ask_id: &str, keys: &[String]) -> std::result::Result<api::BotChanged, String> {
-        self.asks_taken(device, "to archive what its bots offer from here")?;
+        self.taken(device, proto::PHONE_ASKS, "to archive what its bots offer from here")?;
         read(self.ask(device, api::BOT_ASK_ARCHIVE, of(params::BotAskArchive { bot: bot.into(), ask_id: ask_id.into(), keys: keys.to_vec() }), ARCHIVE_WAIT)?)
+    }
+
+    /// Merges the PR bot `bot`'s open ask `ask_id` on `device` offers, shown at commit `head`, or puts it in
+    /// its queue, at your tap. Says what came of it; refused, with why, where GitHub's rules don't let it
+    /// or it has moved on, the ask left open.
+    pub fn bot_ask_merge(&self, device: &str, bot: &str, ask_id: &str, head: &str) -> std::result::Result<api::BotChanged, String> {
+        self.taken(device, proto::PHONE_MERGES, "to merge what its bots ask about from here")?;
+        read(self.ask(device, api::BOT_ASK_MERGE, of(params::BotAskMerge { bot: bot.into(), ask_id: ask_id.into(), head: head.into() }), PR_WAIT)?)
     }
 
     fn side_told(&self, hex: &str, key: &str) -> u64 {
@@ -1740,7 +1754,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::PHONE_NOTICES | proto::PHONE_ASKS | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS | proto::BOT_ARCHIVE)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::PHONE_NOTICES | proto::PHONE_ASKS | proto::PHONE_MERGES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS | proto::BOT_ARCHIVE)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1850,6 +1864,11 @@ mod tests {
         assert!(client.pr_questions_away(&mini, "northwind/web#12", &[]).unwrap_err().starts_with("Update Codealong on Mini"));
         on(proto::PHONE_ASKS);
         assert!(client.takes_asks(&mini));
+        // One that takes those can be from before it merged what a bot's ask offers.
+        let refused = client.bot_ask_merge(&mini, "b-1", "ask-a", "1a2b3c4d").unwrap_err();
+        assert!(!client.takes_merges(&mini) && refused == "Update Codealong on Mini to merge what its bots ask about from here.", "{refused}");
+        on(proto::PHONE_MERGES);
+        assert!(client.takes_merges(&mini));
         on(proto::PHONE_EARS);
         assert!(client.takes_ears(&mini));
         assert!(!ask(api::EAR_START, "l-1", "claude:claude:a"), "it was never asked for");
@@ -2029,7 +2048,7 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
         assert!(!knows.iter().any(|k| k == proto::TODO_LIST));
         assert!(!knows.iter().any(|k| k == proto::MAC_ACCEPT_ALL));
-        assert!(!knows.iter().any(|k| k == proto::BOT_ARCHIVE || k == proto::PHONE_ASKS));
+        assert!(!knows.iter().any(|k| k == proto::BOT_ARCHIVE || k == proto::PHONE_ASKS || k == proto::PHONE_MERGES));
         assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS || k == proto::MAC_CALLS), "a phone can't be called");
         assert!(!knows.iter().any(|k| k == proto::PHONE_NOTICES), "nor told where another takes notifications");
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));

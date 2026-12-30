@@ -558,7 +558,7 @@ If you can't verify both, stop and say why.
   or `--rebase`, never `--auto` or `--admin`) and report the result.
 - With a merge queue, put `merge` on one option of a single question in `--file` or the MCP `ask`
   tool, as in `{"label": "Queue it", "merge": {"pr": "northwind/web#12", "head": "<sha>"}}`.
-  Your user's click on the bot's machine queues just that commit through Codealong. The queue
+  Your user's click, on the bot's machine or on their phone, queues just that commit through Codealong. The queue
   picks the method. Never run `gh pr merge` there as it can enable auto-merge for later pushes.
 - To offer one-click archiving of finished idle sessions (a bot never archives sessions directly),
   put `archive` on one option of a single question in `--file` or the MCP `ask` tool, as in

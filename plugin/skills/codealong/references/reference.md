@@ -3734,14 +3734,14 @@ Options:
           Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask`
           schema (`title`, `text`, `questions`, `about`, `for`). For a merge queue, put
           `"merge": {"pr": "owner/name#12", "head": "<sha>"}` on one option of a single
-          question. Your user's click on the bot's machine queues just that commit under
-          their GitHub sign-in. Otherwise omit `merge` for a plain answer from any
-          device. An explicit merge card for a direct merge also takes `"method":
-          "merge|squash|rebase"`. To offer one-click archiving of finished idle
-          sessions, put `"archive": {"sessions": [{"key": "<key>", "reason": "<brief
-          why>"}]}` on one option of a single question alongside a non-archiving option;
-          Codealong verifies each session on click and archives only the ones your user
-          keeps checked
+          question. Your user's click, on the bot's machine or on their phone, queues
+          just that commit under their GitHub sign-in. Otherwise omit `merge` for a
+          plain answer from any device. An explicit merge card for a direct merge also
+          takes `"method": "merge|squash|rebase"`. To offer one-click archiving of
+          finished idle sessions, put `"archive": {"sessions": [{"key": "<key>",
+          "reason": "<brief why>"}]}` on one option of a single question alongside a
+          non-archiving option; Codealong verifies each session on click and archives
+          only the ones your user keeps checked
 
       --dismiss <ASK_ID>
           Withdraw an open ask by its id (`ask-…`)
