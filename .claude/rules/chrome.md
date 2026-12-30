@@ -129,7 +129,9 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   `Target.getBrowserContexts` lists only contexts a debugger made, never the other profiles', and
   its `defaultBrowserContextId` moves to the profile whose window was opened or used last. For a
   context that isn't the default, `Target.createTarget` and `Storage.getCookies` answer "Failed to
-  find browser context", while tabs there can be attached to and driven. Headless Chrome opens no
+  find browser context", while tabs there can be attached to and driven. A trace started
+  in a tab's session (`Tracing.start`, with chrome-devtools-mcp's categories) had nothing of a tab
+  as busy in the other profile, so the gate passes it on. Headless Chrome opens no
   second profile (`--profile-directory` to a running one fails on its `SingletonLock`), so testing
   two takes windows: `devtools/gate/link/tests.rs` `a_real_chrome_shows_a_session_its_own_profile_alone`.
 - `--autoConnect` with `--userDataDir=<folder>` reads `DevToolsActivePort` from that folder

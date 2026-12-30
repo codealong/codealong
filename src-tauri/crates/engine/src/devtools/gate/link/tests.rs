@@ -125,6 +125,17 @@ fn what_was_found_out_goes_with_the_chrome_it_was_found_in() {
     assert_eq!(kept(&outside(&fake), &at).len(), 2);
 }
 
+/// A profile closed and opened again while Chrome runs has another context than the one kept.
+#[test]
+fn a_profile_opened_again_is_found_out_again() {
+    let fake = fake("gate-link-reopened");
+    let at = address(&fake.data).unwrap();
+    let gone = Contexts { at, contexts: BTreeMap::from([("GONE".to_string(), "Default".to_string())]) };
+    crate::store::save(&fake.data.join("browser-contexts.json"), &gone).unwrap();
+    assert_eq!(targets(fake.link(home()).endpoint()).unwrap(), ["t2"]);
+    assert_eq!(fake.opened.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn says_why_a_connection_couldnt_be_made() {
     let fake = fake("gate-link-shut");
@@ -139,9 +150,16 @@ fn says_why_a_connection_couldnt_be_made() {
     assert_eq!(targets(&format!("{port}/devtools/browser/guess")), None);
     assert_eq!((link.take_trouble(), fake.versions.load(Ordering::SeqCst)), (None, 0));
     // Chrome closed, or not taking debugging connections.
-    std::fs::remove_file(fake.data.join("DevToolsActivePort")).unwrap();
+    let port = fake.data.join("DevToolsActivePort");
+    let taking = std::fs::read(&port).unwrap();
+    std::fs::remove_file(&port).unwrap();
     assert_eq!(targets(link.endpoint()), None);
     assert!(link.take_trouble().unwrap().contains("chrome://inspect/#remote-debugging"));
+    // One it got over before anyone asked isn't said of what goes wrong later.
+    assert_eq!(targets(link.endpoint()), None);
+    std::fs::write(&port, taking).unwrap();
+    assert_eq!(targets(link.endpoint()).unwrap(), ["t2"]);
+    assert_eq!(link.take_trouble(), None);
 }
 
 /// A real Chrome with two profiles, driven by the real chrome-devtools-mcp behind the gate: a

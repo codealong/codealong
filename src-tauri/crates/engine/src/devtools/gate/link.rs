@@ -59,7 +59,14 @@ struct Contexts {
 /// it's told (`take_trouble`).
 pub struct Link {
     endpoint: String,
-    trouble: Arc<Mutex<Option<String>>>,
+    trouble: Trouble,
+}
+
+/// Why the last connection to Chrome couldn't be made; none once one was.
+type Trouble = Arc<Mutex<Option<String>>>;
+
+fn tell(trouble: &Trouble, why: Option<String>) {
+    *trouble.lock().unwrap_or_else(|e| e.into_inner()) = why;
 }
 
 impl Link {
@@ -70,7 +77,7 @@ impl Link {
         let path = format!("/devtools/browser/{}", crate::terminal_runner::new_token());
         let endpoint = format!("ws://{}{path}", listener.local_addr()?);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
-        let trouble: Arc<Mutex<Option<String>>> = Arc::default();
+        let trouble = Trouble::default();
         let told = trouble.clone();
         std::thread::spawn(move || rt.block_on(accept(listener, path, Arc::new(outside), told)));
         Ok(Link { endpoint, trouble })
@@ -87,7 +94,7 @@ impl Link {
     }
 }
 
-async fn accept(listener: std::net::TcpListener, path: String, outside: Arc<Outside>, trouble: Arc<Mutex<Option<String>>>) {
+async fn accept(listener: std::net::TcpListener, path: String, outside: Arc<Outside>, trouble: Trouble) {
     let Ok(listener) = TcpListener::from_std(listener) else { return };
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -95,11 +102,7 @@ async fn accept(listener: std::net::TcpListener, path: String, outside: Arc<Outs
             continue;
         };
         let (path, outside, trouble) = (path.clone(), outside.clone(), trouble.clone());
-        tokio::spawn(async move {
-            if let Err(why) = serve(stream, &path, outside).await {
-                *trouble.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
-            }
-        });
+        tokio::spawn(async move { serve(stream, &path, outside, &trouble).await });
     }
 }
 
@@ -134,28 +137,30 @@ async fn hear_out(stream: &mut TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
-/// One connection of chrome-devtools-mcp's, to its end. Fails when Chrome couldn't be connected to
-/// for it.
-async fn serve(mut stream: TcpStream, path: &str, outside: Arc<Outside>) -> Result<(), String> {
+/// One connection of chrome-devtools-mcp's, to its end. Where Chrome couldn't be connected to for
+/// it, `trouble` says why before it's turned away: what it makes of that is said with the reason.
+async fn serve(mut stream: TcpStream, path: &str, outside: Arc<Outside>, trouble: &Trouble) {
     if !asks_for(&stream, path).await {
-        return Ok(());
+        return;
     }
-    let made = connect(&outside).await;
-    let (mut chrome, at, reach, known) = match made {
-        Ok(made) => made,
+    let (mut chrome, at, reach, known) = match connect(&outside).await {
+        Ok(made) => {
+            tell(trouble, None);
+            made
+        }
         Err(why) => {
+            tell(trouble, Some(why));
             // Closed with its request unread, the connection is reset, and the answer with it.
             let _ = tokio::time::timeout(Duration::from_secs(2), hear_out(&mut stream)).await;
             let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
-            return Err(why);
+            return;
         }
     };
-    let Ok((_, client)) = ServerBuilder::new().config(framing()).limits(Limits::unlimited()).accept(stream).await else { return Ok(()) };
+    let Ok((_, client)) = ServerBuilder::new().config(framing()).limits(Limits::unlimited()).accept(stream).await else { return };
     let gate = Gate::new(reach.clone(), known);
     // However it ends, both ends close: chrome-devtools-mcp connects again at its next call.
     let _ = pass(client, &mut chrome, gate, &reach, &at, &outside).await;
     let _ = chrome.close().await;
-    Ok(())
 }
 
 /// Connects to Chrome, and finds out which context each of the session's profiles is in.
@@ -310,7 +315,9 @@ fn opened(v: &Value, token: &str) -> Option<(String, String)> {
 }
 
 /// Finds out the contexts of the session's profiles that Chrome has a window of and that aren't
-/// known yet. A profile that couldn't be found out stays hidden until the session opens a tab in it.
+/// known yet: one whose windows were all closed and opened again has another context, so it's known
+/// only by one that's there now. A profile that couldn't be found out stays hidden until the session
+/// opens a tab in it.
 async fn find_out(chrome: &mut Chrome, reach: &Reach, known: &mut BTreeMap<String, String>, outside: &Arc<Outside>) -> Result<(), String> {
     let mut talk = Talk { chrome, next: 0, events: Vec::new() };
     let contexts = talk.ask("Target.getBrowserContexts", json!({}), None).await?;
@@ -319,9 +326,11 @@ async fn find_out(chrome: &mut Chrome, reach: &Reach, known: &mut BTreeMap<Strin
             known.insert(default.to_string(), dir);
         }
     }
+    let targets = talk.ask("Target.getTargets", json!({}), None).await?;
+    let there: Vec<&str> = targets["targetInfos"].as_array().into_iter().flatten().filter_map(|t| t["browserContextId"].as_str()).collect();
     let open = crate::chrome::active_profiles_in(&outside.data).unwrap_or_default();
     for dir in reach.profiles.iter().filter(|d| open.contains(d)) {
-        if known.values().any(|k| k == dir) {
+        if known.iter().any(|(context, k)| k == dir && there.contains(&context.as_str())) {
             continue;
         }
         if let Some(context) = talk.context_of(dir, outside).await? {
