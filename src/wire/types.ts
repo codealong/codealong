@@ -8229,6 +8229,7 @@ activity: boolean, titles: boolean, conversations: boolean, files: boolean, help
 /**
  * Legacy flag kept populated for older peers: true when bots or protected accounts share at
  * least titles.
+ * Retire once every team peer reads `bots` and `protected` instead of `titlesOnly`.
  */
 titlesOnly: boolean, 
 /**

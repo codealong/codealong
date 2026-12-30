@@ -2,6 +2,7 @@
 
 import { useContext, useRef, useState } from 'react';
 import { saveProjectPicture, setReusable } from '../../api';
+import { withProjectRenamed } from '../../boundary';
 import { choices, decisionsOf, forProject } from '../../decisions';
 import { worktreeName } from '../../lanes';
 import { keysIn, platform } from '../../platform';
@@ -250,9 +251,9 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, bot
     }
   };
 
-  const commit = async (projects: ProjectCfg[]) => {
+  const commit = async (projects: ProjectCfg[], boundaries = cfg.boundaries) => {
     setBusy(true);
-    const ok = await onSave({ ...cfg, projects });
+    const ok = await onSave(boundaries === cfg.boundaries ? { ...cfg, projects } : { ...cfg, projects, boundaries });
     setBusy(false);
     return ok;
   };
@@ -261,11 +262,15 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, bot
     if (!draft || busy) return;
     const entry = projectOf(draft, cfg.projects.find((p) => p.name === draft.original));
     const next = draft.original ? cfg.projects.map((p) => (p.name === draft.original ? entry : p)) : [...cfg.projects, entry];
-    if (await commit(next)) setDraft(null);
+    const boundaries = draft.original && draft.original !== entry.name && cfg.boundaries
+      ? withProjectRenamed(cfg.boundaries, draft.original, entry.name)
+      : cfg.boundaries;
+    if (await commit(next, boundaries)) setDraft(null);
   };
 
   const remove = async (name: string) => {
-    if (await commit(cfg.projects.filter((p) => p.name !== name))) setRemoving(null);
+    const boundaries = cfg.boundaries ? withProjectRenamed(cfg.boundaries, name, null) : cfg.boundaries;
+    if (await commit(cfg.projects.filter((p) => p.name !== name), boundaries)) setRemoving(null);
   };
 
   const form = draft && (

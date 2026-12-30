@@ -75,6 +75,8 @@ pub struct PublishOptions {
 impl PublishOptions {
     /// Effective bot sharing level, carrying over legacy `titles_only = true` as `Titles` alone.
     pub fn bot_level(&self) -> ShareLevel {
+        // Retire once saved project-sharing.json files from builds without explicit bots/protected
+        // levels have been re-saved.
         let level = self.bots.unwrap_or(if self.titles_only { ShareLevel::Titles } else { ShareLevel::Off });
         match level {
             ShareLevel::Off => ShareLevel::Off,
@@ -88,6 +90,8 @@ impl PublishOptions {
     /// Effective protected-account sharing level, carrying over legacy `titles_only = true` as
     /// `Titles` alone.
     pub fn protected_level(&self) -> ShareLevel {
+        // Retire once saved project-sharing.json files from builds without explicit bots/protected
+        // levels have been re-saved.
         let level = self.protected.unwrap_or(if self.titles_only { ShareLevel::Titles } else { ShareLevel::Off });
         match level {
             ShareLevel::Off => ShareLevel::Off,
@@ -340,6 +344,7 @@ impl Publication {
             }
             false
         };
+        let list_own_bots = self.options.bots.is_some() && bots != ShareLevel::Off;
         let forked = |s: &Session| s.origin.as_ref().is_some_and(|o| o.how != crate::model::OriginHow::Started);
         board.lanes.iter().filter(|l| self.includes(l)).flat_map(|l| &l.sessions)
             .filter(|s| !outside.contains(&s.key) && !s.headless && !forked(s) && s.helper.as_ref().is_none_or(|h| h.pr.is_none()))
@@ -349,7 +354,7 @@ impl Publication {
                 (bot_work || in_boundary)
                     && (!bot_work || bots != ShareLevel::Off)
                     && (!in_boundary || protected != ShareLevel::Off)
-                    && self.works_here(cfg, board, s, bots != ShareLevel::Off)
+                    && self.works_here(cfg, board, s, list_own_bots)
             })
             .map(|s| s.key.as_str()).collect()
     }
@@ -827,7 +832,7 @@ mod tests {
         p.options = PublishOptions { activity: true, titles: true, conversations: true, helpers: true, todos: true, ..Default::default() };
         let titled = |id: &str| Session { title: format!("Work {id}"), ..session(id) };
         let from = |id: &str, parent: &str, how: OriginHow| Session { origin: Some(SessionOrigin { key: parent.into(), how }), helper: Some(Helper { parent: Some(parent.into()), ..Default::default() }), ..titled(id) };
-        let bot = Session { bot: Some(SessionBot { id: "b".into(), ..Default::default() }), ..titled("bot") };
+        let bot = Session { bot: Some(SessionBot { id: "b".into(), current: true, ..Default::default() }), ..titled("bot") };
         let mut review = from("review", "bot", OriginHow::Started);
         review.helper = Some(Helper { pr: Some("test/r#7".into()), ..Default::default() });
         let started = Session { helper: None, ..from("started", "bot", OriginHow::Started) };
@@ -932,8 +937,9 @@ mod tests {
         ];
         b.todos.push(Todo { project: "P".into(), title: "Protected todo".into(), sessions: vec!["protected".into()], ..Todo::default() });
 
-        // Legacy titlesOnly carries over as Titles for both bots (including current bot sessions!)
-        // and protected accounts, never opening conversations.
+        // Legacy titlesOnly (without explicit `bots`) keeps bots' own sessions off the list so
+        // upgrading never publishes more than people approved, while still listing bot helpers
+        // and protected accounts by title alone.
         p.options.titles_only = true;
         let v = p.project_view(&cfg, &b);
         fn listed(v: &Projection) -> BTreeMap<&str, (bool, Option<&str>)> {
@@ -944,9 +950,20 @@ mod tests {
             m
         }
         let legacy = listed(&v);
-        assert!(legacy.contains_key("bot") && legacy.contains_key("open-bot") && !legacy.contains_key("old-bot"), "only current bots: {legacy:?}");
-        assert!(legacy.contains_key("child") && legacy.contains_key("protected") && legacy.contains_key("client") && !legacy.contains_key("review"));
+        assert!(!legacy.contains_key("bot") && !legacy.contains_key("open-bot") && !legacy.contains_key("old-bot"), "legacy titlesOnly excludes bots' own sessions: {legacy:?}");
+        assert!(legacy.contains_key("child") && legacy.contains_key("open-child") && legacy.contains_key("protected") && legacy.contains_key("client") && !legacy.contains_key("review"));
         assert!(legacy.values().all(|(conv, parent)| !conv && parent.is_none()), "legacy titlesOnly never opens conversations");
+        assert!(v.feed.todos.is_empty());
+
+        // Explicitly choosing bots=Titles lists current bot sessions too (still never older
+        // rotations or conversations).
+        p.options.bots = Some(ShareLevel::Titles);
+        p.options.protected = Some(ShareLevel::Titles);
+        let v = p.project_view(&cfg, &b);
+        let explicit_titles = listed(&v);
+        assert!(explicit_titles.contains_key("bot") && explicit_titles.contains_key("open-bot") && !explicit_titles.contains_key("old-bot"), "only current bots: {explicit_titles:?}");
+        assert!(explicit_titles.contains_key("child") && explicit_titles.contains_key("protected") && explicit_titles.contains_key("client") && !explicit_titles.contains_key("review"));
+        assert!(explicit_titles.values().all(|(conv, parent)| !conv && parent.is_none()), "Titles never opens conversations");
         assert!(v.feed.todos.is_empty());
 
         // Setting bots=All, protected=All without share_teams opens open-bot + open-child, while

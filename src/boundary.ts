@@ -74,3 +74,22 @@ export function boundaryWords(names: readonly string[]): string {
   if (names.length === 1) return `the boundary ${names[0]}`;
   return `the boundaries ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
+
+/** `boundaries` with project `from` renamed to `to` in each boundary's `share_teams`, or dropped
+ *  when `to` is null: what renaming or removing a project in Settings › Projects does to them. */
+export function withProjectRenamed(boundaries: BoundaryCfg[], from: string, to: string | null): BoundaryCfg[] {
+  const fromName = from.trim();
+  const toName = to?.trim() || null;
+  return boundaries.map((b) => {
+    const teams = b.share_teams;
+    if (!teams?.some((t) => t.trim() === fromName)) return b;
+    const next: string[] = [];
+    for (const raw of teams) {
+      const t = raw.trim();
+      const mapped = t === fromName ? toName : t;
+      if (mapped && !next.includes(mapped)) next.push(mapped);
+    }
+    const { share_teams: _gone, ...rest } = b;
+    return next.length > 0 ? { ...rest, share_teams: next } : rest;
+  });
+}
