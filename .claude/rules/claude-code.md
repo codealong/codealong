@@ -168,7 +168,7 @@ over all seven. Before changing one of them, read the file that names it below; 
 
   | What ended it | `daemon.log` | `state.json` |
   | --- | --- | --- |
-  | Retired | `bg retire <job>: …`, then `bg settled <job> (done)` | as it was |
+  | Retired | `bg retire <job>: …`, then `bg settled <job> (done)` | `blocked` or `failed` stays; `working` turns `done` |
   | `claude stop <job>` | `bg settled <job> (killed)` | `stopped`; `failed` or `done` stays |
   | `/stop` in the job | `bg settled <job> (done)` | `stopped`; `failed` or `done` stays |
 
