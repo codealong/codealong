@@ -65,7 +65,7 @@ mod tests {
     const KEY: &str = "northwind/shop#12";
 
     fn ask(id: &str, at: i64) -> TeamAsk {
-        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: "Is the retry limit right?".into(), at, card: None, draft: None }
+        TeamAsk { id: id.into(), project: "Northwind".into(), from: "Sam".into(), bot: None, text: "Is the retry limit right?".into(), at, card: None, draft: None, seen_to: false }
     }
 
     fn links(asks: Vec<TeamAsk>) -> PrLinks {

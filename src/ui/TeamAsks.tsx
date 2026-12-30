@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { teamAskReply, teamAsksDone } from '../api';
 import { absolute, ago } from '../format';
-import { askerOf, wordedAsks } from '../prStatus';
+import { askerOf, openAsks, wordedAsks } from '../prStatus';
 import { errorText, type Report } from '../report';
 import type { PrItem, TeamAsk } from '../types';
 import { prIsOpen } from './PrsView';
@@ -48,12 +48,14 @@ export function usePrAsks(pr: PrItem, report: Report, onLeft?: AsksLeft): PrAsks
   }, []);
   useEffect(() => setError(''), [pr.key]);
   const asks = prIsOpen(pr) ? wordedAsks(pr).filter((a) => !away.includes(a.id)) : [];
+  // A card on the PR still waits on you, though it shows elsewhere (PrAsked.tsx).
+  const last = openAsks(pr).filter((a) => !away.includes(a.id)).length === 1;
   const failed = (why: string) => (up.current ? setError(why) : report.error(why));
   const done = (id: string) => {
     setError('');
     setAway((a) => [...a, id]);
     teamAsksDone([id]).then(
-      () => asks.length === 1 && onLeft?.('done'),
+      () => last && onLeft?.('done'),
       (e: unknown) => {
         setAway((a) => a.filter((x) => x !== id));
         failed(errorText(e));
@@ -70,7 +72,7 @@ export function usePrAsks(pr: PrItem, report: Report, onLeft?: AsksLeft): PrAsks
         () => {
           setAway((a) => [...a, ask.id]);
           report.info(`Replied to ${askerOf(ask)} on #${pr.number}.`);
-          if (asks.length === 1 && up.current) onLeft?.('commented on');
+          if (last && up.current) onLeft?.('commented on');
         },
         (e: unknown) => failed(errorText(e)),
       )

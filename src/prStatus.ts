@@ -129,9 +129,14 @@ function reReviewPill(pr: PrFacts): PrPill | null {
 
 const isOpen = (state: PrState) => state !== 'merged' && state !== 'closed';
 
-/** The teammates' agents' questions that wait on you now: not one a bot of yours is still drafting
- *  a reply to (model `TeamAsk::waits`). */
-export const questions = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => (pr.teamAsks ?? []).filter((a) => !a.draft?.holds);
+/** What teammates' agents asked you that nothing's been done about here, in words or on a card: not
+ *  a card a bot of yours has put to you itself. Once the last is answered or put away, the PR has
+ *  nothing of theirs left. */
+export const openAsks = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => (pr.teamAsks ?? []).filter((a) => !a.seenTo);
+
+/** The ones that wait on you now: not one a bot of yours is still drafting a reply to (model
+ *  `TeamAsk::waits`). */
+export const questions = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => openAsks(pr).filter((a) => !a.draft?.holds);
 
 /** Since when a question waits on you: since it was asked, or since your bot was done with it
  *  (model `TeamAsk::since`). */

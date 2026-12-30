@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use super::requests::{asks, intro_of, parts};
 use super::*;
+use crate::model::Board;
 use crate::schedules::Fired;
 
 /// Questions in one card at most, and answers to one: more is a meeting.
@@ -209,26 +210,30 @@ fn settle(local: &mut Local, project: &str, id: &str, answers: Option<&BTreeMap<
     Ok(())
 }
 
+/// The answers that came to what sessions here asked, as `(card, who asked, what they're told)`. None
+/// while the board is loading: a session it doesn't have yet can't be told, and nothing tells it again.
+fn to_tell(local: &Local, board: &Board) -> Vec<(String, String, String)> {
+    if board.loading { return vec![]; }
+    local.rooms.values().flat_map(|r| r.answered_cards(&local.me)).collect()
+}
+
 impl Service {
     /// Tells this computer's sessions the answers that came to what they asked, each once: noted
     /// first, so one that can't be told isn't told twice.
     pub(super) fn team_answers(&self) {
-        let told: Vec<(String, String, String)> = {
+        let board = self.engine.board();
+        let told = {
             let mut state = self.lock();
-            let me = state.local.me.clone();
-            let found: Vec<(String, Vec<(String, String, String)>)> = state.local.rooms.iter().filter(|(_, r)| !r.sent_cards.is_empty()).map(|(p, r)| (p.clone(), r.answered_cards(&me))).filter(|(_, a)| !a.is_empty()).collect();
-            if found.is_empty() { return; }
+            let told = to_tell(&state.local, &board);
+            if told.is_empty() { return; }
             let mut local = state.local.clone();
-            for (project, answered) in &found {
-                let room = local.rooms.get_mut(project).expect("one of the rooms");
-                answered.iter().for_each(|(id, ..)| { room.sent_cards.remove(id); });
-            }
+            local.rooms.values_mut().for_each(|r| r.sent_cards.retain(|id, _| !told.iter().any(|(t, ..)| t == id)));
             if let Err(e) = local.save(&self.path) {
                 eprintln!("Answers to what agents here asked: {e:#}");
                 return;
             }
             state.local = local;
-            found.into_iter().flat_map(|(_, a)| a).collect()
+            told
         };
         for (id, by, text) in told {
             match by.strip_prefix(crate::bots::PREFIX) {
@@ -314,6 +319,23 @@ pub(super) mod tests {
         room.members.push(ProjectMember { id: "a".into(), name: "Alex".into(), comment: true });
         room.direct = vec![asked_by("a", "b", CARD, card)];
         Local { me: "b".into(), rooms: [("Kestrel".to_string(), room)].into(), ..Local::default() }
+    }
+
+    /// Answers that come as the server starts wait for the board to have the session that asked, which
+    /// is told once.
+    #[test]
+    fn answers_wait_for_the_board_to_load() {
+        let mut l = asked(card());
+        settle(&mut l, "Kestrel", CARD, Some(&BTreeMap::new()), None, 2_000).unwrap();
+        // As Alex's computer has it, whose agent asked.
+        let mut room = l.rooms.remove("Kestrel").unwrap();
+        room.direct.append(&mut room.outbox);
+        room.members.push(ProjectMember { id: "b".into(), name: "Sam".into(), comment: true });
+        room.sent_cards.insert(CARD.into(), Sent { by: "claude:claude:asked".into(), to: "b".into(), pr: "northwind/shop#12".into(), at: 1_000 });
+        let l = Local { me: "a".into(), rooms: [("Kestrel".to_string(), room)].into(), ..Local::default() };
+        let told = |loading: bool| to_tell(&l, &Board { loading, ..Board::default() }).into_iter().map(|(_, by, _)| by).collect::<Vec<_>>();
+        assert!(told(true).is_empty());
+        assert_eq!(told(false), ["claude:claude:asked"]);
     }
 
     /// Your comment with a card's answers answers that card: what else the PR asks you waits on.

@@ -24,6 +24,7 @@ import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed } from '../platform';
 import { ASKED, askedDraftKey, askedReply, askingBot } from '../prAsked';
+import { openAsks } from '../prStatus';
 import { setCardHeight } from '../questionsBox';
 import { errorText, type Report } from '../report';
 import type { BotItem, PrItem, PrQuestion, Question } from '../types';
@@ -90,7 +91,7 @@ export function usePrAsked(pr: PrItem, bots: readonly BotItem[] | undefined, onL
     first: !!bot || questions.length > 0,
     ...(questions.length > 0 ? picked : UNPICKED),
     setPicked,
-    left: asked?.from && pr.teamAsks?.length === 1 ? onLeft : undefined,
+    left: asked?.from && openAsks(pr).length === 1 ? onLeft : undefined,
     see: () => {
       seen.add(pr.key);
       setShown((n) => n + 1);

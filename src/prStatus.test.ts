@@ -540,6 +540,8 @@ describe('a teammate’s agent’s question', () => {
   it('has the PR ask you, though GitHub asks nobody and an agent of yours is reviewing it', () => {
     expect(asksYou(pr)).toBe(true);
     expect(asksYou({ ...pr, teamAsks: [] })).toBe(false);
+    // A card your bot put to you itself waits there, not here too.
+    expect(asksYou({ ...pr, teamAsks: [{ ...teamAsks[0], card: { questions: [] }, seenTo: true }] })).toBe(false);
     const held = { ...pr, autoReview: { stage: 'reviewing' as const, head: '309811a', at: 0, rounds: 1, holds: true } };
     expect(heldForAgent(held)).toBe(false);
     expect(heldForAgent({ ...held, teamAsks: undefined })).toBe(true);
