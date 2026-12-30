@@ -2320,8 +2320,9 @@ session_link?: boolean,
  */
 chrome_profiles?: Array<string>, 
 /**
- * Projects whose teams may receive this boundary's shared sessions, dashboard sections,
- * agent PR questions, and shared bot team memory (empty by default: stays inside the boundary).
+ * Projects whose teams may receive this boundary's shared dashboard sections, agent PR
+ * questions, and shared bot team memory (empty by default: stays inside the boundary).
+ * Full session sharing also requires `PublishOptions.protected = ShareLevel::All`.
  */
 share_teams?: Array<string>, };
 

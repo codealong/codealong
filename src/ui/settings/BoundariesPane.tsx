@@ -99,6 +99,8 @@ function BoundaryDialog({
   const emblemValue = emblemProfiles.some((p) => p.id === draft.emblems) ? draft.emblems : '';
   const globalPrivacy: PrivacyLevel = cfg.privacy?.level ?? 'private';
   const privacyProfiles = privacyOptions(globalPrivacy);
+  const knownProjects = new Set(cfg.projects.map((p) => p.name));
+  const unknownTeams = draft.share_teams.filter((p) => !knownProjects.has(p));
   return (
     <Dialog
       lifted
@@ -180,7 +182,7 @@ function BoundaryDialog({
             <ProfileSelect value={draft.privacy} profiles={privacyProfiles} onChange={(p) => setDraft({ ...draft, privacy: p as '' | PrivacyLevel })} />
             <small>Overrides the global privacy check level in Settings › Accounts for accounts in this boundary. Leave on Inherit to follow the global setting.</small>
           </label>
-          {cfg.projects.length > 0 && (
+          {(cfg.projects.length > 0 || unknownTeams.length > 0) && (
             <div className="ca-field">
               <span>Share with project teams</span>
               <small>Allow this boundary’s dashboard sections, agent PR questions and shared bot memory to be shared with the selected projects’ teams.</small>
@@ -188,6 +190,12 @@ function BoundaryDialog({
                 <label key={p.name} className={cx('ca-check', locked && 'is-disabled')}>
                   <CheckBox checked={draft.share_teams.includes(p.name)} disabled={locked} onChange={(on) => toggleTeam(p.name, on)} />
                   <span>{p.name}</span>
+                </label>
+              ))}
+              {unknownTeams.map((name) => (
+                <label key={name} className={cx('ca-check', locked && 'is-disabled')}>
+                  <CheckBox checked disabled={locked} onChange={(on) => toggleTeam(name, on)} />
+                  <span>{name} (not configured)</span>
                 </label>
               ))}
             </div>
@@ -292,7 +300,7 @@ export function BoundariesPane({
                           decisions: b.decisions?.trim() ?? '',
                           emblems: b.emblems?.trim() ?? '',
                           privacy: b.privacy ?? '',
-                          share_teams: [...(b.share_teams ?? [])],
+                          share_teams: (b.share_teams ?? []).map((p) => p.trim()).filter(Boolean),
                         })
                       }
                     >
