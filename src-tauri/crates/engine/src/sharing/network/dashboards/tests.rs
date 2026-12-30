@@ -234,6 +234,16 @@ fn what_stays_here_is_left_out_and_said_before_its_shared() {
 }
 
 #[test]
+fn what_an_incognito_session_wrote_stays() {
+    let cfg = on();
+    let incognito = |key: &str| matches!(session("claude"), Writer::Session { key: of, .. } if of == key);
+    assert_eq!(why_kept(&cfg, &session("claude"), incognito), Some(Why::Incognito));
+    assert_eq!(why_kept(&cfg, &session("claude"), |_| false), None);
+    assert_eq!(why_kept(&cfg, &session("kept"), |_| true), Some(Why::Boundary));
+    assert_eq!(why_kept(&cfg, &Writer::You, |_| true), None);
+}
+
+#[test]
 fn what_a_boundary_group_keeps_stays_however_long_others_go_on_writing_beside_it() {
     let (cfg, (alex, _)) = (on(), team());
     let id = alex.make("Security");
@@ -255,7 +265,7 @@ fn what_a_boundary_group_keeps_stays_however_long_others_go_on_writing_beside_it
         assert!(!text.to_lowercase().contains("secret"), "after {n}: {text}");
     }
     let d = dash::find_in(&alex.dir, &id).unwrap().unwrap();
-    assert!(d.sections.iter().all(|s| s.history.iter().all(|v| !kept_inside(&cfg, &v.written.by))), "no version left says so");
+    assert!(d.sections.iter().all(|s| s.history.iter().all(|v| kept_inside(&cfg, &v.written.by).is_none())), "no version left says so");
     assert!(d.sections.iter().all(|s| stays(&cfg, s) == Some((Why::Boundary, true))));
     // The feed read and written whole again, by one outside, says no more of whose it is than it did.
     let mut feed = d.section("activity").unwrap().body.content.clone();
@@ -278,7 +288,7 @@ fn numbers_and_entries_from_before_each_said_whose_it_is_go_by_the_versions_kept
         s["id"] = "part".into();
         s["history"] = serde_json::json!([part(one, "kept", 1)]);
         let s: Section = serde_json::from_value(s).unwrap();
-        assert_eq!(kept_parts(&cfg, &s), [true, false]);
+        assert_eq!(kept_parts(&cfg, &s), [Some(Why::Boundary), None]);
     }
 }
 

@@ -4951,10 +4951,13 @@ kept from each other, both ways:
   saying why. To an agent in the group every other session is the same, and a bot can't be
   written to. Two agents in one checkout still have to know of it, so `whoami` says how many
   run there that it keeps apart (`othersApart`), not which. A bot that keeps watch over the project
-  isn't told of an incognito session, your team isn't sent it, and it starts under no bot. Your
-  other machines list it by its title and where it is, without its words, as a boundary's are
-  (*Boundaries*), and turn down an agent there that asks for them; one that's asleep or runs an
-  older Codealong goes by what it has.
+  isn't told of an incognito session, and it starts under no bot.
+- **Your team.** It's told nothing of one: not its title, whatever you share, nor a worktree only
+  it works in, nor what it wrote on a dashboard you share. It can't ask a teammate about a PR
+  (`codealong team ask`), and its transcript isn't archived.
+- **Your other machines.** They list it by its title and where it is, for you to find it there,
+  without its words, as a boundary's are (*Boundaries*), and turn down an agent there that asks for
+  them; one that runs an older Codealong shows its agents that title too.
 - **What agents are asked.** The rest is a request. An incognito session is asked, after your first
   prompt, not to look for what other sessions did in the harnesses' own records or with a tool
   that lists other agents, and to leave nothing of its own in a memory they share. The conversation

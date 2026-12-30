@@ -66,6 +66,7 @@ export const STAYS: Record<DashStaysWhy, string> = {
   live: 'live sessions',
   custom: 'custom page',
   boundary: 'written in a boundary',
+  incognito: 'written in an incognito session',
 };
 
 /** A severity as its tag says it, and its tone. */
