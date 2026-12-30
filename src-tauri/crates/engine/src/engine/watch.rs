@@ -485,9 +485,7 @@ impl Engine {
                 continue;
             }
             if p == bots_dir {
-                let before = self.bot_asks.clone();
-                self.load_bot_asks();
-                if self.bot_asks != before {
+                if self.load_bot_asks() {
                     self.mark_dirty("a bot's conversation");
                 }
                 continue;

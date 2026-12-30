@@ -837,6 +837,7 @@ export function SessionsView(props: SessionsViewProps) {
               onToggle={toggleSection('orchestrators')}
               selectedKey={selectedKey}
               drop={dropBotId === NEW_BOT_DROP}
+              now={now}
             />
           ) : (
             <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />

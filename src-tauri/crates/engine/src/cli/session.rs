@@ -800,18 +800,75 @@ pub(super) fn snooze_said(until: Option<i64>) -> String {
     until.map_or_else(|| "Woken.".to_string(), |t| format!("Snoozed until {}.", crate::snoozewhen::words_at(t, now, &crate::schedules::rule::Local)))
 }
 
+/// Resolves `key` for `session snooze`: a bot handle (`bot:<slug>` or `@<short>:bot:<slug>`)
+/// resolves to that bot's current session (locally or on a linked Mac); anything else goes
+/// through `resolve_any_session`.
+fn resolve_snooze_target(c: &mut Client, key: &str) -> Result<String> {
+    let trimmed = key.trim();
+    if let Some((short, rest)) = crate::peerfeed::split_remote(trimmed) {
+        if let Some(slug) = rest.strip_prefix(crate::bots::PREFIX) {
+            let matches = remote_bot_sessions(c.elsewhere(), Some(short), slug);
+            return match matches.as_slice() {
+                [one] => Ok(one.clone()),
+                [] => bail!("There's no bot named {rest} with a live session on @{short}."),
+                _ => bail!("More than one bot matches {trimmed}; give its session key."),
+            };
+        }
+    }
+    if let Some(slug) = trimmed.strip_prefix(crate::bots::PREFIX) {
+        if let Some(item) = crate::bots::find_item(&c.board()?.bots, slug) {
+            return item
+                .session
+                .clone()
+                .ok_or_else(|| anyhow!("{} has no session to snooze right now.", item.bot.name));
+        }
+        let matches = remote_bot_sessions(c.elsewhere(), None, slug);
+        return match matches.as_slice() {
+            [one] => Ok(one.clone()),
+            [] => bail!("There's no bot named {trimmed}."),
+            _ => bail!("More than one bot matches {trimmed}; name its device as @<short>:{trimmed}."),
+        };
+    }
+    resolve_any_session(c, key)
+}
+
+/// Live current sessions of bots on linked devices (`elsewhere`) matching `slug` (by slug, name,
+/// or id) and optionally device `short`.
+fn remote_bot_sessions(elsewhere: &[crate::model::Lane], device: Option<&str>, name: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for lane in elsewhere {
+        if let Some(short) = device {
+            if lane.device.as_ref().map(|d| d.short.as_str()) != Some(short) {
+                continue;
+            }
+        }
+        for s in &lane.sessions {
+            if s.archived || s.visitor.is_some() {
+                continue;
+            }
+            let Some(b) = s.bot.as_ref().filter(|b| b.current) else { continue };
+            let bare_id = crate::peerfeed::split_remote(&b.id).map_or(b.id.as_str(), |(_, id)| id);
+            if b.slug.eq_ignore_ascii_case(name) || b.name.trim().eq_ignore_ascii_case(name) || bare_id == name || b.id == name {
+                if !keys.contains(&s.key) {
+                    keys.push(s.key.clone());
+                }
+            }
+        }
+    }
+    keys
+}
+
 /// `session snooze`: through the app, which keeps snoozes (a board read here would drop it:
 /// `engine::Handle::over`) and brings the session back when its time comes.
 pub(super) fn session_snooze(c: &mut Client, key: &str, when: &SnoozeWhen, json: bool) -> Result<()> {
     if c.app.is_none() {
         bail!("Snoozing needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps the snooze, and brings the session back when it ends.");
     }
-    let key = resolve_any_session(c, key)?;
+    let key = resolve_snooze_target(c, key)?;
     let (until, wake, said) = if when.is_auto() {
-        let board = c.board()?;
-        let (lane, s) = board.session(&key).ok_or_else(|| anyhow!("Codealong doesn't list {key}."))?;
+        let (s, lane) = c.session_anywhere(&key)?.ok_or_else(|| anyhow!("Codealong doesn't list {key}."))?;
         let now = now_ms();
-        let auto = crate::autosnooze::for_session(s, lane.pr.as_ref(), now, &crate::schedules::rule::Local);
+        let auto = crate::autosnooze::for_session(&s, lane.pr.as_ref(), now, &crate::schedules::rule::Local);
         let words = crate::autosnooze::snoozed_words(auto.until, auto.wake, now, &crate::schedules::rule::Local);
         (Some(auto.until), auto.wake, format!("Snoozed until {words} ({}).", auto.why))
     } else {
@@ -1810,5 +1867,21 @@ mod tests {
         session_archive(&mut c, args, true).unwrap();
         assert!(!handle.archived().contains("claude:claude:arch222"), "unarchived session should leave ArchivedIndex");
         assert!(handle.board().session("claude:claude:arch222").is_some(), "unarchived session should return to live Board.lanes");
+    }
+
+    #[test]
+    fn remote_bot_sessions_matches_slug_name_and_device() {
+        let mut spot = session("@mini:claude:claude:s1", true, None);
+        spot.bot = Some(crate::model::SessionBot { id: "@mini:b-spot".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 2, current: true, ..Default::default() });
+        let mut archived = session("@mini:claude:claude:s0", false, None);
+        archived.archived = true;
+        archived.bot = Some(crate::model::SessionBot { id: "@mini:b-spot".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 1, current: false, ..Default::default() });
+        let mut l = lane("@mini:/r/spot", vec![spot, archived]);
+        l.device = Some(crate::model::DeviceTag { short: "mini".into(), name: "Mac mini".into(), color: "purple".into(), online: true, last_seen: None });
+        let elsewhere = vec![l];
+        assert_eq!(remote_bot_sessions(&elsewhere, None, "spotbot"), vec!["@mini:claude:claude:s1"]);
+        assert_eq!(remote_bot_sessions(&elsewhere, Some("mini"), "Spotbot"), vec!["@mini:claude:claude:s1"]);
+        assert_eq!(remote_bot_sessions(&elsewhere, Some("mini"), "b-spot"), vec!["@mini:claude:claude:s1"]);
+        assert!(remote_bot_sessions(&elsewhere, Some("other"), "spotbot").is_empty());
     }
 }

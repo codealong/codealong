@@ -617,7 +617,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   };
   const ownTerminal = can.ownTerminal && { label: can.ownTerminal.has ? 'Show terminal' : 'New terminal', run: can.ownTerminal.run };
   const now = Date.now();
-  const auto = s.archived || s.orchestrator ? undefined : autoSnooze(s, lane.pr, now);
+  const auto = s.archived || keptByOrchestrator(s) || isStandIn(s) ? undefined : autoSnooze(s, lane.pr, now);
   return {
     // One on another device opens on its own Mac (peerfeed.rs `shareable`): Open in main window reads it.
     open: s.openTarget && !(s.hostApp && !s.hostApp.openable) ? { label: openLabel(lane, s, can.terminal), run: () => can.open(lane, s.openTarget) } : undefined,
@@ -671,8 +671,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     askAside,
     // It joins what waits on you rather than leaving it, so a window working through that stays.
     unread: unreadable(s) ? { label: 'Mark as unread', run: () => void unreadAhead([s.key]).catch((e: unknown) => report.error(errorText(e))) } : undefined,
-    // An orchestrator's session leads Sessions on its own, and is quiet unless it asks you
-    // something: pinning or snoozing it would change nothing.
+    // An orchestrator's session leads Sessions on its own: pinning it would change nothing.
     pin: s.archived || s.orchestrator ? undefined : can.pin,
     desktop: !s.archived && can.desktop ? sessionDesktopItem(s, can.desktop, report) : undefined,
     // Kept on the Mac it runs on, so it's first on every device. It joins the top of what waits
@@ -684,7 +683,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // offered first on ⇧⌘H, followed by the manual times.
     snooze: auto ? snoozeMenu([s.key], now, { until: s.snoozedUntil, forRoom: s.snoozedForRoom, wake: s.snoozedWake, auto, onDone: settle('snoozed'), chords: !!can.keys }) : undefined,
     autoSnooze: auto,
-    snoozeUntil: s.archived || s.orchestrator || s.snoozedUntil ? undefined : (until: number) => settle('snoozed')(snoozeAhead([s.key], until)),
+    snoozeUntil: s.archived || keptByOrchestrator(s) || isStandIn(s) || s.snoozedUntil ? undefined : (until: number) => settle('snoozed')(snoozeAhead([s.key], until)),
     // Kept on the Mac it runs on too. Quieted, a turn that ended leaves what waits on you, and a
     // window working through that goes on; one that needs you stays.
     quiet: s.archived
@@ -1119,7 +1118,7 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
               act.catch((e: unknown) => report.error(errorText(e)));
             };
             const menu = snoozeMenu(keysOf(snooze), now, { label: `Snooze ${count(snooze.length, 'session')}`, until: Math.max(0, ...snooze.map((s) => s.snoozedUntil ?? 0)) || null, onDone, chords: !!can.keys });
-            const pairs = picked.filter((p) => !p.session.archived && !p.session.orchestrator);
+            const pairs = picked.filter((p) => !p.session.archived && !keptByOrchestrator(p.session) && !isStandIn(p.session));
             const runAuto = () => onDone(Promise.all(pairs.map((p) => { const a = autoSnooze(p.session, p.lane.pr, now); return snoozeAhead([p.session.key], a.until, false, a.wake === 'room', a.wake); })).then(() => undefined));
             const autoItem = { label: `Auto · Snooze ${count(pairs.length, 'session')}`, run: runAuto, chord: AUTO_SNOOZE_CHORD, auto: true, ...(can.keys ? { accelerator: AUTO_SNOOZE_CHORD } : {}) };
             menu.items.unshift(autoItem, 'separator');

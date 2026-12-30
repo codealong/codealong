@@ -569,6 +569,18 @@ pub fn apply_suggestions(s: &mut Session, suggested: Option<&Suggestions>) {
     s.suggestions = suggested.filter(|g| (!g.replies.is_empty() || !g.picks.is_empty()) && suggestions_hold(s, g)).cloned();
 }
 
+fn apply_snooze_window(s: &mut Session, z: &Snooze, seen_at: i64, now: i64) {
+    if now < z.until {
+        let wake = z.wake_on();
+        s.snoozed_until = Some(z.until);
+        s.snoozed_for_room = wake == Some(SnoozeWake::Room);
+        s.snoozed_wake = wake;
+    } else if seen_at < z.until && matches!(s.status, Status::Idle | Status::Stopped) {
+        s.status = Status::Unread;
+        s.status_since = Some(z.until);
+    }
+}
+
 /// Applies a snooze from Codealong to a session, after its status and Jev's read of it, before
 /// bays and headlines are worked out. Until its time the session carries `snoozed_until`, and the
 /// floating bar and the mark leave it out of Needs you and Your turn. When the time comes it's
@@ -583,15 +595,36 @@ pub fn apply_snooze(s: &mut Session, snooze: Option<&Snooze>, seen_at: i64, now:
     if s.last_prompt_at > z.at || s.archived || snooze_called_back(s, z.at) {
         return;
     }
-    if now < z.until {
-        let wake = z.wake_on();
-        s.snoozed_until = Some(z.until);
-        s.snoozed_for_room = wake == Some(SnoozeWake::Room);
-        s.snoozed_wake = wake;
-    } else if seen_at < z.until && matches!(s.status, Status::Idle | Status::Stopped) {
-        s.status = Status::Unread;
-        s.status_since = Some(z.until);
+    apply_snooze_window(s, z, seen_at, now);
+}
+
+/// Like `apply_snooze`, for a bot's current session, whose snooze belongs to the bot across
+/// session rotations (`bot:<id>`). A session started after `z.at` by a schedule or helper wake
+/// records its standing prompt as `last_prompt_at`, not a prompt from you, so only a message you
+/// wrote to the bot (`you_at`, from `conversation.jsonl`) ends the snooze there; on a session
+/// already running when snoozed, a prompt typed directly in its terminal ends it too.
+pub fn apply_bot_snooze(s: &mut Session, snooze: Option<&Snooze>, seen_at: i64, you_at: Option<i64>, now: i64) {
+    let Some(z) = snooze else { return };
+    let rotated = s.started_at.is_some_and(|st| st > z.at);
+    let prompted = you_at.is_some_and(|t| t > z.at) || (!rotated && s.last_prompt_at > z.at);
+    if prompted || s.archived || snooze_called_back(s, z.at) {
+        return;
     }
+    apply_snooze_window(s, z, seen_at, now);
+}
+
+/// The live session on `board` that a snooze key (`z.key`) applies to: either the session itself,
+/// or for a bot snooze (`bot:<id>`), that bot's current session.
+pub fn snoozed_session<'a>(board: &'a Board, key: &str) -> Option<(&'a Lane, &'a Session)> {
+    if let Some(id) = crate::bots::id_of_stand_in(key) {
+        if let Some(sess) = board.bots.iter().find(|b| b.bot.id == id).and_then(|b| b.session.as_deref()) {
+            if let Some(found) = board.session(sess) {
+                return Some(found);
+            }
+        }
+        return board.lanes.iter().find_map(|l| l.sessions.iter().find(|s| s.bot.as_ref().is_some_and(|b| b.current && b.id == id)).map(|s| (l, s)));
+    }
+    board.session(key)
 }
 
 /// Whether a session snoozed until its account has room (`Snooze::room`) has it again: the usage
@@ -647,7 +680,7 @@ pub fn snoozes_woken(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String>
     let here: Vec<(&Lane, &Session)> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| l.sessions.iter().map(move |s| (l, s))).collect();
     let woke = |z: &Snooze| -> bool {
         let Some(wake) = z.wake_on() else { return false };
-        let Some((lane, s)) = here.iter().find(|(_, s)| s.key == z.key).copied() else { return false };
+        let Some((lane, s)) = snoozed_session(board, &z.key).filter(|(l, _)| l.device.is_none()) else { return false };
         let pr_info = lane
             .pr
             .as_ref()
@@ -682,12 +715,15 @@ pub fn snoozes_woken(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String>
 /// the snooze, and a wait that began before what came in (a call it waits on, from before the
 /// snooze or from the turn it was snoozed in, with a report come in since). It began waiting
 /// when a command it runs stalled (`stalled_since`, its status having begun with the turn), else
-/// when its status did, or where only its record is read, when its turn ended.
+/// when its status did, or where only its record is read, when its turn ended. For a bot's
+/// current session, a new ask posted after `at` (`SessionBot::asked_at`) wakes it too, while
+/// asks already open when snoozed stay quiet until its time.
 pub fn snooze_called_back(s: &Session, at: i64) -> bool {
     let waits = s.stalled_since.or(s.status_since).or(s.turn_ended);
     let from_turn = s.status == Status::Needs && s.input_at.is_some_and(|came| came > at && waits.is_some_and(|w| w >= came));
     let held_message = s.status == Status::Needs && s.need() == Some(Need::Message) && s.status_since.is_some_and(|w| w > at);
-    from_turn || held_message
+    let bot_ask = s.bot.as_ref().filter(|b| b.current).and_then(|b| b.asked_at).is_some_and(|w| w > at);
+    from_turn || held_message || bot_ask
 }
 
 /// How long an agent's word that its work is urgent lasts, and how long your clearing it holds
@@ -3073,5 +3109,81 @@ mod tests {
         apply_waiting_helpers(&mut chain, &[]);
         assert_eq!(chain[1].waiting_helpers, Some(WaitingHelpers { working: 1, waiting: 0, since: NOW - 5 * MIN }));
         assert_eq!(chain[0].waiting_helpers, Some(WaitingHelpers { working: 1, waiting: 0, since: NOW - 5 * MIN }));
+    }
+
+    #[test]
+    fn a_bot_snooze_survives_rotation_and_wakes_on_your_message_or_a_new_ask() {
+        const MIN: i64 = 60_000;
+        let z = Snooze { key: "bot:b-1".into(), at: NOW - 10 * MIN, until: NOW + 50 * MIN, room: false, wake: None };
+        let bot = |asked_at: Option<i64>| Some(SessionBot { id: "b-1".into(), slug: "spotbot".into(), name: "Spotbot".into(), n: 2, current: true, asked_at, ..Default::default() });
+        let base = Session {
+            status: Status::Needs,
+            status_since: Some(NOW - 30 * MIN),
+            started_at: Some(NOW - 60 * MIN),
+            last_prompt_at: NOW - 40 * MIN,
+            bot: bot(Some(NOW - 30 * MIN)),
+            ..crate::fixtures::session("s1")
+        };
+
+        // An existing open ask (from before the snooze) stays snoozed.
+        let mut s = base.clone();
+        apply_bot_snooze(&mut s, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
+        assert_eq!(s.snoozed_until, Some(z.until));
+
+        // Rotating to a new session started by a schedule/helper after z.at puts the standing prompt
+        // as last_prompt_at > z.at, which must NOT cancel the bot's snooze.
+        let mut rotated = Session {
+            started_at: Some(NOW - 5 * MIN),
+            last_prompt_at: NOW - 5 * MIN,
+            ..crate::fixtures::session("s2")
+        };
+        rotated.status = Status::Needs;
+        rotated.status_since = Some(NOW - 30 * MIN);
+        rotated.bot = bot(Some(NOW - 30 * MIN));
+        apply_bot_snooze(&mut rotated, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
+        assert_eq!(rotated.snoozed_until, Some(z.until), "rotated session keeps the bot's snooze");
+
+        // Writing to or answering the bot (you_at > z.at) ends the snooze even on a rotated session.
+        let mut answered = rotated.clone();
+        answered.snoozed_until = None;
+        apply_bot_snooze(&mut answered, Some(&z), 0, Some(NOW - 2 * MIN), NOW);
+        assert_eq!(answered.snoozed_until, None);
+
+        // Prompting the pre-rotation session directly in its terminal also ends the snooze.
+        let mut direct = Session { last_prompt_at: NOW - 2 * MIN, ..base.clone() };
+        apply_bot_snooze(&mut direct, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
+        assert_eq!(direct.snoozed_until, None);
+
+        // A brand-new ask posted after z.at wakes the snoozed bot, both between turns and mid-turn.
+        let mut new_ask = Session { bot: bot(Some(NOW - 2 * MIN)), ..base.clone() };
+        assert!(snooze_called_back(&new_ask, z.at));
+        apply_bot_snooze(&mut new_ask, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
+        assert_eq!(new_ask.snoozed_until, None);
+
+        let mut midturn_new_ask = Session { status: Status::Working, bot: bot(Some(NOW - 2 * MIN)), ..base.clone() };
+        assert!(snooze_called_back(&midturn_new_ask, z.at));
+        apply_bot_snooze(&mut midturn_new_ask, Some(&z), 0, Some(NOW - 40 * MIN), NOW);
+        assert_eq!(midturn_new_ask.snoozed_until, None);
+
+        // Expired bot snooze wakes an idle bot as Unread unless seen since z.until.
+        let mut idle = Session { status: Status::Idle, bot: bot(None), ..base.clone() };
+        apply_bot_snooze(&mut idle, Some(&z), NOW - 20 * MIN, None, z.until + MIN);
+        assert_eq!((idle.status, idle.status_since), (Status::Unread, Some(z.until)));
+        let mut already_seen = Session { status: Status::Idle, bot: bot(None), ..base };
+        apply_bot_snooze(&mut already_seen, Some(&z), z.until + MIN, None, z.until + 2 * MIN);
+        assert_eq!(already_seen.status, Status::Idle);
+
+        // Event-driven wakeups (`snoozes_woken`) resolve `bot:<id>` to the bot's current session.
+        let mut done_turn = Session {
+            status: Status::Idle,
+            turn_ended: Some(NOW - MIN),
+            last_activity: NOW - MIN,
+            bot: bot(None),
+            ..crate::fixtures::session("s1")
+        };
+        done_turn.key = "claude:claude:s1".into();
+        let b = Board { lanes: vec![crate::fixtures::lane("/r", vec![done_turn])], ..Board::default() };
+        let z_turn = Snooze { key: "bot:b-1".into(), at: NOW - 10 * MIN, until: NOW + 20 * MIN, room: false, wake: Some(SnoozeWake::TurnDone) };
+        assert_eq!(snoozes_woken(&b, &[z_turn], NOW), vec!["bot:b-1".to_string()]);
     }
 }
