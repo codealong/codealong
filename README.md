@@ -795,7 +795,7 @@ From any app (change them in Settings › General):
 | ⌘⏎ | In the reply box: send your reply (or allow the call) and go on to the next agent waiting |
 | ⌥⌘⏎ | In the reply box: send your reply and mark the session done once its turn finishes cleanly |
 | ⌘⌫ | Deny the call (with nothing typed in the box) |
-| ⌃⏎ | Send now, into the running turn |
+| ⌃⏎ | Send now, into the running turn (with nothing typed: your queued messages) |
 | ⌘1 – ⌘6 | Send a suggested reply, from the reply box (from anywhere in the notch and the waiting window) |
 | ⌘. (or Esc twice in the reply box) | Stop the turn |
 | ⌘E / ⇧⌘E | Mark seen / mark as done |

@@ -77,10 +77,10 @@ impl crate::harness::Sending for ClaudeCode {
 
     /// Its send-now key pressed with nothing in the box, as the hint under what it holds in its
     /// terminal offers: in the terminal it runs in, or a background job's through its account's
-    /// service. That stops the step it's on as Escape does, a running command cut short, and its
-    /// turn goes on with everything it holds (2.1.307, a background job, 2026-10-21), where the
-    /// key after a prompt typed moves the command to the background instead. Something typed into
-    /// a terminal's box and not sent would go too.
+    /// service. Its turn goes on with everything it holds: a running command moves to the
+    /// background, and a reply it's writing stops where it is (2.1.358, tmux and a background job,
+    /// 2026-12-30; 2.1.307 cut the command short, as Escape does). Something typed into a
+    /// terminal's box and not sent would go too.
     fn steer_queued(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str) -> anyhow::Result<String> {
         if !s.queued.iter().any(|m| m.id == id) {
             anyhow::bail!("Claude Code doesn't hold that message any more: its turn has taken it in.");
@@ -89,10 +89,10 @@ impl crate::harness::Sending for ClaudeCode {
         let registry = session_entry(&home, s).ok_or_else(|| anyhow::anyhow!("It isn't running any more."))?;
         press_in(&home, s, &registry, crate::launch::Key::Keys(SEND_NOW), "Send it now from there.")?;
         let held = s.queued.len();
-        Ok(if held > 1 { format!("“{}” takes the {held} messages it held now, stopping the step it was on.", s.title) } else { format!("“{}” takes it now, stopping the step it was on.", s.title) })
+        Ok(if held > 1 { format!("“{}” takes the {held} messages it held now.", s.title) } else { format!("“{}” takes it now.", s.title) })
     }
 
-    /// It stops the step the turn is on, as Escape does (`steer_queued`).
+    /// It stops a reply it's writing, and in older versions a running command (`steer_queued`).
     fn steer_queued_stops(&self) -> bool {
         true
     }

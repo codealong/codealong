@@ -1,7 +1,7 @@
 // The harnesses Codealong reads, by name: how the UI says each one, and the app a session
 // opens in when it isn't in the terminal.
 
-import { platform } from './platform';
+import { keysIn, platform } from './platform';
 import { HARNESS_CAPS, HARNESS_IDS, HARNESS_NAME_MAX } from './wire/harness';
 import type { Harness, Session, Usage } from './types';
 
@@ -90,16 +90,23 @@ export function heldUntil(harness: Harness | null): string {
   return harness && TAKES_BETWEEN_STEPS.includes(harness) ? 'its current step ends' : 'this turn ends';
 }
 
-/** What Send now on a message its harness holds does, where that isn't steering it into the turn
- *  (harness.rs `steer_queued`): Claude Code's own send-now, which stops the step it's on. */
+/** What Send now on a message its harness holds does, where that sends all it holds rather than
+ *  steering that one into the turn (harness.rs `steer_queued`): Claude Code's own send-now. */
 const SENDS_HELD_NOW: Partial<Record<Harness, string>> = {
-  claude: 'Send now: Claude Code stops the step it’s on, a running command too, and goes on with what it holds, as its own send-now does',
+  claude: 'Send now: Claude Code takes in everything it holds at once, as its own send-now does. A command it’s running goes on in the background, and a reply it’s writing stops there',
 };
 
+/** Whether Send now on one message the session's harness holds sends all it holds. */
+export function sendsAllHeld(harness: Harness | null): boolean {
+  return !!harness && !!SENDS_HELD_NOW[harness];
+}
+
 /** What Send now on a message the session's harness holds does: its tooltip, which is all the
- *  icon has to name it, as Edit's and Remove's are. */
-export function sendsHeldNow(harness: Harness | null): string {
-  return (harness && SENDS_HELD_NOW[harness]) || `Send now: into the turn it’s taking, rather than once ${heldUntil(harness)}`;
+ *  icon has to name it, as Edit's and Remove's are. With `boxed`, one of yours above the reply box
+ *  whose ⌃⏎ sends them too (`useSendHeld`), it says so. */
+export function sendsHeldNow(harness: Harness | null, boxed = false): string {
+  const does = (harness && SENDS_HELD_NOW[harness]) || `Send now: into the turn it’s taking, rather than once ${heldUntil(harness)}`;
+  return boxed ? keysIn(`${does}. ⌃⏎ in the empty box sends all you have queued`) : does;
 }
 
 /** What taking a message out of what its harness holds does to the rest, where it does anything

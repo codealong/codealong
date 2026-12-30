@@ -91,8 +91,8 @@ pub trait Sending: Base {
         bail!("{} can't take back what it holds for {}.", self.harness().word(), crate::send::quoted(&session.title))
     }
 
-    /// Whether `steer_queued` stops the step the turn is on, a running command cut short, as a
-    /// stop does, rather than handing the message in beside it: then it goes in stops.log.
+    /// Whether `steer_queued` can stop the step the turn is on, a reply or a command cut short, as
+    /// a stop does, rather than handing the message in beside it: then it goes in stops.log.
     fn steer_queued_stops(&self) -> bool {
         false
     }

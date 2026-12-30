@@ -546,7 +546,7 @@ non-hosted Antigravity sessions can't be stopped from Codealong.
 The conversation marks where a turn was stopped, in amber under the call it cut short: "The turn
 was stopped", or, when Codealong stopped it, who asked: "Stopped from Codealong (a window on this
 Mac)", "(your phone)", "(“Kestrel lead”, with the codealong command)". A move stopping it first,
-Send now on a message Claude Code holds (which stops the step it's on) and a call denied say so
+Send now on a message Claude Code holds (where that cut its step short) and a call denied say so
 too. Each of those is written to `~/Library/Logs/Codealong/stops.log` (on Linux,
 `~/.local/state/codealong/stops.log`): when, what, the session, who asked and how it went; so is
 Mark as done on a session with work under way (a turn running or waiting on you, or a command left
@@ -1528,10 +1528,13 @@ Claude Code holds a message sent while its turn runs until the step it's on ends
 included), and lists it the same way, from Codealong, its own terminal or another device, saying
 Queued until its current step ends (images attached to it show in place while it's held). Send now there is Claude Code's own send-now key, the one its
 terminal offers under what it holds (Ctrl+X Ctrl+S), pressed in its Ghostty, iTerm2, Rex, Codealong or tmux tab or
-through the background service for a background job: Claude Code stops the step it's on, as
-Escape would, cutting a running command short, and goes on with everything it holds. To keep a
-long command running, send the message with the box's own Send now (⌃⏎) instead, which moves the
-command to the background.
+through the background service for a background job: Claude Code goes on with everything it holds at
+once. A command it's running moves to the background and keeps running, and a reply it's writing
+stops where it is. (Older versions of Claude Code cut the command short instead, as Escape would.)
+⌃⏎ in the reply box with nothing written is Send now on every message of yours that's queued,
+oldest first, wherever they have the bolt; with nothing queued it does nothing. If one doesn't go,
+it and those after it stay queued, and the box says why. What Codealong or another session has
+queued there is left to its own Send now, except in Claude Code, which takes in all it holds.
 Beside Send now, Remove (the trash) takes a queued message out so it's never sent, and it leaves the
 conversation at once. In the Codex app it's the trash beside the message there. Claude Code gives
 back everything it holds at once (↑ in its terminal), so Codealong presses ↑ there or through the
@@ -1859,8 +1862,8 @@ turn ends), and Send now (⌃⏎, as in Claude Code, which Send's tooltip says; 
 of its own for it) sends it into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
 a Claude Code, Codex or Antigravity session Codealong runs, and Codex's, OpenCode's and Aside Browser's
-steer. A message the Codex app or Codealong already holds in its queue has a Send now
-of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
+steer. A message already queued, which its harness or Codealong holds, has a Send now
+of its own in the conversation (above), and ⌃⏎ with nothing in the box sends all of yours. A stuck session takes a message too, as its own terminal would:
 one stuck mid-turn once the step it's stuck on ends, as its placeholder says (Send now there only
 in a session Codealong runs), and one whose turn ended on a command left running, such as a sign-in, as its next prompt.
 
