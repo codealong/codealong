@@ -37,9 +37,41 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   remaining resetAt }` in a query says what it cost, and is free. A repo's checks count as
   running, which has it read every minute, only while an open PR with pending checks changed
   within the hour (`BUSY_FOR_MS`): checks pending longer are waiting on someone, or stuck.
-- When GitHub is asked, how long it's left alone after a refusal for want of points, and what
-  `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD_MS`, `Schedule`,
-  `Event::PollEnded`), `github/lib.rs` (`Failure`), and `github/poll.rs` (`RESERVE`).
+- When GitHub is asked, how long it's left alone after a refusal for one of its limits, and what
+  `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD_MS`, `PAUSE_MS`, `Schedule`,
+  `Event::PollEnded`), `github/lib.rs` (`Failure`, `limited`), and `github/poll.rs` (`RESERVE`).
+- GitHub has two limits, and turns a call down for either with words that say "rate limit" (its
+  documentation, "Rate limits and query limits for the GraphQL API" and "Rate limits for the REST
+  API", and `gh` 2.91.0's source, read 2026-12-30; neither was run into to see it):
+  - The hour's points (REST: requests), the primary one: `API rate limit exceeded for user ID <n>.`,
+    `X-RateLimit-Remaining: 0`, and `X-RateLimit-Reset`, the second it's over. GraphQL answers 200
+    with an error of type `RATE_LIMITED`, REST 403 or 429.
+  - A secondary one, on how much is asked in a short time whatever is left of the hour: `You have
+    exceeded a secondary rate limit. …`, 200 or 403 from GraphQL, 403 or 429 from REST. Some of what
+    sets it off, for everything on the account together, REST and GraphQL: more than 100 requests at
+    once, 2,000 GraphQL requests a minute (a mutation counts five), or 60 seconds of GraphQL's
+    processor time in a minute, which GitHub says to estimate by how long its answers took. Nothing
+    tells how near it is. It's to be waited out for as long as `Retry-After` says (seconds), else, when
+    `X-RateLimit-Remaining` is 0, until the reset, else for a minute at least, and longer each time
+    it comes again; asking on regardless can get an app banned. Its headers can have the hour's
+    points and reset too, plenty left, which say nothing of it. Octokit's throttling plugin notes
+    that `Retry-After` can be missing from the first refusals and comes 2 to 3 seconds in, so the
+    longest wait a poll's reads were told is the one that holds.
+  - `gh api` exits 1 on either, whatever the status, with `gh: <message>` on stderr, and ` (HTTP
+    <status>)` after it where the answer is a `message` rather than GraphQL's `errors`; one that
+    isn't JSON is only `gh: HTTP <status>`. It says nothing of the headers without `-i`, which prints
+    them before the body on stdout, a refusal's too, so the poll's reads are asked with it, all but
+    the deployments', whose failure leaves the repo without its deploys and nothing more.
+  - On 2026-12-29 four polls were refused seconds after their glances were answered with 500 points
+    or more left, and each was said to be the hour's points and waited out for ten minutes. That
+    fits a secondary limit, but what GitHub said wasn't kept. It's in `server.log` now, with its
+    headers' wait and points, once for all that a poll asked together.
+  - What a poll sends: its glances, then every read at once, three `gh` a repo (open PRs, done PRs,
+    deployments), two for the searches and one for each 20 made PRs, with the pages of each one after
+    another. With 14 repos and some 70 open PRs that's 45 at once and 54 requests in all when
+    everything is read (a first poll, the first after ten minutes' hold, `on_changed`): under the 100
+    at once, but about a minute of GitHub's time by what a PR takes it (`github/lib.rs` `PAGE`), which
+    is all of a minute's allowance before anything else the account asks. An estimate, not measured.
 - While something fills this Mac's connection, `gh` gives up on GitHub's TLS handshake after ten
   seconds, exits 1 and prints only `Post "https://api.github.com/graphql": net/http: TLS handshake
   timeout` on stderr (seen with a proxy that never answers one, 2026-12-27). GitHub "didn't answer" 11

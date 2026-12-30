@@ -677,6 +677,10 @@ pub struct Output {
 /// `run`, for a program whose output is worth reading when it fails: `gh api graphql` exits
 /// with an error when any part of a query failed, and still prints the parts that didn't.
 pub fn run_output(program: &str, args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<Output> {
+    #[cfg(any(test, feature = "in-tests"))]
+    if let Some(answer) = stand_in::run(program, args, None, timeout) {
+        return answer.map(|out| Output { ok: true, out, err: String::new() });
+    }
     output_with_path(program, args, cwd, timeout, user_path(), false)
 }
 

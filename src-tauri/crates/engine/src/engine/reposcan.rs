@@ -470,7 +470,7 @@ impl Engine {
         }
         // An engine that makes one pass is gone before GitHub would answer.
         if !self.passing {
-            self.github.ask_names(&self.seeds, Instant::now());
+            self.github.ask_names(&self.seeds, Now::real());
         }
         self.refresh_org_avatars();
     }
