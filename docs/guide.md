@@ -5677,9 +5677,10 @@ allow = ["project:Northwind"]
 
 Use `project:` followed by the exact project name from Settings › Projects, including spaces
 and capitalization. This lets every current and future session in that project page you,
-including helpers, bots and scheduled runs. Codealong uses the session's own worktree or
-folder. Visiting a worktree in another project gives it no permission there. Elsewhere
-doesn't count as a project.
+including helpers, bots and scheduled runs. Permission follows the worktree or folder where
+Codealong lists the session. As most of its recent work moves to another project, the session
+can gain or lose permission, even if it started elsewhere. A worktree that lists it only as
+a visitor doesn't count. Neither does Elsewhere.
 
 You can mix projects with individual permissions in the same list, for example
 `allow = ["project:Northwind", "bot:nightly", "schedule:s-daily", "claude:atlas:oak"]`.
