@@ -1634,7 +1634,7 @@ pub fn start_and_link(board: &Board, cfg: &Config, spec: &StartSpec, record: imp
     start_and_link_as(board, cfg, spec, None, None, None, record).map(|l| l.started)
 }
 fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, name: Option<&str>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Launched> {
-    let spec = &*crate::incognito::told(board, spec);
+    let spec = &*crate::incognito::told(board, spec)?;
     let launched = launch(board, cfg, spec, author, tools, name)?;
     crate::origins::started(spec, launched.started.key.as_deref(), launched.in_terminal);
     // `launch` found the account, or it would have failed.

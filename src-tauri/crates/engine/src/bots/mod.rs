@@ -974,6 +974,10 @@ fn send_locked(support: &std::path::Path, bot: &Bot, text: &str, by: Option<&str
     if text.trim().is_empty() {
         bail!("Say what to send it.");
     }
+    // A bot's session goes on from what it's sent, outside every incognito group.
+    if by.is_some_and(|k| crate::incognito::is_in_one(board, k)) {
+        bail!("{}", crate::incognito::OUTSIDE);
+    }
     let from = match by.and_then(|k| board.and_then(|b| b.session(k))) {
         Some((_, s)) => format!("From the session “{}” ({})", s.title, s.key),
         None if by.is_some() => "From another session".to_string(),

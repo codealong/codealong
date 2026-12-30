@@ -154,7 +154,7 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             let account = cfg.accounts.iter().find(|a| a.name == s.account)?;
             crate::harness::adapter(s.harness).wakes_at(&crate::harness::Ctx::of(account), s, since, now)
         };
-        let Some(board) = fetch_hygiene_board(Some(c.board()?)) else {
+        let Some(board) = fetch_hygiene_board(Some(&c.whole_board()?)) else {
             out.notes.push("Codealong didn't answer with archived sessions' processes, so nothing was judged or ended.".into());
             if json {
                 return print_json(&out);

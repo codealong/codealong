@@ -23,6 +23,8 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use anyhow::{bail, Result};
+
 use crate::actions::From;
 use crate::archived::ArchivedIndex;
 use crate::model::{Board, Session};
@@ -84,7 +86,7 @@ fn group_in(store: &Store, key: &str, came_from: impl Fn(&str) -> Option<String>
 
 /// `group_in`, by what origins.json alone says of where a session came from: for one the board
 /// doesn't show yet.
-fn noted_group(store: &Store, key: &str) -> Option<String> {
+pub fn noted_group(store: &Store, key: &str) -> Option<String> {
     group_in(store, key, |k| store.sessions.get(k).map(|e| e.from.clone()))
 }
 
@@ -126,6 +128,15 @@ pub fn group_of(board: &Board, archived: &ArchivedIndex, key: &str) -> Option<St
     }
 }
 
+/// Whether the session `key` is in an incognito group: by the board's word, else by what
+/// origins.json has of one it doesn't list.
+pub fn is_in_one(board: Option<&Board>, key: &str) -> bool {
+    match board.and_then(|b| b.session(key)) {
+        Some((_, s)) => s.incognito.is_some(),
+        None => noted(key),
+    }
+}
+
 /// Why `from` may not ask about the session `key`, where it's an agent kept apart from it: the
 /// `codealong` command as a session runs it, or one on another machine, which is in no group here.
 /// A bot, whose session goes on from what it's sent, is outside every group. None for you, and for
@@ -149,14 +160,18 @@ pub fn refused(board: &Board, archived: &ArchivedIndex, from: &From, key: &str) 
 /// `spec` as it's started: a session asked to be incognito, or started by one that is, is marked
 /// so and told at the end of its prompt (`GUIDE`). There rather than by the hook a harness runs as
 /// a session starts: that can run before the start is noted, and not every harness has one. One
-/// started without a prompt isn't told until it runs `codealong whoami`.
-pub fn told<'a>(board: &Board, spec: &'a StartSpec) -> Cow<'a, StartSpec> {
-    let by_one = || spec.from.as_deref().is_some_and(|k| group_of(board, &ArchivedIndex::default(), k).is_some());
-    if !spec.incognito && !by_one() {
-        return Cow::Borrowed(spec);
+/// started without a prompt is turned down: it wouldn't be told, and one whose harness picks its
+/// id is known for the session that was started only by the prompt it opens with (origins.rs
+/// `resolve`), so it would run as any other.
+pub fn told<'a>(board: &Board, spec: &'a StartSpec) -> Result<Cow<'a, StartSpec>> {
+    if !spec.incognito && !spec.from.as_deref().is_some_and(|k| is_in_one(Some(board), k)) {
+        return Ok(Cow::Borrowed(spec));
     }
-    let prompt = if spec.prompt.trim().is_empty() { spec.prompt.clone() } else { format!("{}\n\n[Codealong · {GUIDE}]", spec.prompt.trim_end()) };
-    Cow::Owned(StartSpec { incognito: true, prompt, ..spec.clone() })
+    if spec.prompt.trim().is_empty() {
+        bail!("Give an incognito session its first prompt: it’s told there what to keep to, and known by it.");
+    }
+    let prompt = format!("{}\n\n[Codealong · {GUIDE}]", spec.prompt.trim_end());
+    Ok(Cow::Owned(StartSpec { incognito: true, prompt, ..spec.clone() }))
 }
 
 #[cfg(test)]
@@ -243,16 +258,20 @@ mod tests {
     fn an_incognito_start_and_what_it_starts_are_told_after_their_prompt() {
         let spec = StartSpec { lane_id: "/r/app".into(), account: "atlas".into(), place: crate::start::Place::Codealong, prompt: "Look at my accounts\n".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: true };
         let board = board();
-        let asked = told(&board, &spec);
+        let asked = told(&board, &spec).unwrap();
         assert!(asked.incognito && asked.prompt.starts_with("Look at my accounts\n\n[Codealong · This session is incognito"), "{}", asked.prompt);
         assert_eq!(crate::origins::opening(&asked.prompt).as_deref(), Some("Look at my accounts"), "it still opens as you wrote it");
         assert_eq!(as_written(&asked.prompt), "Look at my accounts");
         assert_eq!(as_written("What does [this] do?"), "What does [this] do?");
         let helper = StartSpec { incognito: false, helper: true, from: Some(ROOT.into()), ..spec.clone() };
-        assert!(told(&board, &helper).incognito && told(&board, &helper).prompt.contains(GUIDE));
+        let started = told(&board, &helper).unwrap();
+        assert!(started.incognito && started.prompt.contains(GUIDE));
         let others = StartSpec { from: Some(OTHER.into()), ..helper };
-        assert!(matches!(told(&board, &others), Cow::Borrowed(_)));
-        assert_eq!(told(&board, &StartSpec { prompt: String::new(), ..spec }).prompt, "", "nothing is sent for you");
+        assert!(matches!(told(&board, &others), Ok(Cow::Borrowed(_))));
+        // Without a prompt it would be neither told nor known for the session that was started.
+        let blank = StartSpec { prompt: " ".into(), ..spec };
+        assert!(told(&board, &blank).unwrap_err().to_string().contains("first prompt"));
+        assert!(told(&board, &StartSpec { incognito: false, ..blank }).is_ok(), "any other may go without");
     }
 
     #[test]

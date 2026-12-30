@@ -4964,7 +4964,7 @@ kept from each other, both ways:
 - **What agents are asked.** The rest is a request. An incognito session is asked, after your first
   prompt, not to look for what other sessions did in the harnesses' own records or with a tool
   that lists other agents, and to leave nothing of its own in a memory they share. The conversation
-  leaves that line out. One started without a prompt is told by `codealong whoami`. Other
+  leaves that line out. So it needs a first prompt: a start without one is turned down. Other
   sessions are told in the codealong skill, as they start while there's an incognito one, and
   when they come upon one, to leave it alone.
 - **What you see.** All of it, as with any session: in every window, on your phone and with
