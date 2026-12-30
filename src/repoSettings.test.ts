@@ -9,8 +9,9 @@ const team: TeamCfg = {
   neverSubmit: ['approve'],
   nudgeAbout: 'feedback',
   suggests: { reviews: { auto: true, post: 'comment' }, pull_requests: { nudge_by_default: true } },
+  suggestsAsking: false,
 };
-const file = (over: Partial<TeamFile> = {}): TeamFile => ({ repo: 'acme/web', branch: 'main', default: true, commit: '1a2b3c4d', settings: team, skipped: [], offers: { reviews: { auto: true } }, ...over });
+const file = (over: Partial<TeamFile> = {}): TeamFile => ({ repo: 'acme/web', branch: 'main', default: true, commit: '1a2b3c4d', settings: team, skipped: [], offers: { reviews: { auto: true } }, offersAsking: false, ...over });
 
 describe('reviewsFor and pullRequestsFor', () => {
   it('are yours, then your table for the repo; the team only says what a nudge tells about', () => {
@@ -96,14 +97,15 @@ describe('repoChoices', () => {
 
 describe('the team’s offer', () => {
   it('says what Use them would change', () => {
-    expect(offerWords({ reviews: { auto: true, post: 'comment', own: { auto: true, send: false } }, pull_requests: { nudge_by_default: true } })).toEqual([
+    expect(offerWords(file({ offers: { reviews: { auto: true, post: 'comment', own: { auto: true, send: false } }, pull_requests: { nudge_by_default: true } }, offersAsking: true }))).toEqual([
       'an agent reviews each pull request that waits on your review',
       'each review posted as a comment on the pull request',
       'an agent on another model reviews the pull requests your sessions open',
       'those reviews kept for you to send',
       'a pull request’s primary session told what happens on it',
+      'agents on this computer ask teammates about a pull request, in their own words and without asking you first',
     ]);
-    expect(offerWords({})).toEqual([]);
+    expect(offerWords(file({ offers: {} }))).toEqual([]);
   });
 
   it('shows for a PR into the file’s branch until it’s dismissed, and again once the team offers something else', () => {
@@ -114,6 +116,8 @@ describe('the team’s offer', () => {
     expect(offerFor(files, pr, [offerKey(files[0])])).toBeUndefined();
     const more = [file({ offers: { reviews: { auto: true }, pull_requests: { nudge_by_default: true } } })];
     expect(offerFor(more, pr, [offerKey(files[0])])?.repo).toBe('acme/web');
+    // Letting agents ask teammates is an offer of its own, though no table of yours has it.
+    expect(offerFor([file({ offers: {}, offersAsking: true })], pr, [offerKey(files[0])])?.repo).toBe('acme/web');
     expect(offerFor([file({ settings: null, error: 'broken' })], pr, [])).toBeUndefined();
   });
 

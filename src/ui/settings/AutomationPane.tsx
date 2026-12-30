@@ -298,7 +298,7 @@ function TeamSettings({ repo, file, disabled, onTaken }: { repo: string; file: T
       </p>
     );
   }
-  const offers = offerWords(file.offers);
+  const offers = offerWords(file);
   const take = () => {
     setTaking(true);
     setProblem(null);

@@ -2,7 +2,7 @@
 // (teamfile.rs), since this Mac's repos rarely have one: the repo of the first open PR that isn't
 // yours and has no review yet (else the first repo on the board), read from that PR's base branch,
 // with words for every review, approvals never submitted, nudges kept to feedback and checks, its
-// reviews put before the sessions that need you, and three suggestions you don't have yet. Your own table for the repo says each review is a draft.
+// reviews put before the sessions that need you, and four suggestions you don't have yet. Your own table for the repo says each review is a draft.
 // `window.__TEAM__` says which repo, branch and PR. In Sessions without a check, it opens
 // Settings › Automation on that repo, for a screenshot:
 //   PREVIEW_INIT=scripts/preview/team-init.js PREVIEW_NAME=team-settings scripts/preview.sh
@@ -30,9 +30,11 @@
         nudgeAbout: 'feedback-and-checks',
         reviewsFirst: true,
         suggests: { reviews: { auto: true, post: 'comment', own: { auto: true } }, pull_requests: { nudge_by_default: true } },
+        suggestsAsking: true,
       },
       skipped: [],
       offers: { reviews: { auto: true, own: { auto: true } }, pull_requests: { nudge_by_default: true } },
+      offersAsking: true,
     };
   };
   var mine = function (p, repos) {

@@ -215,11 +215,11 @@ const POSTED: Record<ReviewPost, string> = {
   none: 'each review kept in Codealong',
 };
 
-/** What a team offers you, in words: each thing Use them would change. */
-export function offerWords(offers: RepoCfg | undefined): string[] {
-  const r = offers?.reviews ?? {};
+/** What a team's file offers you, in words: each thing Use them would change. */
+export function offerWords({ offers, offersAsking }: Pick<TeamFile, 'offers' | 'offersAsking'>): string[] {
+  const r = offers.reviews ?? {};
   const o = r.own ?? {};
-  const p = offers?.pull_requests ?? {};
+  const p = offers.pull_requests ?? {};
   const out: string[] = [];
   if (given(r.auto)) out.push(r.auto ? 'an agent reviews each pull request that waits on your review' : 'no agent reviews pull requests that wait on your review');
   if (given(r.post)) out.push(POSTED[r.post]);
@@ -227,20 +227,21 @@ export function offerWords(offers: RepoCfg | undefined): string[] {
   if (given(o.send)) out.push(o.send ? 'each of those reviews handed to the pull request’s primary session' : 'those reviews kept for you to send');
   if (given(p.nudge_by_default)) out.push(p.nudge_by_default ? 'a pull request’s primary session told what happens on it' : 'no session told what happens on its pull request unless you turn it on');
   if (given(p.rerequest_after_fixes)) out.push(p.rerequest_after_fixes ? 'a reviewer who asked for changes asked to look again once fixes are pushed' : 'no reviewer asked to look again for you');
+  if (offersAsking) out.push('agents on this computer ask teammates about a pull request, in their own words and without asking you first');
   return out;
 }
 
 /** What identifies an offer, for remembering it was dismissed: the repo, the branch and what's
  *  offered. A team that comes to offer something else asks again. */
-export function offerKey(file: Pick<TeamFile, 'repo' | 'branch' | 'offers'>): string {
-  return `${file.repo}@${file.branch}:${offerWords(file.offers).join('; ')}`;
+export function offerKey(file: Pick<TeamFile, 'repo' | 'branch' | 'offers' | 'offersAsking'>): string {
+  return `${file.repo}@${file.branch}:${offerWords(file).join('; ')}`;
 }
 
 /** The team file whose offer shows for a PR: its base branch's, with something to offer that
  *  hasn't been dismissed. */
 export function offerFor(files: readonly TeamFile[] | undefined, pr: { repoSlug: string; base?: string | null }, dismissed: readonly string[]): TeamFile | undefined {
   const f = teamFileOf(files, pr.repoSlug, pr.base);
-  if (!f?.settings || offerWords(f.offers).length === 0) return undefined;
+  if (!f?.settings || offerWords(f).length === 0) return undefined;
   return dismissed.includes(offerKey(f)) ? undefined : f;
 }
 

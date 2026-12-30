@@ -2718,7 +2718,12 @@ the team only suggests: `[reviews] auto` and `post`, `[reviews.own] auto` and `s
 `[pull_requests] nudge_by_default` and `rerequest_after_fixes`. Settings, with the repo picked, lists the suggestions you don't
 have yet with Use them, which writes them into your table for the repo; and the first PR of the
 repo whose Reviews tab has nothing to show says them there once, with Use them and a cross that
-dismisses them for good (until the team comes to suggest something else). Accounts, models, a
+dismisses them for good (until the team comes to suggest something else). A file can also suggest
+that each person lets their agents ask teammates about the repo's pull requests (*Agents asking
+teammates about a PR*), with `agents_ask = true` in a table of its own, `[team]`. It's offered on a
+computer that shares the repo with its project's team and has that off, in the same places. Use them
+turns it on for that team on that computer, and Team settings › Sharing, which names the repos that
+suggest it, turns it off again. Accounts, models, a
 person's own prompt and what's submitted as them stay theirs: a file that sets one of them, or a
 value that isn't one, goes unused, and a notice says why; a key this Codealong doesn't know (a
 newer one's) is passed over and said, so teammates on other versions still read the rest.
@@ -8168,7 +8173,8 @@ An agent can ask a teammate a question about a PR, for what a review request on 
 say: a decision, or a check of something they know. In **Team settings › Sharing** on the
 computer the agents run on, select **Let agents on this Mac ask teammates about a PR**, then
 **Preview sharing** and **Share with this team**. It starts off, including on linked computers.
-Once it's on, agents ask without asking you first.
+Once it's on, agents ask without asking you first. A repository can suggest it to everyone who works
+on it, for each to take with one click (*Settings for one repo, and its team's*).
 
 `codealong team ask Alex "Is the retry limit right?" --pr 12` sends the question to each of
 Alex's computers, or waits on this one until they connect. It's one question, up to 1,000

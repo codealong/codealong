@@ -82,4 +82,11 @@ describe('what this computer shares, in Team settings', () => {
     expect(s.pane.textContent).not.toContain('from its own menu');
     expect(s.stop()).toBeUndefined();
   });
+
+  it('says which repos suggest letting agents ask teammates, until they may', () => {
+    const says = (agentAsks: boolean) => sharing({ options: { ...off, activity: true, agentAsks }, askingSuggested: ['northwind/web'] }).pane.textContent;
+    expect(says(false)).toContain('Suggested by the team settings of northwind/web.');
+    act(() => root?.unmount());
+    expect(says(true)).not.toContain('Suggested by');
+  });
 });

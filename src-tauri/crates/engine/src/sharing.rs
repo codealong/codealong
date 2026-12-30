@@ -117,6 +117,11 @@ impl Publication {
         &self.project
     }
 
+    /// The repos it shares, as `owner/name`.
+    pub fn repos(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().filter_map(|s| s.strip_prefix("repo:"))
+    }
+
     fn sessions(&self, cfg: &Config, board: &Board) -> Result<Self> {
         self.preview(cfg, board, PublishOptions { activity: true, titles: true, conversations: true, helpers: true, ..Default::default() })
     }

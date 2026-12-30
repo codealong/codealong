@@ -7,10 +7,12 @@
 //! the repo says otherwise. What spends a person's usage or posts as them (reviews turned on, where
 //! they go, nudges by default, asking for a re-review after fixes) the team only suggests: each
 //! person takes it, which writes it into their own config.toml (`config::take_suggestions`), or
-//! doesn't. Accounts, models, a person's own prompt and what's submitted as them are theirs alone,
-//! and a file that sets one of them is an error and goes unused, as one that doesn't parse does. A key this Codealong doesn't know
-//! (one from a newer Codealong) is passed over and said, so teammates on other builds still read
-//! the rest.
+//! doesn't. So it does letting their agents ask teammates about its pull requests (`[team]
+//! agents_ask`), which taking turns on for their project's team on that computer
+//! (sharing/network/requests.rs `let_ask`). Accounts, models, a person's own prompt and what's
+//! submitted as them are theirs alone, and a file that sets one of them is an error and goes unused,
+//! as one that doesn't parse does. A key this Codealong doesn't know (one from a newer Codealong) is
+//! passed over and said, so teammates on other builds still read the rest.
 //!
 //! The file is read from the branch a pull request merges into, as this Mac last fetched it
 //! (`refs/remotes/origin/<branch>`), never from a worktree: a review runs in the worktree that
@@ -51,6 +53,7 @@ pub fn parse(text: &str, file: &dyn Fn(&str) -> Result<Option<String>, String>) 
         match key.as_str() {
             "reviews" => reviews(table_of(value, "[reviews]")?, &mut cfg, &mut skipped, file)?,
             "pull_requests" => pull_requests(table_of(value, "[pull_requests]")?, &mut cfg, &mut skipped)?,
+            "team" => team(table_of(value, "[team]")?, &mut cfg, &mut skipped)?,
             k if PERSONAL_TABLES.contains(&k) => return Err(format!("{k} is each person's own: it goes in their config.toml, not the repo's.")),
             k => skipped.push(k.to_string()),
         }
@@ -112,6 +115,16 @@ fn pull_requests(t: &toml::Table, cfg: &mut TeamCfg, skipped: &mut Vec<String>) 
             "reviews_first" => cfg.reviews_first = Some(typed(value, &name)?),
             "rerequest_after_fixes" => s.rerequest_after_fixes = Some(typed(value, &name)?),
             _ => skipped.push(format!("pull_requests.{key}")),
+        }
+    }
+    Ok(())
+}
+
+fn team(t: &toml::Table, cfg: &mut TeamCfg, skipped: &mut Vec<String>) -> Result<(), String> {
+    for (key, value) in t {
+        match key.as_str() {
+            "agents_ask" => cfg.suggests_asking = typed(value, "[team] agents_ask")?,
+            _ => skipped.push(format!("team.{key}")),
         }
     }
     Ok(())
@@ -405,7 +418,8 @@ impl TeamFiles {
         RepoSettings { mine: mine.clone(), team, defaults: self.defaults.clone(), read, here: self.here.clone(), unread: self.last.is_none() }
     }
 
-    /// Every team file read, as the windows get them; `offers` left empty for the engine.
+    /// Every team file read, as the windows get them; `offers` and `offers_asking` left empty for the
+    /// engine.
     pub fn files(&self) -> Vec<TeamFile> {
         let mut out = Vec::new();
         for (slug, branches) in &self.reads {
@@ -416,7 +430,7 @@ impl TeamFiles {
                     Err(e) => (None, Some(e.clone()), Vec::new()),
                 };
                 let default = self.defaults.get(slug) == Some(branch);
-                out.push(TeamFile { repo: slug.clone(), branch: branch.clone(), default, commit: read.commit.clone(), settings, error, skipped, offers: RepoCfg::default() });
+                out.push(TeamFile { repo: slug.clone(), branch: branch.clone(), default, commit: read.commit.clone(), settings, error, skipped, offers: RepoCfg::default(), offers_asking: false });
             }
         }
         out
@@ -482,6 +496,9 @@ nudge_by_default = true
 nudge_about = "feedback-and-checks"
 rerequest_after_fixes = true
 reviews_first = true
+
+[team]
+agents_ask = true
 "#;
         let file = |path: &str| Ok((path == ".codealong/own-review.md").then(|| "Mind the tests.\n".to_string()));
         let (cfg, skipped) = parse(text, &file).unwrap();
@@ -494,6 +511,7 @@ reviews_first = true
         let s = &cfg.suggests;
         assert_eq!((s.reviews.auto, s.reviews.post), (Some(true), Some(ReviewPost::Comment)));
         assert_eq!((s.reviews.own.auto, s.reviews.own.send), (Some(true), Some(false)));
+        assert!(cfg.suggests_asking);
         assert_eq!(s.pull_requests, PullRequestsPatch { nudge_by_default: Some(true), rerequest_after_fixes: Some(true), ..PullRequestsPatch::default() });
         // None of a person's own settings: those aren't the team's to suggest.
         assert_eq!((&s.reviews.account, &s.reviews.model, &s.reviews.prompt, s.reviews.submit), (&None, &None, &None, None));
@@ -521,10 +539,11 @@ reviews_first = true
         assert!(parse("[reviews]\npost = \"loudly\"", &none).unwrap_err().starts_with("[reviews] post"));
         assert!(parse("[reviews]\nnever_submit = [\"merge\"]", &none).unwrap_err().starts_with("[reviews] never_submit"));
         assert!(parse("[reviews]\nauto = \"yes\"", &none).unwrap_err().starts_with("[reviews] auto"));
+        assert!(parse("[team]\nagents_ask = \"yes\"", &none).unwrap_err().starts_with("[team] agents_ask"));
         assert!(parse("[reviews", &none).is_err());
-        let (cfg, skipped) = parse("[reviews]\nauto = true\nsummarize = true\n\n[queues]\nfast = true\n", &none).unwrap();
-        assert_eq!(cfg.suggests.reviews.auto, Some(true));
-        assert_eq!(skipped, ["queues", "reviews.summarize"]);
+        let (cfg, skipped) = parse("[reviews]\nauto = true\nsummarize = true\n\n[queues]\nfast = true\n\n[team]\nagents_shout = true\n", &none).unwrap();
+        assert_eq!((cfg.suggests.reviews.auto, cfg.suggests_asking), (Some(true), false));
+        assert_eq!(skipped, ["queues", "reviews.summarize", "team.agents_shout"]);
     }
 
     #[test]

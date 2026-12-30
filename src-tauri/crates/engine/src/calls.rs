@@ -1008,8 +1008,9 @@ calls! {
     }
 
     /// Takes what a repo's team suggests in its `.codealong/config.toml` on `branch`, writing it
-    /// into your settings for that repo.
+    /// into your settings for that repo. A person's to say: it can let agents ask teammates.
     fn take_team_settings(c, repo: String, branch: String) -> Result<(), String> {
+        team_caller(c)?;
         c.engine.take_team_settings(&repo, &branch).map_err(words)
     }
 
@@ -2066,6 +2067,7 @@ mod tests {
             }
             assert!(team_view(&c, "P".into(), None, None).is_err());
             assert!(team_preview(&c, "P".into(), Default::default()).is_err());
+            assert!(take_team_settings(&c, "northwind/web".into(), "main".into()).unwrap_err().contains("Only a person"));
             assert!(team_change(&c, "P".into(), None, crate::sharing::team::TeamChange::Leave).is_err());
         }
     }

@@ -861,6 +861,9 @@ nudge_about = "feedback-and-checks"  # for everyone
 reviews_first = true             # for everyone: PRs waiting on your review come first, before everything else
 nudge_by_default = true          # suggested
 rerequest_after_fixes = true     # suggested
+
+[team]
+agents_ask = true                # suggested: agents ask teammates about the repo's PRs, where a project team shares it
 ```
 
 Accounts, models, a person's own prompt and what's submitted as them stay each person's: a file
