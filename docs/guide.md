@@ -5494,7 +5494,8 @@ it's back as it is then, and one with nothing new (its turn already seen, or its
 back as Your turn, so a snooze always brings its session back. A running session stays in Working
 while snoozed, and sending a session a prompt ends its snooze. A bot's snooze carries across its
 session rotations, hides its desktop ask bubble while it lasts, and ends when you write to or answer
-it or when it posts a new ask (`bot ask`). So does a turn a Claude Code
+it in Codealong or when it posts a new ask (`bot ask`) — a schedule waking the bot, or a prompt
+typed straight into its terminal, leaves it snoozed. So does a turn a Claude Code
 session takes by itself since you snoozed it (a scheduled check-in or wakeup, another session's
 message, a background task's report) when it leaves the session waiting on you: its reply asks
 you something or it's blocked on you, or it waits for you to allow a call or answer a question.

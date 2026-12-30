@@ -610,16 +610,38 @@ mod tests {
         std::fs::write(home().join("ran"), "").unwrap();
     }
 
-    /// Snoozing a bot's current session keeps the snooze on `bot:<id>` so it carries over when a
-    /// new session rotates in, forgets it when a new bot ask calls it back, and stays seen after
-    /// expiry across later rotations.
+    /// Snoozing a bot's current session keeps the snooze on `bot:<id>` so it carries over across
+    /// same-session schedule wakes and session rotations, ends when `load_bot_asks` reads a new
+    /// `Kind::You` entry from `conversation.jsonl`, forgets it via `wake_called_back` when a new
+    /// bot ask arrives, stays seen after expiry across later rotations, and wakes when moved to
+    /// the top.
     #[test]
     fn a_bots_snooze_lives_on_the_bot_across_session_rotations() {
         use super::*;
+
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-bot-snooze-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::seen::tests::a_bots_snooze_lives_on_the_bot_across_session_rotations", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), PathBuf::from(own), "never the real home folder");
+
+        config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         const MIN: i64 = 60_000;
         let now = now_ms();
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.load_config();
         e.bots.bots.push(crate::bots::Bot { id: "b-spot".into(), slug: "spotbot".into(), name: "Spotbot".into(), ..Default::default() });
         e.schedule_runs.of.insert("b-spot".into(), crate::schedules::Track { thread: Some("claude:claude:s1".into()), n: 1, ..Default::default() });
         // A legacy session-key snooze is replaced cleanly when snoozing through on_snooze.
@@ -628,8 +650,22 @@ mod tests {
         assert!(e.seen.snooze_of("claude:claude:s1").is_none());
         assert_eq!(e.seen.snooze_of("bot:b-spot").map(|z| z.until), Some(now + 60 * MIN));
 
-        // Rotating to s2 keeps the bot snoozed even though s2's standing prompt sets last_prompt_at > z.at.
         let bot_meta = |n: u32, asked_at: Option<i64>| Some(crate::model::SessionBot { id: "b-spot".into(), slug: "spotbot".into(), name: "Spotbot".into(), n, current: true, asked_at, ..Default::default() });
+
+        // A schedule you own waking the existing session (s1) advances last_prompt_at > z.at
+        // without adding Kind::You; the snooze must hold.
+        let s1_woken = Session {
+            status: Status::Needs,
+            status_since: Some(now - 30 * MIN),
+            started_at: Some(now - 60 * MIN),
+            last_prompt_at: now + MIN,
+            bot: bot_meta(1, Some(now - 30 * MIN)),
+            ..crate::fixtures::session("claude:claude:s1")
+        };
+        let shown1 = e.with_snoozes(vec![s1_woken], &Default::default(), &Default::default(), now + 2 * MIN).remove(0);
+        assert_eq!(shown1.snoozed_until, Some(now + 60 * MIN));
+
+        // Rotating to s2 keeps the bot snoozed even though s2's standing prompt sets last_prompt_at > z.at.
         e.schedule_runs.of.get_mut("b-spot").unwrap().thread = Some("claude:claude:s2".into());
         let s2 = Session {
             status: Status::Needs,
@@ -639,23 +675,28 @@ mod tests {
             bot: bot_meta(2, Some(now - 30 * MIN)),
             ..crate::fixtures::session("claude:claude:s2")
         };
-        let shown = e.with_snoozes(vec![s2.clone()], &Default::default(), &Default::default(), now + 2 * MIN).remove(0);
-        assert_eq!(shown.snoozed_until, Some(now + 60 * MIN));
+        let shown2 = e.with_snoozes(vec![s2.clone()], &Default::default(), &Default::default(), now + 2 * MIN).remove(0);
+        assert_eq!(shown2.snoozed_until, Some(now + 60 * MIN));
 
-        // A brand-new ask posted after snooze calls it back and forgets `bot:b-spot` on the board.
-        let asked = Session { bot: bot_meta(2, Some(now + 3 * MIN)), ..s2 };
-        let b = Board { lanes: vec![crate::fixtures::lane("/r", vec![asked])], ..Board::default() };
+        // Writing to the bot records Kind::You in conversation.jsonl; load_bot_asks picks it up
+        // into bot_you_at and ends the snooze.
+        let support = config::support_dir();
+        crate::bots::voice::heard_in(&support, "b-spot", "claude:claude:s2", 2, "Check this now", now + 3 * MIN).unwrap();
+        assert!(e.load_bot_asks(), "new Kind::You marks conversation changed");
+        assert!(!e.load_bot_asks(), "unchanged conversation reports false");
+        assert_eq!(e.bot_you_at.get("b-spot").copied(), Some(now + 3 * MIN));
+        let after_msg = e.with_snoozes(vec![s2.clone()], &Default::default(), &Default::default(), now + 4 * MIN).remove(0);
+        assert_eq!(after_msg.snoozed_until, None);
+
+        // A brand-new ask posted after snooze calls it back and wake_called_back forgets `bot:b-spot`.
         e.seen.snooze("bot:b-spot", now - 5 * MIN, now + 60 * MIN);
-        assert!(board::snooze_called_back(&b.lanes[0].sessions[0], now - 5 * MIN));
-        // Mirror wake_called_back without touching disk (save_state).
-        let called: Vec<String> = e.seen.snoozed.iter().filter(|z| z.until > now && board::snoozed_session(&b, &z.key).is_some_and(|(_, s)| board::snooze_called_back(s, z.at))).map(|z| z.key.clone()).collect();
-        assert_eq!(called, vec!["bot:b-spot".to_string()]);
-        for k in &called {
-            e.seen.forget_snooze(k);
-        }
+        let asked = Session { bot: bot_meta(2, Some(now - 2 * MIN)), ..s2 };
+        let b = Board { lanes: vec![crate::fixtures::lane("/r", vec![asked])], ..Board::default() };
+        e.wake_called_back(&b);
         assert!(e.seen.snooze_of("bot:b-spot").is_none());
 
         // After an expired snooze is marked seen on the bot's session, a later session rotation stays Idle.
+        e.bot_you_at.clear();
         e.seen.snooze("bot:b-spot", now - 20 * MIN, now - 10 * MIN);
         e.on_mark_seen(vec!["claude:claude:s2".into()], None, now - 5 * MIN);
         let s3 = Session {
@@ -674,5 +715,6 @@ mod tests {
         assert_eq!(e.seen.snooze_of("bot:b-spot").map(|z| z.until), Some(now + 60 * MIN));
         assert_eq!(e.on_raise(&["claude:claude:s3".into()], true, Raised { kind: RaisedAs::Move, at: now + MIN, ..Default::default() }, now + MIN), Ok(true));
         assert_eq!(e.seen.snooze_of("bot:b-spot").map(|z| z.until), Some(now + MIN));
+        std::fs::write(home().join("ran"), "").unwrap();
     }
 }
