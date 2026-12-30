@@ -183,6 +183,17 @@ pub fn notch_frame(n: Notch, w: f64, h: f64) -> Rect {
     Rect { x: (n.x - w / 2.0).round(), y: n.top - h, w, h }
 }
 
+/// Whether the docked bar's page, `page` on the screen, has gone from where the notch puts it.
+/// Cropped at rest (`Shape::crop`), its window is the shape alone and the page hangs past it, kept
+/// in step by `panel::crop` and `panel::set_frame`: a window moved or sized any other way leaves
+/// the page where the window's corner was, and the bar showed at the page's foot, far from the
+/// notch, after the Mac was unplugged from a dock (asked 2026-12-29). The notch hadn't moved, so
+/// nothing put it back.
+pub fn off_the_notch(page: Rect, n: Notch) -> bool {
+    let at = notch_frame(n, page.w, page.h);
+    (page.x - at.x).abs() > 1.0 || (page.y - at.y).abs() > 1.0
+}
+
 /// Where the bar starts: where you left it if that's still on a screen, else top center of the
 /// first screen, just under the menu bar.
 pub fn start_frame(saved: Option<Rect>, screens: &[Screen]) -> Option<Rect> {
@@ -525,13 +536,19 @@ pub(crate) fn keep_up(app: &AppHandle) {
         panel::show(&bar);
     }
     // Docked, the bar follows the notch: a display plugged in or out, the lid closed, the menu
-    // bar's height changed.
+    // bar's height changed. And it's put back where the notch is should it have gone from there
+    // without the notch moving (`off_the_notch`), but while it's dragged along the screens' tops.
     if mode == Mode::Notch {
         let now = notch(app);
         let before = state.notch.lock().ok().and_then(|n| *n);
         if now != before {
             place_for(app, &bar, Mode::Notch);
             let _ = app.emit_to(LABEL, "bar-mode", ModeView { notch: now, ..mode_view(app) });
+        } else if let (Some(n), Some(page)) = (now, panel::content(&bar)) {
+            if !dragging(app) && off_the_notch(page, n) {
+                eprintln!("The docked bar's page was at {page:?}, away from the notch at {n:?}: putting it back");
+                place_for(app, &bar, Mode::Notch);
+            }
         }
     }
     if state.moved.swap(false, Ordering::Relaxed) {
@@ -1024,6 +1041,14 @@ mod tests {
         let n16 = notch_of(r(0.0, 0.0, 1728.0, 1117.0), r(0.0, 0.0, 1728.0, 1084.0), 32.0, Some((771.0, 772.0)));
         assert_eq!(n16, Notch { x: 863.5, top: 1117.0, width: 185.0, height: 32.0, real: true });
         assert_eq!(notch_frame(n16, 285.0, 32.0), r(721.0, 1085.0, 285.0, 32.0));
+        // Its page where the notch puts it, or within a point of it, is docked; at its foot, as it
+        // was after the Mac came off its dock (2026-12-29), it has gone from the notch.
+        let page = notch_frame(n16, 1081.0, 998.0);
+        assert_eq!(page, r(323.0, 119.0, 1081.0, 998.0));
+        assert!(!off_the_notch(page, n16));
+        assert!(!off_the_notch(r(323.5, 119.0, 1081.0, 998.0), n16));
+        assert!(off_the_notch(r(323.0 - 398.0, 119.0 - 966.0, 1081.0, 998.0), n16));
+        assert!(off_the_notch(r(323.0, 87.0, 1081.0, 998.0), n16), "under the menu bar");
         // An external display: none, so one is drawn as tall as its menu bar.
         let ext = r(1512.0, 0.0, 2560.0, 1440.0);
         let drawn = notch_of(ext, r(1512.0, 0.0, 2560.0, 1415.0), 0.0, Some((0.0, 0.0)));
