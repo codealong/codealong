@@ -82,21 +82,7 @@ struct Profiles {
     link: Mutex<Option<Link>>,
     /// The server started last connects to Chrome itself.
     direct: AtomicBool,
-    who: Arc<Mutex<Who>>,
 }
-
-/// Whose relay this is, as far as the reporter knows: the session the server found, and the call it
-/// made before that.
-#[derive(Clone, Default)]
-struct Who {
-    session: Option<String>,
-    call: Option<Call>,
-}
-
-/// How often, and how many times, the server is asked what a session reaches that it hasn't found
-/// yet: a thread with no process of its own is found by its call, in its record a moment later.
-const FIND_AGAIN: Duration = Duration::from_millis(500);
-const FIND_TRIES: usize = 12;
 
 impl Default for Profiles {
     fn default() -> Profiles {
@@ -113,7 +99,7 @@ impl Profiles {
     }
 
     fn ruled_by(ruled: impl Fn() -> bool + Send + Sync + 'static) -> Profiles {
-        Profiles { ruled: Box::new(ruled), link: Mutex::default(), direct: AtomicBool::new(false), who: Arc::default() }
+        Profiles { ruled: Box::new(ruled), link: Mutex::default(), direct: AtomicBool::new(false) }
     }
 
     /// The gate a server being started connects to, or none where nothing holds it.
@@ -125,8 +111,7 @@ impl Profiles {
         }
         let mut link = lock(&self.link);
         if link.is_none() {
-            let who = self.who.clone();
-            let outside = Outside { reach: Box::new(move || reached(&who)), open: Box::new(open_in), data: crate::chrome::data_dir(), kept: crate::config::support_dir().join("browser-contexts.json") };
+            let outside = Outside { reach: Box::new(reached), open: Box::new(open_in), data: crate::chrome::data_dir(), kept: crate::config::support_dir().join("browser-contexts.json") };
             *link = Some(Link::listen(outside)?);
         }
         Ok(link.as_ref().map(|l| l.endpoint().to_string()))
@@ -145,20 +130,13 @@ impl Profiles {
 
 /// What the session reaches, as the server says; with none to say, or one that doesn't know the
 /// question, what a session outside every boundary does.
-fn reached(who: &Mutex<Who>) -> Reach {
-    let mut last = None;
-    for _ in 0..FIND_TRIES {
-        let Who { session, call } = lock(who).clone();
-        let said = server::ask_within(&Request::BrowserReach { pid: std::process::id(), session, call }, ASK_WAIT);
-        let Some(Ok(answer)) = said else { break };
-        let Ok(answer) = serde_json::from_value::<reach::Answer>(answer) else { break };
-        if answer.found {
-            return answer.reach;
+fn reached() -> Reach {
+    if let Some(Ok(said)) = server::ask_within(&Request::BrowserReach { pid: std::process::id() }, ASK_WAIT) {
+        if let Ok(reach) = serde_json::from_value(said) {
+            return reach;
         }
-        last = Some(answer.reach);
-        std::thread::sleep(FIND_AGAIN);
     }
-    last.unwrap_or_else(|| crate::config::current().map_or_else(|e| Reach { why: format!("{e:#}"), ..Reach::default() }, |cfg| reach::reach_now(&cfg, None)))
+    crate::config::current().map_or_else(|e| Reach { why: format!("{e:#}"), ..Reach::default() }, |cfg| reach::reach_now(&cfg, None))
 }
 
 /// Opens a page in the profile of Chrome's whose folder is `dir`.
@@ -214,7 +192,7 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
     let standin = Standin::new(extra, config(), store::read_or_default(&at));
     let asks = crate::devtools::asks_to_connect(extra);
     let rest = Rest { after: REST_AFTER, shut_out: Box::new(move || asks && crate::launch::screen_locked()) };
-    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(profiles.who.clone()), Arc::new(|| std::process::exit(1)), rest).held_by(profiles);
+    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)), rest).held_by(profiles);
     relay.run(std::io::BufReader::new(std::io::stdin()), &mut start)
 }
 
@@ -796,8 +774,8 @@ impl Report {
 
 /// A thread that sends the server a session's pages, or the call it made before it found the
 /// session, the latest of what came while it was busy, and sends them again a little later when
-/// no session was found for them. `who` is kept as it knows it.
-fn reporter(who: Arc<Mutex<Who>>) -> Sender<Update> {
+/// no session was found for them.
+fn reporter() -> Sender<Update> {
     let (tx, rx) = channel::<Update>();
     let instance = format!("{}-{}", std::process::id(), now_ms());
     let session_var = std::env::var(start::SESSION_VAR).ok();
@@ -811,10 +789,7 @@ fn reporter(who: Arc<Mutex<Who>>) -> Sender<Update> {
                     Update::Connecting => {
                         std::thread::spawn(|| server::ask_within(&Request::BrowserAllow, ASK_WAIT));
                     }
-                    u => {
-                        report.take(u);
-                        lock(&who).call.clone_from(&report.call);
-                    }
+                    u => report.take(u),
                 }),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -827,7 +802,6 @@ fn reporter(who: Arc<Mutex<Who>>) -> Sender<Update> {
                 _ => None,
             };
             report.answered(found);
-            lock(&who).session.clone_from(&report.session);
         }
     });
     tx

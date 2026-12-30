@@ -5,19 +5,17 @@
 //! while after (devtools/gate/link.rs), and where no server answers goes by the rule for a session
 //! outside every boundary.
 //!
-//! What can't be told is kept shut: a session nobody could be found for is outside, as is one
-//! found by `CODEALONG_SESSION` alone, which an agent can set; and where a boundary names a profile
+//! What can't be told is kept shut: a session its process doesn't tell of is outside (`reader_on`),
+//! one of an app's threads, say, or of a harness whose service runs its tools; and where a boundary names a profile
 //! Chrome doesn't have (it was renamed, say), a session outside gets none at all, since any of them
 //! could be the one meant.
 
 use serde::{Deserialize, Serialize};
 
-use super::Call;
 use crate::boundary::{self, ChromeRule, Reader};
 use crate::chrome::{self, Browser, Profile};
 use crate::config::Config;
 use crate::engine;
-use crate::util::now_ms;
 
 /// The profiles a session reaches.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -37,13 +35,6 @@ impl Reach {
     pub fn has(&self, dir: &str) -> bool {
         self.all || self.profiles.iter().any(|p| p == dir)
     }
-}
-
-/// The server's answer: what the session reaches, and whether one was found.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct Answer {
-    pub reach: Reach,
-    pub found: bool,
 }
 
 /// What `reader` reaches of `profiles` by `cfg`. `open` are the folders Chrome has a window of,
@@ -93,23 +84,24 @@ pub fn reach_now(cfg: &Config, reader: Option<&Reader>) -> Reach {
     reach_of(cfg, reader, &chrome::profiles(), &chrome::active_profiles_in(&chrome::data_dir()).unwrap_or_default())
 }
 
-/// The server's side: what the session `codealong browser mcp` runs in (`pid`) reaches. It's found
-/// as `account check` finds it, by its process, or by the ACP adapter it runs under; else as its
-/// pages' is (`driving_session`), by the `session` found for it before or the `call` it's making.
-pub(crate) fn reach_on(engine: &engine::Handle, pid: u32, session: Option<&str>, call: Option<&Call>) -> Result<Answer, String> {
+/// The server's side: what the session `codealong browser mcp` (`pid`) runs in reaches.
+pub(crate) fn reach_on(engine: &engine::Handle, pid: u32) -> Result<Reach, String> {
     let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
-    if !boundary::chrome_ruled(&cfg) {
-        return Ok(Answer { reach: reach_now(&cfg, None), found: true });
+    Ok(reach_now(&cfg, reader_on(engine, &cfg, pid)?.as_ref()))
+}
+
+/// Whose session process `pid` runs in, as `account check` finds one by its process alone: the
+/// session above it, or the account whose adapter it runs under. Never by the call it's making, as
+/// the pages it drives find theirs (`browser_pages_on`): that takes the one session whose turn has
+/// such a call, and `list_pages` is the same call in all of them, so a session nothing else tells
+/// of would pass for a boundary's that listed its pages (found by #1363's review, 2026-12-30).
+fn reader_on(engine: &engine::Handle, cfg: &Config, pid: u32) -> Result<Option<Reader>, String> {
+    if !boundary::chrome_ruled(cfg) {
+        return Ok(None);
     }
-    let check = crate::caller::account_check_on_with(engine, &cfg, pid, &[], None, None, None)?;
-    let by_process = check.account.map(|account| Reader { account, qualifies: check.sign_in.is_some_and(|s| s.qualifies()) });
-    let reader = by_process.or_else(|| {
-        let key = super::driving_session(engine, &cfg, pid, None, session, call, now_ms())?;
-        let account = cfg.accounts.iter().find(|a| Some(a.name.as_str()) == boundary::account_of_key(&key))?;
-        let qualifies = crate::signin::current_within(account, now_ms(), crate::caller::PROVIDER_WAIT).qualifies();
-        Some(Reader { account: account.name.clone(), qualifies })
-    });
-    Ok(Answer { reach: reach_now(&cfg, reader.as_ref()), found: reader.is_some() })
+    let check = crate::caller::account_check_on_with(engine, cfg, pid, &[], None, None, None)?;
+    let account = check.account.filter(|_| check.how.as_deref() == Some("process"));
+    Ok(account.map(|account| Reader { account, qualifies: check.sign_in.is_some_and(|s| s.qualifies()) }))
 }
 
 #[cfg(test)]
@@ -183,5 +175,46 @@ mod tests {
         assert_eq!(dirs(&c, reads("kestrel", true), &["Profile 3"]), ["Profile 3", "Default"]);
         c.accounts[0].chrome_profile = Some("Personal".into());
         assert_eq!(dirs(&c, reads("kestrel", true), &["Profile 3"]), ["Default", "Profile 3"]);
+    }
+
+    #[test]
+    fn config_check_names_the_profiles_chrome_doesnt_have() {
+        let mut c = cfg();
+        c.browser.chrome_profiles = vec!["Personal".into()];
+        assert_eq!(warnings(&c, &profiles()), Vec::<String>::new());
+        c.browser.chrome_profiles.push("Travel".into());
+        c.boundaries[0].chrome_profiles.push("Northwind Team".into());
+        let said = warnings(&c, &profiles());
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("boundary northwind's chrome_profiles names Northwind Team") && said[1].starts_with("[browser] chrome_profiles names Travel"), "{said:?}");
+    }
+
+    /// A session whose process says it's the boundary's is; one nothing tells of isn't, whatever
+    /// the boundary's sessions are calling.
+    #[test]
+    fn only_its_process_says_a_session_is_a_boundarys() {
+        use crate::model::{Board, Harness, Session, Status};
+        let home = crate::fixtures::scratch("reach-reader");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let listing = serde_json::json!({ "type": "response_item", "payload": { "type": "custom_tool_call", "call_id": "c", "name": "exec", "input": "await tools.mcp__chrome_devtools__list_pages({})" } });
+        let turn = [r#"{"type":"event_msg","payload":{"type":"task_started"}}"#.to_string(), listing.to_string()];
+        std::fs::write(home.join("sessions/rollout-2026-12-30-inside.jsonl"), turn.join("\n") + "\n").unwrap();
+        let mut c = cfg();
+        c.accounts[1].harness = "codex".into();
+        c.accounts[1].home = home.to_string_lossy().into_owned();
+        c.boundaries[0].require_commercial = false;
+        let inside = |pid: Option<u32>| Session { pid, live: pid.is_some(), status: Status::Working, last_activity: crate::util::now_ms(), ..Session::new(Harness::Codex, "kestrel-team", "inside") };
+        let on = |s: Session| engine::Handle::for_tests_extracted(Board { lanes: vec![crate::fixtures::lane("/p/north", vec![s])], ..Board::default() });
+        // The boundary's thread lists its pages, and so does a session nobody can say the process of.
+        let engine = on(inside(None));
+        let call = crate::devtools::Call { tool: "list_pages".into(), arguments: serde_json::json!({}) };
+        assert!(crate::devtools::driving_session(&engine, &c, u32::MAX, None, None, Some(&call), crate::util::now_ms()).is_some(), "the call alone would find it");
+        assert_eq!(reader_on(&engine, &c, u32::MAX), Ok(None));
+        // One under the boundary's session is that session's.
+        let me = std::process::id();
+        let above = crate::procs::ancestors(me)[1];
+        let found = reader_on(&on(inside(Some(above))), &c, me).unwrap().expect("the session above it");
+        assert_eq!(found.account, "kestrel-team");
+        assert_eq!(dirs(&c, Some(found), &[]), ["Profile 2"]);
     }
 }

@@ -160,15 +160,11 @@ pub enum Request {
         call: Option<crate::devtools::Call>,
     },
     /// Which of Chrome's profiles the session a `codealong browser mcp` runs in reaches
-    /// (devtools/reach.rs), found by the process at the socket's other end, else by `session` and
-    /// `call` as `BrowserPages`' is.
+    /// (devtools/reach.rs), found by the process at the socket's other end alone (`pid` where the
+    /// OS doesn't say).
     BrowserReach {
         #[serde(default)]
         pid: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        session: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        call: Option<crate::devtools::Call>,
     },
     /// A `codealong browser mcp` whose chrome-devtools-mcp may be connecting to Chrome, which then
     /// asks whether to let it in: the server presses Allow for it with `[browser]
@@ -1308,9 +1304,9 @@ where
             Dispatch::Reply(answered(crate::caller::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref(), boundary.as_deref())))
         }
         Ok(Request::BrowserAllow) => Dispatch::Reply(answered(crate::devtools::allow::asked(&ctx.engine, crate::os::sock::peer_pid(out)))),
-        Ok(Request::BrowserReach { pid, session, call }) => {
+        Ok(Request::BrowserReach { pid }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
-            Dispatch::Reply(answered(crate::devtools::reach::reach_on(&ctx.engine, pid, session.as_deref(), call.as_ref())))
+            Dispatch::Reply(answered(crate::devtools::reach::reach_on(&ctx.engine, pid)))
         }
         Ok(Request::BrowserPages { pid, session_var, instance, pages, session, call }) => {
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
@@ -1569,7 +1565,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Page { .. } => Reply::err("Paging requires a verified socket caller."),
         Request::AccountCheck { pid, args, session_var, group, boundary } => answered(crate::caller::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref(), boundary.as_deref())),
         Request::BrowserPages { pid, session_var, instance, pages, session, call } => answered(crate::devtools::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages, session.as_deref(), call.as_ref())),
-        Request::BrowserReach { pid, session, call } => answered(crate::devtools::reach::reach_on(engine, pid, session.as_deref(), call.as_ref())),
+        Request::BrowserReach { pid } => answered(crate::devtools::reach::reach_on(engine, pid)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::BrowserAllow => answered(crate::devtools::allow::asked(engine, None)),
         Request::Start { spec } => answered(crate::start::start_here(engine, &spec).map_err(crate::util::words)),

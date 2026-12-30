@@ -6758,8 +6758,11 @@ chrome_profiles = ["Personal"]    # optional: the only ones every other session 
 A profile that isn't a session's is left out whole: its tabs aren't listed, can't be picked, read,
 clicked or closed, and its cookies can't be asked for. An incognito window is hidden from every
 session held this way. The session is told which profiles it reaches when something is turned down.
-Which account's session is asking is found as `codealong account check` finds it; one that can't be
-found counts as outside. A change to these settings holds from a session's next browser call, or
+Which account's session is asking goes by the process that asks, as `codealong account check` finds
+one: a session in a terminal, one of Claude Code's in the background, or one Codealong runs itself.
+One no process tells of counts as outside every boundary, even on a boundary's account: a Codex
+thread in the Codex app, or a session of a harness whose own service runs its tools, as OpenCode's
+does. Start a Codex session in Codealong or a terminal when it needs the boundary's profiles. A change to these settings holds from a session's next browser call, or
 within half a minute in one already connected this way.
 
 Chrome opens a debugger's new tab only in the profile whose window you used last. When that isn't
