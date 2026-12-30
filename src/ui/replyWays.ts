@@ -44,7 +44,7 @@ export function boxAnswers(s: Session): boolean {
   return waitsOnYou(s) && (!s.hosted || needOf(s) === 'question');
 }
 
-/** What the box says when Stop was asked and the session still looks working after STOP_WAIT_MS.
+/** What the box says when Stop was asked and the session still looks working after `STOP_WAIT_MS` (useStopControl.ts).
  *  A session Codealong runs has nowhere else to open it, and its adapter may still be waiting
  *  for its underlying CLI to yield before force-cancelling. */
 export function stopTimedOutNote(s: Pick<Session, 'hosted'>): string {

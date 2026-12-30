@@ -9,7 +9,7 @@
 //
 // The box supports slash commands (`/fork`, `/side`) and session skills (`skills.ts`), `!` shell
 // commands (`runCommand` or ⌥⏎ into the session's shell), voice dictation and calls (`VoiceButtons`), stop
-// shortcuts (⌘. or Escape twice within `STOP_AGAIN_MS`), suggested replies (`SuggestedReplies`),
+// shortcuts (⌘. or Escape twice, `useStopControl.ts`), suggested replies (`SuggestedReplies`),
 // and mid-turn send-now (`⌃⏎`).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
@@ -17,12 +17,12 @@ import { sendAhead, sending, useAhead } from '../ahead';
 import { awayOf } from '../away';
 import { shortOf } from '../devices';
 import { refreshTheirs } from '../terminals';
-import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, sessionCancel, setSessionDoneAfter, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
+import { dismissSuggestions, forkSession, moveSessionWhenFree, runCommand, sessionAckReturned, setSessionDoneAfter, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
-import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
+import { onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
-import { asideable, seenable, stoppable } from '../lanes';
-import { askedSide, beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer, useSideRunning } from '../side';
+import { asideable, seenable } from '../lanes';
+import { askedSide, beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer } from '../side';
 import { COMMANDS, commandWords, doneCommandRefused, slashCommand, slashMatches } from '../slash';
 import { usePromptMentions } from './ProjectTeam';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
@@ -55,7 +55,8 @@ import { SessionAwayFoot } from './AwayBox';
 import { DeviceBadge } from './DeviceBadge';
 import { HostAppFoot } from './HostAppBits';
 import { asideTitle, SendButton, sendButtonTitle, VoiceButtons } from './SendButton';
-import { bangSays, bangTitle, boxAnswers, boxHint, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
+import { bangSays, bangTitle, boxAnswers, boxHint, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
+import { useStopControl } from './useStopControl';
 
 export { asideHint, asideTitle, sendTitle, VoiceButtons } from './SendButton';
 
@@ -67,10 +68,6 @@ const NO_PICKS: ResumePicks = { agent: null, effort: null, place: null };
 
 /** The box grows to this many lines, then scrolls. */
 const LINES = 8;
-/** How long a Stop waits for the turn to end before saying it hasn't. */
-const STOP_WAIT_MS = 8000;
-/** How long after an Escape in the box a second one stops its turn. */
-const STOP_AGAIN_MS = 2000;
 
 /** What the box says of the device a session runs on (DeviceBadge.tsx), and whether it's reached. */
 type DeviceBadgeTag = Pick<DeviceView, 'name' | 'short' | 'color' | 'online' | 'lastSeen' | 'linkedBack' | 'cutOff'>;
@@ -155,9 +152,6 @@ interface BoxSays {
   attn?: boolean;
 }
 
-/** Stop control shared by a session's composer and its open side conversation: tracks `stopping`
- *  (with `STOP_WAIT_MS` timeout), double-Escape arming (`STOP_AGAIN_MS`), and the window-wide `⌘.`
- *  chord. Stopping a side conversation drains and returns any queued questions to its draft box. */
 /** Moving where a running or hosted session runs, from its box's place chip (switchPlace.ts):
  *  at once; while it's busy, once it's free, to the place picked, or with where it runs picked
  *  again, staying there; and with Move now (`now`), to that place at once, stopped first. Which
@@ -185,77 +179,6 @@ function usePlaceMove(s: Session, placeSwitch: PlaceSwitch | null, setNote: (n: 
       .finally(() => setMovingPlace(null));
   };
   return { movingPlace, movePlace };
-}
-
-function useStopControl(s: Session, aside: boolean, setNote: (n: Note | null) => void, draftOnly?: boolean) {
-  const sideRun = useSideRunning(s.key);
-  const canStop = !draftOnly && (aside ? sideRun.running : stoppable(s));
-  const hosted = !!s.hosted;
-  const [stopping, setStopping] = useState(false);
-  useEffect(() => {
-    if (!stopping) return;
-    if (!canStop) {
-      setStopping(false);
-      return;
-    }
-    const t = window.setTimeout(() => {
-      setStopping(false);
-      setNote({ text: aside ? 'It hasn’t stopped yet. Press Stop again to end its copy.' : stopTimedOutNote({ hosted }), error: true });
-    }, STOP_WAIT_MS);
-    return () => window.clearTimeout(t);
-  }, [stopping, canStop, hosted, aside, setNote]);
-  const stop = () => {
-    if (stopping) return;
-    setStopping(true);
-    setNote(null);
-    if (aside) {
-      sideStop(s.key, sideRun.from).then(
-        (returned) => {
-          if (returned.length > 0) addToDraft(sideDraft(s.key), returned.join('\n\n'), true);
-        },
-        (e: unknown) => {
-          setStopping(false);
-          setNote({ text: errorText(e), error: true });
-        },
-      );
-      return;
-    }
-    sessionCancel(s.key).then(
-      (said) => setNote({ text: said, error: false }),
-      (e: unknown) => {
-        setStopping(false);
-        setNote({ text: errorText(e), error: true });
-      },
-    );
-  };
-  const stopNow = useRef(stop);
-  stopNow.current = stop;
-  // An Escape while it can be stopped, waiting on a second to stop it.
-  const [escaped, setEscaped] = useState(false);
-  const stopsAgain = escaped && canStop && !stopping;
-  // It's taken back once that's long ago, or the turn has ended, so the next turn's first Escape
-  // doesn't stop it.
-  useEffect(() => {
-    if (!escaped) return;
-    if (!canStop) {
-      setEscaped(false);
-      return;
-    }
-    const t = window.setTimeout(() => setEscaped(false), STOP_AGAIN_MS);
-    return () => window.clearTimeout(t);
-  }, [escaped, canStop]);
-  // ⌘. stops it too, as it stops things in the Mac's own apps, wherever the focus is in the window.
-  useEffect(() => {
-    if (!canStop) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!chordPressed(REPLY_CHORDS.stop, e) || e.defaultPrevented || dialogUp()) return;
-      e.preventDefault();
-      stopNow.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [canStop]);
-  return { sideRun, canStop, stopping, stop, stopsAgain, setEscaped };
 }
 
 function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside = false, draftOnly, waiting, onSending, onSent, onFailed, advance, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
