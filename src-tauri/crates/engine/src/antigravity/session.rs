@@ -115,7 +115,7 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
         _ => m,
     });
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &c.id);
-    Some(crate::harness::settle_blocks(board::finalize_session(
+    Some(board::settle_blocks(board::finalize_session(
         Session {
             surface: if c.cli { Surface::Cli } else { Surface::App },
             live: matches!(status, Status::Working | Status::Needs) || process.is_some(),
@@ -151,7 +151,7 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
         facts,
         &title,
         action,
-    )))
+    ), crate::harness::provider_of))
 }
 
 #[cfg(test)]

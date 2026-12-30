@@ -67,6 +67,9 @@ fn load(path: &Path, v1: &Path) -> Cache {
     if path.exists() {
         return Cache { entries: crate::store::load_whole(path, WHAT), ..Cache::default() };
     }
+    // Retire after v0.70, with `from_v1`: v0.68 is the first to write v2, and a Mac that comes to
+    // it later than that only has its records read whole once more. v1 is left where it is, for a
+    // build from before v2 run beside this one.
     let entries = from_v1(crate::store::load_whole(v1, WHAT));
     // To be written whole with the first scan's: the next launch reads only `path`.
     Cache { pending: entries.clone(), entries }

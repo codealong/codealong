@@ -7,7 +7,7 @@ use codealong_peer::api::ModelOption;
 
 use super::Base;
 use crate::config::AccountCfg;
-use crate::model::{Blocked, BlockedReplies, Harness, Session};
+use crate::model::Harness;
 
 /// The models and effort levels a start or a switch can ask for.
 pub trait Models: Base {
@@ -91,21 +91,6 @@ pub fn maker_of(model: &str) -> Option<&'static str> {
 /// Code is. None when neither says: a Cursor or OpenCode session whose model isn't known.
 pub fn provider_of(harness: Harness, model: Option<&str>) -> Option<&'static str> {
     model.and_then(maker_of).or_else(|| super::adapter(harness).maker())
-}
-
-/// A session with whose safety filter blocked what its reader found blocked (`Session::blocked`,
-/// `blocked_replies`), by the model it's on. A turn that ended on a block flags the session
-/// (`Session::flagged`), which then says that rather than the replies it went on after.
-pub fn settle_blocks(mut s: Session) -> Session {
-    let by = || provider_of(s.harness, s.model.as_deref()).map(String::from);
-    if let Some(b) = s.blocked.take() {
-        s.blocked = Some(Blocked { by: by(), ..b });
-        s.blocked_replies = None;
-        s.flagged = true;
-    } else if let Some(r) = s.blocked_replies.take().filter(|r| r.times > 0) {
-        s.blocked_replies = Some(BlockedReplies { by: by(), ..r });
-    }
-    s
 }
 
 #[cfg(test)]

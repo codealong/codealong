@@ -390,7 +390,7 @@ take a go-ahead in it as theirs, for what it says and no more.
   Codealong will carry it on when the limit lifts, don't start a replacement helper or schedule a
   retry — let the original helper resume on its own, or both will run. Tell your user, or use
   another account if one is allowed and Codealong won't carry it on. One stopped by its provider's
-  safety filter can't go on, and nothing you or your user send it will help: read what it did
+  safety filter has ended its turn, and the same ask would likely be blocked again: read what it did
   (`codealong session transcript <key>`), do the part that's left yourself or start a helper on
   another provider with it, tell your user which part that was, and mark it done.
 - When it changes nothing for you (you'd seen it already, say), end your turn with `codealong

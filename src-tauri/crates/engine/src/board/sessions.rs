@@ -160,6 +160,22 @@ pub fn finalize_session(mut session: Session, facts: StatusFacts, title: &str, a
     session
 }
 
+/// A session with whose safety filter blocked what its reader found blocked (`Session::blocked`,
+/// `blocked_replies`), as `provider` (the harnesses' `provider_of`) says by its harness and model. A
+/// turn that ended on a block flags the session (`Session::flagged`), which then says that rather
+/// than the replies it went on after.
+pub fn settle_blocks(mut s: Session, provider: impl Fn(Harness, Option<&str>) -> Option<&'static str>) -> Session {
+    let by = |s: &Session| provider(s.harness, s.model.as_deref()).map(String::from);
+    if let Some(b) = s.blocked.take() {
+        s.blocked = Some(Blocked { by: by(&s), ..b });
+        s.blocked_replies = None;
+        s.flagged = true;
+    } else if let Some(r) = s.blocked_replies.take().filter(|r| r.times > 0) {
+        s.blocked_replies = Some(BlockedReplies { by: by(&s), ..r });
+    }
+    s
+}
+
 /// A session's excerpt while it waits on the agents its turn left running.
 pub fn waiting_on_agents(agents: &[String]) -> String {
     match agents {
@@ -206,6 +222,29 @@ pub fn stalled_excerpt(since: i64, cmd: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_that_ended_the_turn_flags_the_session_and_one_it_went_on_after_doesnt() {
+        let google = |h: Harness, model: Option<&str>| (h == Harness::Antigravity && model == Some("gemini-4-neon")).then_some("Google");
+        let settled = |blocked: bool, times: u32| {
+            let s = Session {
+                model: Some("gemini-4-neon".into()),
+                blocked: blocked.then(|| Blocked { at: 50, said: "Blocked by Gemini's filters.".into(), by: None }),
+                blocked_replies: Some(BlockedReplies { times, ..Default::default() }),
+                ..Session::new(Harness::Antigravity, "antigravity", "a1")
+            };
+            settle_blocks(s, google)
+        };
+        let ended = settled(true, 5);
+        assert_eq!((ended.flagged, ended.blocked_replies), (true, None));
+        assert_eq!(ended.blocked, Some(Blocked { at: 50, said: "Blocked by Gemini's filters.".into(), by: Some("Google".into()) }));
+        let went_on = settled(false, 2);
+        assert_eq!((went_on.flagged, went_on.blocked), (false, None));
+        assert_eq!(went_on.blocked_replies, Some(BlockedReplies { times: 2, by: Some("Google".into()), switched_to: None }));
+        assert_eq!(settled(false, 0).blocked_replies, None);
+        // Flagged by a turn before its last, it stays so.
+        assert!(settle_blocks(Session { flagged: true, ..went_on }, google).flagged);
+    }
 
     #[test]
     fn resolve_status_follows_unified_precedence_ladder() {

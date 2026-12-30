@@ -126,7 +126,7 @@ impl Receipt {
             Event::Active(..) => return None,
             Event::Waiting(key, _) => (key, News::OnUser(None)),
             // Whose filter, and whether messages still reach it, are that machine's to say.
-            Event::Ended(key, _) if o.blocked => (key, News::Blocked { by: None, reachable: true }),
+            Event::Ended(key, _) if o.blocked => (key, News::Blocked { by: None, reachable: None }),
             Event::Ended(key, _) => (key, News::Ended),
         };
         let key = helper.strip_prefix(&remote_key(&self.device, ""))?;
@@ -286,7 +286,8 @@ mod tests {
         // One its provider's filter stopped is told of as that, whatever it last showed as.
         let blocked = Session { status: Status::Error, blocked: Some(crate::model::Blocked { at: 50, by: Some("$(other)".into()), said: "No.".into() }), ..h.clone() };
         let told = r.job(&board, &observe("home", "worker", &blocked).unwrap()).unwrap();
-        assert_eq!(told.notes[0].news, News::Blocked { by: None, reachable: true });
+        assert_eq!(told.notes[0].news, News::Blocked { by: None, reachable: None });
+        assert!(helpers::words(&told.notes).contains("Messages to it may be blocked now, so do that part yourself"));
         r.last.insert(o.event.key().into(), o.event.clone());
         let fork = Event::Ended("@worker:claude:acct:fork".into(), 42);
         assert!(r.job(&board, &Observation { event: fork.clone(), ..o.clone() }).is_some());
