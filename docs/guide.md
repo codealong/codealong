@@ -2745,7 +2745,7 @@ dismisses them for good (until the team comes to suggest something else). A file
 that each person lets their agents ask teammates about the repo's pull requests (*Agents asking
 teammates about a PR*), with `agents_ask = true` in a table of its own, `[team]`. It's offered on a
 computer that shares the repo with its project's team and has that off, in the same places. Use them
-turns it on for that team on that computer, and Team settings › Sharing, which names the repos that
+turns it on for that team on that computer, for every repo it shares with it, and Team settings › Sharing, which names the repos that
 suggest it, turns it off again. Accounts, models, a
 person's own prompt and what's submitted as them stay theirs: a file that sets one of them, or a
 value that isn't one, goes unused, and a notice says why; a key this Codealong doesn't know (a

@@ -21,7 +21,7 @@ import { changeDraft, commentsWord, draftShown, readAgain, submittedWord, type H
 import { splitPath } from '../prFiles';
 import { useReloads } from '../reload';
 import { errorText, githubDidntAnswer } from '../report';
-import { offerFor, offerKey, offerWords, teamInstructions } from '../repoSettings';
+import { ASKING_SCOPE, offerFor, offerKey, offerWords, teamInstructions } from '../repoSettings';
 import { againFor, againTitle, autoReviewWords, suggestWords, tryAgain } from '../review';
 import { strings, useStored } from '../stored';
 import type { AutoReview, Draft, DraftComment, Lane, LineComment, PrDetail, PrItem, Session, TeamFile, WrittenReview } from '../types';
@@ -424,7 +424,7 @@ function TeamOffer({ file, onDismiss }: { file: TeamFile; onDismiss: () => void 
         <p>
           {file.repo}’s team suggests: {offerWords(file).join('; ')}.
         </p>
-        <p className="ca-agentrev-offer-more">Use them to have that for this repo; Settings › Automation shows them with {file.repo} picked.</p>
+        <p className="ca-agentrev-offer-more">Use them to have that for this repo; Settings › Automation shows them with {file.repo} picked.{file.offersAsking && ` ${ASKING_SCOPE}`}</p>
         <Button size="sm" variant="primary" disabled={taking} onClick={take}>
           Use them
         </Button>

@@ -53,14 +53,17 @@ export function JoinTeam({ project, change, busy }: Pick<Props, 'project' | 'cha
 }
 
 function Publish({ project, view: v, change, busy }: Props) {
-  const [opts, setOpts] = useState(v.options);
+  // Only what's changed here and not shared yet: the rest is as this computer shares it now, which
+  // a repo's suggestion taken elsewhere changes too (teamfile.rs `agents_ask`).
+  const [edits, setEdits] = useState<Partial<PublishOptions>>({});
+  const opts = { ...v.options, ...edits };
   const [preview, setPreview] = useState<SharePreview>();
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   function option(field: keyof PublishOptions, label: string) {
     return <label key={field}><CheckBox checked={!!opts[field]} disabled={checking} onChange={(on) => {
       setPreview(undefined);
-      setOpts({ ...opts, [field]: on });
+      setEdits({ ...edits, [field]: on });
     }} />{label}</label>;
   }
   // Dashboards are shared one by one from their own menus, with or without the rest.
@@ -71,7 +74,7 @@ function Publish({ project, view: v, change, busy }: Props) {
     <p>Everyone on this team can see shared work, including future activity in the repositories you approve. Their agents can read shared session activity and any titles you share.</p>
     {!!v.dashboards && <p>{count(v.dashboards, 'dashboard')} shared, each from its own menu in Dashboards.</p>}
     {(!opts.activity || !opts.titles || !opts.conversations || !opts.helpers) && <Button size="sm" disabled={checking || busy}
-      onClick={() => { setPreview(undefined); setOpts({...opts, activity: true, titles: true, conversations: true, helpers: true}); }}>Select all session sharing options</Button>}
+      onClick={() => { setPreview(undefined); setEdits({...edits, activity: true, titles: true, conversations: true, helpers: true}); }}>Select all session sharing options</Button>}
     {option('activity', 'Repositories, branches, PR checks and session status')}
     {opts.activity && <>
       {option('titles', 'Session titles and emblems')}
@@ -99,7 +102,7 @@ function Publish({ project, view: v, change, busy }: Props) {
       }}>Preview sharing</Button>}
       {shares && <Button size="sm" disabled={busy || checking} onClick={async () => {
         if (await change({kind: 'publish', options: off, scope: ''}) !== false) {
-          setOpts(off);
+          setEdits({});
           setPreview(undefined);
         }
       }}>Stop sharing my work</Button>}
@@ -115,7 +118,10 @@ function Publish({ project, view: v, change, busy }: Props) {
         {preview.feed.todos.map((t) => <p key={t.id}>{t.title}</p>)}
       </div>
       <Button variant="primary" disabled={busy || checking} onClick={async () => {
-        if (await change({ kind: 'publish', options: opts, scope: preview.scope }) !== false) setPreview(undefined);
+        if (await change({ kind: 'publish', options: opts, scope: preview.scope }) !== false) {
+          setEdits({});
+          setPreview(undefined);
+        }
       }}>Share with this team</Button>
     </>}
   </div>;
