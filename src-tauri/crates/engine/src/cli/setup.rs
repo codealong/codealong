@@ -22,13 +22,13 @@ use super::*;
 pub(super) enum ConfigCmd {
     /// The settings as the app reads them, the file's path and text, its error if it doesn't parse, the terminal and editor profiles, and accounts found on this machine that aren't configured.
     Show,
-    /// Set up Bark for iPhone in your own terminal. Asks for a device key with input hidden and saves it with the server in the OS secret store. No key check or page is sent. In config.toml set [paging] provider = "bark", enabled = true and allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose.
+    /// Set up Bark for iPhone in your own terminal. Asks for a device key with input hidden and saves it with the server in the OS secret store. No key check or page is sent. In config.toml set [paging] provider = "bark", enabled = true and allow = ["<full session key>", "project:<name>", "bot:<slug>", "schedule:<id>"] for just the callers you choose. A project allows all its sessions, including helpers.
     Bark {
         /// For your own server, give its HTTPS address without a path or key. Defaults to https://api.day.app.
         #[arg(long)]
         server: Option<String>,
     },
-    /// Set up Pushover in your own terminal. Asks for an application token (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks the device and saves them together in the OS secret store. Sends no page. In config.toml set [paging] provider = "pushover" (the default), enabled = true and allow = ["<full session key>", "bot:<slug>", "schedule:<id>"] for just the callers you choose. include_note and session_link are off by default.
+    /// Set up Pushover in your own terminal. Asks for an application token (https://pushover.net/apps/build) and personal user key (https://pushover.net), checks the device and saves them together in the OS secret store. Sends no page. In config.toml set [paging] provider = "pushover" (the default), enabled = true and allow = ["<full session key>", "project:<name>", "bot:<slug>", "schedule:<id>"] for just the callers you choose. A project allows all its sessions, including helpers. include_note and session_link are off by default.
     Pushover {
         /// One device name from your Pushover dashboard.
         #[arg(long)]

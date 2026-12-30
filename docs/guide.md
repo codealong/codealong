@@ -5672,23 +5672,33 @@ callers you trust and save.
 [paging]
 provider = "bark"
 enabled = true
-allow = ["bot:nightly", "schedule:s-daily", "claude:atlas:oak"]
+allow = ["project:Northwind"]
 ```
 
+Use `project:` followed by the exact project name from Settings › Projects, including spaces
+and capitalization. This lets every current and future session in that project page you,
+including helpers, bots and scheduled runs. Codealong uses the session's own worktree or
+folder. Visiting a worktree in another project gives it no permission there. Elsewhere
+doesn't count as a project.
+
+You can mix projects with individual permissions in the same list, for example
+`allow = ["project:Northwind", "bot:nightly", "schedule:s-daily", "claude:atlas:oak"]`.
 Use a full session key from `codealong sessions`, a bot's slug from `codealong bot list`, or
 a schedule's full id from `codealong schedule list`. Bot and schedule grants cover the latest
 session they started with a confirmed key. If a bot resumes as a copy, its grant follows a
 confirmed handover on the same account without an increase in permissions. A separate fork
-gets no grant. Codealong keeps each copy's origin for 90 days. Once it drops the first
-copy's record, it can't verify the whole chain. Start the bot afresh to restore its grant.
+doesn't inherit the bot's grant. Codealong keeps each copy's origin for 90 days. Once it drops
+the first copy's record, it can't verify the whole chain. Start the bot afresh to restore its grant.
 
-For a session started before paging was available, or a terminal whose key was inferred
-later, use its full session key. Pausing a bot or schedule suspends its grant. Helpers
-need their own permission. A page needs a live local session
-Codealong can identify by process. For hosted sessions the agent must run the command directly
-and its harness must record the call. Archived or snoozed sessions can't page. Ask the agent
-to run `codealong session page me --check` to check permission and whether the chosen
-service's keys are stored without sending a page.
+Pausing a bot or schedule suspends that grant. A project or session grant still applies.
+Outside an allowed project, use the full session key for a helper, a session started before
+paging was available or a terminal whose key was inferred later.
+
+A page needs a live local session Codealong can identify by process. Archived or snoozed
+sessions can't page. Ask the agent to run `codealong session page me --check` to check
+permission and whether the chosen service's keys are stored without sending a page.
+For hosted sessions, the agent must run the command directly and its harness must record
+the call. Running it in a separate terminal can't identify the session.
 
 By default the service gets “An agent needs your attention.” To send a short reason with
 `codealong session page me --note "The build failed"`, add `include_note = true` under
