@@ -60,7 +60,12 @@ links macOS opens with it) is in `tauri.md`.
   (`crop`). Filmed with ScreenCaptureKit (a process may film its own windows without asking), a
   page left at its size stayed put in every frame of 60 crops and restores; one resized with its
   window was out of place or gone in 5 frames of 83. A new window that stays up with a clear page
-  needs the same.
+  needs the same. The page keeps its place in the window it hangs out of, not on the screen: a
+  cropped window moved or sized by anything but `crop` and `set_frame` takes the page with it from
+  its corner. After the Mac came off its dock (2026-12-29) the bar showed at the foot of where its
+  page should have been, its window's corner at the page's, and stayed there, since the notch it
+  follows hadn't moved; what moved the window wasn't seen. A docked bar whose page has gone from
+  the notch is put back within a second: `bar.rs` (`off_the_notch`, `keep_up`).
 - The docked bar has the keyboard only while it shows a session, and gives it back through an
   unseen panel that takes it and is ordered out: a panel ordered out and in again, even in one
   turn of the run loop, has WebKit hide its page until it draws again, and the notch blinked
@@ -240,6 +245,9 @@ links macOS opens with it) is in `tauri.md`.
   and returns when it's plugged in again; and that the UUID stays the same for a display plugged
   into another port. The preview shows only where a drag starts and what it asks for
   (`notch-move-check.js`); the engine's choice of screen is tested (`bar.rs`).
+- Not yet checked by hand (2026-12-29): the docked bar coming back to the notch within a second of
+  the Mac coming off its dock (`bar.rs` `off_the_notch`), and what moved its window there: the
+  app's stderr says where its page was each time it puts it back. The rule is tested (`bar.rs`).
 - Not yet checked by hand (2026-10-05): that the app you were in gets its keys back at once when
   the unseen panel takes them from the docked bar and is ordered out, and that the notch no
   longer blinks as a session in it closes (it did while the bar itself was ordered out).
