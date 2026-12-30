@@ -66,7 +66,19 @@
   margin-top: 1px;
 }
 
-/* On one line names start at one place, whether or not a schedule has a picture. */
-.ca-schedlist:has(.ca-emblem) .ca-schedrow.is-slim .ca-lane-line1:not(:has(> .ca-emblem)) {
+/* What sits in a schedule row's emblem slot when it runs a shell command or wakes a bot without a
+   face (SchedulesView.tsx `ScheduleRowMark`): the same 16px box as `.ca-emblem`, quiet beside it. */
+.ca-schedmark {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+
+/* On one line names start at one place, whether or not a schedule has a mark. */
+.ca-schedlist:has(:is(.ca-emblem, .ca-schedmark)) .ca-schedrow.is-slim .ca-lane-line1:not(:has(> :is(.ca-emblem, .ca-schedmark))) {
   padding-left: 24px;
 }

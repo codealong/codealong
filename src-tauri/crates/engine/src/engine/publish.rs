@@ -327,11 +327,15 @@ impl Engine {
         }
         board.schedules = crate::schedules::items(&self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.notices.extend(crate::schedules::failing_notices(&board.schedules, now, &crate::schedules::rule::Local));
-        board.schedules.iter_mut().for_each(|i| i.emblem = self.emblems.of_schedule(&i.schedule.id, crate::boundary::effective_emblem_kind_for_target(&self.cfg, &i.schedule.run.account)));
+        apply_schedule_emblems(&mut board, &self.cfg, &self.emblems, &self.schedule_runs, &crate::origins::current());
         crate::schedules::orchestrate::mark(&mut board.lanes, &board.schedules, &board.bots);
         crate::bots::mark_status(&mut board.lanes, &board.bots);
         board.shared_schedules = crate::schedules::machines::outgoing(&self.schedules, &self.schedule_runs, &board, &self.cfg, &crate::schedules::rule::Local);
-        board.shared_schedules.list.iter_mut().for_each(|x| x.emblem = self.emblems.shared(&x.id));
+        board.shared_schedules.list.iter_mut().for_each(|x| {
+            if self.schedules.schedules.iter().any(|s| s.id == x.id && matches!(s.run.to, crate::schedules::To::New | crate::schedules::To::Thread)) {
+                x.emblem = self.emblems.shared(&x.id);
+            }
+        });
         board.schedules_problem = self.schedules_problem.clone();
         board.unread_schedules = self.schedules.unread.iter().map(crate::schedules::unread::Unread::shown).collect();
         // Once the board has its worktrees, its todos, the day and `[queue]`.
@@ -580,6 +584,38 @@ fn adopt_terminals(lanes: &[crate::model::Lane], tty_of: impl Fn(u32) -> Option<
         if let Some(g) = open.iter().find(|g| g.tty == tty && g.session != s.key) {
             crate::terminals::adopt(&g.id, &s.key);
         }
+    }
+}
+
+/// Fills in each schedule's emblem by what it actually wakes (SchedulesView.tsx, SchedulePanel.tsx):
+/// - `To::New` / `To::Thread`: the schedule's own emblem, which its sessions inherit.
+/// - `To::Bot`: the face of the bot it wakes, never a stale schedule emblem from before it woke a bot.
+/// - `To::Session`: the emblem of the session it sends to (followed where it moved or handed over,
+///   including archived sessions before `ArchivedIndex::extract`, else its replacement `thread`).
+/// - `To::Command`: none (no agent session; the UI shows a terminal icon).
+fn apply_schedule_emblems(board: &mut Board, cfg: &Config, emblems: &crate::emblems::Store, runs: &crate::schedules::Runs, origins: &crate::origins::Store) {
+    let moves = board.schedules.iter().any(|i| i.schedule.run.to == crate::schedules::To::Session).then(|| origins.move_index());
+    let resolved: Vec<Option<crate::model::Emblem>> = board
+        .schedules
+        .iter()
+        .map(|i| match i.schedule.run.to {
+            crate::schedules::To::New | crate::schedules::To::Thread => {
+                emblems.of_schedule(&i.schedule.id, crate::boundary::effective_emblem_kind_for_target(cfg, &i.schedule.run.account))
+            }
+            crate::schedules::To::Bot => board.bots.iter().find(|b| b.bot.id == i.schedule.run.bot).and_then(|b| b.face.clone()),
+            crate::schedules::To::Session => {
+                let track = runs.of.get(&i.schedule.id);
+                let key = moves
+                    .as_ref()
+                    .and_then(|m| crate::schedules::runner::target_in_index(board, &i.schedule, track, m))
+                    .or_else(|| i.thread.clone());
+                key.and_then(|k| board.session(&k)).and_then(|(_, s)| s.emblem.clone())
+            }
+            crate::schedules::To::Command => None,
+        })
+        .collect();
+    for (item, emblem) in board.schedules.iter_mut().zip(resolved) {
+        item.emblem = emblem;
     }
 }
 
@@ -1247,5 +1283,132 @@ mod tests {
         assert!(engine.dirty, "a newer GitHub answer unlocking an unreached retry must mark dirty");
         engine.publish();
         assert_eq!(emitted.load(Ordering::SeqCst), after_first + 1);
+    }
+
+    #[test]
+    fn schedule_emblems_follow_what_each_schedule_wakes_and_ignore_stale_entries() {
+        use super::*;
+        use crate::config::EmblemKind;
+        use crate::model::Emblem;
+        use crate::schedules::{Run, Runs, RunsOn, Schedule, To, Track};
+
+        let mut cfg = Config::default();
+        cfg.emblems.kind = EmblemKind::Drawn;
+        let now = 1_800_000_000_000;
+
+        let mut emblems = crate::emblems::Store::default();
+        // Give every schedule id a kept schedule emblem — including converted bot, session, and
+        // command schedules whose stale entries remain in emblems.json.
+        for (id, pic, name) in [
+            ("s-new", "rocket.png", "rocket"),
+            ("s-thread", "owl.png", "owl"),
+            ("s-bot", "stale-detector.png", "smoke detector"),
+            ("s-bot-plain", "stale-bell.png", "bell"),
+            ("s-session", "stale-funnel.png", "funnel"),
+            ("s-session-arch", "stale-lamp.png", "lamp"),
+            ("s-session-moved", "stale-kite.png", "kite"),
+            ("s-session-replaced", "stale-cup.png", "cup"),
+            ("s-cmd", "stale-shears.png", "pruning shears"),
+        ] {
+            emblems.drawn(&crate::emblems::schedule_key(id), pic.into(), name.into(), now);
+        }
+
+        let live_emblem = Emblem { emoji: None, picture: Some("live-sess.png".into()), name: "compass".into() };
+        let arch_emblem = Emblem { emoji: Some("🦉".into()), picture: None, name: "owl".into() };
+        let moved_emblem = Emblem { emoji: None, picture: Some("moved-sess.png".into()), name: "lighthouse".into() };
+        let repl_emblem = Emblem { emoji: None, picture: Some("repl-sess.png".into()), name: "anchor".into() };
+        let bot_face = Emblem { emoji: Some("🛠️".into()), picture: Some("specops.png".into()), name: "Specops".into() };
+
+        let mut s_live = crate::fixtures::session("claude:claude:live");
+        s_live.emblem = Some(live_emblem.clone());
+        let mut s_arch = crate::fixtures::session("claude:claude:arch");
+        s_arch.archived = true;
+        s_arch.emblem = Some(arch_emblem.clone());
+        let mut s_moved = crate::fixtures::session("claude:claude2:moved");
+        s_moved.emblem = Some(moved_emblem.clone());
+        let mut s_repl = crate::fixtures::session("claude:claude:repl");
+        s_repl.emblem = Some(repl_emblem.clone());
+
+        let mut origins = crate::origins::Store::default();
+        origins.sessions.insert(
+            "claude:claude2:moved".into(),
+            crate::origins::Entry { from: "claude:claude:old".into(), how: crate::model::OriginHow::Fork, at: 1, helper: false, report: false, known: true },
+        );
+
+        let sched = |id: &str, to: To, bot: &str, session: &str, thread: Option<&str>| crate::schedules::Item {
+            schedule: Schedule {
+                id: id.into(),
+                name: id.into(),
+                runs_on: RunsOn::Every,
+                run: Run { to, bot: bot.into(), session: session.into(), prompt: "Run".into(), ..Run::default() },
+                ..Schedule::default()
+            },
+            thread: thread.map(String::from),
+            ..Default::default()
+        };
+
+        let mut board = Board {
+            lanes: vec![crate::fixtures::lane("/work", vec![s_live, s_arch, s_moved, s_repl])],
+            bots: vec![
+                crate::bots::Item {
+                    bot: crate::bots::Bot { id: "b-ops".into(), name: "Specops".into(), emoji: "🛠️".into(), ..Default::default() },
+                    face: Some(bot_face.clone()),
+                    ..Default::default()
+                },
+                crate::bots::Item {
+                    bot: crate::bots::Bot { id: "b-plain".into(), name: "Plain".into(), ..Default::default() },
+                    face: None,
+                    ..Default::default()
+                },
+            ],
+            schedules: vec![
+                sched("s-new", To::New, "", "", None),
+                sched("s-thread", To::Thread, "", "", None),
+                sched("s-bot", To::Bot, "b-ops", "", None),
+                sched("s-bot-plain", To::Bot, "b-plain", "", None),
+                sched("s-session", To::Session, "", "claude:claude:live", None),
+                sched("s-session-arch", To::Session, "", "claude:claude:arch", None),
+                sched("s-session-moved", To::Session, "", "claude:claude:old", None),
+                sched("s-session-replaced", To::Session, "", "claude:claude:gone", Some("claude:claude:repl")),
+                sched("s-cmd", To::Command, "", "", None),
+            ],
+            ..Board::default()
+        };
+        let runs = Runs {
+            of: [("s-session-replaced".into(), Track { thread: Some("claude:claude:repl".into()), ..Track::default() })].into(),
+            ..Runs::default()
+        };
+
+        apply_schedule_emblems(&mut board, &cfg, &emblems, &runs, &origins);
+
+        let of = |id: &str| board.schedules.iter().find(|i| i.schedule.id == id).and_then(|i| i.emblem.clone());
+        assert_eq!(of("s-new").and_then(|e| e.picture).as_deref(), Some("rocket.png"));
+        assert_eq!(of("s-thread").and_then(|e| e.picture).as_deref(), Some("owl.png"));
+        assert_eq!(of("s-bot"), Some(bot_face), "bot schedule shows its bot's face, not its stale schedule emblem");
+        assert_eq!(of("s-bot-plain"), None, "bot without a face never falls back to a stale schedule emblem");
+        assert_eq!(of("s-session"), Some(live_emblem), "session schedule shows its target session's emblem");
+        assert_eq!(of("s-session-arch"), Some(arch_emblem), "archived target session still contributes its emblem before extraction");
+        assert_eq!(of("s-session-moved"), Some(moved_emblem), "moved target session is followed via origins");
+        assert_eq!(of("s-session-replaced"), Some(repl_emblem), "gone target falls back to its replacement thread session");
+        assert_eq!(of("s-cmd"), None, "command schedule never shows a stale schedule emblem");
+
+        // Shared schedules broadcast emblems only for schedules that start their own sessions.
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg = cfg;
+        engine.emblems = emblems;
+        engine.schedules = crate::schedules::File {
+            schedules: vec![
+                Schedule { id: "s-new".into(), name: "New".into(), runs_on: RunsOn::Every, run: Run { to: To::New, prompt: "Look".into(), ..Run::default() }, ..Schedule::default() },
+                Schedule { id: "s-bot".into(), name: "Bot".into(), runs_on: RunsOn::Every, run: Run { to: To::Bot, bot: "b-ops".into(), prompt: "Look".into(), ..Run::default() }, ..Schedule::default() },
+                Schedule { id: "s-cmd".into(), name: "Cmd".into(), runs_on: RunsOn::Every, run: Run { to: To::Command, command: "echo hi".into(), ..Run::default() }, ..Schedule::default() },
+            ],
+            ..Default::default()
+        };
+        let composed = engine.compose();
+        let shared_of = |id: &str| composed.shared_schedules.list.iter().find(|x| x.id == id).and_then(|x| x.emblem.as_ref());
+        assert!(shared_of("s-new").is_some(), "new schedule shares its own emblem");
+        assert!(shared_of("s-bot").is_none(), "converted bot schedule does not share a stale emblem");
+        assert!(shared_of("s-cmd").is_none(), "converted command schedule does not share a stale emblem");
     }
 }

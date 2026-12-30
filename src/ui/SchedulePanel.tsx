@@ -11,7 +11,7 @@ import { scheduleSessions } from '../boardLists';
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
 import type { Placed } from '../lanes';
-import { nextWords, scheduleLane, unreadKey, unreadName, whenIcon } from '../schedules';
+import { nextWords, scheduleLane, scheduleMark, unreadKey, unreadName, whenIcon, type ScheduleMark } from '../schedules';
 import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { DeleteUnreadDialog } from './DeleteUnreadDialog';
 import { LaneName } from './LaneName';
@@ -135,7 +135,7 @@ export function HarnessSchedulePanel({ item: h, now, sessionOf, onShowSession, o
   return (
     <aside className="ca-insp ca-schedinsp" aria-label="Schedule details">
       <ScheduleHead
-        mark={<Icon name="clock" size={16} />}
+        mark={session?.session.emblem ? <SessionEmblem emblem={session.session.emblem} of={session.session.key} size={20} /> : <Icon name="clock" size={16} />}
         name={h.name}
         next={next}
         buttons={[{ label: h.link ? `Open in ${HARNESS_APP[h.harness]}` : 'Open its session', inHead: 'main', title: h.link ? `Open it in ${HARNESS_APP[h.harness]}` : session ? 'Open its session where it runs' : 'Its session isn’t on the board', run: h.link || session ? onOpen : undefined }]}
@@ -257,6 +257,14 @@ function ScheduleSessions({ item, homes, places, home, now }: { item: ScheduleIt
   return <PanelSessions {...places} places={prPlaces([], rows)} label="Its sessions" now={now} home={home?.id} keeps={(key) => listed.has(key)} />;
 }
 
+/** What marks a schedule in its panel's head (schedules.ts `scheduleMark`): the emblem of what it
+ *  wakes, its kind's icon (terminal for a command, robot for a bot without a face), else when it runs. */
+function ScheduleHeadMark({ mark, when }: { mark: ScheduleMark | null; when: ScheduleItem['when'] }) {
+  if (mark?.kind === 'emblem') return <SessionEmblem emblem={mark.emblem} of={mark.of} size={20} />;
+  if (mark?.kind === 'icon') return <Icon name={mark.icon} size={16} title={mark.title} />;
+  return <Icon name={whenIcon(when)} size={16} />;
+}
+
 export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
   if (!item) {
     return (
@@ -285,7 +293,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
   return (
     <aside className="ca-insp ca-schedinsp" aria-label="Schedule details">
       <ScheduleHead
-        mark={s.emblem ? <SessionEmblem emblem={s.emblem} of={s.id} size={20} /> : <Icon name={whenIcon(s.when)} size={16} />}
+        mark={<ScheduleHeadMark mark={scheduleMark(s, { botOf, sessionOf })} when={s.when} />}
         name={s.name}
         next={next}
         after={s.finished != null ? <span className="ca-tag">Finished</span> : <OnSwitch paused={s.paused} problem={!!s.problem} onPause={onPause} />}

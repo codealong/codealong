@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleMark, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -455,5 +455,51 @@ describe('schedules this version can’t read', () => {
   it('keys and names them apart from the schedules it reads', () => {
     expect([unreadKey(later), unreadKey(bare)]).toEqual(['unread:s-2', 'unread:#5']);
     expect([unreadName(later), unreadName({ entry: 3, id: 's-3' }), unreadName(bare)]).toEqual(['Later', 's-3', 'Entry 5 of schedules.json']);
+  });
+});
+
+describe('scheduleMark', () => {
+  const owl = { emoji: '🦉', name: 'owl' };
+  const shield = { emoji: '🛡️', picture: 'shield.png', name: 'Specsec' };
+  const parrot = { emoji: '🦜', name: 'parrot' };
+  const stale = { emoji: '🔥', name: 'stale' };
+  const botWithFace = { id: 'b-sec', name: 'Specsec', face: shield } as unknown as BotItem;
+  const botPlain = { id: 'b-plain', name: 'Plain' } as unknown as BotItem;
+  const botOf = (id: string) => [botWithFace, botPlain].find((b) => b.id === id);
+  const sessWithEmblem = fx.session({ key: 'claude:claude:s1', emblem: parrot });
+  const sessPlain = fx.session({ key: 'claude:claude:s2' });
+  const sessionOf = (key: string) => {
+    const s = [sessWithEmblem, sessPlain].find((x) => x.key === key);
+    return s ? { session: s } : null;
+  };
+
+  it('uses the schedule’s own emblem for new and thread schedules', () => {
+    expect(scheduleMark(item({ id: 's-new', emblem: owl }))).toEqual({ kind: 'emblem', emblem: owl, of: 's-new' });
+    expect(scheduleMark(item({ id: 's-new' }))).toBeNull();
+    expect(scheduleMark(item({ id: 's-thr', run: { ...blankSchedule('').run, to: 'thread' }, emblem: owl }))).toEqual({ kind: 'emblem', emblem: owl, of: 's-thr' });
+  });
+
+  it('shows the woken bot’s face or a robot icon when it has none, never a stale schedule emblem', () => {
+    const wakes = (bot: string, emblem?: typeof stale) => item({ id: 's-bot', run: { ...blankSchedule('').run, to: 'bot', bot }, emblem });
+    expect(scheduleMark(wakes('b-sec', stale), { botOf })).toEqual({ kind: 'emblem', emblem: shield, of: 'b-sec' });
+    expect(scheduleMark(wakes('b-plain', stale), { botOf })).toEqual({ kind: 'icon', icon: 'robot', title: 'Wakes Plain' });
+    expect(scheduleMark(wakes('b-gone'), { botOf })).toEqual({ kind: 'icon', icon: 'robot', title: 'Wakes a bot' });
+    // Without botOf, uses the engine-populated bot face on the item.
+    expect(scheduleMark(wakes('b-sec', shield))).toEqual({ kind: 'emblem', emblem: shield, of: 'b-sec' });
+  });
+
+  it('shows the target session’s emblem (or thread replacement, or engine fallback when archived)', () => {
+    const sends = (session: string, over: Partial<ScheduleItem> = {}) => item({ id: 's-send', run: { ...blankSchedule('').run, to: 'session', session }, ...over });
+    expect(scheduleMark(sends('claude:claude:s1', { emblem: stale }), { sessionOf })).toEqual({ kind: 'emblem', emblem: parrot, of: 'claude:claude:s1' });
+    expect(scheduleMark(sends('claude:claude:s2', { emblem: stale }), { sessionOf })).toBeNull();
+    expect(scheduleMark(sends('claude:claude:gone', { thread: 'claude:claude:s1' }), { sessionOf })).toEqual({ kind: 'emblem', emblem: parrot, of: 'claude:claude:s1' });
+    // Archived target not hydrated in sessionOf still shows the engine-populated emblem.
+    expect(scheduleMark(sends('claude:claude:arch', { emblem: parrot }), { sessionOf })).toEqual({ kind: 'emblem', emblem: parrot, of: 'claude:claude:arch' });
+    expect(scheduleMark(sends('claude:claude:gone'), { sessionOf })).toBeNull();
+  });
+
+  it('always shows a terminal icon for command schedules, ignoring any stale emblem', () => {
+    const cmd = item({ id: 's-cmd', run: { ...blankSchedule('').run, to: 'command', command: 'echo hi' }, emblem: stale });
+    expect(scheduleMark(cmd, { botOf, sessionOf })).toEqual({ kind: 'icon', icon: 'terminal', title: 'Runs a shell command' });
   });
 });

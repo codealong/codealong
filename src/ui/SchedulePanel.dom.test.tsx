@@ -6,9 +6,9 @@ import type { ReactNode } from 'react';
 import { sessionHomes } from '../lanes';
 import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
-import type { ScheduleItem } from '../types';
+import type { BotItem, HarnessSchedule, ScheduleItem } from '../types';
 import type { PlaceActs } from './PanelSession';
-import { SchedulePanel, UnreadSchedulePanel } from './SchedulePanel';
+import { HarnessSchedulePanel, SchedulePanel, UnreadSchedulePanel } from './SchedulePanel';
 
 // The strip over the panel measures itself with ResizeObserver, which jsdom omits.
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -40,9 +40,9 @@ const homes = sessionHomes([atlas, kestrel]);
 const run = (session: string, at: number) => ({ at, outcome: 'started' as const, why: 'Its time came', said: '', session, byHand: false });
 const item: ScheduleItem = { ...blankSchedule('/w/atlas'), id: 's-triage', name: 'Triage', whenWords: 'Weekdays at 9:00', runs: [run(latest.key, fx.NOW - 60_000), run(earlier.key, fx.NOW - 86_400_000)], asked: 0 };
 
-function panel(over: { item?: ScheduleItem; places?: Partial<PlaceActs> } = {}) {
+function panel(over: { item?: ScheduleItem; places?: Partial<PlaceActs>; botOf?: (id: string) => BotItem | undefined } = {}) {
   const places: PlaceActs = { onShowLane: vi.fn(), onLaneMenu: vi.fn(), onShowSession: vi.fn(), onOpenSession: vi.fn(), onSessionMenu: vi.fn(), ...over.places };
-  const props = { item: over.item ?? item, now: fx.NOW, homes, places, onShowSession: vi.fn(), onRun: vi.fn(), onPause: vi.fn(), onEdit: vi.fn(), onMenu: vi.fn() };
+  const props = { item: over.item ?? item, now: fx.NOW, homes, places, botOf: over.botOf, onShowSession: vi.fn(), onRun: vi.fn(), onPause: vi.fn(), onEdit: vi.fn(), onMenu: vi.fn() };
   return { node: <SchedulePanel {...props} />, places };
 }
 
@@ -96,6 +96,39 @@ describe('a schedule’s panel says what it does as its kind has it', () => {
     const { el: timed } = render(panel().node);
     expect(timed.textContent).toContain('Skips a run while the last one still works or waits on you.');
     expect(timed.textContent).toContain('A time missed while the machine slept');
+  });
+
+  it('marks its panel head by what it wakes: bot face or robot icon, target session emblem, terminal for scripts', () => {
+    const stale = { emoji: '🔥', name: 'stale' };
+    const botFace = { emoji: '🛡️', name: 'Specsec' };
+    const botOf = (id: string) =>
+      id === 'b-sec'
+        ? ({ id: 'b-sec', name: 'Specsec', face: botFace } as unknown as BotItem)
+        : id === 'b-plain'
+          ? ({ id: 'b-plain', name: 'Plain' } as unknown as BotItem)
+          : undefined;
+    const { el: botEl } = render(panel({ item: { ...item, run: { ...item.run, to: 'bot', bot: 'b-sec' }, emblem: stale }, botOf }).node);
+    expect(botEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🛡️');
+
+    const { el: plainEl } = render(panel({ item: { ...item, run: { ...item.run, to: 'bot', bot: 'b-plain' }, emblem: stale }, botOf }).node);
+    expect(plainEl.querySelector('.ca-panelhead-mark .ca-emblem')).toBeNull();
+    expect(plainEl.querySelector('.ca-panelhead-mark svg')?.getAttribute('aria-label')).toBe('Wakes Plain');
+
+    const { el: cmdEl } = render(panel({ item: { ...item, run: { ...item.run, to: 'command', command: 'echo hi' }, emblem: stale } }).node);
+    expect(cmdEl.querySelector('.ca-panelhead-mark .ca-emblem')).toBeNull();
+    expect(cmdEl.querySelector('.ca-panelhead-mark svg')?.getAttribute('aria-label')).toBe('Runs a shell command');
+
+    const parrot = fx.session({ key: 'claude:claude:parrot', title: 'Parrot', emblem: { emoji: '🦜', name: 'parrot' } });
+    const parrotHomes = sessionHomes([fx.lane({ id: '/w/atlas', callsign: 'atlas', project: 'Atlas', sessions: [parrot] })]);
+    const places: PlaceActs = { onShowLane: vi.fn(), onLaneMenu: vi.fn(), onShowSession: vi.fn(), onOpenSession: vi.fn(), onSessionMenu: vi.fn() };
+    const { el: sessEl } = render(
+      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: parrot.key } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
+    );
+    expect(sessEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦜');
+
+    const harness: HarnessSchedule = { id: 'loop-1', key: 'claude:loop:1', harness: 'claude', account: 'claude', kind: 'Cron job', name: 'Loop', prompt: 'Check', whenWords: 'Every 15m', paused: false, session: parrot.key, lasts: '' };
+    const { el: harnessEl } = render(<HarnessSchedulePanel item={harness} now={fx.NOW} sessionOf={(k) => parrotHomes.get(k) ?? null} onShowSession={vi.fn()} onOpen={vi.fn()} />);
+    expect(harnessEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦜');
   });
 });
 

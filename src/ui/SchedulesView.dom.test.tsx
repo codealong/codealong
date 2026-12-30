@@ -4,7 +4,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { blankSchedule, scheduleListing } from '../schedules';
-import type { ScheduleItem, UnreadSchedule } from '../types';
+import * as fx from '../testing/fixtures';
+import type { BotItem, HarnessSchedule, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { SchedulesView, useSelectedSectionOpen } from './SchedulesView';
 
 const NOW = Date.UTC(2026, 9, 20, 12, 0);
@@ -16,7 +17,28 @@ afterEach(() => {
 
 const item = (over: Partial<ScheduleItem>): ScheduleItem => ({ ...blankSchedule('/Users/me/projects/northwind-app'), id: 's-1', name: 'Triage', whenWords: 'Weekdays at 9:00', runs: [], asked: 0, nextAt: NOW + 3_600_000, ...over });
 
-function mount(items: ScheduleItem[], { slim = true, folded = [] as string[], by = 'none' as 'none' | 'flat', unread = [] as UnreadSchedule[], onSelect = (_id: string) => {} } = {}) {
+function mount(
+  items: ScheduleItem[],
+  {
+    slim = true,
+    folded = [] as string[],
+    by = 'none' as 'none' | 'flat',
+    unread = [] as UnreadSchedule[],
+    harnessItems = [] as HarnessSchedule[],
+    botOf,
+    sessionOf,
+    onSelect = (_id: string) => {},
+  }: {
+    slim?: boolean;
+    folded?: string[];
+    by?: 'none' | 'flat';
+    unread?: UnreadSchedule[];
+    harnessItems?: HarnessSchedule[];
+    botOf?: (id: string) => BotItem | undefined;
+    sessionOf?: (key: string) => { session: Session } | null;
+    onSelect?: (id: string) => void;
+  } = {},
+) {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const none = () => {};
@@ -27,12 +49,14 @@ function mount(items: ScheduleItem[], { slim = true, folded = [] as string[], by
         groupActs={{ onSelect: none, onOpen: none, onOpenTarget: none, onMenu: none, onPrMenu: none, onPrShow: none, onPrOpen: none, onToggle: none, sectionFolded: (id) => folded.includes(id), onFoldSection: none, onOpenSection: none }}
         sort="next"
         slim={slim}
-        harnessItems={[]}
+        harnessItems={harnessItems}
         unreadItems={unread}
         now={NOW}
         selectedId={null}
         sessionShown={false}
         sessionTitle={() => null}
+        sessionOf={sessionOf}
+        botOf={botOf}
         showFinished={false}
         onToggleFinished={none}
         onSelect={onSelect}
@@ -112,6 +136,41 @@ describe('a schedule on one line', () => {
     const host = mount([item({ id: 's-run' })], { slim: false });
     expect(host.querySelector('.ca-lane-line1 .ca-lane-detail')?.textContent).toBe('Weekdays at 9:00');
     expect(host.querySelector('.ca-lane-line2 .ca-schedrow-does')?.textContent).toMatch(/^New session in /);
+  });
+
+  it('marks each schedule by what it wakes: bot face or robot icon, target session emblem, terminal for scripts', () => {
+    const secBot = { id: 'b-sec', name: 'Specsec', face: { emoji: '🛡️', name: 'Specsec' } } as unknown as BotItem;
+    const plainBot = { id: 'b-plain', name: 'Plain' } as unknown as BotItem;
+    const targetSess = fx.session({ key: 'claude:claude:t1', emblem: { emoji: '🦜', name: 'parrot' } });
+    const bareSess = fx.session({ key: 'claude:claude:t2' });
+    const botOf = (id: string) => [secBot, plainBot].find((b) => b.id === id);
+    const sessionOf = (key: string) => {
+      const s = [targetSess, bareSess].find((x) => x.key === key);
+      return s ? { session: s } : null;
+    };
+    const stale = { emoji: '🔥', name: 'stale' };
+    const harness: HarnessSchedule = { id: 'loop-1', key: 'claude:loop:1', harness: 'claude', account: 'claude', kind: 'Cron job', name: 'Loop watch', prompt: 'Check', whenWords: 'Every 15m', paused: false, session: targetSess.key, lasts: '' };
+    const host = mount(
+      [
+        item({ id: 's-new', name: 'Daily release', emblem: { emoji: '🚀', name: 'rocket' } }),
+        item({ id: 's-bot', name: 'Security review', run: { ...blankSchedule('').run, to: 'bot', bot: 'b-sec' }, emblem: stale }),
+        item({ id: 's-bot-plain', name: 'Plain bot job', run: { ...blankSchedule('').run, to: 'bot', bot: 'b-plain' }, emblem: stale }),
+        item({ id: 's-sess', name: 'Ping parrot', run: { ...blankSchedule('').run, to: 'session', session: targetSess.key } }),
+        item({ id: 's-sess-bare', name: 'Ping bare', run: { ...blankSchedule('').run, to: 'session', session: bareSess.key }, emblem: stale }),
+        item({ id: 's-cmd', name: 'Prune worktrees', run: { ...blankSchedule('').run, to: 'command', command: 'prune.sh' }, emblem: stale }),
+      ],
+      { botOf, sessionOf, harnessItems: [harness] },
+    );
+    const row = (id: string) => host.querySelector(`#schedule-${CSS.escape(id)} .ca-lane-line1`)!;
+    expect(row('s-new').querySelector(':scope > .ca-emblem')?.textContent).toBe('🚀');
+    expect(row('s-bot').querySelector(':scope > .ca-emblem')?.textContent).toBe('🛡️');
+    expect(row('s-bot-plain').querySelector(':scope > .ca-emblem')).toBeNull();
+    expect(row('s-bot-plain').querySelector(':scope > .ca-schedmark')?.getAttribute('title')).toBe('Wakes Plain');
+    expect(row('s-sess').querySelector(':scope > .ca-emblem')?.textContent).toBe('🦜');
+    expect(row('s-sess-bare').querySelector(':scope > :is(.ca-emblem, .ca-schedmark)')).toBeNull();
+    expect(row('s-cmd').querySelector(':scope > .ca-emblem')).toBeNull();
+    expect(row('s-cmd').querySelector(':scope > .ca-schedmark')?.getAttribute('title')).toBe('Runs a shell command');
+    expect(row(harness.key).querySelector(':scope > .ca-emblem')?.textContent).toBe('🦜');
   });
 });
 
