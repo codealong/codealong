@@ -29,6 +29,9 @@ pub(super) const BUSY_FOR_MS: i64 = 60 * 60 * 1000;
 /// With fewer points than this left in the hour, only a changed glance gets anything read: the
 /// rest are for `gh`, which you and your agents use too.
 pub const RESERVE: u64 = 500;
+/// How long to leave GitHub alone once it says the account asked for too much in a short time (its
+/// secondary rate limit), when it doesn't say how long: the least it asks for, in milliseconds.
+pub const PAUSE_MS: i64 = 60 * 1000;
 /// Kept answers that an engine which polls confirmed this lately are a snapshot's answers.
 pub(super) const FRESH: Duration = Duration::from_secs(150);
 
@@ -119,10 +122,14 @@ pub fn glance(slugs: &[String]) -> std::result::Result<Glance, Failure> {
 }
 
 /// The glances of one poll's queries as one: what those that were answered saw, else why none
-/// was. One that GitHub asked for a pause is all of them: the reads after would only be more of
-/// what it turned down.
+/// was. One that GitHub asked for a pause is all of them, the longest it asked for: the reads
+/// after would only be more of what it turned down.
 pub(super) fn whole(answers: Vec<std::result::Result<Glance, Failure>>) -> Option<std::result::Result<Glance, Failure>> {
-    if let Some(pause) = answers.iter().find_map(|a| a.as_ref().err().filter(|e| matches!(e, Failure::SecondaryLimit { .. }))) {
+    let pauses = answers.iter().filter_map(|a| match a {
+        Err(e @ Failure::SecondaryLimit { wait, .. }) => Some((wait.unwrap_or(PAUSE_MS), e)),
+        _ => None,
+    });
+    if let Some((_, pause)) = pauses.max_by_key(|(wait, _)| *wait) {
         return Some(Err(pause.clone()));
     }
     let mut seen: Option<Glance> = None;

@@ -23,10 +23,6 @@ const ASKED_LATELY: Duration = Duration::from_secs(20);
 /// glance before said when the hour ends (`Schedule::out_of_points`). A refusal needn't say, and
 /// asking again costs nothing.
 const HOLD_MS: i64 = 10 * 60 * 1000;
-/// How long GitHub is left alone once it says the account asked for too much in a short time (its
-/// secondary rate limit), when it doesn't say how long: the least it asks for. Twice as long each
-/// time what's asked next is turned down too, `HOLD_MS` at most.
-const PAUSE_MS: i64 = 60 * 1000;
 /// How long before a repo GitHub didn't give the name of is asked about again.
 const NAME_RETRY: Duration = Duration::from_secs(60 * 60);
 /// What a glance's failure is kept under, beside each repo's slug and the search's
@@ -220,11 +216,11 @@ impl Schedule {
         *self.hold.insert(self.resets.map_or(now.ms + HOLD_MS, |at| at + 5_000))
     }
 
-    /// GitHub asked for a pause: for as long as it said (`wait`), else for `PAUSE_MS`; once it
-    /// turns down what's asked after one too, for twice as long each time, or as long as it says
-    /// where that's longer. Until when: the latest of what a poll's reads were told.
+    /// GitHub asked for a pause: for as long as it said (`wait`), else for `github::PAUSE_MS`; once
+    /// it turns down what's asked after one too, for twice as long each time, `HOLD_MS` at most, or
+    /// as long as it says where that's longer. Until when: the latest of what a poll's reads were told.
     fn paused(&mut self, wait: Option<i64>, now: Now) -> i64 {
-        let grown = (PAUSE_MS << self.refusals.saturating_sub(1).min(8)).min(HOLD_MS);
+        let grown = (github::PAUSE_MS << self.refusals.saturating_sub(1).min(8)).min(HOLD_MS);
         let least = if self.refusals > 1 { grown } else { 0 };
         let until = now.ms.saturating_add(wait.unwrap_or(grown).max(least));
         *self.pause.insert(self.pause.map_or(until, |was| was.max(until)))
