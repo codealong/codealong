@@ -119,12 +119,19 @@ describe('a schedule’s panel says what it does as its kind has it', () => {
     expect(cmdEl.querySelector('.ca-panelhead-mark svg')?.getAttribute('aria-label')).toBe('Runs a shell command');
 
     const parrot = fx.session({ key: 'claude:claude:parrot', title: 'Parrot', emblem: { emoji: '🦜', name: 'parrot' } });
-    const parrotHomes = sessionHomes([fx.lane({ id: '/w/atlas', callsign: 'atlas', project: 'Atlas', sessions: [parrot] })]);
+    // Archived original still hydrated in homes with a different emblem while s.emblem holds the moved copy's.
+    const movedOrig = fx.session({ key: 'claude:claude:old', title: 'Old', archived: true, emblem: { emoji: '🐢', name: 'turtle' } });
+    const parrotHomes = sessionHomes([fx.lane({ id: '/w/atlas', callsign: 'atlas', project: 'Atlas', sessions: [parrot, movedOrig] })]);
     const places: PlaceActs = { onShowLane: vi.fn(), onLaneMenu: vi.fn(), onShowSession: vi.fn(), onOpenSession: vi.fn(), onSessionMenu: vi.fn() };
     const { el: sessEl } = render(
-      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: parrot.key } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
+      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: parrot.key }, emblem: parrot.emblem }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
     );
     expect(sessEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦜');
+
+    const { el: movedEl } = render(
+      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: movedOrig.key }, emblem: { emoji: '🦅', name: 'eagle' } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
+    );
+    expect(movedEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦅');
 
     const harness: HarnessSchedule = { id: 'loop-1', key: 'claude:loop:1', harness: 'claude', account: 'claude', kind: 'Cron job', name: 'Loop', prompt: 'Check', whenWords: 'Every 15m', paused: false, session: parrot.key, lasts: '' };
     const { el: harnessEl } = render(<HarnessSchedulePanel item={harness} now={fx.NOW} sessionOf={(k) => parrotHomes.get(k) ?? null} onShowSession={vi.fn()} onOpen={vi.fn()} />);

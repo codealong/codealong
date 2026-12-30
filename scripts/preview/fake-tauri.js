@@ -227,11 +227,21 @@ function withEmblems(board) {
   // A bot's sessions wear its face (`withBots`), whatever their own would be (engine/sessions.rs `with_bots`).
   board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (!s.bot) s.emblem = emblemOf(s.key); }); });
   // A schedule that starts sessions has one, which they show in place of their own; one that
-  // wakes a bot starts none of its own (schedules/mod.rs `asks_emblem`).
-  (board.schedules || []).filter(function (s) { return s.run.to !== 'session' && s.run.to !== 'command' && s.run.to !== 'bot'; }).forEach(function (s) {
-    s.emblem = emblemOf(s.id);
-    var own = s.runs.map(function (r) { return r.session; }).concat(s.thread);
-    board.lanes.forEach(function (l) { l.sessions.forEach(function (x) { if (own.indexOf(x.key) >= 0) x.emblem = s.emblem; }); });
+  // sends to a session shows that session's emblem (engine/publish.rs `apply_schedule_emblems`).
+  var sessionByKey = {};
+  board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { sessionByKey[s.key] = s; }); });
+  (board.schedules || []).forEach(function (s) {
+    if (s.run.to === 'new' || s.run.to === 'thread') {
+      s.emblem = emblemOf(s.id);
+      var own = s.runs.map(function (r) { return r.session; }).concat(s.thread);
+      board.lanes.forEach(function (l) { l.sessions.forEach(function (x) { if (own.indexOf(x.key) >= 0) x.emblem = s.emblem; }); });
+    } else if (s.run.to === 'session') {
+      var target = sessionByKey[s.run.session] || (s.thread && sessionByKey[s.thread]);
+      if (target && target.emblem) s.emblem = target.emblem;
+      else delete s.emblem;
+    } else {
+      delete s.emblem;
+    }
   });
   return board;
 }
