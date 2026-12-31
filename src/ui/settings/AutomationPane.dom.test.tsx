@@ -12,7 +12,7 @@ afterEach(() => {
   cleanup = null;
 });
 
-function renderLimits(cfg: Partial<Config>) {
+function renderLimits(cfg: Partial<Config>, onSave: (cfg: Config) => Promise<boolean> = async () => true) {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   cleanup = () => {
@@ -20,7 +20,7 @@ function renderLimits(cfg: Partial<Config>) {
     host.remove();
   };
   act(() => {
-    root.render(<LimitsField cfg={cfg as Config} disabled={false} onSave={async () => true} />);
+    root.render(<LimitsField cfg={cfg as Config} disabled={false} onSave={onSave} />);
   });
   return host;
 }
@@ -75,6 +75,20 @@ describe('LimitsField', () => {
     // One from before the setting has it on, as the engine reads it.
     const resetBox = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Use a limit reset before it expires'))?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(resetBox?.checked).toBe(true);
+  });
+
+  it('says what a bot does on a signed-out account, and saves that alone', () => {
+    const saved: Config[] = [];
+    // A file from before the setting has none: the bot moves itself, as the engine reads it.
+    const sessions = { continue_after_sign_in: false, agent_move: 'move' } as Config['sessions'];
+    const host = renderLimits({ sessions }, async (cfg) => saved.push(cfg) > 0);
+    const row = host.querySelector<HTMLElement>('[role="radiogroup"][aria-label="When a bot’s account is signed out"]')!;
+    const [move, ask] = [...row.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect([move.textContent, move.getAttribute('aria-checked'), ask.textContent]).toEqual(['Move it', 'true', 'Ask me first']);
+    act(() => move.click());
+    expect(saved).toEqual([]);
+    act(() => ask.click());
+    expect(saved.map((c) => c.sessions)).toEqual([expect.objectContaining({ when_bot_signed_out: 'ask', continue_after_sign_in: false, agent_move: 'move' })]);
   });
 });
 
