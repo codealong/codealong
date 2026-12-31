@@ -1,6 +1,6 @@
 /* The quick panel: its own window (quick.rs), transparent. The card fills it but for 20px on
-   each side for its shadow (--shadow-quick, drawn to fit), and keeps one height (useQuickSize.ts): what it lists scrolls, and its
-   menus open within it. The box, raised on the card, is the new session: what's written, and at its
+   each side for its shadow (--shadow-quick, drawn to fit), and is as tall as what's in it, up to a height past
+   which the list scrolls (useQuickSize.ts); its menus open within it. The box, raised on the card, is the new session: what's written, and at its
    foot where it starts, what runs it and Start. Under it, on the card's ground, what else you can do. */
 
 html.is-quick,
@@ -16,6 +16,8 @@ html.is-quick body {
   position: relative;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  padding-top: var(--space-3);
   background: var(--ground);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-quick);
@@ -25,7 +27,7 @@ html.is-quick body {
 .ca-quick-box {
   position: relative;
   flex: none;
-  margin: var(--space-3) var(--space-3) 0;
+  margin: 0 var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
   box-shadow: var(--shadow-card);
@@ -219,12 +221,17 @@ html.is-quick body {
 .ca-quick-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 0 var(--space-3) var(--space-2);
   overflow-y: auto;
   overflow-anchor: none;
 }
-.ca-quick-scroll:empty {
-  padding-bottom: 0;
+/* What the list holds, whose own height the card goes by (useQuickSize.ts): with nothing in it, the
+   room the card keeps under the box. */
+.ca-quick-content {
+  display: flow-root;
+  padding: 0 var(--space-3) var(--space-2);
+}
+.ca-quick-content:empty {
+  padding-bottom: var(--space-3);
 }
 /* Set to listen (Listen now): what a listening asks in place of the list, its fields those of the
    dialog a session's Listen… opens (Listening.css), spaced as that dialog spaces them. */

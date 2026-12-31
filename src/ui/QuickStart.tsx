@@ -5,7 +5,7 @@
 // helper it will be, that it's incognito), its tooltip all of it, and the line under the box what
 // can't wait for a tooltip: why it can't start, or that someone may be on it already.
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { deviceLabel } from '../devices';
 import { keysIn } from '../platform';
 import { startUnderNote } from '../quickBots';
@@ -97,16 +97,12 @@ function UnderMenu({ option, onPick, onLeave }: { option: UnderBotOption; onPick
 }
 
 /** Start: what ⏎ does while `active`, else ⌘⏎'s. `under`: the bot it would report back to, with the
- *  way to start on its own beside it. */
-export function StartButton({ active, ready, tip, under, incognito, onStart, refocus }: { active: boolean; ready: boolean; tip: string; under: UnderBotOption | null; incognito: boolean; onStart: (e: MouseEvent) => void; refocus: () => void }) {
-  const [open, setOpen] = useState(false);
+ *  way to start on its own beside it, in a menu that's one of the box's (`open`): one of them is up
+ *  at a time, and the card makes room for it. */
+export function StartButton({ active, ready, tip, under, incognito, onStart, open, onToggle, onClose, onLeave }: { active: boolean; ready: boolean; tip: string; under: UnderBotOption | null; incognito: boolean; onStart: (e: MouseEvent) => void; open: boolean; onToggle: () => void; onClose: () => void; onLeave: () => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const shown = open && !!under;
-  const close = () => {
-    setOpen(false);
-    refocus();
-  };
-  useDismiss(wrap, close, { when: shown });
+  useDismiss(wrap, onClose, { when: shown });
   const bot = under && !under.standalone ? under.bot : null;
   return (
     <div ref={wrap} className={cx('ca-quick-go', active && 'is-active', !ready && 'is-disabled')}>
@@ -126,7 +122,7 @@ export function StartButton({ active, ready, tip, under, incognito, onStart, ref
         <Kbd keys={active ? ['⏎'] : ['⌘', '⏎']} />
       </button>
       {under && (
-        <button type="button" className="ca-quick-startmore" aria-label="How it starts" aria-haspopup="menu" aria-expanded={shown} title={under.standalone ? 'Starts on its own' : `Reports back to ${under.bot.name}, or starts on its own`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((was) => !was)}>
+        <button type="button" className="ca-quick-startmore" aria-label="How it starts" aria-haspopup="menu" aria-expanded={shown} title={under.standalone ? 'Starts on its own' : `Reports back to ${under.bot.name}, or starts on its own`} onMouseDown={(e) => e.preventDefault()} onClick={onToggle}>
           <Icon name="chevron-down" size={11} stroke={2.25} />
         </button>
       )}
@@ -135,9 +131,9 @@ export function StartButton({ active, ready, tip, under, incognito, onStart, ref
           option={under}
           onPick={(standalone) => {
             if (standalone !== under.standalone) under.onToggle();
-            close();
+            onClose();
           }}
-          onLeave={() => setOpen(false)}
+          onLeave={onLeave}
         />
       )}
     </div>

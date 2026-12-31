@@ -52,8 +52,9 @@ const MARGIN: f64 = 20.0;
 const RADIUS: f64 = 12.0;
 /// The window's width: the page's card and the room for its shadow on each side.
 const WIDTH: f64 = 720.0 + 2.0 * MARGIN;
-/// Its height before the page has said its own: the card's (useQuickSize.ts `HEIGHT`, which
-/// doesn't change with what it lists) and the room for its shadow.
+/// Its height before the page has said its own: the card at its tallest (useQuickSize.ts
+/// `HEIGHT`) and the room for its shadow. The page says its height as it opens and again each
+/// time what's in the card makes it another (`ready`).
 const START_HEIGHT: f64 = 640.0 + 2.0 * MARGIN;
 /// Where its top edge sits: this far down the usable part of the screen, as Spotlight's does.
 const TOP: f64 = 0.18;
@@ -214,8 +215,9 @@ pub fn setup(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-/// With glass on (glass.rs), the panel has it under its card, which its page lets through only
-/// at the bar along its foot (Quick.css). None while it's folded, as the page draws the chip in
+/// With glass on (glass.rs), the panel has it under its card, which its page lets through a
+/// little round the box (Quick.css). It fills the window but for the shadow's room, as tall as
+/// the page says the card is, so what the page draws stays within the card. None while it's folded, as the page draws the chip in
 /// the card's window before the window shrinks round it, and the card's glass would show round
 /// the chip meanwhile; and none once it opens again until the page has drawn the card, which an
 /// open whose page doesn't answer in time shows the panel without. Called from any thread (glass.rs
@@ -381,7 +383,8 @@ pub fn ready(app: &AppHandle, height: Option<f64>) {
     }
     if let Ok(mut w) = state.waiting.lock() {
         if w.is_none() {
-            // Not opening: the page answered after its wait ran out and the panel showed anyway.
+            // Not opening: the card is another height now, or the page answered after its wait ran
+            // out and the panel showed anyway.
             drop(w);
             if let Some(h) = height {
                 fit(app, h);
