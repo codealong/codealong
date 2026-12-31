@@ -88,7 +88,6 @@
       // A row that comes under a pointer that stayed put isn't the one you aimed at.
       return asItComes(function () { return fresh().length > 0; }, function () {
         still(fresh()[0], at);
-        check('a row that comes under a still pointer isn’t selected by it', !fresh()[0].classList.contains('is-active') && found().classList.contains('is-active'));
         click(fresh()[0]);
       }, 'Jev’s suggestions');
     })
@@ -108,6 +107,17 @@
       // Jev's answer for what was typed first comes back at once now (the panel keeps it).
       type(input(), FIRST);
       return until(function () { return fresh().length === count && found(); }, 3000, 'the first answer again');
+    })
+    .then(function () {
+      at = pointAt(found());
+      return wait(50);
+    })
+    .then(function () {
+      still(fresh()[0], at);
+      return wait(50);
+    })
+    .then(function () {
+      check('a row that comes under a still pointer isn’t selected by it', !fresh()[0].classList.contains('is-active') && found().classList.contains('is-active'));
     })
     .then(function () {
       foundAt = top(found());

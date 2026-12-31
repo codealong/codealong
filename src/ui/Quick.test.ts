@@ -761,6 +761,15 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
       now.mockReturnValue(20_600);
       act(() => row().click());
       expect(did()).toEqual([HIDE, showSession(SITE, CEDAR)]);
+      // Each open lists its rows afresh, one that was there before it too.
+      const kestrel = () => document.querySelector<HTMLElement>(`[data-row="${KESTREL}"]`)!;
+      now.mockReturnValue(30_000);
+      await open();
+      now.mockReturnValue(40_000);
+      await open();
+      now.mockReturnValue(40_200);
+      act(() => kestrel().click());
+      expect([did(), selected()]).toEqual([[], KESTREL]);
     } finally {
       now.mockRestore();
     }
