@@ -4218,7 +4218,8 @@ account, worktree, branch, repo, project, label or PR, then by what was said in 
 agents' replies, for sessions active in the last `[search] days`, with the matching line shown; the
 words as you typed them rank higher), six at first and the rest a row away, and under them todos by
 title, description, label, project, or the worktrees and sessions linked to them, then PRs by
-number, title, repo, branch or author. A word of one or two letters among others counts only as a
+number, title, repo, branch or author, then the first few schedules, dashboards and boards by name or
+project (a schedule by when it runs too, a dashboard by who keeps it). A word of one or two letters among others counts only as a
 whole word, so "class c" doesn't find everything with a c in it. Sessions come by how closely the
 words name them and how lately each was active, the latest counting for a lot: a title (or name)
 that is the words, then titles that have them all, then the rest of what describes them, then what
@@ -4233,7 +4234,8 @@ bar on the words), in its project, and with the view's devices cleared when they
 machine it's on; ⌥⏎ opens it where it lives. ⏎ on a todo
 shows its session the same way, or, when it has none, gets a session ready to start for it (its
 prompt, its worktree, linked to it); on a PR it shows the PR in Codealong, and ⌥⏎ opens it on
-GitHub; the PR's right-click menu copies its link. ⏎ or ⇥ on a PR under Review requested or Ready to
+GitHub; the PR's right-click menu copies its link. On a schedule, a dashboard or a board it shows that
+in its view. ⏎ or ⇥ on a PR under Review requested or Ready to
 merge opens it in the waiting window, and ⇥ on a session answers it there; the panel puts itself
 away. ↓ goes from Start to
 the rows and ↑ back, and ⏎ does the row they're on; ⌘⏎ always starts (⌥⌘⏎ shows it as it starts, or doesn't, the other way from [Show it as it
@@ -4256,7 +4258,13 @@ but for one the list has moved under a pointer that stayed put in the last half 
 suggestions and what was said come in): that one is selected by the click, and a second click does it. The
 project it lists is at the head of the list, whatever it lists: a click there (or ⌘P) opens the
 project menu, as the foot of the repo menu does in that menu's place, which narrows everything to one project or to General chat,
-and the × beside it (⌥⌘0) goes back to all of them. Narrowed or not, a
+and the × beside it (⌥⌘0) goes back to all of them. Beside the project, *Everything* (⌘S) keeps the list to one
+type of thing: sessions, bots, PRs, todos, schedules, dashboards or boards, those there are any of,
+with how many. With nothing typed it's then all there is of the type that isn't over (sessions and bots
+by what they wait for, PRs the ones that wait on you first, todos the ones ready to start first,
+schedules the next to run first), and what's typed finds only that type; the box and what ⏎ does stay
+as they are, a prompt starting a session. Escape or the × goes back to everything, and so does the
+next open. Narrowed to a project or not, a
 search finds in every project: the sessions it finds in other projects come after the project's own, as if they were eight times older, each saying its
 project before its worktree. A search finds the sessions on your other machines too (Settings ›
 Devices), as the main window lists them, by what was said in them as well (each machine searching

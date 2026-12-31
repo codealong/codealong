@@ -4,9 +4,9 @@
 // finds stand-in bots during search.
 
 import { useMemo } from 'react';
-import { ALL_PROJECTS, FOUND_SESSIONS, sendTargets, type Archived, type PrRow, type SessionRow, type TodoRow } from '../quick';
+import { ALL_PROJECTS, CHATS, FOUND_SESSIONS, sendTargets, type Archived, type PrRow, type SessionRow, type TodoRow } from '../quick';
 import { composePromptRows, findStandInBots, offeredBots, sendBotTargets, withoutListedBotSessions } from '../quickBots';
-import type { MoreRow, SendToRow, SuggestRow } from '../quickRows';
+import type { MoreRow, Row, SendToRow, SuggestRow } from '../quickRows';
 import { worthRouting } from '../route';
 import type { Board, DevicesView, Lane, RoutePick, TextHit } from '../types';
 import { withArchivedSendCount } from '../useArchivedSessions';
@@ -18,21 +18,26 @@ export interface QuickBotsArgs {
   deviceLanes: readonly Lane[];
   current: string;
   incognito: boolean;
+  /** The list keeps to bots (quickTypes.ts), so a prompt is offered to every one of them. */
+  everyBot: boolean;
   prompt: { query: string; asPrompt: boolean; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
   send: { inSendTo: boolean; sendTo: string | null; jevPicks: readonly RoutePick[] | undefined; said: ReadonlyMap<string, TextHit>; archivedMode: Archived; withArchived: boolean; extraCount: number; now: number; sendableSessions: number };
-  list: { suggested: SuggestRow[]; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[] };
+  list: { suggested: SuggestRow[]; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[]; foundOthers: Row[] };
 }
 
-export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, current, incognito, prompt, send, list }: QuickBotsArgs) {
+export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, current, incognito, everyBot, prompt, send, list }: QuickBotsArgs) {
   const { query, asPrompt, attachedCount, todo, slash, listen, searching, improve, improveProject, improveShots } = prompt;
   const { inSendTo, sendTo, jevPicks, said, archivedMode, withArchived, extraCount, now, sendableSessions } = send;
-  const { suggested, ranked, showAll, moreRow, foundTodos, foundPrs } = list;
+  const { suggested, ranked, showAll, moreRow, foundTodos, foundPrs, foundOthers } = list;
 
   const knownLanes = useMemo(() => [...(searchBoard?.lanes ?? []), ...deviceLanes], [searchBoard?.lanes, deviceLanes]);
   // While Improve Codealong is open, only route to the actual Codealong source project (local or
   // linked), never to whatever unrelated stored project `current` fell back to when no source exists.
   const botProject = improve ? improveProject : current;
-  const offered = useMemo(() => offeredBots(board, devicesOn, knownLanes, botProject, now), [board, devicesOn, knownLanes, botProject, now]);
+  const offered = useMemo(
+    () => (everyBot && botProject ? sendBotTargets(board, devicesOn, knownLanes, botProject === CHATS ? ALL_PROJECTS : botProject, '').map((r) => r.bot) : offeredBots(board, devicesOn, knownLanes, botProject, now)),
+    [everyBot, board, devicesOn, knownLanes, botProject, now],
+  );
   const sendScope = improve ? (improveProject ?? ALL_PROJECTS) : current;
   const foundStandInBots = useMemo(() => (searchBoard && searching ? findStandInBots(searchBoard, devicesOn, knownLanes, current, query) : []), [searchBoard, devicesOn, knownLanes, current, query, searching]);
   const sendableBots = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendBotTargets(board, devicesOn, knownLanes, sendScope, '', []).length : 0), [board, devicesOn, knownLanes, sendScope, query, inSendTo]);
@@ -65,6 +70,7 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, curre
     moreRow,
     foundTodos,
     foundPrs,
+    foundOthers,
   });
 
   return {

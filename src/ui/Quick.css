@@ -268,6 +268,11 @@ html.is-quick body {
 .ca-quick-scope-all {
   width: 22px;
 }
+/* How many there are of each type, at the end of its line in their menu. */
+.ca-quick-howmany {
+  font: var(--type-code-sm);
+  color: var(--ink-3);
+}
 /* The repo menu's foot is its whole width, with the way back to all projects at its end. */
 .ca-picker-foot > .ca-picker-foot-row:has(.ca-quick-foot-all) {
   flex: 1;
@@ -505,6 +510,21 @@ html.is-quick body {
     animation: none;
   }
 }
+/* A schedule's, dashboard's or board's icon, its middle where a session's status has its own. */
+.ca-quick-kind {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  margin: 0 -1px;
+  color: var(--ink-3);
+}
+/* When a schedule runs next takes more room than how long ago (`in 10h`), and as much with no time
+   to say, so the projects beside it line up. */
+.ca-quick-row.is-schedule .ca-quick-row-age {
+  width: 42px;
+  white-space: nowrap;
+}
 .ca-quick-todo {
   display: flex;
   align-items: center;
@@ -699,11 +719,27 @@ html.is-quick body {
   right: var(--space-2);
   left: auto;
 }
-.ca-quick-list > .ca-picker {
+.ca-quick-list > .ca-picker,
+.ca-quick-typesmenu > .ca-picker {
   top: 38px;
   right: var(--space-3);
   left: auto;
   max-height: min(360px, calc(var(--quick-menu-room, 400px) - 46px));
+}
+/* The types' is under its own button (QuickBar.tsx `TypesMenu`), or in from the list's edge where that
+   leaves it no room, and has its filter without showing it: it takes the keys. */
+.ca-quick-typesmenu > .ca-picker {
+  right: max(var(--space-3), var(--quick-types-right, 0px));
+  width: 220px;
+}
+.ca-quick-typesmenu .ca-picker-find {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  opacity: 0;
 }
 /* Start: filled while ⏎ is its own, quiet while a row has it. */
 .ca-quick-go {

@@ -166,7 +166,7 @@ export function useQuickMenus(args: QuickMenusArgs) {
 
   /** A row's menu: a session's, PR's or todo's as every window has it, a suggestion's own. */
   const rowMenu = (r: Row) => {
-    if (r.kind === 'more' || r.kind === 'sendto' || r.kind === 'skill') return;
+    if (r.kind === 'more' || r.kind === 'sendto' || r.kind === 'skill' || r.kind === 'schedule' || r.kind === 'dashboard' || r.kind === 'board') return;
     const show = (spec: MenuSpec) => void showContextMenu(spec).catch((e: unknown) => setError(errorText(e)));
     // What's typed going somewhere from a menu is noted as ⏎ on the row would note it.
     const noted = (did: RouteChoice, via: RouteNote['via'], run: () => void) => () => {

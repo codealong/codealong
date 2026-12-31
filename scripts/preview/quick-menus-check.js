@@ -66,7 +66,7 @@
       return until(function () { return quickBox.project() === name; }, 3000, 'the list saying it’s in ' + name);
     })
     .then(function () {
-      var scope = q('.ca-quick-scope .ca-quick-chip');
+      var scope = q('.ca-quick-scope .ca-quick-project');
       press(scope);
       scope.click();
       return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the list').then(function () {
@@ -97,7 +97,7 @@
     .then(function () {
       var card = q('.ca-quick').getBoundingClientRect();
       var out = [];
-      var each = ['p', 't', 'b', 'd', 'l'].map(function (letter) {
+      var each = ['s', 'p', 't', 'b', 'd', 'l'].map(function (letter) {
         return function () {
           key(window, { key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true });
           return wait(150).then(function () {

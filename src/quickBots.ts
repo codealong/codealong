@@ -13,11 +13,11 @@ import type { Board, BotItem, DeviceView, DevicesView, Lane, RoutePick, Session 
 /** A bot row in the quick panel: one a prompt is offered to by default (`handoff`), one of those to
  *  open and write to while New session has nothing typed (`write`), an `@` mention
  *  completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a stand-in bot
- *  found by search (`found`). */
+ *  found by search (`found`) or in a list of bots alone (`idle`). */
 export interface BotRow {
   kind: 'bot';
   key: string;
-  group: 'handoff' | 'write' | 'mention' | 'bots' | 'found';
+  group: 'handoff' | 'write' | 'mention' | 'bots' | 'found' | 'idle';
   bot: BotItem;
   /** The bot's current session when one exists on the board or a connected machine. */
   session: { lane: Lane; session: Session } | null;
@@ -40,6 +40,9 @@ export interface BotRow {
   /** Custom title for a blocked `@<handle>` row (e.g. when a bare slug matches bots on multiple machines). */
   mentionBlockedTitle?: string;
 }
+
+/** Whether a bot's row only shows the bot, with no session of its to send to or to see first. */
+export const standsIn = (r: Pick<BotRow, 'group'>) => r.group === 'found' || r.group === 'idle';
 
 /** Normalizes any bot id (`b-1`, `bot:b-1`, `@mini:b-1`, `@mini:bot:b-1`) to its bare id (`b-1`),
  *  which stays stable when a bot moves between linked machines. */
@@ -360,6 +363,8 @@ export interface PromptRowsArgs {
   moreRow: MoreRow[];
   foundTodos: TodoRow[];
   foundPrs: PrRow[];
+  /** Schedules, dashboards and boards (quickTypes.ts `findOthers`). */
+  foundOthers?: Row[];
 }
 
 /** The rows under what's typed. A prompt's are who else it could go to, then what the search found
@@ -367,7 +372,7 @@ export interface PromptRowsArgs {
  *  rest. The bots offered by default are there without waiting for Jev, first and in an order of
  *  their own, so they hold still as its answers come, each once however Jev suggests it. */
 export function composePromptRows(args: PromptRowsArgs): Row[] {
-  const { offered, prompt, improveShots, suggested, allLanes, devices, sendToRow, ranked, standInBots, showAll, foundLimit, moreRow, foundTodos, foundPrs } = args;
+  const { offered, prompt, improveShots, suggested, allLanes, devices, sendToRow, ranked, standInBots, showAll, foundLimit, moreRow, foundTodos, foundPrs, foundOthers = [] } = args;
   const listed = showAll ? ranked : ranked.slice(0, foundLimit);
   const { likely, sends, otherwise } = suggestedApart(suggested, prompt, new Set(listed.map((r) => r.session.key)));
   const botOf = (r: SuggestRow) => (r.s.kind === 'bot' ? bareBotId(r.s.bot.id) : r.s.kind === 'send' && r.s.session.bot?.current ? bareBotId(r.s.session.bot.id) : null);
@@ -375,7 +380,7 @@ export function composePromptRows(args: PromptRowsArgs): Row[] {
   const shown = new Set(offered.map((b) => bareBotId(b.id)));
   const others = sends.filter((r) => !shown.has(botOf(r) ?? ''));
   const alternatives: Row[] = [...bots, ...others, ...sendToRow];
-  const found: Row[] = [...listed, ...standInBots, ...moreRow, ...foundTodos, ...foundPrs];
+  const found: Row[] = [...listed, ...standInBots, ...moreRow, ...foundTodos, ...foundPrs, ...foundOthers];
   return prompt ? [...alternatives, ...found, ...otherwise] : [...found, ...likely, ...alternatives, ...otherwise];
 }
 

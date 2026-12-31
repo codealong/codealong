@@ -9,6 +9,8 @@ import { deviceLabel } from '../devices';
 import { CALMER_CHORD, loadSentence, type Calmer } from '../machineLoad';
 import { meetingTime, meetingWith } from '../meetings';
 import { chordKeys } from '../platform';
+import { ALL_PROJECTS, projectLabel, type attentionRows } from '../quick';
+import { typeWord, type QuickType } from '../quickTypes';
 import type { Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
 import { MEETING_ROLES } from '../listening';
 import { ListenChoices } from './Listening';
@@ -51,10 +53,24 @@ export function ListenRow({ problem, title, why, onClick }: { problem: string | 
 
 /** Why no skill is listed for the name being typed: they're still being read (`read`), or none of
  *  the project's repos (`project`, none for all of them) or accounts has one that starts like it. */
-export function noSkillWords({ read, repos, project }: { read: boolean; repos: number; project: string | null }): string {
+function noSkillWords({ read, repos, project }: { read: boolean; repos: number; project: string | null }): string {
   if (!read) return 'Reading skills…';
   if (repos === 0) return 'No skill of your accounts starts like that, and no repo here to read others from.';
   return `No skill of ${project ? `${project}’s repos` : 'these repos'} or your accounts starts like that.`;
+}
+
+/** Why there's nothing, or little, to list: nothing waits on you (`attention`, how many wait as each
+ *  thing), there's none of the type the list keeps to (`none`), or no skill or bot is called what's
+ *  being typed. */
+export function listNotes({ project, attention, none, skills, mention }: { project: string; attention: ReturnType<typeof attentionRows>['counts'] | undefined; none: QuickType | null; skills: Parameters<typeof noSkillWords>[0] | null; mention: string | null }): string[] {
+  const where = project === ALL_PROJECTS ? '' : ` in ${projectLabel(project)}`;
+  const waits = attention && Object.entries(attention).some(([group, n]) => group !== 'working' && n > 0);
+  return [
+    attention && !waits && `Nothing needs you${where}${attention.working > 0 ? ` · ${attention.working} working` : ''}.`,
+    none && `No ${typeWord(none)}${where}.`,
+    skills && noSkillWords(skills),
+    mention,
+  ].filter((n): n is string => !!n);
 }
 
 /** The todos a new session is for, in the box over its foot: what they wait on (`blocked`, `waitsOn`), the

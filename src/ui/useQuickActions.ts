@@ -11,7 +11,9 @@ import { floatingLanes } from '../devices';
 import { sessionHomes } from '../lanes';
 import { askOf, showsStart } from '../newSession';
 import { openWhere, where } from '../open';
+import { lastBoardLayout } from '../mainPrefs';
 import type { TodoRow } from '../quick';
+import type { BoardRow, DashboardRow, ScheduleRow } from '../quickTypes';
 import { errorText } from '../report';
 import { todoTitle, type Suggestion } from '../route';
 import { writtenFor, type SkillRow } from '../skills';
@@ -284,6 +286,18 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     revealPr(pr);
   };
 
+  /** What picking a schedule, a dashboard or a board does: the main window shows it, in its own view,
+   *  a board laid out as one last was there. */
+  const showKept = (r: ScheduleRow | DashboardRow | BoardRow) => {
+    clearPrompt();
+    setActiveKey(null);
+    setError(null);
+    void hideQuick();
+    if (r.kind === 'schedule') void showMain({ kind: 'schedule', id: r.item.id });
+    else if (r.kind === 'dashboard') void showMain({ kind: 'dashboard', id: r.dashboard.id, project: r.dashboard.project });
+    else void showMain({ kind: 'board', board: r.board.id, project: r.board.project, layout: lastBoardLayout() });
+  };
+
   /** Keeps a place as its accounts' `start` in config.toml (`keepPlaceFor`). */
   const keepPlace = (names: string[], p: StartPlace) => {
     if (names.length === 0) return;
@@ -454,6 +468,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     answerIn,
     inWaiting,
     answerSession,
+    showKept,
     prepareTodo,
     revealTodo,
     openLink,

@@ -348,7 +348,7 @@
     does: function () { var b = q('.ca-quick-start'); return b ? b.title : ''; },
     said: function () { var p = q('.ca-quick-said'); return p ? p.textContent : ''; },
     project: function () {
-      var at = q('.ca-quick-scope');
+      var at = q('.ca-quick-scope .ca-quick-project');
       return at ? at.textContent : '';
     },
     place: function () { var c = q('.ca-quick-agent .ca-quick-chip'); var m = c && /, in (.+)\n/.exec(c.title); return m ? m[1] : ''; },

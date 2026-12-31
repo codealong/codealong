@@ -55,16 +55,18 @@ export function projectShownIn(project: string): string {
   return project === CHATS ? 'Elsewhere' : project;
 }
 
-export type RowGroup = 'handoff' | 'write' | 'suggested' | 'likely' | 'otherwise' | 'skills' | 'mention' | 'bots' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent';
+/** The groups the panel lists its rows in. From `earlier` on they're those of a list kept to one type
+ *  of thing (quickTypes.ts), and what a search finds of the types it adds. */
+export type RowGroup = 'handoff' | 'write' | 'suggested' | 'likely' | 'otherwise' | 'skills' | 'mention' | 'bots' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent' | 'earlier' | 'idle' | 'openPrs' | 'inProgress' | 'inReview' | 'waiting' | 'next' | 'paused' | 'schedules' | 'dashboards' | 'boards';
 
 /** What the panel's list calls each group of rows, over them. */
-export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Or send it to', write: 'Or write to', suggested: 'Or send it to', likely: 'Suggested', otherwise: 'Or', skills: 'Skills', mention: 'Bots', bots: 'Bots', top: 'Ahead of the rest', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
+export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Or send it to', write: 'Or write to', suggested: 'Or send it to', likely: 'Suggested', otherwise: 'Or', skills: 'Skills', mention: 'Bots', bots: 'Bots', top: 'Ahead of the rest', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours', earlier: 'Earlier', idle: 'Idle', openPrs: 'Open', inProgress: 'In progress', inReview: 'In review', waiting: 'Waiting', next: 'Next', paused: 'Paused', schedules: 'Schedules', dashboards: 'Dashboards', boards: 'Boards' };
 
 /** Where a session goes in the empty panel's list by its status, as on the floating bar: errors
  *  wait on you like questions do. A helper or a headless run waits there only while it needs
  *  you, and one you snoozed not until its time, though it shows with Working while it runs
  *  (barfeed.rs). */
-function groupOf(s: Session): 'needs' | 'unread' | 'working' | null {
+export function groupOf(s: Session): 'needs' | 'unread' | 'working' | null {
   if (unattended(s) || snoozedApart(s)) return null;
   const status = listedStatus(s);
   if (status === 'needs' || status === 'error') return 'needs';
@@ -160,7 +162,7 @@ export type Archived = 'without' | 'with' | 'only';
 
 /** Every session once, listed under the worktree it runs in (not as a visitor elsewhere), with
  *  archived ones left out unless `archived` says otherwise. */
-function sessionsIn(board: Pick<Board, 'lanes'>, project: string, archived: Archived = 'without'): { lane: Lane; session: Session }[] {
+export function sessionsIn(board: Pick<Board, 'lanes'>, project: string, archived: Archived = 'without'): { lane: Lane; session: Session }[] {
   const out: { lane: Lane; session: Session }[] = [];
   for (const lane of board.lanes) {
     if (!inProject(lane, project)) continue;
@@ -488,11 +490,12 @@ export function deviceHits(found: DeviceFound[]): { hits: TextHit[]; building: b
   return { hits: found.flatMap((d) => d.found?.hits ?? []), building: found.some((d) => !!d.found?.building) };
 }
 
-/** A todo a search found, or one ready to start under the empty panel's sessions. */
+/** A todo a search found, one ready to start under the empty panel's sessions, or one in a list of
+ *  todos alone, by where it stands. */
 export interface TodoRow {
   kind: 'todo';
   key: string;
-  group: 'todos' | 'ready';
+  group: 'todos' | 'ready' | 'inProgress' | 'inReview' | 'waiting';
   item: TodoItem;
   /** Waiting on something, by hand or on another todo that isn't done. */
   waiting: boolean;
@@ -540,11 +543,11 @@ export function findTodos(board: Board, project: string, query: string, limit = 
     .map((f) => f.row);
 }
 
-/** A PR a search found. */
+/** A PR a search found, or an open one in a list of PRs alone. */
 export interface PrRow {
   kind: 'pr';
   key: string;
-  group: 'prs';
+  group: 'prs' | 'openPrs';
   pr: PrItem;
   marks: [number, number][];
 }

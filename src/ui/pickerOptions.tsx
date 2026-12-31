@@ -5,12 +5,13 @@
 // dialog lists worktrees in laneGroups' order, the seldom picked folded away; the quick panel
 // lists repos (quick.ts `repoChoices`), then the worktrees of the one picked (`repoWorktrees`).
 // Its repo menu also takes a folder's path, new or not on the board, as folderChoices offers it.
-// The panel's project and machine menus are here too (`projectMenu`, `machineMenu`).
+// The panel's project, type and machine menus are here too (`projectMenu`, `typesMenu`, `machineMenu`).
 
 import { ago } from '../format';
 import { laneWaits } from '../lanes';
 import { shortOf } from '../devices';
 import { ALL_PROJECTS, CHATS, GENERAL_CHAT, folderChoices, inProject, laneBranch, macUnavailable, projectLabel, shortcutLabel, worktreeCount, worktreeName, type FolderChoice, type LaneGroup, type RepoChoice, type RepoWorktrees } from '../quick';
+import { EVERYTHING, TYPES, type QuickType } from '../quickTypes';
 import { REUSE_STATE } from '../reusable';
 import type { DevicesView, DeviceView, FolderLook, Lane, Load, ProjectIcon as IconSource, ProjectSummary, Session } from '../types';
 import { LoadTag } from './LoadTag';
@@ -218,6 +219,21 @@ export function projectMenu(projects: ProjectSummary[], counts: Record<string, {
   return [
     { key: 'projects', options: projects.map((p) => projectOption(p.name, p.icon)) },
     { key: 'all', head: <span className="ca-picker-sep" />, options: [projectOption(ALL_PROJECTS), projectOption(CHATS)] },
+  ];
+}
+
+/** The types' menu: everything, then each type there's any of in what the panel lists (`howMany`), and
+ *  the one picked (`now`) whether there is or not. */
+export function typesMenu(howMany: ReadonlyMap<QuickType, number>, now: QuickType | null): PickerSection[] {
+  const there = TYPES.filter((t) => t.id === now || (howMany.get(t.id) ?? 0) > 0);
+  return [
+    {
+      key: 'types',
+      options: [
+        { id: EVERYTHING, text: EVERYTHING, label: EVERYTHING, lead: <span className="ca-picker-check" /> },
+        ...there.map((t): PickerOption => ({ id: t.id, text: t.label, label: t.label, lead: <Icon name={t.icon} size={14} />, trail: <span className="ca-quick-howmany">{howMany.get(t.id) ?? 0}</span> })),
+      ],
+    },
   ];
 }
 

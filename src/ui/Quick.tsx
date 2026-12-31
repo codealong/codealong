@@ -68,7 +68,6 @@ import {
   nextDraft,
   primaryRunningWords,
   projectCounts,
-  projectLabel,
   projectShownIn,
   queryWords,
   readsAsPrompt,
@@ -110,12 +109,13 @@ import { useQuickSize, useSettled } from './useQuickSize';
 import { useTallest } from './useTallest';
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
-import { ListenAsked, ListenRow, noSkillWords, QuickFold, QuickNotes, TodoStrip } from './QuickBits';
+import { ListenAsked, ListenRow, listNotes, QuickFold, QuickNotes, TodoStrip } from './QuickBits';
 import { StartButton, startSaid } from './QuickStart';
 import { QuickSections, type RowsShown } from './QuickRows';
-import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, leadingKey, rowSections, suggestedApart } from '../quickRows';
+import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, headingCount, leadingKey, rowSections, suggestedApart } from '../quickRows';
+import { FOUND_UNDER, ofType, takesPrompt, type QuickType } from '../quickTypes';
 import { incognitoFor } from './IncognitoBits';
-import { ListScope, ProjectMenu, QuickBar } from './QuickBar';
+import { ListScope, ProjectMenu, QuickBar, TypesMenu } from './QuickBar';
 import { QuickInput, QuickMic } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
 import { useQuickBots } from './useQuickBots';
@@ -126,6 +126,7 @@ import { useQuickListen } from './useQuickListen';
 import { useQuickMenus } from './useQuickMenus';
 import { useQuickOpen } from './useQuickOpen';
 import { useQuickRouting } from './useQuickRouting';
+import { useQuickTypes } from './useQuickTypes';
 
 const PROJECT_KEY = 'codealong.quick.project';
 const HISTORY_KEY = 'codealong.quick.history';
@@ -207,6 +208,8 @@ export function Quick() {
   const [draft, setDraft] = useState<QuickDraft | null>(() => readStored(DRAFT_KEY, draftCodec, null));
   const [history, setHistory] = useStored<string[]>(HISTORY_KEY, strings, []);
   const [withArchived, setWithArchived] = useStored(ARCHIVED_KEY, flag, false);
+  // What the list keeps to (quickTypes.ts), for this open.
+  const [type, setType] = useState<QuickType | null>(null);
   const [sendTo, setSendTo] = useState<string | null>(null);
   const inSendTo = sendTo !== null;
   const inSendToNow = useLatest(inSendTo);
@@ -370,9 +373,10 @@ export function Quick() {
     return Math.max(local, quickArchived.extraCount);
   }, [searchBoard, current, query, inSendTo, sendTo, said, now, machines, quickArchived.extraCount]);
   const [allFor, setAllFor] = useState<string | null>(null);
-  const showAll = allFor === query;
-  const foundTodos = useMemo(() => (board && searching ? findTodos(board, current, query) : []), [board, current, query, searching]);
-  const foundPrs = useMemo(() => (board && searching ? findPrs(board, current, query) : []), [board, current, query, searching]);
+  const showAll = allFor === query || !!type;
+  const foundTodos = useMemo(() => (board && searching ? findTodos(board, current, query, type ? FOUND_ALL : undefined) : []), [board, current, query, searching, type]);
+  const foundPrs = useMemo(() => (board && searching ? findPrs(board, current, query, type ? FOUND_ALL : undefined) : []), [board, current, query, searching, type]);
+  const { typed, foundOthers, howMany } = useQuickTypes({ type, board, devices: devicesOn, lanes: mentionLanes, project: current, now, shown, listing, query: searching ? query : '', most: FOUND_ALL, menuOpen: picker === 'type' });
   const sendableSessions = useMemo(() => {
     if (!board || inSendTo || !worthRouting(query)) return 0;
     const live = sendTargets(board, current, '', [], now, undefined, 'without', 0).count;
@@ -380,8 +384,9 @@ export function Quick() {
   }, [board, current, query, inSendTo, withArchived, now, quickArchived.sendableExtra]);
 
   // A local app starts in the selected worktree. An alternate start suggestion can't hand off there.
-  // Nor is Jev asked who else could take an incognito prompt: nobody can.
-  const routePrompt = query && !startPicks.appName && !incognito ? withShots(withAttachments(query, attached)) : '';
+  // Nor is Jev asked who else could take an incognito prompt, as nobody can, or while the list keeps
+  // to what a prompt can't be sent to.
+  const routePrompt = query && !startPicks.appName && !incognito && takesPrompt(type) ? withShots(withAttachments(query, attached)) : '';
   const {
     routes,
     routeFor,
@@ -467,6 +472,7 @@ export function Quick() {
     loadPrompt,
     setSendTo,
     setRecall,
+    setType,
     setAgent,
     setEffort,
     setPlace,
@@ -484,7 +490,7 @@ export function Quick() {
 
   // Whether ⏎ starts what's typed: a prompt, or words that can only be one (a skill's, Improve's, an app's).
   const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
-  const ranked = rankedBy(foundSessions, route ?? lastRoute, !asPrompt);
+  const ranked = ofType(rankedBy(foundSessions, route ?? lastRoute, !asPrompt), type);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
   const { foundStandInBots, sendable, sendBots, sendList, hasPromptInput, promptRows } = useQuickBots({
     board,
@@ -493,14 +499,17 @@ export function Quick() {
     deviceLanes: quickArchived.deviceLanes,
     current,
     incognito,
+    everyBot: type === 'bots',
     prompt: { query, asPrompt, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
-    list: { suggested, ranked, showAll, moreRow, foundTodos, foundPrs },
+    list: { suggested, ranked, showAll, moreRow, foundTodos, foundPrs, foundOthers },
   });
-  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : mentionActive ? mentionRows : hasPromptInput ? promptRows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
-  const waiting = suggestedApart(lastSuggested, asPrompt, new Set(ranked.map((x) => x.session.key)));
+  // What's typed is looked for: a prompt too, in a list of what one can't go to.
+  const finds = searching && (!asPrompt || !takesPrompt(type));
+  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : mentionActive ? mentionRows : hasPromptInput ? ofType(promptRows, type) : typed ? typed.rows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
+  const waiting = suggestedApart(ofType(lastSuggested, type), asPrompt, new Set(ranked.map((x) => x.session.key)));
   const stale = { suggested: waiting.sends, likely: waiting.likely, otherwise: waiting.otherwise };
-  const sections = rowSections(listed, { routed: !!routeFor && asPrompt, searching: searching && !asPrompt, inSendTo, stale: (['likely', 'suggested', 'otherwise'] as const).filter((g) => stale[g].length > 0) });
+  const sections = rowSections(listed, { routed: !!routeFor && asPrompt, searching: finds, inSendTo, stale: (['likely', 'suggested', 'otherwise'] as const).filter((g) => stale[g].length > 0), foundUnder: type ? FOUND_UNDER[type] : undefined });
   const rows: Row[] = sections.flatMap((s) => s.rows);
   const toggleArchived = () => {
     if (!withArchived) setAllFor(query);
@@ -544,7 +553,7 @@ export function Quick() {
     if (!holdsPromptNow.current) void hideQuick();
   });
 
-  const { reopen, openSession, openHere, revealSession, revealBot, showBot, suggest, showSession, answerIn, inWaiting, answerSession, prepareTodo, revealTodo, openLink, openPr, revealPr, showPr, barActions, start, send, sendBot, saveTodo } = useQuickActions({
+  const { reopen, openSession, openHere, revealSession, revealBot, showBot, suggest, showSession, answerIn, inWaiting, answerSession, showKept, prepareTodo, revealTodo, openLink, openPr, revealPr, showPr, barActions, start, send, sendBot, saveTodo } = useQuickActions({
     board,
     project: current,
     input,
@@ -714,6 +723,7 @@ export function Quick() {
     else if (row.kind === 'pr') (alt ? openPr : showPr)(row.pr);
     else if (row.kind === 'review') (alt ? revealPr(row.pr) : answerIn(row.pr.key));
     else if (row.kind === 'skill') pickSkill(row);
+    else if (row.kind === 'schedule' || row.kind === 'dashboard' || row.kind === 'board') showKept(row);
     else if (row.kind === 'more') {
       setAllFor(query);
       setActiveKey(ranked[FOUND_SESSIONS]?.key ?? null);
@@ -735,6 +745,13 @@ export function Quick() {
     setPicker((p) => (p === k ? null : k));
   };
   const [stepsPlace, setStepsPlace] = useState(false);
+  const pickType = (t: QuickType | null) => {
+    setType(t);
+    setActiveKey(null);
+    closePicker();
+  };
+  // Send to has a list of its own, and a name being typed after / or @ lists what it can finish as.
+  const types = inSendTo || listen || slash || mentionActive ? null : { picked: !!type, all: () => pickType(null) };
 
   const recallAt = (at: number, el: HTMLTextAreaElement) => {
     const next = at < 0 ? '' : recallable[at];
@@ -782,22 +799,21 @@ export function Quick() {
 
   const onInputKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) =>
     onQuickBoxKey(e, { hearingHere, listen, inSendTo, rows, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start: (flip) => start(undefined, flip), recallAt });
-  useQuickKeys({ askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places: barActions.destinations, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start });
+  useQuickKeys({ askingDev, folded, picker, types, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places: barActions.destinations, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start });
 
   /* ---- Render ---- */
 
-  const foundNothing = searching && !asPrompt && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
+  const foundNothing = finds && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
   const sendLikely = !!sendList?.rows.some((r) => r.p != null);
   const rowsShown: RowsShown = { active, numbered, now, bots: board?.bots, route, lastRoute, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
-  const nothingWaits = listing && !!attention && attention.counts.top + attention.counts.firstReviews + attention.counts.needs + attention.counts.reviews + attention.counts.merges + attention.counts.unread === 0;
-  const groupCount = (g: RowGroup, shownCount: number): number => {
-    if (g === 'ready') return readyList?.count ?? shownCount;
-    if (g === 'recent') return recent?.count ?? shownCount;
-    if (g === 'top' || g === 'firstReviews' || g === 'needs' || g === 'reviews' || g === 'merges' || g === 'unread' || g === 'working') return attention?.counts[g] ?? shownCount;
-    if (g === 'found') return foundSessions.length + foundStandInBots.length;
-    if (g === 'sendto') return sendList?.count ?? shownCount;
-    return shownCount;
-  };
+  const groupCount = (g: RowGroup, shownCount: number): number => headingCount(g, shownCount, { typed, type, ready: readyList, recent, attention: attention?.counts, found: foundSessions.length + foundStandInBots.length, sendTo: sendList });
+  const notes = listNotes({
+    project: current,
+    attention: listing && !type ? attention?.counts : undefined,
+    none: typed?.total === 0 ? type : null,
+    skills: typing && rows.length === 0 ? { read: !!listedSkills, repos: repos.length, project: current === ALL_PROJECTS || chatting ? null : current } : null,
+    mention: mentionEmptyNote,
+  });
   const showChoice = !startPicks.appName && opensNothing(placeNow) ? { on: showOn, onFlip: flipShow } : null;
   const shortcut = shortcutLabel(listen ? board?.listenShortcut : improve ? board?.improveShortcut : asChat ? board?.chatShortcut : board?.quickShortcut);
 
@@ -906,12 +922,12 @@ export function Quick() {
                 </>
               ) : (
                 <>
-                  {(sections.length > 0 || nothingWaits || typing || mentionEmptyNote) && <ListScope current={current} icons={projectIcons} open={picker === 'project'} onPick={() => togglePicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
-                  {nothingWaits && (
-                    <p className="ca-quick-note">{`Nothing needs you${current === ALL_PROJECTS ? '' : ` in ${projectLabel(current)}`}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
-                  )}
-                  {typing && rows.length === 0 && <p className="ca-quick-note">{noSkillWords({ read: !!listedSkills, repos: repos.length, project: current === ALL_PROJECTS || chatting ? null : current })}</p>}
-                  {mentionEmptyNote && <p className="ca-quick-note">{mentionEmptyNote}</p>}
+                  {(sections.length > 0 || notes.length > 0 || (type && !todo)) && <ListScope current={current} icons={projectIcons} open={picker === 'project'} onPick={() => togglePicker('project')} onAll={() => pickProject(ALL_PROJECTS)} types={types && { now: type, open: picker === 'type', onPick: () => togglePicker('type'), onAll: types.all }} />}
+                  {notes.map((n) => (
+                    <p key={n} className="ca-quick-note">
+                      {n}
+                    </p>
+                  ))}
                   <QuickSections
                     sections={sections}
                     rows={rowsShown}
@@ -922,16 +938,18 @@ export function Quick() {
                     asPrompt={asPrompt}
                     routeProblem={routeProblem}
                     foundNothing={foundNothing}
-                    archived={{ on: withArchived, found: archivedFound, flip: toggleArchived }}
+                    archived={!type || type === 'sessions' ? { on: withArchived, found: archivedFound, flip: toggleArchived } : null}
                     refocus={refocus}
                     sendList={sendList}
                     building={!!textFound?.building}
+                    type={type}
                   />
                 </>
               )}
             </div>
           </div>
           {picker === 'project' && projectsMenu}
+          {picker === 'type' && <TypesMenu howMany={howMany} now={type} onPick={pickType} onClose={closePicker} />}
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
         </div>
         <QuickNotes error={error} info={info} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
