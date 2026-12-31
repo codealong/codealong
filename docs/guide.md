@@ -9743,7 +9743,8 @@ to say so: Codealong's usual one, which comes within five minutes of the turn en
 at least two minutes later, just before it goes. That makes it two to seven minutes from the turn
 that failed, or up to twelve while Claude turns usage reads away for coming too often. If either
 finds the account signed in, the session carries on where it is. From the first read on, what's
-sent to the bot waits, and goes to it once it goes on.
+sent to the bot waits, and goes to it once it goes on. Started afresh in that time, it starts its
+new session on another account of its group instead of moving the one it has.
 
 Where the only move there is needs your yes, Codealong asks you, as at a usage limit, and the
 question lapses once the account is signed in: a move to another harness or to an account that skips
