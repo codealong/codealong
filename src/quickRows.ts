@@ -76,9 +76,10 @@ export function suggestedApart(rows: SuggestRow[], prompt: boolean, found: Reado
   return out;
 }
 
-/** Whether a row is something a search found, or a session Jev thinks it means: what its ⏎ opens. */
+/** Whether a row is something a search found: what its ⏎ opens. A session only Jev thinks it means
+ *  isn't, as its answer comes late, when ⏎ is already Start's: that one is there to be picked. */
 function isFind(r: Row): boolean {
-  return (r.kind === 'suggest' && r.group === 'likely') || (r.kind === 'session' && r.group === 'found') || (r.kind === 'bot' && r.group === 'found') || r.kind === 'pr' || (r.kind === 'todo' && r.group === 'todos');
+  return (r.kind === 'session' && r.group === 'found') || (r.kind === 'bot' && r.group === 'found') || r.kind === 'pr' || (r.kind === 'todo' && r.group === 'todos');
 }
 
 /** What ⏎ does until you pick a row (its key): it starts a prompt (`prompt`), opens the first thing

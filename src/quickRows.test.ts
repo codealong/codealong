@@ -124,10 +124,10 @@ describe('what ⏎ does until you pick a row', () => {
   it('opens the first thing a search found, never sending or starting what was typed to find it', () => {
     expect(leadingKey([found, prRow, sends], { prompt: false, searching: true })).toBe(KESTREL);
     expect(leadingKey([sends, sendToRow, moreRow, todoRow()], { prompt: false, searching: true })).toBe('todo:t1');
-    expect(leadingKey([{ ...suggestRow(open), group: 'likely' }, sends], { prompt: false, searching: true })).toBe('open:kestrel');
   });
 
-  it('starts what a search found nothing for', () => {
+  it('starts what a search found nothing for, whatever Jev thinks it means', () => {
+    expect(leadingKey([{ ...suggestRow(open), group: 'likely' }, sends], { prompt: false, searching: true })).toBe(COMPOSE);
     expect(leadingKey([sends, suggestRow(start), sendToRow], { prompt: false, searching: true })).toBe(COMPOSE);
   });
 

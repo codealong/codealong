@@ -478,9 +478,11 @@ export function duplicateOf(route: Route | null, board: Board, machines: Lane[] 
 }
 
 /** Sessions found by the typed words, with the ones Jev scored first, in its order; the rest
- *  keep theirs. */
-export function rankedBy<T extends { session: Session }>(found: T[], route: Route | null): T[] {
+ *  keep theirs. A search (`search`) keeps its first where it was, which is the one ⏎ opens: Jev
+ *  answers after you've read it, so only the ones under it are Jev's to order. */
+export function rankedBy<T extends { session: Session }>(found: T[], route: Route | null, search = false): T[] {
   if (!route) return found;
+  if (search) return [...found.slice(0, 1), ...rankedBy(found.slice(1), route)];
   const rank = new Map(route.sessions.map((s, i) => [s.id, i]));
   const at = (r: T) => rank.get(r.session.key) ?? Infinity;
   return found

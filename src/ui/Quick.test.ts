@@ -739,6 +739,25 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Cmd+Enter')).toEqual([true, [HIDE, start('cedar')]]);
   });
 
+  it('keeps ⏎ where a search’s words put it as Jev answers, on the first found or on Start', async () => {
+    setPlatform(platform);
+    const on = board({ decisions: { default: 'jev', quick_panel: true, sessions: false, todos: false, pull_requests: false, prompts: false } });
+    const login = ['one', 'two', 'three'].map((n, i) => fx.session({ key: `claude:atlas:${n}`, title: `Login page ${n}`, status: 'idle', lastActivity: fx.NOW - i * DAY, lastPromptAt: fx.NOW - i * DAY }));
+    await panel({ board: { ...on, lanes: [on.lanes[0], { ...on.lanes[1], sessions: login }] } });
+    engine.answer('route_quick', { action: 'find', actions: [['find', 0.9]], sessions: [{ id: login[2].key, p: 0.9 }], noSession: 0.1, lanes: [], repos: [], ownWorktree: 0, ownWorktreeAsked: 0, habit: { new: 0, of: 0 }, duplicate: null, model: 'jev', ms: 5, inputTokens: 1 });
+    const found = () => rows().filter((k) => k?.startsWith('claude:'));
+    await write('login page');
+    expect([selected(), found()]).toEqual([login[0].key, login.map((x) => x.key)]);
+    await pause(500);
+    expect([selected(), found()]).toEqual([login[0].key, [login[0].key, login[2].key, login[1].key]]);
+    // Nothing has these words: Jev's guess is there to pick, and ⏎ is still Start's.
+    await write('auth migration');
+    expect(selected()).toBe(COMPOSE);
+    await pause(500);
+    expect([rows()[0], selected()]).toEqual([`open:${login[2].key}`, COMPOSE]);
+    expect(await key('Cmd+1')).toEqual([true, [HIDE, showSession(SITE, login[2].key)]]);
+  });
+
   it('goes from Start to the rows under it with ↓ and back with ↑, and gives ⏎ back to Start as the pointer leaves them', async () => {
     setPlatform(platform);
     await panel();
@@ -1250,6 +1269,25 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
     act(() => how('On its own').click());
     expect([startsUnder(), document.querySelector('.ca-quick-startmenu')]).toEqual([null, null]);
+    // The keyboard is the menu's while it's open: ↓ and ⏎ pick there, not the bot's row behind it.
+    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
+    act(() => how('Under Northwind Coord').click());
+    expect(startsUnder()).toBe('Start under Northwind Coord');
+    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
+    expect(document.activeElement).toBe(how('Under Northwind Coord'));
+    did();
+    expect([await key('Down'), document.activeElement === how('On its own'), selected()]).toEqual([[true, []], true, COMPOSE]);
+    expect([await key('Enter'), startsUnder(), document.querySelector('.ca-quick-startmenu')]).toEqual([[true, []], null, null]);
+    await refocused();
+    expect([document.activeElement === box(), box().value]).toEqual([true, PROMPT]);
+    // Escape puts it away and nothing else, and so does another menu's key.
+    for (const chord of ['Esc', 'Cmd+T']) {
+      act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
+      expect([await key(chord), document.querySelector('.ca-quick-startmenu'), startsUnder()], chord).toEqual([[true, []], null, null]);
+      await refocused();
+    }
+    expect(menu()).toBe(MENUS.repo);
+    await key('Cmd+T');
     // Reopen with keep: true (e.g. unfolding a folded draft or after a failed start): stays On its own.
     await open({ keep: true }, underBoard);
     expect(startsUnder()).toBeNull();

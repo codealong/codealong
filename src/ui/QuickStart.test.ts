@@ -8,7 +8,7 @@ import type { UnderBotOption } from './useQuickBots';
 // which is for what can't wait for a tooltip. Northwind's app starts on its main checkout.
 const app = fx.lane({ id: '/r/northwind/app', path: '/r/northwind/app', project: 'Northwind', repo: 'app', callsign: 'app', origin: 'main' });
 const plan: Parameters<typeof startSaid>[0] = { lane: app, account: 'northwind', place: 'terminal', mac: null, reading: false, newWorktree: false, onModel: ' on Opus', prompted: true, terminal: 'Ghostty', behind: false };
-const extras: StartExtras = { codexProjects: [], app: null, title: 'Start in app (main)', under: null, incognito: false, prompt: true, notes: [], also: false };
+const extras: StartExtras = { codexProjects: [], app: null, title: 'Start in app (main)', under: null, incognito: false, named: null, prompt: true, notes: [], also: false };
 const said = (over: Partial<typeof plan> = {}, more: Partial<StartExtras> = {}) => startSaid({ ...plan, ...over }, { ...extras, ...more });
 const under = (standalone: boolean): UnderBotOption => ({ bot: { name: 'Coordinator' } as UnderBotOption['bot'], device: null, standalone, onToggle: () => {} });
 
@@ -35,6 +35,9 @@ describe('what’s said of a start', () => {
   it('says an incognito prompt goes to nobody else, and a start with nothing typed only that it’s apart', () => {
     expect(said({}, { incognito: true }).note).toBe('Kept apart from your other sessions, so there’s no one else to send it to.');
     expect(said({}, { incognito: true, prompt: false }).note).toBe('Kept apart from your other sessions.');
+    // Named with an @, a bot gets it in its own session.
+    expect(said({}, { incognito: true, prompt: false, named: 'Coordinator' }).note).toBe('Sent to Coordinator, this isn’t incognito.');
+    expect(said({}, { named: 'Coordinator' }).note).toBe('');
   });
 
   it('is the app’s own to say when one is picked to take the prompt', () => {

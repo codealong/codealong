@@ -519,6 +519,9 @@ describe('rankedBy', () => {
     const r = route({ sessions: [{ id: 'c', p: 0.6 }, { id: 'a', p: 0.3 }, { id: 'zz', p: 0.1 }] });
     expect(rankedBy(found, r).map((x) => x.session.key)).toEqual(['c', 'a', 'b', 'd']);
     expect(rankedBy(found, null).map((x) => x.session.key)).toEqual(['a', 'b', 'c', 'd']);
+    // A search's first is ⏎'s, and stays.
+    expect(rankedBy(found, r, true).map((x) => x.session.key)).toEqual(['a', 'c', 'b', 'd']);
+    expect(rankedBy([], r, true)).toEqual([]);
   });
 
 });

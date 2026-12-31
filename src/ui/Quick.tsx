@@ -261,7 +261,7 @@ export function Quick() {
 
   // Not out of a menu that opened since: a press on another menu's button closes the one open,
   // which asks for this, and its click can open the other before the frame comes.
-  const refocus = () => window.requestAnimationFrame(() => document.activeElement?.closest('.ca-picker') || input.current?.focus());
+  const refocus = () => window.requestAnimationFrame(() => document.activeElement?.closest('.ca-picker, .ca-quick-startmenu') || input.current?.focus());
 
   useEffect(
     () =>
@@ -505,7 +505,7 @@ export function Quick() {
   /* ---- The list & Jev routing ---- */
 
   const mentionLanes = useMemo(() => [...(board?.lanes ?? []), ...deviceLanes], [board?.lanes, deviceLanes]);
-  const { mentionActive, mentionRows, mentionEmptyNote, pickMention } = useQuickMentions({ board, devicesOn, knownLanes: mentionLanes, current, text, textNow, caret, setCaret, setText, input, disabled: !!todo || slash || listen || inSendTo, improveShots: shots.length, attachedCount: attached.length, setActiveKey, setError });
+  const { mentionActive, resolvedMention, mentionRows, mentionEmptyNote, pickMention } = useQuickMentions({ board, devicesOn, knownLanes: mentionLanes, current, text, textNow, caret, setCaret, setText, input, disabled: !!todo || slash || listen || inSendTo, improveShots: shots.length, attachedCount: attached.length, setActiveKey, setError });
   const prompted = text.trim().length > 0 || attached.length > 0;
   const query = todo || slash || mentionActive || listen ? '' : text.trim();
   const listing = !query && attached.length === 0 && !todo && !slash && !mentionActive && !listen;
@@ -644,11 +644,10 @@ export function Quick() {
   const tall = listen ? LISTEN_HEIGHT : HEIGHT;
   useQuickSize({ list, scroller, input, asking: askingDevNow, menu: picker, opens, room, tall, opening, reported, caretKept });
 
-  const ranked = rankedBy(foundSessions, route ?? lastRoute);
-  const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
-  // Whether ⏎ starts what's typed: a prompt, or a word or two that can only be one (a skill, words
-  // for Improve Codealong, for the app picked to take them).
+  // Whether ⏎ starts what's typed: a prompt, or words that can only be one (a skill's, Improve's, an app's).
   const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
+  const ranked = rankedBy(foundSessions, route ?? lastRoute, !asPrompt);
+  const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
   const { startUnder, startUnderBoundary, resetUnderBoundary, underBotOption, foundStandInBots, sendable, sendBots, sendList, hasPromptInput, promptRows } = useQuickBots({
     board,
     searchBoard,
@@ -790,6 +789,7 @@ export function Quick() {
       title: startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null),
       under: underBotOption,
       incognito,
+      named: resolvedMention?.bot.name ?? null,
       prompt: asPrompt,
       notes: [
         alreadyOn,
