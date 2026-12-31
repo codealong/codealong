@@ -564,7 +564,7 @@ export function App() {
   /** A session's menu, its chords or the strip's buttons took it off what waits on you (snoozed,
    *  closed, archived, marked seen): from the one shown in Sessions, on to the next that waits, as
    *  ⌘E goes, the keyboard staying where it was. */
-  const leftAndOn = (s: Session, done: menus.Left) => void queue.left(s.key, done, !!document.activeElement?.closest('.ca-sessinsp .ca-composer'));
+  const leftAndOn = (s: Session, done: menus.Left) => void queue.left(s.key, done, !!document.activeElement?.closest('.ca-sessinsp:not(.ca-newsess) .ca-composer'));
   // Only when the selection moves: the row gone on to keeps its claim on the cursor until then.
   useEffect(() => {
     const key = selected?.key;

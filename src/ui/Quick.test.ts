@@ -850,7 +850,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     act(() => document.querySelector<HTMLButtonElement>('.ca-quick-incognito')!.click());
     await write(PROMPT);
     await pause(500);
-    expect([rows(), startButton().textContent?.startsWith('Start incognito'), !!document.querySelector('.ca-quick-box.is-incognito')]).toEqual([[], true, true]);
+    expect([rows(), startButton().textContent?.startsWith('Start incognito'), !!document.querySelector('.ca-quick-box.ca-incognitobox')]).toEqual([[], true, true]);
     expect(underBox()).toBe('Kept apart from your other sessions, so there’s no one else to send it to.');
     expect([engine.sent('route_quick').length, await key('Cmd+F'), inSendTo()]).toEqual([0, [false, []], false]);
     await key('Enter');

@@ -222,8 +222,7 @@ const MOVE_NOW = 'move-now';
  *  a running one's mode does (ModeLabel.tsx `ModeMenu`): the same pick as its agent menu's Runs in
  *  row. A running or Codealong-hosted session (`switching`) opens the same menu to move where it
  *  runs: at once, or while it's `busy`, once it's free, to the place picked (`moving`), which Move
- *  now (`onNow`) makes at once, stopping it first. So does a new session's, before it's sent
- *  (NewSession.tsx). */
+ *  now (`onNow`) makes at once, stopping it first. */
 export function BoxPlace({
   icon,
   label,

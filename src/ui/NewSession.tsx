@@ -1,9 +1,10 @@
 // New session (newSession.ts), in the main window's Sessions panel in place of the selected row's: a
-// session's panel before there's a session. Its box is at the foot, where the reply box will be, and
-// is the quick panel's: the words, and what they start on (QuickBar.tsx, useStartBox.ts). Over it is
-// who else you could write to: with nothing typed the bots you do and the todos ready to start, and
-// once there's a prompt who could take it instead, as under the quick panel's box (asked
-// 2026-12-31). It finds nothing and lists nothing that waits on you: the list beside it does.
+// session's panel before there's a session. Its box is the reply box it will have, in its place, so
+// that sending changes only what's at the left of the foot (asked 2026-12-31): a session's mode and
+// place, and until there's one where it starts, picked in the quick panel's own menus (QuickBar.tsx,
+// useStartBox.ts). Over it is who else you could write to: with nothing typed the bots you do and
+// the todos ready to start, and once there's a prompt who could take it instead, as under the quick
+// panel's box. It finds nothing and lists nothing that waits on you: the list beside it does.
 //
 // ⏎ sends and ⇧⏎ starts a new line, as in a session's box; ↑ goes up to the rows, ⏎ then doing the
 // one it's on; the quick panel's keys open the box's menus while the cursor is in it. What's written
@@ -11,15 +12,16 @@
 // is the first of its conversation, starting, until the window shows the session in its place, or
 // back in the box with why it couldn't.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { type Aim } from '../aim';
 import { keepStartPlace, type Reveal } from '../api';
-import { useFileDrop } from '../attachInput';
+import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { onDraftChange, readDraft, writeDraft } from '../drafts';
 import { useLatest } from '../latest';
+import { useVoice } from '../listening';
 import type { NewSession, NewSessionShown, SentStart } from '../newSession';
-import { held as modsHeld } from '../platform';
-import { ALL_PROJECTS, attachmentsNote, CHATS, primaryRunningWords, projectCounts, startTitle, todosStayNote } from '../quick';
+import { held as modsHeld, keysIn } from '../platform';
+import { ALL_PROJECTS, attachmentsNote, CHATS, primaryRunningWords, projectCounts, SEND_TO_PLACEHOLDER, startTitle, todosStayNote } from '../quick';
 import { onMenuKey, onQuickBoxKey, type PickerKind } from '../quickKeys';
 import { COMPOSE } from '../quickRows';
 import { errorText, type Report } from '../report';
@@ -31,20 +33,22 @@ import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, Board, DevicesView, Lane, Session, StartOptions, StartPlace } from '../types';
 import type { useNewSession } from '../useNewSession';
 import { useStartBox, useStartSettings } from '../useStartBox';
+import { AttachmentStrip } from './DescriptionEditor';
 import { incognitoFor } from './IncognitoBits';
+import { useMenuRoom } from './ModelMenu';
 import { PanelHead } from './PanelHead';
-import { BoxText, cx } from './primitives';
+import { BoxText, cx, Icon } from './primitives';
 import { ListScope, ProjectMenu, QuickBar } from './QuickBar';
 import { TodoStrip } from './QuickBits';
-import { QuickInput } from './QuickInput';
+import { SendingPrompt } from './QuickInput';
 import { QuickSections, type RowsShown } from './QuickRows';
-import { StartButton, startSaid } from './QuickStart';
+import { startSaid } from './QuickStart';
 import { TalkButton } from './SendButton';
 import { NotYetSaid, YourText } from './ThreadRows';
 import { useNewSessionActs } from './useNewSessionActs';
 import { useNewSessionRows } from './useNewSessionRows';
 import { useNow } from './useNow';
-import { keepMenuIn, useInputHeight, useSettled } from './useQuickSize';
+import { useSettled } from './useQuickSize';
 import { useRowAim } from './useRowAim';
 import { useTallest } from './useTallest';
 import { WorkingLine } from './Working';
@@ -114,9 +118,78 @@ function Starting({ written, account, at }: NonNullable<NewSessionShown['sending
       <div className="ca-composer">
         <div className="ca-composer-field">
           <BoxText value="" lines={1} readOnly hint="You can reply once it’s going" aria-label="Message to the new session" onChange={() => {}} />
+          {/* As tall as the box was, and as the session's will be. */}
+          <div className="ca-composer-footrow">
+            <div className="ca-composer-tools ca-composer-who" />
+            <div className="ca-composer-buttons">
+              <span className="ca-modelmenu-said">
+                <span className="ca-account-name">{account}</span>
+              </span>
+              <Send label="Send" title="You can reply once it’s going" disabled onClick={() => {}} />
+            </div>
+          </div>
         </div>
       </div>
     </aside>
+  );
+}
+
+/** The box's round ↑, a reply box's. */
+function Send({ label, title, disabled, onClick }: { label: string; title: string; disabled: boolean; onClick: () => void }) {
+  return (
+    // The keyboard stays in the box.
+    <button type="button" className="ca-composer-send" aria-label={label} title={title} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>
+      <Icon name="arrow-up" size={16} stroke={2} />
+    </button>
+  );
+}
+
+/** The most lines the box grows to, as a session's does (SessionReply.tsx). */
+const LINES = 8;
+
+/** The box, a session's reply box: what's attached, the words or who's looked for to send them to
+ *  (`sendTo`), and under them the todos it's for and its foot (`children`). */
+function StartBox({ input, incognito, menuOver, text, sendTo, attached, setAttached, addAttachments, onWrite, setSendTo, setCaret, onInputKey, closeSendTo, setError, children }: { input: RefObject<HTMLTextAreaElement | null>; incognito: boolean; menuOver: boolean; text: string; sendTo: string | null; attached: Attachment[]; setAttached: (next: Attachment[]) => void; addAttachments: (added: Attachment[]) => void; onWrite: (text: string, caret: number) => void; setSendTo: (text: string) => void; setCaret: (at: number) => void; onInputKey: (e: KeyboardEvent<HTMLTextAreaElement>) => void; closeSendTo: () => void; setError: (e: string | null) => void; children: ReactNode }) {
+  const inSendTo = sendTo !== null;
+  const field = useRef<HTMLDivElement>(null);
+  // The projects' menu opens from the head of the list, over the box as the box's own do.
+  useMenuRoom(field, menuOver);
+  const paste = (e: ClipboardEvent) => {
+    const files = filesToAttach(e);
+    if (files.length === 0) return;
+    e.preventDefault();
+    keepFiles(files)
+      .then(addAttachments)
+      .catch((err: unknown) => setError(errorText(err)));
+  };
+  return (
+    <div className="ca-composer">
+      <div
+        ref={field}
+        className={cx('ca-composer-field', incognito && 'ca-incognitobox ca-dark')}
+        onMouseDown={(e) => {
+          if ((e.target as Element).closest('button, textarea, .ca-picker')) return;
+          e.preventDefault();
+          input.current?.focus();
+        }}
+      >
+        {attached.length > 0 && <AttachmentStrip items={attached} onRemove={(a) => setAttached(attached.filter((x) => x.path !== a.path))} />}
+        <BoxText
+          ref={input}
+          value={sendTo ?? text}
+          lines={LINES}
+          hint={inSendTo ? SEND_TO_PLACEHOLDER : 'What should it do?'}
+          spellCheck={!inSendTo}
+          aria-label={inSendTo ? SEND_TO_PLACEHOLDER : 'First prompt for the new session'}
+          onChange={(e) => (inSendTo ? setSendTo(e.target.value) : onWrite(e.target.value, e.target.selectionStart))}
+          onSelect={(e) => !inSendTo && setCaret(e.currentTarget.selectionStart)}
+          onKeyDown={onInputKey}
+          onPaste={paste}
+        />
+        {inSendTo && <SendingPrompt text={text} onEdit={closeSendTo} />}
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -150,9 +223,8 @@ function useWords({ ask, kept }: NewSessionShown) {
 }
 
 /** The box's menus: which is open, and whether the agent's ← → step where it runs. One closed gives
- *  the box the keyboard back, unless another opened meanwhile; one whose button is far along the foot
- *  stays within the box. */
-function useBoxMenus(root: RefObject<HTMLElement | null>, input: RefObject<HTMLTextAreaElement | null>) {
+ *  the box the keyboard back, unless another opened meanwhile. */
+function useBoxMenus(input: RefObject<HTMLTextAreaElement | null>) {
   const [picker, setPicker] = useState<PickerKind | null>(null);
   const [stepsPlace, setStepsPlace] = useState(false);
   const refocus = () => window.requestAnimationFrame(() => document.activeElement?.closest('.ca-picker') || input.current?.focus());
@@ -164,11 +236,6 @@ function useBoxMenus(root: RefObject<HTMLElement | null>, input: RefObject<HTMLT
     if (picker === k) refocus();
     setPicker((p) => (p === k ? null : k));
   };
-  useLayoutEffect(() => {
-    const menu = root.current?.querySelector<HTMLElement>('.ca-quick-box .ca-picker');
-    const own = menu?.closest<HTMLElement>('.ca-quick-box');
-    if (menu && own) keepMenuIn(menu, own);
-  }, [picker, root]);
   return { picker, setPicker, stepsPlace, setStepsPlace, refocus, closePicker, togglePicker };
 }
 
@@ -187,6 +254,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
     if (shown.error) setError(shown.error);
   }, [shown.error]);
   const now = useNow(30_000);
+  const voice = useVoice();
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -212,14 +280,13 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
   const keep = useLatest(() => onKeep(asked.current, error));
   useEffect(() => () => keep.current(), [keep]);
 
-  const { picker, setPicker, stepsPlace, setStepsPlace, refocus, closePicker, togglePicker } = useBoxMenus(root, input);
+  const { picker, setPicker, stepsPlace, setStepsPlace, refocus, closePicker, togglePicker } = useBoxMenus(input);
   // It's opened to be written in, from the end of what's there.
   useEffect(() => {
     const el = input.current;
     el?.focus();
     el?.setSelectionRange(el.value.length, el.value.length);
   }, []);
-  useInputHeight(input, inSendTo ? sendTo : text, null);
   const addAttachments = (added: Attachment[]) => {
     setAttached((prev) => mergeAttachments(prev, added));
     refocus();
@@ -334,7 +401,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
     menu: (r) => r.kind === 'session' && onSessionMenu(r.lane, r.session),
   };
 
-  const projectsMenu = <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />;
+  const projectsMenu = <ProjectMenu look="reply" projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />;
   return (
     <aside ref={root} className="ca-insp ca-sessinsp ca-newsess" aria-label="New session" onKeyDown={onKeyDown}>
       <PanelHead name={<h3 className="ca-sessinsp-title">New session</h3>} of="this session" onClose={onClose} closeTitle={CLOSES} />
@@ -363,42 +430,34 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
           {note}
         </p>
       )}
-      <div className={cx('ca-quick-box', incognito && 'is-incognito ca-dark')}>
-        <QuickInput
-          input={input}
-          inSendTo={inSendTo}
-          sendTo={sendTo}
-          setSendTo={setSendTo}
-          boxText={text}
-          text={text}
-          setText={(t) => {
-            setText(t);
-            setError(null);
-          }}
-          setCaret={setCaret}
-          setRecall={() => {}}
-          setActiveKey={setActiveKey}
-          hearingHere={null}
-          talking={false}
-          listen={false}
-          listenHow={null}
-          improve={null}
-          setImprove={() => {}}
-          draft={null}
-          historyCount={0}
-          shortcut={null}
-          attached={attached}
-          setAttached={setAttached}
-          shots={[]}
-          addAttachments={addAttachments}
-          setError={setError}
-          onInputKey={onInputKey}
-          closeSendTo={closeSendTo}
-          hint="What should it do?"
-        />
+      <StartBox
+        input={input}
+        incognito={incognito}
+        menuOver={picker === 'project'}
+        text={text}
+        sendTo={sendTo}
+        attached={attached}
+        setAttached={setAttached}
+        addAttachments={addAttachments}
+        onWrite={(t, at) => {
+          setActiveKey(null);
+          setText(t);
+          setCaret(at);
+          setError(null);
+        }}
+        setSendTo={(t) => {
+          setActiveKey(null);
+          setSendTo(t);
+        }}
+        setCaret={setCaret}
+        onInputKey={onInputKey}
+        closeSendTo={closeSendTo}
+        setError={setError}
+      >
         {todo && <TodoStrip {...forStart} todo={todo} showSession={acts.showSession} unlink={() => setTodos([])} />}
         {!inSendTo && (
           <QuickBar
+            look="reply"
             {...box.bar}
             projectMenu={projectsMenu}
             pickProject={pickProject}
@@ -417,17 +476,17 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
             setError={setError}
             incognito={incognitoFor(picks, box.deviceInfo, false)}
             aside={(prompted || mentionActive) && active !== COMPOSE}
-            endWords={[incognito, active === COMPOSE, board?.showKeys].join()}
+            endWords={voice.on ? 'mic' : ''}
             end={
               <>
                 <TalkButton box={input} onFailed={setError} />
-                <StartButton active={active === COMPOSE} ready={ready && said.ready} tip={said.tip} shows={null} incognito={incognito} onStart={start} open={false} onToggle={() => {}} onClose={closePicker} onLeave={() => {}} />
+                <Send label={incognito ? 'Start incognito' : 'Start'} title={keysIn(`${said.tip}\n${active === COMPOSE ? '⏎ or ⌘⏎' : '⌘⏎'} starts it`)} disabled={!ready || !said.ready} onClick={start} />
               </>
             }
           />
         )}
         {picker === 'project' && projectsMenu}
-      </div>
+      </StartBox>
     </aside>
   );
 }

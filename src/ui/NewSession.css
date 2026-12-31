@@ -1,5 +1,5 @@
-/* New session (NewSession.tsx): a session's panel, with the quick panel's box (Quick.css) at its foot,
-   where the reply box will be, and its rows over that, from the box up. */
+/* New session (NewSession.tsx): a session's panel, with its reply box at its foot and the quick
+   panel's rows (Quick.css) over that, from the box up. */
 .ca-newsess-list {
   display: flex;
   flex: 1 1 0;
@@ -11,8 +11,26 @@
   margin-top: auto;
   padding: var(--space-3) var(--space-3) var(--space-2);
 }
-.ca-newsess > .ca-quick-box {
-  margin: 0 var(--space-4) var(--space-4);
+/* The box is a session's reply box (SessionReply.css), its one edge its own. */
+.ca-newsess > .ca-composer {
+  padding-top: 0;
+  border-top: 0;
+}
+/* Incognito, the whole box is dark (`.ca-dark`, tokens.css), here and in the quick panel, so a start
+   that's kept apart is plain before it's made; on a dark theme, whose boxes are dark already, black
+   with an edge. */
+.ca-incognitobox.ca-dark {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-theme='dark'] .ca-incognitobox.ca-dark {
+  background: var(--notch);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .ca-incognitobox.ca-dark {
+    background: var(--notch);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
 }
 .ca-newsess > .ca-quick-said {
   padding: 0 var(--space-5) var(--space-2);
@@ -28,32 +46,61 @@
 .ca-newsess-list .ca-kbds[aria-hidden='true'] {
   display: none;
 }
-/* The box's menus open up, over the rows, from its top edge, so what's written stays in sight. */
-.ca-newsess .ca-quick-box .ca-quick-pick {
-  position: static;
+.ca-newsess .ca-composer-field > :is(.ca-quick-sending, .ca-quick-todo) {
+  grid-column: 1 / -1;
 }
-.ca-newsess .ca-quick-box .ca-picker {
+.ca-newsess .ca-quick-sending {
+  margin-top: var(--space-1);
+}
+.ca-newsess .ca-quick-todo {
+  padding: var(--space-1) 10px;
+}
+/* The projects' menu, over the button at the right of the list's head that opens it; the box's own
+   open as a reply box's do (ModelMenu.css, ModeLabel.css). */
+.ca-newsess .ca-composer-field > .ca-picker {
   top: auto;
-  bottom: calc(100% + var(--space-2));
-  left: auto;
-  max-width: 100%;
-  max-height: min(400px, 56vh);
-}
-/* The agent's and the projects' are at its right, as what opens them is. */
-.ca-newsess .ca-quick-box > .ca-picker,
-.ca-newsess .ca-quick-box .ca-quick-agent > .ca-picker {
   right: 0;
+  bottom: calc(100% + 6px);
+  left: auto;
+  width: min(360px, 100%);
+  max-height: min(360px, var(--ca-menu-room, 60vh));
 }
-/* In a narrow panel this machine is its icon alone, and with no room even so, what runs it takes a
-   line of its own. */
-.ca-newsess .ca-quick-bar[data-tight='3'] {
-  flex-wrap: wrap;
+/* Its foot is one line for as long as that holds it (QuickBar.tsx `useOneLine`, which finds out by
+   nothing in it giving way): first this machine is its icon alone, then the effort goes, then what
+   runs it takes a line of its own, and only with no room even so are the repo's and the worktree's
+   names cut. */
+.ca-newsess .ca-composer-footrow:is([data-tight='0'], [data-tight='1'], [data-tight='2']) {
+  flex-wrap: nowrap;
 }
-.ca-newsess .ca-quick-bar[data-tight='3'] .ca-quick-chip.is-quiet > span {
+.ca-newsess .ca-composer-footrow:not([data-tight='4']) :is(.ca-composer-who, .ca-composer-buttons, .ca-modemenu, .ca-modelmenu),
+.ca-newsess .ca-composer-footrow :is(.ca-modemenu.is-quiet, .ca-quick-pick) {
+  flex: none;
+}
+.ca-newsess .ca-composer-footrow:is([data-tight='1'], [data-tight='2'], [data-tight='4']) .is-quiet > .ca-modemenu-chip > :not(:first-child),
+.ca-newsess .ca-composer-footrow[data-tight='2'] .ca-newsess-effort {
   display: none;
 }
-/* Its microphone is a tool of the box's foot, not a reply box's button. */
-.ca-newsess .ca-quick-bar .ca-composer-mic {
-  width: 26px;
-  height: 26px;
+.ca-newsess .ca-composer-buttons .ca-modelmenu-chip {
+  max-width: min(420px, 100%);
+}
+.ca-newsess .ca-modelmenu-detail > .ca-quick-chip-place {
+  margin-left: var(--space-2);
+  vertical-align: bottom;
+}
+/* Incognito's toggle is as tall as the chips beside it. */
+.ca-newsess .ca-composer-who .ca-quick-tool {
+  width: 22px;
+  height: 22px;
+}
+/* While ⏎ goes to a bot or a session, which has settings of its own, the new session's stand back,
+   and ↑, which starts one all the same, is the second way to send. */
+.ca-newsess .ca-composer-footrow :is(.ca-modemenu, .ca-modelmenu) {
+  transition: opacity var(--dur-fast);
+}
+.ca-newsess .ca-composer-footrow.is-aside :is(.ca-modemenu, .ca-modelmenu, .ca-quick-incognito):not(:hover, :focus-within) {
+  opacity: 0.4;
+}
+.ca-newsess .ca-composer-footrow.is-aside .ca-composer-send:not(.ca-composer-mic, :disabled) {
+  background: var(--neutral-tint);
+  color: var(--ink-2);
 }

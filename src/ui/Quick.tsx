@@ -815,7 +815,7 @@ export function Quick() {
       {drag.ghost}
       {folded && <QuickFold chip={foldChip} words={foldedWords(text, attached.length)} shortcut={shortcut} />}
       <div className="ca-quick" role="dialog" aria-label="Codealong">
-        <div className={cx('ca-quick-box', incognito && 'is-incognito ca-dark')}>
+        <div className={cx('ca-quick-box', incognito && 'ca-incognitobox ca-dark')}>
           <QuickInput
             input={input}
             inSendTo={inSendTo}
@@ -847,6 +847,7 @@ export function Quick() {
           {todo && <TodoStrip {...forStart} todo={todo} showSession={showSession} unlink={() => setTodoIds([])} />}
           {!inSendTo && (
             <QuickBar
+              look="panel"
               {...box.bar}
               projectMenu={projectsMenu}
               pickProject={pickProject}
