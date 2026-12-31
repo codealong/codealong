@@ -1141,7 +1141,7 @@ export function Quick() {
           onMouseLeave={() => {
             aim.current = aimedAtNothing(aim.current);
             // The pointer picked a row in passing: a prompt's ⏎ goes back to Start as it leaves.
-            if (asPrompt) setActiveKey(null);
+            if (asPrompt && !inSendTo) setActiveKey(null);
           }}
         >
           <div
