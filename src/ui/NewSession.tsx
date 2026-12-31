@@ -15,17 +15,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { type Aim } from '../aim';
 import { keepStartPlace, type Reveal } from '../api';
 import { useFileDrop } from '../attachInput';
-import { readDraft, writeDraft } from '../drafts';
+import { onDraftChange, readDraft, writeDraft } from '../drafts';
 import { useLatest } from '../latest';
-import { newSessionDraft, type NewSession, type NewSessionShown, type SentStart } from '../newSession';
+import type { NewSession, NewSessionShown, SentStart } from '../newSession';
 import { held as modsHeld } from '../platform';
 import { ALL_PROJECTS, attachmentsNote, CHATS, primaryRunningWords, projectCounts, startTitle, todosStayNote } from '../quick';
 import { onMenuKey, onQuickBoxKey, type PickerKind } from '../quickKeys';
 import { COMPOSE } from '../quickRows';
-import type { Report } from '../report';
+import { errorText, type Report } from '../report';
 import { useStartOptions } from '../startAccounts';
 import { keepPlaceFailed, startTitleWords, withChosen } from '../start';
 import { startTodosOf } from '../startTodos';
+import { enterEndsTalk } from '../talk';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, Board, DevicesView, Lane, Session, StartOptions, StartPlace } from '../types';
 import type { useNewSession } from '../useNewSession';
@@ -39,7 +40,7 @@ import { QuickInput } from './QuickInput';
 import { QuickSections, type RowsShown } from './QuickRows';
 import { StartButton, startSaid } from './QuickStart';
 import { TalkButton } from './SendButton';
-import { NotYetSaid, YourPrompt } from './ThreadRows';
+import { NotYetSaid, YourText } from './ThreadRows';
 import { useNewSessionActs } from './useNewSessionActs';
 import { useNewSessionRows } from './useNewSessionRows';
 import { useNow } from './useNow';
@@ -59,7 +60,7 @@ interface NewSessionPanelProps {
   /** Starts what the box is set to; how it goes is `shown`'s to say. */
   onStart: (start: SentStart) => void;
   /** Keeps what the box is set to as another view takes the panel's place. */
-  onKeep: (ask: NewSession) => void;
+  onKeep: (ask: NewSession, error: string | null) => void;
   /** Shows a session, a bot or a todo in the window. */
   onShow: (reveal: Reveal) => void;
   onSessionMenu: (lane: Lane, session: Session) => void;
@@ -82,7 +83,7 @@ export function NewSessionHost({ news, reveal, setView, devices, ...rest }: { ne
       shown={shown}
       devices={rest.board?.devices?.enabled ? devices : null}
       onStart={(start) => void news.sendNew(shown, start)}
-      onKeep={(ask) => news.keepNew(shown, ask)}
+      onKeep={(ask, error) => news.keepNew(shown, ask, error)}
       onShow={(r) => {
         // Who it shows can be the row it's over, which selecting again wouldn't leave.
         if (r.kind !== 'new') news.setNewShown(null);
@@ -107,7 +108,7 @@ function Starting({ written, account, at }: NonNullable<NewSessionShown['sending
     <aside className="ca-insp ca-sessinsp ca-newsess is-starting" aria-label="New session">
       <PanelHead name={<h3 className="ca-sessinsp-title">New session</h3>} of="this session" />
       <div className="ca-thread">
-        {written.trim() && <NotYetSaid prompt="new" body={<YourPrompt text={written} />} state="Sending…" />}
+        {written.trim() && <NotYetSaid prompt="new" body={<YourText text={written} />} state="Sending…" />}
         <WorkingLine since={at} word={`Starting ${account}`} />
       </div>
       <div className="ca-composer">
@@ -119,22 +120,33 @@ function Starting({ written, account, at }: NonNullable<NewSessionShown['sending
   );
 }
 
-/** The words in the box and what's attached, kept as you write them (`newSessionDraft`). */
-function useWords(ask: NewSession) {
+/** The words in the box and what's attached, kept as you write them: with a prompt it opened on, only
+ *  once they're not that. */
+function useWords({ ask, kept }: NewSessionShown) {
+  const opensOn = ask.prompt ?? '';
   const [todos, setTodos] = useState<string[]>(ask.todos ?? []);
-  const kept = newSessionDraft(ask);
-  const [initial] = useState(() => splitAttachments(readDraft(kept)));
+  const [initial] = useState(() => splitAttachments(readDraft(kept) || opensOn));
   const [text, setText] = useState(initial.text);
   const [attached, setAttached] = useState<Attachment[]>(initial.attachments);
   const written = withAttachments(text, attached);
-  useEffect(() => writeDraft(kept, written), [kept, written]);
+  useEffect(() => writeDraft(kept, written === opensOn ? '' : written), [kept, written, opensOn]);
+  // Words that came back (useNewSession.ts `backToNewSession`), or were written in another window's.
+  useEffect(
+    () =>
+      onDraftChange(kept, (raw) => {
+        const next = splitAttachments(raw || opensOn);
+        setText(next.text);
+        setAttached(next.attachments);
+      }),
+    [kept, opensOn],
+  );
   const clear = () => {
     setText('');
     setAttached([]);
     // At once: the panel can be gone before the effect runs.
     writeDraft(kept, '');
   };
-  return { text, setText, attached, setAttached, todos, setTodos, written, kept, clear };
+  return { text, setText, attached, setAttached, todos, setTodos, written, clear };
 }
 
 /** The box's menus: which is open, and whether the agent's ← → step where it runs. One closed gives
@@ -162,7 +174,7 @@ function useBoxMenus(root: RefObject<HTMLElement | null>, input: RefObject<HTMLT
 
 function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, onKeep, onShow, onSessionMenu, onClose, report }: NewSessionPanelProps) {
   const { ask } = shown;
-  const words = useWords(ask);
+  const words = useWords(shown);
   const { text, setText, attached, setAttached, todos, setTodos, written } = words;
   const textNow = useLatest(text);
   const [caret, setCaret] = useState(text.length);
@@ -170,6 +182,10 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
   const inSendTo = sendTo !== null;
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [error, setError] = useState(shown.error);
+  // A start turned down at once can say why before this box has given way to its starting.
+  useEffect(() => {
+    if (shown.error) setError(shown.error);
+  }, [shown.error]);
   const now = useNow(30_000);
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -189,12 +205,12 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
   const forStart = useMemo(() => startTodosOf(board, todos), [board, todos]);
   const { forTodos, todo, held } = forStart;
   const rowsOver = useNewSessionRows({ board, devices, deviceLanes, box, text, textNow, setText, caret, setCaret, input, attached, todo: !!todo, sendTo, incognito, now, setActiveKey, setError });
-  const { routing, sections, rows, stale, sendList, prompted, countOf } = rowsOver;
+  const { routing, sections, rows, stale, sendList, prompted, countOf, mentionActive } = rowsOver;
 
   // Another view takes the panel's place: it's as it was once that's left.
-  const asked = useLatest<NewSession>({ project: settings.project, laneId: settings.laneId, agent: picks.agent, effort: picks.effort, place: picks.place, newWorktree: picks.newWorktree, incognito, todos, prompt: ask.prompt });
-  const keep = useLatest(onKeep);
-  useEffect(() => () => keep.current(asked.current), [keep, asked]);
+  const asked = useLatest<NewSession>({ project: settings.project, laneId: settings.laneId, device: settings.device, agent: picks.agent, effort: picks.effort, place: picks.place, newWorktree: picks.newWorktree, incognito, todos, prompt: ask.prompt });
+  const keep = useLatest(() => onKeep(asked.current, error));
+  useEffect(() => () => keep.current(), [keep]);
 
   const { picker, setPicker, stepsPlace, setStepsPlace, refocus, closePicker, togglePicker } = useBoxMenus(root, input);
   // It's opened to be written in, from the end of what's there.
@@ -221,7 +237,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
     setActiveKey(null);
     refocus();
   };
-  const acts = useNewSessionActs({ box, picks, board, text, written, attach: (w) => withAttachments(w, attached), todos, kept: words.kept, clear: words.clear, asked, pickMention: rowsOver.pickMention, openSendTo, setError, onStart, onShow, report });
+  const acts = useNewSessionActs({ box, picks, board, text, written, attach: (w) => withAttachments(w, attached), todos, clear: words.clear, asked, pickMention: rowsOver.pickMention, openSendTo, setError, onStart, onShow, report });
   const { ready } = acts;
 
   /* ---- What ⏎ and a click do ---- */
@@ -232,10 +248,13 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
   };
   // The rows are over the box, so the last of them is the next one up from it.
   const keys = [...rows.map((r) => r.key), ...(inSendTo ? [] : [COMPOSE])];
-  const active = activeKey && keys.includes(activeKey) ? activeKey : inSendTo ? (keys[0] ?? COMPOSE) : COMPOSE;
+  // ⏎ is Start's but for a skill's or a bot's name being typed, a bot named, or one being looked for:
+  // it does the first of those, as in the quick panel (quickRows.ts `leadingKey`).
+  const leads = inSendTo || box.slash || mentionActive ? keys[0] : COMPOSE;
+  const active = activeKey && keys.includes(activeKey) ? activeKey : (leads ?? COMPOSE);
   const activate = (key: string, alt: boolean) => {
     const row = rows.find((r) => r.key === key);
-    if (!row) return start();
+    if (!row) return inSendTo ? undefined : start();
     routing.noteRow(row, alt);
     acts.doRow(row, alt);
   };
@@ -248,8 +267,11 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
 
   /* ---- Keys ---- */
 
-  const onInputKey = (e: KeyboardEvent<HTMLTextAreaElement>) =>
+  const onInputKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // ⏎ ends what's being said into the box first, to be read over (talk.ts).
+    if (e.key === 'Enter' && enterEndsTalk(e.currentTarget, e.nativeEvent.isComposing, (err) => setError(errorText(err)))) return e.preventDefault();
     onQuickBoxKey(e, { hearingHere: null, listen: false, inSendTo, rows, active, recallable: null, recall: null, attached, setError, listenToIt: () => {}, activate, closeSendTo, move, pickSkill: box.pickSkill, pickMention: rowsOver.pickMention, answerSession: acts.showSession, answerIn: () => {}, start, recallAt: () => {} });
+  };
   // The box's menus have the quick panel's keys while the cursor is in it, before the window's own.
   const onKeyDown = (e: KeyboardEvent) => {
     const handled = () => {
@@ -317,16 +339,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
       <PanelHead name={<h3 className="ca-sessinsp-title">New session</h3>} of="this session" onClose={onClose} closeTitle={CLOSES} />
       <div ref={list} className="ca-newsess-list" role="listbox" aria-label="Who else to write to, and what’s ready to start" onMouseMove={pointerAt}>
         <div className="ca-quick-content">
-          {sections.length > 0 && (
-            <ListScope
-              current={current}
-              icons={projectIcons}
-              open={picker === 'project'}
-              onPick={() => togglePicker('project')}
-              onAll={() => pickProject(ALL_PROJECTS)}
-              menu={picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
-            />
-          )}
+          {sections.length > 0 && <ListScope current={current} icons={projectIcons} open={picker === 'project'} onPick={() => togglePicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
           <QuickSections
             sections={sections}
             rows={rowsShown}
@@ -401,7 +414,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
             toDevice={toDevice}
             setError={setError}
             incognito={incognitoFor(picks, box.deviceInfo, false)}
-            aside={prompted && active !== COMPOSE}
+            aside={(prompted || mentionActive) && active !== COMPOSE}
             endWords={[incognito, active === COMPOSE, board?.showKeys].join()}
             end={
               <>
@@ -411,6 +424,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
             }
           />
         )}
+        {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
       </div>
     </aside>
   );

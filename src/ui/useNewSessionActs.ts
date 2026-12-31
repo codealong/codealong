@@ -5,7 +5,6 @@
 
 import { sendBotAhead, sendTargetAhead } from '../ahead';
 import type { Reveal } from '../api';
-import { readDraft, writeDraft } from '../drafts';
 import { sessionHomes } from '../lanes';
 import type { NewSession, SentStart } from '../newSession';
 import type { TodoRow } from '../quick';
@@ -17,6 +16,7 @@ import { writtenFor } from '../skills';
 import { startsOnFirstSend } from '../start';
 import { primaryHolds, todoAgent, todoPrompt } from '../todos';
 import type { Board, BotItem, Lane, Session, StartSpec } from '../types';
+import { backToNewSession } from '../useNewSession';
 import type { StartBox } from '../useStartBox';
 import { cantBeIncognito } from './IncognitoBits';
 import { activateBotRow } from './useQuickMentions';
@@ -31,8 +31,6 @@ export interface NewSessionActsArgs {
   written: string;
   attach: (words: string) => string;
   todos: readonly string[];
-  /** Where its words are kept (newSession.ts `newSessionDraft`). */
-  kept: string;
   clear: () => void;
   /** What the box is set to, for New session on something else (a todo). */
   asked: { readonly current: NewSession };
@@ -46,7 +44,7 @@ export interface NewSessionActsArgs {
 }
 
 export function useNewSessionActs(args: NewSessionActsArgs) {
-  const { box, picks, board, text, written, attach, todos, kept, clear, asked, pickMention, openSendTo, setError, onStart, onShow, report } = args;
+  const { box, picks, board, text, written, attach, todos, clear, asked, pickMention, openSendTo, setError, onStart, onShow, report } = args;
   const { startLane, account, placeNow, modelNow, effortNow, harness, skillNow, deviceInfo, addingNow, inNewWorktree } = box;
   const prompted = !!written.trim();
 
@@ -69,7 +67,7 @@ export function useNewSessionActs(args: NewSessionActsArgs) {
     clear();
     onShow(to);
     run().catch((e: unknown) => {
-      if (!readDraft(kept)) writeDraft(kept, written);
+      backToNewSession(written);
       report.error(`${name} didn’t get it: ${errorText(e)} What you wrote is in New session.`);
     });
   };

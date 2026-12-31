@@ -4670,16 +4670,19 @@ what runs it goes under where it starts.
 
 Over the box, with nothing typed, are the bots you write to most (*Or write to*), each a click from
 its conversation, and the first todos ready to start, one of which gets the box ready for it. With a
-prompt they're who could take it instead, as under the quick panel's box: your bots, the sessions the
+prompt they're who could take it instead, as under the quick panel's box (a name after `/` or `@`
+lists skills or bots, as there): your bots, the sessions the
 decision model suggests, and *Another bot or session…*. A click sends it, or ↑ and ⏎, and shows who
 to; ⌥ only shows them. The project they're of is at their head, as in the quick panel.
 
 ⏎ starts it (⇧⏎ starts a new line). What you wrote is then the first of its conversation, with the
 panel saying it's starting until the board lists the session, which takes its place, selected, with
-the cursor in its box; one that starts in a terminal or an app opens there too. A start or a send that
-fails says why, with what you wrote back in the box. Picking another row or × (back to the view you
-opened it from) puts it away, and what you wrote is there the next time you open New session,
-wherever that starts; a todo's prompt takes nothing of it.
+the cursor in its box; one that starts in a terminal or an app opens there too. A start that fails
+says why, with what you wrote back in the box and the box set as it was; one that fails once you've
+gone on, or a send that does, is said in the window, and what you wrote is in New session's box.
+Picking another row or × (back to the view you opened it from) puts it away, and what you wrote is
+there the next time you open New session, wherever that starts; what you changed of a todo's prompt is
+there the next time you start the todo.
 
 The quick panel's Start with nothing typed opens it too, set as its box was, in the background or In
 Codealong, where nothing of the session's own opens to write its first prompt in. In a terminal, the

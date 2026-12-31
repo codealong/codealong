@@ -36,19 +36,13 @@
   top: auto;
   bottom: calc(100% + var(--space-2));
   left: auto;
+  max-width: 100%;
   max-height: min(400px, 56vh);
 }
+/* The agent's and the projects' are at its right, as what opens them is. */
+.ca-newsess .ca-quick-box > .ca-picker,
 .ca-newsess .ca-quick-box .ca-quick-agent > .ca-picker {
   right: 0;
-}
-.ca-newsess .ca-quick-scope {
-  position: relative;
-}
-.ca-newsess .ca-quick-scope > .ca-picker {
-  top: auto;
-  right: 0;
-  bottom: calc(100% + var(--space-1));
-  left: auto;
 }
 /* In a narrow panel this machine is its icon alone, and with no room even so, what runs it takes a
    line of its own. */

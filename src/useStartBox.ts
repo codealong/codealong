@@ -36,7 +36,7 @@ export function useStartSettings(opensOn: () => string, from: StartsFrom = {}) {
   const [adding, setAdding] = useState<AddingFolder | null>(null);
   const addTurn = useRef(0);
   // The Mac it starts on, by its short id; null is this one.
-  const [device, setDevice] = useState<string | null>(() => (from.laneId ? shortOf(from.laneId) : null));
+  const [device, setDevice] = useState<string | null>(() => (from.device !== undefined ? from.device : from.laneId ? shortOf(from.laneId) : null));
   // On Codealong's chats, which the repo picker calls General chat, until a repo is picked.
   const [asChat, setAsChat] = useState(false);
   const heldRepo = useRef<HeldRepo>(null);

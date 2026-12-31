@@ -743,7 +743,7 @@ export function App() {
   const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards' || view === 'team';
   const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
   // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
-  const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
+  const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 || (view === 'sessions' && news.newShown) ? 'agent' : selected?.kind });
   const panelWidth = { pr: prefs.prPanelWidth, todo: prefs.todoPanelWidth, session: prefs.sessionPanelWidth, schedule: prefs.schedulePanelWidth, lane: prefs.inspectorWidth };
   const setPanelWidth = { pr: prefs.setPrPanelWidth, todo: prefs.setTodoPanelWidth, session: prefs.setSessionPanelWidth, schedule: prefs.setSchedulePanelWidth, lane: prefs.setInspectorWidth };
   // Not until the board is read, or the PRs view's PRs: the board takes its room. Queue has its own.

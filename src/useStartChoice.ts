@@ -11,6 +11,8 @@ import type { Lane, StartOptions, StartPlace, Usage } from './types';
 /** What a box opens picked already: what isn't said is as it would be with nothing picked. */
 export interface StartsFrom {
   laneId?: string | null;
+  /** The machine, by its short id; the worktree's where it's unsaid. */
+  device?: string | null;
   agent?: string | null;
   effort?: string | null;
   place?: StartPlace | null;

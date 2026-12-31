@@ -21,6 +21,8 @@ export interface NewSession {
   project?: string;
   /** A worktree's id, or a repo picked (`REPO` and its key). */
   laneId: string | null;
+  /** The machine it starts on, by its short id; null for this one, and the worktree's unsaid. */
+  device?: string | null;
   /** An agent menu's line (start.ts `agentId`). */
   agent?: string | null;
   effort?: string | null;
@@ -63,6 +65,9 @@ export function showsStart(place: StartPlace | null, on: boolean, flip: boolean)
  *  board lists it (`NEW_SESSION_WAIT_MS`). */
 export interface NewSessionShown {
   ask: NewSession;
+  /** Its box's draft (`newSessionDraft`), the same for as long as it's open whatever the box comes to
+   *  be for. */
+  kept: string;
   over: string | null;
   /** The view it opened from, which closing it goes back to. */
   from?: string;
@@ -80,11 +85,15 @@ export interface NewSessionShown {
  *  second or two; one on another Mac comes with that Mac's next board. */
 export const NEW_SESSION_WAIT_MS = 30_000;
 
-/** Where what's written in its box is kept (drafts.ts): one New session's, which the next brings back
- *  wherever that starts, and one of their own for what's opened on a prompt (a todo's), so that
- *  takes nothing you'd written. */
+/** New session's own draft (drafts.ts): what's written in its box, which the next one brings back
+ *  wherever that starts. */
+export const NEW_DRAFT = 'new';
+
+/** Where what's written in a box opened on `ask` is kept: one opened on a prompt has a draft of its
+ *  own, its todos' where it's for some, so that takes nothing you'd written, and holds only what you
+ *  changed of the prompt. */
 export function newSessionDraft(ask: Pick<NewSession, 'prompt' | 'todos'>): string {
-  return ask.prompt === undefined ? 'new' : `new:${ask.todos?.join(',') ?? ''}`;
+  return ask.prompt === undefined ? NEW_DRAFT : `${NEW_DRAFT}:${ask.todos?.join(',') ?? ''}`;
 }
 
 /** The new session once the selection is `selected`: it stays while that's the row it opened

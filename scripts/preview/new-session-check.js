@@ -61,6 +61,14 @@
   var over = function () { return all('.ca-newsess-list .ca-quick-row-title').map(function (t) { return t.textContent; }); };
   var row = function (words) { return all('.ca-newsess-list .ca-quick-row').filter(function (r) { return q('.ca-quick-row-title', r).textContent === words; })[0]; };
   var aside = function () { return !!q('.ca-newsess .ca-quick-bar.is-aside'); };
+  // How far inside the box's sides, and above it, the open menu is, and how far from the window's top.
+  var edges = function () {
+    var menu = q('.ca-newsess .ca-picker').getBoundingClientRect();
+    var at = q('.ca-newsess .ca-quick-box').getBoundingClientRect();
+    return [at.top - menu.bottom, menu.left - at.left, at.right - menu.right, menu.top];
+  };
+  var within = function () { return edges().every(function (e) { return e >= -0.5; }); };
+  var measured = function () { return JSON.stringify(edges()); };
   var write = function (text) {
     type(box(), text);
     return wait(100);
@@ -109,9 +117,36 @@
       return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker'); }, 2000, 'the repo menu on ⌘T');
     })
     .then(function () {
-      var menu = q('.ca-newsess .ca-picker').getBoundingClientRect();
-      var at = q('.ca-newsess .ca-quick-box').getBoundingClientRect();
-      check('its menus open up over the rows, within the box', menu.bottom <= at.top && menu.left >= at.left && menu.right <= at.right && menu.top >= 0, JSON.stringify([at.top - menu.bottom, menu.left - at.left, at.right - menu.right, menu.top]));
+      check('its menus open up over the rows, within the box', within(), measured());
+      // The agent's, the widest, in a panel as narrow as a worktree's.
+      q('.ca-win-body').style.setProperty('--panel-w', '340px');
+      key(document.activeElement, { key: 'Escape' });
+      return wait(150);
+    })
+    .then(function () {
+      key(box(), { key: 'l', code: 'KeyL', metaKey: true });
+      return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker.is-agents'); }, 2000, 'the agent menu on ⌘L');
+    })
+    .then(function () {
+      check('the widest too, in a narrow panel', panel().getBoundingClientRect().width < 360 && within(), panel().getBoundingClientRect().width + ' ' + measured());
+      q('.ca-win-body').style.removeProperty('--panel-w');
+      key(document.activeElement, { key: 'Escape' });
+      return wait(150);
+    })
+    .then(function () {
+      q('.ca-newsess .ca-quick-scope .ca-quick-chip').click();
+      return until(function () { return !!q('.ca-newsess .ca-quick-box > .ca-picker'); }, 2000, 'the project menu from the list’s head');
+    })
+    .then(function () {
+      check('and the projects’', within(), measured());
+      key(document.activeElement, { key: 'Escape' });
+      return wait(150);
+    })
+    .then(function () {
+      key(box(), { key: 't', code: 'KeyT', metaKey: true });
+      return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker'); }, 2000, 'the repo menu again');
+    })
+    .then(function () {
       var api = all('.ca-newsess .ca-picker-opt').filter(function (o) { return q('.ca-picker-title', o).textContent === 'northwind-api'; })[0];
       api.click();
       return until(function () { return chipSays('Repo (⌘T)') === 'northwind-api'; }, 2000, 'the repo picked');
