@@ -4247,9 +4247,9 @@ or the chip's × puts it away, and ↑ brings it back later as any draft. An ope
 of its own (a todo's, one Codealong writes for you) takes the box, what you'd written going to ↑;
 ⌘N and New session open it again as it was. The panel is as tall as what's in it, up to a height past which the list scrolls (less on a
 screen too short for it), its top edge staying where it is. While you type it only grows, and it takes the size of what it shows once you pause and the
-suggestions are in. The box's menus open over the list, the panel growing to hold one. A click does a row
-only when you moved the pointer onto it: one the list moved under a pointer that stayed put (as
-suggestions and what was said come in) is selected by the click, and a second click does it. The
+suggestions are in. The box's menus open over the list, the panel growing to hold one. A click does a row,
+but for one the list has moved under a pointer that stayed put in the last half second (as
+suggestions and what was said come in): that one is selected by the click, and a second click does it. The
 project menu (⌘P, or from the foot of the repo menu) narrows everything to one project, which the
 list's first heading then says (*in Northwind*; a click there changes it), or to General chat (*Chats*), but for a
 search: the sessions it finds in other projects come after the project's own, as if they were eight times older, each saying its

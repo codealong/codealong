@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aimAfter, aimAfterChange, aimedAt, aimedAtNothing, aimedByScroll, clickDoes, type Aim } from './aim';
+import { aimAfter, aimAfterChange, aimedAt, aimedAtNothing, aimedByScroll, clickDoes, seatsAt, SEEN_MS, type Aim } from './aim';
 
 /** The aim after moves over rows, each [row, x, y]. */
 const after = (moves: [string | null, number, number][], from: Aim | null = null): Aim | null => moves.reduce<Aim | null>((aim, [key, x, y]) => aimAfter(aim, key, x, y).aim, from);
@@ -33,6 +33,23 @@ describe('aim', () => {
     expect(clickDoes(selected, 'c')).toBe(true);
     // And a row coming under the pointer after that is selected first in turn.
     expect(clickDoes(aimAfter(selected, 'd', 10, 40).aim, 'd')).toBe(false);
+  });
+
+  it('does a row that has sat there long enough to be seen, wherever the pointer has been', () => {
+    expect([clickDoes(null, 'a', SEEN_MS - 1), clickDoes(null, 'a', SEEN_MS)]).toEqual([false, true]);
+    expect(clickDoes(aimedAtNothing(after([['a', 10, 10]])), 'a', SEEN_MS)).toBe(true);
+    expect(clickDoes(after([['b', 10, 40]]), 'a', SEEN_MS)).toBe(true);
+  });
+
+  it('counts how long a row has sat from when it last moved, whatever the others do', () => {
+    const first = seatsAt(new Map(), [['a', 0], ['b', 30]], 100);
+    expect(first.moved).toBe(true);
+    const same = seatsAt(first.seats, [['a', 0], ['b', 30]], 400);
+    expect([same.moved, same.seats.get('a')!.since]).toEqual([false, 100]);
+    // One comes in between the two: only what it moved starts again.
+    const pushed = seatsAt(same.seats, [['a', 0], ['c', 30], ['b', 60]], 900);
+    expect([pushed.moved, ...['a', 'c', 'b'].map((k) => pushed.seats.get(k)!.since)]).toEqual([true, 100, 900, 900]);
+    expect(seatsAt(pushed.seats, [['a', 0], ['c', 30]], 950).moved).toBe(true);
   });
 
   it('does nothing on a click before the pointer has moved', () => {

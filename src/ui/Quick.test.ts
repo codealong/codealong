@@ -742,6 +742,30 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Enter')).toEqual([true, [HIDE, start(PROMPT)]]);
   });
 
+  it('opens a session found with one click, but one that has only just come up under the pointer', async () => {
+    setPlatform(platform);
+    const row = () => document.querySelector<HTMLElement>(`[data-row="${CEDAR}"]`)!;
+    const now = vi.spyOn(performance, 'now');
+    try {
+      await panel();
+      now.mockReturnValue(10_000);
+      await write('cedar');
+      did();
+      // The page has heard of no pointer on it, as when the window is resized under one.
+      now.mockReturnValue(10_200);
+      act(() => row().click());
+      expect([did(), selected()]).toEqual([[], CEDAR]);
+      await open();
+      now.mockReturnValue(20_000);
+      await write('cedar');
+      now.mockReturnValue(20_600);
+      act(() => row().click());
+      expect(did()).toEqual([HIDE, showSession(SITE, CEDAR)]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('starts in the repo it opened on, wherever agents go to work while you write', async () => {
     setPlatform(platform);
     // The board with work last done in the app, or in the site.

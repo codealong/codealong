@@ -38,8 +38,8 @@
 // Codealong hear it from then on.
 
 import { reuse } from '../reuse';
-import { aimAfter, aimAfterChange, aimedAt, aimedAtNothing, aimedByScroll, clickDoes, type Aim } from '../aim';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { aimedAtNothing, aimedByScroll, type Aim } from '../aim';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorText } from '../report';
 import { hideQuick, onBoard, onDevices, onQuickChat, showQuick } from '../api';
 import { macSays } from '../listening';
@@ -50,6 +50,7 @@ import { calmerMachine, type Calmer } from '../machineLoad';
 import { useDeviceLanes, useObserve } from '../useDevices';
 import { usePerf } from '../perf';
 import { tildePath } from '../format';
+import { useRowAim } from './useRowAim';
 import { useRowDrag } from './useRowDrag';
 import {
   ALL_PROJECTS,
@@ -661,13 +662,6 @@ export function Quick() {
   };
   const keys = [...(inSendTo || listen ? [] : [COMPOSE]), ...rows.map((r) => r.key)];
   const numbered: Row[] = rows.filter((r) => r.kind !== 'sendto');
-  const rowsAt = useRef('');
-  useLayoutEffect(() => {
-    const at = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [], (el) => `${el.dataset.row}@${el.offsetTop}`).join(' ');
-    if (at === rowsAt.current) return;
-    rowsAt.current = at;
-    aim.current = aimAfterChange(aim.current);
-  });
   const rowsNow = useLatest(rows);
   const drag = useRowDrag({
     desktop: (key) => deskPin(rowsNow.current.find((r) => r.key === key)),
@@ -900,17 +894,7 @@ export function Quick() {
     else showSession(row.lane, row.session, row.said && findFor(row.said.text, queryWords(query)));
   };
 
-  const clickRow = (key: string, e: React.MouseEvent) => {
-    if (clickDoes(aim.current, key)) return activate(key, e.altKey);
-    aim.current = aimedAt(key, e.screenX, e.screenY);
-    setActiveKey(key);
-  };
-  const pointerAt = (e: React.MouseEvent) => {
-    const key = (e.target as Element).closest('[data-row]')?.getAttribute('data-row') ?? null;
-    const next = aimAfter(aim.current, key, e.screenX, e.screenY);
-    aim.current = next.aim;
-    if (next.moved && key && key !== active && keys.includes(key)) setActiveKey(key);
-  };
+  const { clickRow, pointerAt } = useRowAim({ list, aim, opens, active, keys, setActiveKey, activate });
 
   /* ---- Keys ---- */
 
