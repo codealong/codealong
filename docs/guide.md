@@ -1887,7 +1887,7 @@ answers and goes on too. ⌘E (or the check at the top of the panel) marks a fin
 goes on, and the keys stay where they were, so ⌘E works down the list or from box to box; from a
 session that doesn't wait on you (one that runs, say) it goes on as ⌘] does. Snoozing, closing or
 archiving a session that waits on you goes on to the next as well, by its key, the head's button or
-its menu. ⌘] or ⌥⇧↓ skips to the next, ⌘[ or ⌥⇧↑ goes back to the one before, and a skipped one
+its menu, and pressing ⇧⌘E on a session that's already archived still goes on to the next that waits. ⌘] or ⌥⇧↓ skips to the next, ⌘[ or ⌥⇧↑ goes back to the one before, and a skipped one
 comes round again after the rest. A message that doesn't go after ⌘⏎ went on is back in its
 session's box, and that session comes round again: the head of the one you went on to says why,
 rather than a toast over the box you're typing in. The window's toasts are a line in the usage bar

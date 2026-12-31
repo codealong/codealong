@@ -789,7 +789,7 @@ export function App() {
     travel,
     actionsRef: mainActs.actionsRef,
     openSettings,
-    runQueue: queue.run,
+    runQueue: queue.run, leaveQueue: queue.left,
     stepView,
     toggleSidebar: prefs.sidebarToggle(maxed),
     pickProject,

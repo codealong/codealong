@@ -230,11 +230,11 @@ interface QueueStripProps {
 /** The head's Done button: plain `Done ⇧⌘E` when idle, or a split `Done ⇧⌘E ▾` (showing
  *  `Done · after ⇧⌘E ▾` while armed) when a turn is running so `⇧⌘E` keeps its exact behavior
  *  while the caret arms/cancels Done after this turn. */
-function doneStripAction(session: Session | undefined, actions: SessionActions | undefined): StripAction {
+function doneStripAction(session: Session | undefined, actions: SessionActions | undefined, doneGoes: boolean): StripAction {
   const done = actions?.done;
   const doneAfter = actions?.doneAfter;
   const label = session ? doneLabel(session) : 'Done';
-  const title = (done && actions?.doneSays) || 'It’s archived already';
+  const title = (done && actions?.doneSays) || (doneGoes ? `It’s archived already: ${chordSigns(CHORDS.done ?? '')} goes on to the next` : 'It’s archived already');
   if (!done || !doneAfter) {
     return { label, chord: CHORDS.done, title, run: done && (() => done.run()) };
   }
@@ -268,6 +268,7 @@ function sessionButtons(session: Session | undefined, actions: SessionActions | 
   const sign = (name: keyof typeof CHORDS) => chordSigns(CHORDS[name] ?? '');
   // Seen goes on to the next only through the session's own queue.
   const seenGoes = !!queue?.next && hotkeys?.ownQueue !== false;
+  const doneGoes = !!session?.archived && !!archive && !hotkeys?.noKeys && seenGoes && !queue?.elsewhere;
   return [
     // Only where there's a PR to merge: first, so the rest stay where they are from one session to the next.
     ...(mergeDone ? [{ label: 'Merge and done', headIcon: 'merge', chord: CHORDS.mergeDone, title: `${mergeDone.label.replace('…', '')}${hotkeys?.noKeys ? '' : ` (${sign('mergeDone')})`}: it merges once you confirm, and then this session is marked done`, run: () => mergeDone.run() }] : []),
@@ -286,7 +287,7 @@ function sessionButtons(session: Session | undefined, actions: SessionActions | 
             : 'Mark as seen: it goes idle and leaves what waits on you',
       run: seen && (() => seen()),
     },
-    { ...doneStripAction(session, actions), headIcon: 'circle-check' },
+    { ...doneStripAction(session, actions, doneGoes), headIcon: 'circle-check' },
     {
       label: 'Snooze',
       headIcon: 'moon',

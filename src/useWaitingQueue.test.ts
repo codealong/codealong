@@ -420,6 +420,18 @@ describe('a session dealt with', () => {
     expect(w.shows).toEqual([]);
   });
 
+  it('still advances on archived already in the main window, and ends a card queue when nothing waits', () => {
+    const main = open({ on: 'wren', main: true });
+    left(main, 'wren', 'archived already');
+    expect(main.on).toBe('Atlas');
+    expect(main.queue.notice).toEqual({ text: 'Wren: archived already.', error: false });
+
+    const card = open({ rows: [wren], on: 'wren' });
+    left(card, 'wren', 'archived already');
+    expect(card.on).toBeNull();
+    expect(card.queue.ended).toBe('Wren: archived already.');
+  });
+
   it('goes on from a card all the same, which has nothing else of it to show', () => {
     const w = open({ on: 'wren' });
     left(w, 'wren', 'archived');

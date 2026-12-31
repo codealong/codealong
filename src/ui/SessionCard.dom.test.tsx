@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, engine, settle } from '../testing/dom';
+import { act, engine, press, settle } from '../testing/dom';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import * as fx from '../testing/fixtures';
 import type { BotItem } from '../types';
 import { botLink, sessionLink } from '../codealongLinks';
@@ -141,4 +141,59 @@ it('says a worktree reused on another of your Macs stays as its session is marke
   };
   expect(await says('free')).toContain('Its worktree (brave-otter) stays: you reuse it for new work');
   expect(await says(null)).toContain('its worktree (brave-otter) goes too unless something there would be lost');
+});
+
+it('advances a queue card on ⇧⌘E when the session is already archived, and says so in Done’s tooltip', async () => {
+  const archived = fx.session({ key: 'claude:northwind:old', title: 'Old chat', archived: true, live: false, pid: null });
+  const lane = fx.lane({ id: '/r/app', project: 'Northwind', sessions: [archived] });
+  const left = vi.fn();
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  const queue = { next: { title: 'Next chat' }, left: 1, ready: 0, onNext: () => {}, waiting: false };
+  const renderCard = (over: Partial<Parameters<typeof SessionCard>[0]> = {}) => {
+    act(() =>
+      root.render(
+        <SessionCard
+          {...around}
+          can={{ ...can, left }}
+          lane={lane}
+          session={archived}
+          board={fx.board({ lanes: [lane] })}
+          hotkeys={{}}
+          queue={queue}
+          {...over}
+        />,
+      ),
+    );
+  };
+
+  renderCard();
+  await settle();
+  const doneBtn = () => [...el.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Done')) as HTMLButtonElement | undefined;
+  expect(doneBtn()?.disabled).toBe(true);
+  expect(doneBtn()?.title).toBe('It’s archived already: ⇧⌘E goes on to the next');
+
+  // ⇧⌘E advances without asking the engine to archive again.
+  expect(press('Shift+Cmd+E').defaultPrevented).toBe(true);
+  expect(left).toHaveBeenCalledTimes(1);
+  expect(left).toHaveBeenCalledWith('archived already');
+  expect(engine.sent('session_done')).toEqual([]);
+
+  // While the card is already transitioning out, the key is consumed without double-advancing.
+  renderCard({ outgoing: true });
+  expect(press('Shift+Cmd+E').defaultPrevented).toBe(true);
+  expect(left).toHaveBeenCalledTimes(1);
+
+  // Outside a queue (or when only another view has items), Done's tooltip doesn't promise a jump.
+  renderCard({ queue: { ...queue, elsewhere: '1 PR waiting' } });
+  expect(doneBtn()?.title).toBe('It’s archived already (⇧⌘E)');
+
+  // A teammate's archived session has no Done button and is never acted on.
+  renderCard({ lane: { ...lane, teammate: { name: 'Maya', person: 'maya', room: 'r1', owner: 'o1', offline: false } } });
+  expect(doneBtn()).toBeUndefined();
+  expect(press('Shift+Cmd+E').defaultPrevented).toBe(false);
+  expect(left).toHaveBeenCalledTimes(1);
+
+  act(() => root.unmount());
+  el.remove();
 });

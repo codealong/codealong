@@ -141,6 +141,10 @@ function mainWindow(over: Partial<MainKeys<View>> = {}, lists: Lists = {}): Wind
       did.push(`queue ${action}${box ? ', into the box' : ''}`);
       return true;
     },
+    leaveQueue: (from, done, box) => {
+      did.push(`queue leave ${from} (${done})${box ? ', into the box' : ''}`);
+      return 'last';
+    },
     stepView: {
       current: (action) => {
         did.push(`view’s queue ${action}`);
@@ -347,7 +351,52 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
     expect(w.did).toEqual(['say “Nothing to merge: Merge and done… is for a PR’s primary session once the PR is ready to merge.”']);
     const archived = onSession(kestrel({ archived: true, live: false, pid: null }));
     press('Shift+Cmd+E');
-    expect(archived.did).toEqual(['say “It’s archived already.”']);
+    expect(archived.did).toEqual([`queue leave ${KESTREL} (archived already)`, 'say “It’s archived already.”']);
+  });
+
+  it('advance to the next waiting session on ⇧⌘E for an already-archived session in Sessions, keeping box focus, and fall back elsewhere', () => {
+    setPlatform(platform);
+    const archivedSession = kestrel({ archived: true, live: false, pid: null });
+    const goesOn = () => 'on' as const;
+
+    // From the list in Sessions when another session waits: advances without moving focus to the box.
+    const fromList = onSession(archivedSession, {
+      leaveQueue: (from, done, box) => {
+        fromList.did.push(`advance ${from} (${done})${box ? ', into the box' : ''}`);
+        return goesOn();
+      },
+    });
+    expect(press('Shift+Cmd+E').defaultPrevented).toBe(true);
+    expect(fromList.did).toEqual([`advance ${KESTREL} (archived already)`]);
+
+    // From the composer box in Sessions: advances and keeps the cursor in the next box.
+    const fromBox = onSession(archivedSession, {
+      leaveQueue: (from, done, box) => {
+        fromBox.did.push(`advance ${from} (${done})${box ? ', into the box' : ''}`);
+        return goesOn();
+      },
+    });
+    const box = field('box');
+    expect(press('Shift+Cmd+E').defaultPrevented).toBe(true);
+    expect(fromBox.did).toEqual([`advance ${KESTREL} (archived already), into the box`]);
+    box.blur();
+
+    // In another view (Kanban): no session queue to advance, so it says it's archived already.
+    const inKanban = onSession(archivedSession, { view: 'kanban', leaveQueue: () => goesOn() });
+    press('Shift+Cmd+E');
+    expect(inKanban.did).toEqual(['say “It’s archived already.”']);
+
+    // On a teammate's archived session in Sessions: never advances via the user's own done shortcut.
+    const mateLane = app([archivedSession], { teammate: { name: 'Maya', person: 'maya', room: 'r1', owner: 'o1', offline: false } });
+    const mate = onSession(archivedSession, { selectedLane: mateLane, leaveQueue: () => goesOn() });
+    press('Shift+Cmd+E');
+    expect(mate.did).toEqual(['say “It’s archived already.”']);
+
+    // With several archived sessions picked together: stays and says they're archived already.
+    const second = wren({ archived: true, live: false, pid: null });
+    const picked = onSession(archivedSession, { leaveQueue: () => goesOn() }, { picked: [archivedSession, second] });
+    press('Shift+Cmd+E');
+    expect(picked.did).toEqual(['say “They’re archived already.”']);
   });
 
   it('say where a terminal can’t open: with nothing selected, or a worktree on another device', () => {
