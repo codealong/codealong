@@ -179,11 +179,11 @@ export function useMainReveal(deps: MainRevealDeps) {
       takeLink();
       return;
     }
-    // Sessions, with the new session in its panel: the cursor in its box, or on its way already.
+    // Sessions, with New session in its panel: the cursor in its box, or on its way already.
     if (r.kind === 'new') {
       setView('sessions');
       setDrill(null);
-      openNew(r.draft, selectedKey);
+      openNew(r.ask, selectedKey, r.sent, prefs.view);
       return;
     }
     if (r.kind === 'terminal') {

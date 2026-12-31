@@ -155,7 +155,8 @@ function mainWindow(over: Partial<MainKeys<View>> = {}, lists: Lists = {}): Wind
     pickProject: (name) => void did.push(`project ${name}`),
     startForTodos: (rows) => void did.push(`start a session for todos ${rows.map((r) => r.todo.id).join(', ')}`),
     startForTodo: (row) => void did.push(`start a session for todo ${row.todo.id}`),
-    newSession: ({ laneId }) => void did.push(`quick panel in ${laneId ?? 'no worktree'}`),
+    newSession: ({ laneId }) => void did.push(`new session in ${laneId ?? 'no worktree'}`),
+    openQuick: ({ laneId }) => void did.push(`quick panel in ${laneId ?? 'no worktree'}`),
     openFind: () => void did.push('filter the list'),
     setQuery: (query) => void did.push(`filter by “${query}”`),
     setCanvasFit: () => void did.push('fit the canvas'),
@@ -565,7 +566,7 @@ describe.each(PLATFORMS)('the main window’s keys for getting about, as %s pres
   it('open where the row selected lives, each place by its key (PLACE_CHORDS)', () => {
     setPlatform(platform);
     expect(each(PLACE_CHORDS, () => onSession())).toEqual({
-      newSession: ['quick panel in /r/northwind/app'],
+      newSession: ['new session in /r/northwind/app'],
       terminal: ['open l|terminal of app'],
       editor: ['open l|editor of app'],
       claudeApp: [`open s|${KESTREL}|claude-app of app`],

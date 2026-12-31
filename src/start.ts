@@ -7,12 +7,12 @@
 import { resetsPhrase } from './format';
 import { HARNESS_WORD } from './harness';
 import { GENERAL_CHAT } from './quick';
-import { opensNothing, type NewSessionPlace } from './newSession';
+import { opensNothing } from './newSession';
 import { failedNotice } from './notices';
 import { errorText } from './report';
 import { readStored, writeStored, type Codec } from './stored';
 import { AUTO, autoModel, isAuto, isGroup, modelFamily, offersModel, pickFromGroup, preferredNames, startable, type AutoPick, type Choice } from './start/auto';
-import type { Harness, Lane, Meter, Notice, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartPlace, StartSpec, Usage } from './types';
+import type { Harness, Lane, Meter, Notice, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from './types';
 
 export { AUTO, autoGroupIn, autoModel, autoPick, BUFFER, capOf, isAuto, isGroup, metersFor, modelFamily, modelMeter, pickFromGroup, preferredNames, refusedAccounts, withGroupRenamed, type AutoPick, type Choice } from './start/auto';
 
@@ -569,24 +569,6 @@ export function startDoes(s: { lane: Pick<Lane, 'repo' | 'callsign' | 'startsCha
   if (s.place === 'codex-app') return s.prompted ? `The Codex app starts a new thread${s.onModel ?? ''} in ${there} on this prompt.` : `Codex opens a new thread in ${there}.`;
   const how = s.place === 'terminal' ? ` in ${s.terminal}` : s.place === 'background' ? (s.behind ? ` in ${s.terminal}, behind your windows` : ' in the background') : '';
   return s.newWorktree && !s.lane.startsChats ? `Claude Code makes a new worktree of ${s.lane.repo} and starts ${s.who} there${how}.` : `Starts ${s.who} in ${there}${how}.`;
-}
-
-/** The places a start left for its first prompt (newSession.ts) can be switched to in its box
- *  before it's sent, each with the start it would be there and what sending does (`does`): the
- *  places its choice offered (`offered`), on no model or effort where the place takes none (an
- *  app's own). Left out are those that would change more than where it runs: one where nobody
- *  makes the new worktree asked for (`maker`), and, in a checkout the start's place leaves before
- *  it changes anything (`isolatesIn`, `path` being where it starts), one that doesn't, unless a
- *  new worktree is asked for, when it never works in that checkout. */
-export function newSessionPlaces(spec: StartSpec, offered: StartAccount['places'], path: string | null, maker: (place: StartPlace) => unknown, does: (place: StartPlace) => string): NewSessionPlace[] {
-  const leaves = (p: { isolatesIn?: string[] }) => !!path && !!p.isolatesIn?.includes(path);
-  const left = offered.some((p) => p.place === spec.place && leaves(p));
-  return offered
-    .filter((p) => (!spec.worktree || !!maker(p.place)) && (!left || spec.worktree || leaves(p)))
-    .map((p) => {
-      const tuned = placeTakesModel(p.place);
-      return { place: p.place, label: p.label, behind: p.behind, spec: { ...spec, place: p.place, model: tuned ? spec.model : null, effort: tuned ? spec.effort : null }, does: does(p.place) };
-    });
 }
 
 /** What the window that opened the panel says while a start is under way. `mac` is the other

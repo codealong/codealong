@@ -16,7 +16,7 @@ import { REPO } from './ui/pickerOptions';
 import { projectIconMap } from './ui/ProjectSaid';
 import { useQuickSkills } from './ui/useQuickSkills';
 import { useRemoteOptions } from './useRemoteOptions';
-import { useDefaultRepo, useStartChoice, useStartPicks, type HeldRepo } from './useStartChoice';
+import { useDefaultRepo, useStartChoice, useStartPicks, type HeldRepo, type StartsFrom } from './useStartChoice';
 
 /** A folder picked in the repo menu that's being put on the board (newfolder.rs): its name, what
  *  was picked before it, and its worktree once it's there. */
@@ -26,22 +26,23 @@ export interface AddingFolder {
   laneId: string | null;
 }
 
-/** What's picked for a new session. `project` is the one it opens on. */
-export function useStartSettings(opensOn: () => string) {
+/** What's picked for a new session: `opensOn` is the project it opens on, and `from` what's picked as
+ *  it does. */
+export function useStartSettings(opensOn: () => string, from: StartsFrom = {}) {
   const [project, setProject] = useState<string>(opensOn);
   // The worktree picked or asked for, or a repo picked in the repo menu (`REPO` and its key):
   // where new work goes in it, which follows the place picked (quick.ts `startLaneIn`).
-  const [laneId, setLaneId] = useState<string | null>(null);
+  const [laneId, setLaneId] = useState<string | null>(from.laneId ?? null);
   const [adding, setAdding] = useState<AddingFolder | null>(null);
   const addTurn = useRef(0);
   // The Mac it starts on, by its short id; null is this one.
-  const [device, setDevice] = useState<string | null>(null);
+  const [device, setDevice] = useState<string | null>(() => (from.laneId ? shortOf(from.laneId) : null));
   // On Codealong's chats, which the repo picker calls General chat, until a repo is picked.
   const [asChat, setAsChat] = useState(false);
   const heldRepo = useRef<HeldRepo>(null);
   // The account or Auto, model, effort and place picked, and whether it gets a new worktree
   // (useStartChoice.ts).
-  const picks = useStartPicks();
+  const picks = useStartPicks(from);
   return { project, setProject, laneId, setLaneId, adding, setAdding, addTurn, device, setDevice, asChat, setAsChat, heldRepo, picks };
 }
 

@@ -170,7 +170,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'close-stale', places: BOARD, says: says`File › Close stale terminals… lists the terminal tabs nothing was typed or printed in for a day or more, to close the ones you pick.` },
   { id: 'clean-up-worktrees', places: BOARD, says: says`File › Clean up worktrees… lists the worktrees unused for a week, to remove the ones with nothing to lose, naming what the rest hold.` },
   { id: 'close-idle', places: BOARD, says: says`File › Close idle sessions… closes the ones that sat idle for a day or more. Each conversation is kept, to resume.` },
-  { id: 'usage', places: BOARD, says: says`Point at an account at the bottom of the window to see its limits and when they reset. Click it to open the quick panel with its default model.` },
+  { id: 'usage', places: BOARD, says: says`Point at an account at the bottom of the window to see its limits and when they reset. Click it to start a session on it.` },
   { id: 'usage-window', places: BOARD, says: says`${key('Shift+Cmd+U')} opens Analytics. You can also click the heartbeat to compare what you paid with what your sessions would cost at API prices.` },
   { id: 'heartbeat', places: BOARD, says: says`The line at the end of the status bar beats with each model call. Its dot turns amber, then red, as this machine's CPUs, memory or disk run short.` },
   { id: 'queue-order', places: ['board', 'waiting', 'end'], says: says`Settings › Queue chooses which PRs and todos wait on you, in what order, and whether the longest wait or the most recent goes first.` },

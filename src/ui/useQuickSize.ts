@@ -94,10 +94,17 @@ export interface QuickSize {
 /** The menu open in the panel, if one is: from the box, or the projects' from the list's head. */
 const menuIn = (card: HTMLElement | null | undefined) => card?.querySelector<HTMLElement>('.ca-picker, .ca-quick-startmenu') ?? null;
 
+/** Moves a menu back to its box's edge where its button is too far along for its width
+ *  (`--quick-menu-shift`, Quick.css). */
+export function keepMenuIn(menu: HTMLElement, box: HTMLElement): void {
+  box.style.setProperty('--quick-menu-shift', '0px');
+  const past = menu.getBoundingClientRect().right - box.getBoundingClientRect().right;
+  if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
+}
+
 /** Makes room for the menu that's open over the card, if one is, and says how far down it reaches:
  *  it's as tall as what's left under the box, or from the list's top, at the card's tallest
- *  (`--quick-menu-room`, Quick.css), and one whose button is too far along for its width is moved back to the box's edge
- *  (`--quick-menu-shift`). A dialog over the panel has all of the card. */
+ *  (`--quick-menu-room`, Quick.css), and keeps within its box (`keepMenuIn`). A dialog over the panel has all of the card. */
 function menuReach(card: HTMLElement, most: number): number {
   if (card.querySelector(':scope > .ca-scrim')) return most;
   const menu = menuIn(card);
@@ -106,9 +113,7 @@ function menuReach(card: HTMLElement, most: number): number {
   const top = card.getBoundingClientRect().top;
   const at = box.getBoundingClientRect();
   box.style.setProperty('--quick-menu-room', `${Math.round(top + most - (box.classList.contains('ca-quick-box') ? at.bottom : at.top))}px`);
-  box.style.setProperty('--quick-menu-shift', '0px');
-  const past = menu.getBoundingClientRect().right - at.right;
-  if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
+  keepMenuIn(menu, box);
   return menu.getBoundingClientRect().bottom - top + MENU_FOOT;
 }
 
@@ -121,9 +126,10 @@ function contentHeight(card: HTMLElement, scroller: HTMLElement): number {
   return tall.reduce((sum, h) => sum + h, parseFloat(getComputedStyle(card).paddingTop) || 0);
 }
 
-export function useQuickSize({ list, scroller, input, boxText, asking, menu, opens, up, room, listen, settled, opening, reported, caretKept }: QuickSize): void {
-  // The input grows with what you write. At its tallest with more than it shows there's nothing
-  // to measure: setting it to auto to measure laid a long prompt out again at every key.
+/** The box's words grow with what's written (`boxText`), to a height past which they scroll. At its
+ *  tallest with more than it shows there's nothing to measure: setting it to auto to measure laid a
+ *  long prompt out again at every key. `again`: anything else that has it measured afresh. */
+export function useInputHeight(input: RefObject<HTMLTextAreaElement | null>, boxText: string, again: unknown): void {
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
@@ -132,7 +138,11 @@ export function useQuickSize({ list, scroller, input, boxText, asking, menu, ope
     if (el.style.height === `${tallest}px` && el.scrollHeight > el.clientHeight) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, tallest)}px`;
-  }, [boxText, opens, input]);
+  }, [boxText, again, input]);
+}
+
+export function useQuickSize({ list, scroller, input, boxText, asking, menu, opens, up, room, listen, settled, opening, reported, caretKept }: QuickSize): void {
+  useInputHeight(input, boxText, opens);
 
   // The card's own height, after every render. An open starts afresh, whatever the last one held.
   const now = useRef(0);

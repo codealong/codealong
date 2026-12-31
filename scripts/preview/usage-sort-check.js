@@ -1,7 +1,7 @@
 // Checks dragging a chip along the usage bar (useSort.ts): a press that barely moves
 // is no drag; one that moves along the row lifts the chip and the chips it passes make way;
 // Escape puts it back; letting go puts its account in the new place, writes the order
-// (order_accounts) and opens nothing. A click opens the quick panel on its account.
+// (order_accounts) and opens nothing. A click opens New session on its account.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/usage-sort-check.js
 (function () {
   var row = function () { return q('.ca-statusbar-accts'); };
@@ -81,18 +81,13 @@
     .then(function () {
       var chip = chips().find(function (c) { return !c.classList.contains('is-attn'); });
       if (!chip) return note('every chip asks to sign in: no click to try');
-      q('.ca-win-bar .ca-search').click();
-      var search = last('show_quick').context;
-      var beforeClick = opens();
       var name = chip.querySelector('.ca-uchip-name').textContent;
       var at = middle(chip);
       pointer(chip, 'pointerdown', at.x, at.y);
       pointer(chip, 'pointerup', at.x, at.y);
       chip.click();
-      return until(function () { return opens() > beforeClick; }, 5000, 'the account click').then(function () {
-        var ctx = last('show_quick').context;
-        check('a click opens the quick panel on its account with a fresh prompt', ctx.account === name && ctx.prompt === '', JSON.stringify(ctx));
-        check('in the same project and worktree as the title bar search', ctx.project === search.project && ctx.laneId === search.laneId && ctx.opener === search.opener, JSON.stringify(ctx));
+      return until(function () { return newSession.agent() === name; }, 5000, 'New session on ' + name).then(function () {
+        check('a click opens New session on its account', true);
         check('without opening Analytics', !q('.ca-usage') && !calls('token_report').length);
       });
     })

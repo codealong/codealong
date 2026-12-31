@@ -114,16 +114,27 @@ export interface QuickBarProps {
 const TIGHTEST = 3;
 
 /** Keeps the foot on one line: tries it whole, then with less (`data-tight`, Quick.css), each time
- *  what it says (`words`) changes. */
+ *  what it says (`words`) or its width changes, as a panel's edge is dragged. */
 function useOneLine(words: string): RefObject<HTMLDivElement | null> {
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = bar.current;
     if (!el) return;
-    for (let tight = 0; tight <= TIGHTEST; tight++) {
-      el.dataset.tight = String(tight);
-      if (el.scrollWidth <= el.clientWidth) return;
-    }
+    const fit = () => {
+      for (let tight = 0; tight <= TIGHTEST; tight++) {
+        el.dataset.tight = String(tight);
+        if (el.scrollWidth <= el.clientWidth) return;
+      }
+    };
+    fit();
+    let width = el.clientWidth;
+    const resized = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    resized.observe(el);
+    return () => resized.disconnect();
   }, [words]);
   return bar;
 }
@@ -143,8 +154,9 @@ function ProjectButton({ current, icons, open = false, onPick }: { current: stri
 
 /** At the head of the list, whatever it lists: the project it keeps to, and while that's one of
  *  them the way back to all of them, since a list narrowed without a way out in sight left people
- *  looking for it (asked 2026-12-30). */
-export function ListScope({ current, icons, open, onPick, onAll }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void }) {
+ *  looking for it (asked 2026-12-30). `menu`: the projects', while it's open, where the list has room
+ *  for it over the button (New session); the quick panel's is over its list. */
+export function ListScope({ current, icons, open, onPick, onAll, menu }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void; menu?: ReactNode }) {
   return (
     <div className="ca-quick-scope">
       <ProjectButton current={current} icons={icons} open={open} onPick={onPick} />
@@ -153,6 +165,7 @@ export function ListScope({ current, icons, open, onPick, onAll }: { current: st
           <Icon name="x" size={13} />
         </button>
       )}
+      {menu}
     </div>
   );
 }
@@ -504,24 +517,26 @@ export function QuickBar(props: QuickBarProps) {
         </FootChip>
       )}
       {listen && <span className="ca-quick-listen-on">Its session starts on the account Settings › Experimental names for meetings.</span>}
-      <FootChip
-        className="ca-quick-agent"
-        hidden={listen}
-        open={picker === 'agent'}
-        title={`${[agentChip.label, agentChip.detail, agentChip.effort].filter(Boolean).join(' · ')}${placeShown ? `, in ${placeShown.label}` : ''}\nAccount, model, effort (⌘L) and where it runs (⌘O)`}
-        disabled={accounts.length === 0}
-        icon={icon(autoFor ? 'sparkles' : 'user')}
-        label={agentChip.label}
-        more={<AgentMore chip={agentChip} place={placeSaid} />}
-        onClick={() => {
-          setStepsPlace(false);
-          togglePicker('agent');
-        }}
-      >
-        <Picker className="is-agents" sections={agentSections} value={agentNow} placeholder="Account or model" onPick={pickAgent} onClose={closePicker} foot={agentFoot} onStep={stepsPlace && destinations.length > 1 ? stepPlace : step} find={findIn} />
-      </FootChip>
-      {incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} />}
-      {end}
+      <div className="ca-quick-run">
+        <FootChip
+          className="ca-quick-agent"
+          hidden={listen}
+          open={picker === 'agent'}
+          title={`${[agentChip.label, agentChip.detail, agentChip.effort].filter(Boolean).join(' · ')}${placeShown ? `, in ${placeShown.label}` : ''}\nAccount, model, effort (⌘L) and where it runs (⌘O)`}
+          disabled={accounts.length === 0}
+          icon={icon(autoFor ? 'sparkles' : 'user')}
+          label={agentChip.label}
+          more={<AgentMore chip={agentChip} place={placeSaid} />}
+          onClick={() => {
+            setStepsPlace(false);
+            togglePicker('agent');
+          }}
+        >
+          <Picker className="is-agents" sections={agentSections} value={agentNow} placeholder="Account or model" onPick={pickAgent} onClose={closePicker} foot={agentFoot} onStep={stepsPlace && destinations.length > 1 ? stepPlace : step} find={findIn} />
+        </FootChip>
+        {incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} />}
+        {end}
+      </div>
     </div>
   );
 }

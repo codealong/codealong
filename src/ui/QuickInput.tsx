@@ -30,7 +30,7 @@ export interface QuickInputProps {
   hearingHere: Heard | null;
   talking: boolean;
   listen: boolean;
-  listenHow: ListenKept;
+  listenHow: ListenKept | null;
   improve: { shots: Attachment[] } | null;
   setImprove: Dispatch<SetStateAction<{ shots: Attachment[] } | null>>;
   draft: QuickDraft | null;
@@ -43,6 +43,8 @@ export interface QuickInputProps {
   setError: (e: string | null) => void;
   onInputKey: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
   closeSendTo: () => void;
+  /** What the empty box says, where it isn't the quick panel's. */
+  hint?: string;
 }
 
 export function QuickInput(props: QuickInputProps) {
@@ -73,6 +75,7 @@ export function QuickInput(props: QuickInputProps) {
     setError,
     onInputKey,
     closeSendTo,
+    hint,
   } = props;
 
   return (
@@ -95,8 +98,8 @@ export function QuickInput(props: QuickInputProps) {
           readOnly={!!hearingHere}
           rows={1}
           spellCheck={!inSendTo}
-          aria-label={inSendTo ? SEND_TO_PLACEHOLDER : listen ? 'What the meeting is' : 'Search or prompt'}
-          placeholder={inSendTo ? SEND_TO_PLACEHOLDER : talking ? 'Listening…' : listen ? nowPlaceholder(listenHow.role) : improve ? IMPROVE_PLACEHOLDER : draft ? `${QUICK_PLACEHOLDER} · ↑ brings back your draft` : historyCount ? `${QUICK_PLACEHOLDER} · ↑ for earlier prompts` : QUICK_PLACEHOLDER}
+          aria-label={inSendTo ? SEND_TO_PLACEHOLDER : listen ? 'What the meeting is' : hint ? 'First prompt for the new session' : 'Search or prompt'}
+          placeholder={inSendTo ? SEND_TO_PLACEHOLDER : hint && !talking ? hint : talking ? 'Listening…' : listen && listenHow ? nowPlaceholder(listenHow.role) : improve ? IMPROVE_PLACEHOLDER : draft ? `${QUICK_PLACEHOLDER} · ↑ brings back your draft` : historyCount ? `${QUICK_PLACEHOLDER} · ↑ for earlier prompts` : QUICK_PLACEHOLDER}
           onChange={(e) => {
             setActiveKey(null);
             if (inSendTo) {

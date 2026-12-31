@@ -97,6 +97,10 @@ export function useViewKeys(away?: () => void): void {
   }, [awayNow]);
 }
 
+/** Whether the keyboard is in the box at the foot of Sessions' panel: a session's reply box, or New
+ *  session's (NewSession.tsx). */
+const inPanelBox = () => !!document.activeElement?.closest('.ca-sessinsp .ca-composer, .ca-newsess .ca-quick-box');
+
 /** Whether the keyboard is in a text field (other than search, which has keys of its own). */
 function inField(el: Element | null, search: HTMLInputElement | null): boolean {
   if (!el || el === search) return false;
@@ -166,7 +170,9 @@ export interface MainKeys<V extends string> {
   pickProject: (name: string) => void;
   startForTodos: (rows: TodoItem[]) => void;
   startForTodo: (row: TodoItem) => void;
+  /** New session in the window's panel, and the quick panel, each starting in `laneId`. */
   newSession: (at: { laneId: string | null }) => void;
+  openQuick: (at: { laneId: string | null }) => void;
   /** Opens the list's find, or gives it the keyboard back, with its words selected. */
   openFind: () => void;
   setQuery: (query: string) => void;
@@ -219,14 +225,14 @@ function runDoneKey<V extends string>(
 
 /** Does what a key pressed in the main window does. */
 export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>): void {
-  const { view, views: VIEWS, settings, previewFor, renaming, panelMax, selected, visible, pickedRows, listPicks, selectedLane, startLaneId, terminalAt, shownSession, projects, pinnedRows, botsListed, orderedLanes, pinnedPrRows, sessionPins, prPins, searchRef, listRef, canvasKeys, kanbanKeys, gPending, todoKeys, travel, actionsRef, openSettings, runQueue, stepView, toggleSidebar, pickProject, startForTodos, startForTodo, newSession, openFind, setQuery, setCanvasFit, openRow, setView, togglePanelMax, togglePrPanelMax, movePinnedSession, moveBot, moveGroupLane, move, focusBox, open, copy, say, markSeen, setSelectedKey, zoom, reload } = keys;
+  const { view, views: VIEWS, settings, previewFor, renaming, panelMax, selected, visible, pickedRows, listPicks, selectedLane, startLaneId, terminalAt, shownSession, projects, pinnedRows, botsListed, orderedLanes, pinnedPrRows, sessionPins, prPins, searchRef, listRef, canvasKeys, kanbanKeys, gPending, todoKeys, travel, actionsRef, openSettings, runQueue, stepView, toggleSidebar, pickProject, startForTodos, startForTodo, newSession, openQuick, openFind, setQuery, setCanvasFit, openRow, setView, togglePanelMax, togglePrPanelMax, movePinnedSession, moveBot, moveGroupLane, move, focusBox, open, copy, say, markSeen, setSelectedKey, zoom, reload } = keys;
   const typing = document.activeElement === searchRef.current;
   // ⌘ held, whatever else is (Ctrl on Linux, platform.ts).
   const mod = cmd(e);
   const key = e.key.toLowerCase();
   // One of `PLACE_CHORDS`, by the key typed with ⌘, so a digit on the keypad is one too.
   const placeKey = (name: keyof typeof PLACE_CHORDS) => mod && key === PLACE_CHORDS[name].slice(PLACE_CHORDS[name].lastIndexOf('+') + 1).toLowerCase();
-  const inBox = view === 'sessions' && !!document.activeElement?.closest('.ca-sessinsp .ca-composer');
+  const inBox = view === 'sessions' && inPanelBox();
   // Sessions takes no plain letters: a click on a row puts the cursor in the panel's box, and a
   // word typed on the list by mistake would otherwise pin, archive or rename. Its keys are
   // chords, which work from the box too (`listChord`) and in the other views as well.
@@ -323,7 +329,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   // view and any field. From a session's box the cursor goes on to the next one's.
   if (historyChord(e)) {
     e.preventDefault();
-    travel.current(e.shiftKey ? 'forward' : 'back', !!document.activeElement?.closest('.ca-sessinsp .ca-composer'));
+    travel.current(e.shiftKey ? 'forward' : 'back', inPanelBox());
     return;
   }
   // ⇧⌘E marks the selected session done (menus.ts `CHORDS`), in any view, and from Sessions' box
@@ -414,7 +420,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   // ⌘K opens the quick panel, to find a session, a todo or a PR, or to start one where ⌘N would.
   if (held(e, 'Cmd') && key === 'k') {
     e.preventDefault();
-    newSession({ laneId: startLaneId });
+    openQuick({ laneId: startLaneId });
     return;
   }
   if (mod && !ctrl(e) && key === 'p') {

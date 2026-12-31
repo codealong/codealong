@@ -1,0 +1,65 @@
+/* New session (NewSession.tsx): a session's panel, with the quick panel's box (Quick.css) at its foot,
+   where the reply box will be, and its rows over that, from the box up. */
+.ca-newsess-list {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ca-newsess-list > .ca-quick-content {
+  margin-top: auto;
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+.ca-newsess > .ca-quick-box {
+  margin: 0 var(--space-4) var(--space-4);
+}
+.ca-newsess > .ca-quick-said {
+  padding: 0 var(--space-5) var(--space-2);
+}
+.ca-newsess > .ca-quick-said.is-error {
+  color: var(--alert);
+}
+/* A row says what a click does as the pointer goes over it; the keys pick it. */
+.ca-newsess-list .ca-quick-row:not(.is-active, .is-stale, .is-note):hover {
+  background: var(--surface-hover);
+}
+/* No row has a number here, so none keeps room for one. */
+.ca-newsess-list .ca-kbds[aria-hidden='true'] {
+  display: none;
+}
+/* The box's menus open up, over the rows, from its top edge, so what's written stays in sight. */
+.ca-newsess .ca-quick-box .ca-quick-pick {
+  position: static;
+}
+.ca-newsess .ca-quick-box .ca-picker {
+  top: auto;
+  bottom: calc(100% + var(--space-2));
+  left: auto;
+  max-height: min(400px, 56vh);
+}
+.ca-newsess .ca-quick-box .ca-quick-agent > .ca-picker {
+  right: 0;
+}
+.ca-newsess .ca-quick-scope {
+  position: relative;
+}
+.ca-newsess .ca-quick-scope > .ca-picker {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  left: auto;
+}
+/* In a narrow panel this machine is its icon alone, and with no room even so, what runs it takes a
+   line of its own. */
+.ca-newsess .ca-quick-bar[data-tight='3'] {
+  flex-wrap: wrap;
+}
+.ca-newsess .ca-quick-bar[data-tight='3'] .ca-quick-chip.is-quiet > span {
+  display: none;
+}
+/* Its microphone is a tool of the box's foot, not a reply box's button. */
+.ca-newsess .ca-quick-bar .ca-composer-mic {
+  width: 26px;
+  height: 26px;
+}
