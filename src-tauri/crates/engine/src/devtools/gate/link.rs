@@ -363,8 +363,7 @@ async fn pass(mut client: Client, chrome: &mut Chrome, mut gate: Gate, reach: &R
                 if asking.as_ref().is_some_and(|a| a.is_finished()) {
                     asked = Instant::now();
                     if let Some(Ok(Ok(now))) = match asking.take() { Some(a) => Some(a.await), None => None } {
-                        // In another order it's the same: a window of yours opened or closed.
-                        if (now.all, sorted(&now)) != (reach.all, sorted(reach)) {
+                        if !now.same_as(reach) {
                             return Ok(());
                         }
                     }
@@ -385,12 +384,6 @@ async fn pass(mut client: Client, chrome: &mut Chrome, mut gate: Gate, reach: &R
             }
         }
     }
-}
-
-fn sorted(reach: &Reach) -> Vec<&String> {
-    let mut dirs: Vec<&String> = reach.profiles.iter().collect();
-    dirs.sort();
-    dirs
 }
 
 #[cfg(test)]

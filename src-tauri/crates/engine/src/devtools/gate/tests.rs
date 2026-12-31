@@ -15,7 +15,7 @@ fn event(method: &str, params: Value) -> String {
 /// and of `Default` in HOME.
 fn gate() -> Gate {
     let known = BTreeMap::from([(WORK.to_string(), "Profile 2".to_string()), (HOME.to_string(), "Default".to_string())]);
-    Gate::new(Reach { profiles: vec!["Default".into()], why: "Only Personal.".into(), all: false }, known)
+    Gate::new(Reach { profiles: vec!["Default".into()], why: "Only Personal.".into(), ..Reach::default() }, known)
 }
 
 fn client(out: &[Out]) -> Vec<Value> {
@@ -147,6 +147,21 @@ fn a_new_tab_opens_by_the_command_line_while_another_profile_was_used_last() {
     default_is(&mut g, &out, WORK);
     assert_eq!(g.on_tick(Instant::now()), []);
     assert!(refused(&g.on_tick(Instant::now() + OPEN_WAIT)).contains("opened no tab"));
+}
+
+/// A session that reaches the profile you used last can still have its new tabs in another.
+#[test]
+fn a_new_tab_keeps_to_the_profiles_the_sessions_tabs_open_in() {
+    let known = BTreeMap::from([(WORK.to_string(), "Profile 2".to_string()), (HOME.to_string(), "Default".to_string())]);
+    let mut g = Gate::new(Reach { profiles: vec!["Profile 2".into(), "Default".into()], tabs: vec!["Profile 2".into()], ..Reach::default() }, known);
+    assert_eq!(client(&tab(&mut g, "t1", HOME, "https://news.example.com/")).len(), 1, "it sees both");
+    let out = asks(&mut g, "Target.createTarget", json!({ "url": "about:blank" }));
+    assert!(matches!(&default_is(&mut g, &out, HOME)[..], [Out::Open { dir, .. }] if dir == "Profile 2"));
+    let out = asks(&mut g, "Target.createTarget", json!({ "url": "about:blank" }));
+    assert_eq!(chrome(&default_is(&mut g, &out, WORK))[0]["params"]["browserContextId"], WORK);
+    // One it asks for in the other by name opens there.
+    let out = asks(&mut g, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": HOME }));
+    assert_eq!(chrome(&default_is(&mut g, &out, HOME))[0]["params"]["browserContextId"], HOME);
 }
 
 /// A profile whose window is opened once the session is connected: its context is learned from the
