@@ -1,9 +1,10 @@
 // The quick panel's choice of how a new session starts: the account (or Auto) and model picked in
 // its agent menu, the effort under them, the place it opens in and whether it gets a new
 // worktree. What's offered comes from where each account can start (`options`) and their usage;
-// what the picks come to is start.ts `startChoice`.
+// what the picks come to is start.ts `startChoice`. And the repo it starts in with none picked.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { RepoChoice } from './quick';
 import { agentId, agentOptions, autoGroupIn, autoPick, effortStep, initialChoice, OWN_EFFORT, parseAgent, placeTakesModel, settledPlace, startChoice, withLists } from './start';
 import type { Lane, StartOptions, StartPlace, Usage } from './types';
 
@@ -22,6 +23,20 @@ export function useStartPicks() {
   // Kept apart from your other sessions, for this start alone.
   const [incognito, setIncognito] = useState(false);
   return { agent, setAgent, effort, setEffort, place, appName, setPlace, newWorktree, setNewWorktree, incognito, setIncognito };
+}
+
+/** The repo a start goes in with none picked: the first of `repos` as the panel opened (`opens`
+ *  counts those) or came to list others (`scope`: its project and machine). It stays while the panel
+ *  is up, and from one open to the next while something is written (`writing`): the first is where a
+ *  worktree was last active, so agents at work in several repos moved the start from one to another
+ *  under what you were writing. */
+export function useDefaultRepo(repos: RepoChoice[], scope: string, opens: number, writing: boolean): RepoChoice | undefined {
+  const held = useRef<{ scope: string; opens: number; key: string } | null>(null);
+  const was = held.current;
+  const stays = was && was.scope === scope && (was.opens === opens || writing);
+  const repo = (stays && repos.find((r) => r.key === was.key)) || repos[0];
+  held.current = repo ? { scope, opens, key: repo.key } : was;
+  return repo;
 }
 
 /** What the picks come to among what `options` offers, and the agent menu's and places' steps.

@@ -4494,7 +4494,8 @@ app thread.
 
 At the foot of the panel's box, pick the repo (⌘T) and the worktree in it (⌘B). A session starts
 at whatever's selected in Codealong: a worktree, a session's, a PR's, or for a PR with none here
-its repo's main checkout; with nothing selected, the repo of a pinned worktree, else the latest.
+its repo's main checkout; with nothing selected, the repo of a pinned worktree, else the latest as
+the panel opened, which stays put while it's up wherever your agents go to work.
 Picking another project (⌘P) moves it to that project's first repo, as its repo menu lists them,
 unless where it starts is in that project too (All projects has every repo), so the repo menu
 lists the new project's repos alone; Improve Codealong goes with it. The repo menu lists each repo once (after its project's name, where it lists several), ones with
