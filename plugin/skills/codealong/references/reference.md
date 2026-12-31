@@ -6770,7 +6770,9 @@ Options:
           your machines, by name or short id (`codealong devices` lists them), which
           needs remote control on there. That machine picks the worktree, account, model
           and place as `codealong start` run there would, from its own folders, accounts
-          and settings; the session it starts is listed here as one of that device's
+          and settings; the session it starts is listed here as one of that device's.
+          What this prints names it (`device`, left out for this machine), and says why
+          (`why`) where Codealong picked it
 
       --new-worktree
           Start in a fresh git worktree (via the harness's `--worktree` flag when it has

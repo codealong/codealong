@@ -40,7 +40,7 @@ pub(super) struct StartArgs {
     #[arg(long, default_value = ".")]
     pub(super) worktree: String,
     /// With --helper, auto picks a machine for a chat or a fresh worktree, of this repo or of the one whose main checkout --worktree names. Existing worktrees stay here. A bot uses its helper setting when omitted.
-    /// Start it on another of your machines, by name or short id (`codealong devices` lists them), which needs remote control on there. That machine picks the worktree, account, model and place as `codealong start` run there would, from its own folders, accounts and settings; the session it starts is listed here as one of that device's.
+    /// Start it on another of your machines, by name or short id (`codealong devices` lists them), which needs remote control on there. That machine picks the worktree, account, model and place as `codealong start` run there would, from its own folders, accounts and settings; the session it starts is listed here as one of that device's. What this prints names it (`device`, left out for this machine), and says why (`why`) where Codealong picked it.
     #[arg(long, conflicts_with_all = ["todo", "take"])]
     pub(super) device: Option<String>,
     /// Start in a fresh git worktree (via the harness's `--worktree` flag when it has one, else Codealong creates it in `.codealong/worktrees/`).
@@ -224,7 +224,8 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         let spec = crate::incognito::told(c.raw_board()?, &spec)?.into_owned();
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
         let plan = start::plan_now(&cfg, account, spec.place, Path::new(&spec.lane_id), &spec.prompt, spec.model.as_deref(), spec.effort.as_deref(), spec.worktree, &crate::session_env::at(c.raw_board()?, &cfg, Path::new(&spec.lane_id)))?;
-        return print_dry_run(serde_json::json!({ "spec": spec, "plan": plan }), &serde_json::to_string_pretty(&plan)?, why, json);
+        println!("{}", with_why(serde_json::json!({ "spec": spec, "plan": plan }), &serde_json::to_string_pretty(&plan)?, why, json)?);
+        return Ok(());
     }
     // Without a primary session, the todo's next one becomes it: the one this starts.
     for (id, _) in &taken {
@@ -241,27 +242,31 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
             return Err(e);
         }
     };
-    if json {
-        return print_json(&started);
-    }
-    println!("{}", started_line(&started, ""));
+    println!("{}", started_said(&started, None, why, json)?);
     Ok(())
 }
 
-/// What a dry run prints: `out` as JSON, or `text`, with why it starts on the machine it does where
-/// Codealong picked it.
-fn print_dry_run(mut out: Value, text: &str, why: Option<String>, json: bool) -> Result<()> {
+/// What a start or its dry run prints: `out` as JSON, or `text`, with why it's on the machine it's
+/// on where Codealong picked it.
+fn with_why(mut out: Value, text: &str, why: Option<String>, json: bool) -> Result<String> {
     if json {
         if let Some(why) = why {
             out["why"] = why.into();
         }
-        return print_json(&out);
+        return Ok(serde_json::to_string_pretty(&out)?);
     }
-    if let Some(why) = why {
-        println!("{why}");
+    Ok(why.into_iter().chain([text.to_string()]).collect::<Vec<_>>().join("\n"))
+}
+
+/// What `start` prints once it has started a session, on `device` when it's another machine. An
+/// agent reads the JSON, and would have only the key's short id to tell it which machine that is.
+fn started_said(started: &start::Started, device: Option<&str>, why: Option<String>, json: bool) -> Result<String> {
+    let mut out = serde_json::to_value(started)?;
+    if let Some(name) = device {
+        out["device"] = name.into();
     }
-    println!("{text}");
-    Ok(())
+    let on = device.map(|name| format!(" on {name}")).unwrap_or_default();
+    with_why(out, &started_line(started, &on), why, json)
 }
 
 /// What `start` prints for a session it started (`on` names the device, when it's another): its
@@ -595,21 +600,19 @@ fn remote_pick(c: &mut Client, a: &StartArgs, device: &str, repo: Option<&str>, 
 fn launch_there(c: &mut Client, a: &StartArgs, prompt: Option<String>, (name, short, mut spec): There, why: Option<String>, json: bool) -> Result<()> {
     spec.prompt = prompt.ok_or_else(|| anyhow!("Give --prompt or --prompt-file."))?;
     if a.dry_run {
-        return print_dry_run(serde_json::json!({ "device": name, "spec": spec }), &format!("On {name}: {}", serde_json::to_string_pretty(&spec)?), why, json);
+        println!("{}", with_why(serde_json::json!({ "device": name, "spec": spec }), &format!("On {name}: {}", serde_json::to_string_pretty(&spec)?), why, json)?);
+        return Ok(());
     }
     let lane = spec.lane_id.clone();
     let method = if a.helper { api::HELPER_START } else { api::START };
     let request = Request::Run { name: method.into(), key: crate::peerfeed::remote_key(&short, &lane), params: serde_json::to_value(params::Start { spec })?, from: find_me(c)?.0 };
     let started: start::Started = serde_json::from_value(ask_app(&request).map_err(|e| device_said(e, &name))?).context("reading the device's reply")?;
-    if json {
-        return print_json(&started);
-    }
-    println!("{}", started_line(&started, &format!(" on {name}")));
+    println!("{}", started_said(&started, Some(&name), why, json)?);
     Ok(())
 }
 
-/// Where a helper starts: `there` when it's another machine, and why, in a sentence for a dry run,
-/// where Codealong picked the machine.
+/// Where a helper starts: `there` when it's another machine, and why, in a sentence, where
+/// Codealong picked the machine.
 #[derive(Default)]
 struct Placed {
     there: Option<There>,
@@ -1167,6 +1170,23 @@ mod tests {
         assert_eq!(started_line(&started(Some("codex:codex:t1"), None), " on Mini"), "Started codex:codex:t1 on Mini.");
         assert_eq!(started_line(&started(None, Some("A new Codex thread is open in northwind.")), ""), "A new Codex thread is open in northwind.");
         assert_eq!(started_line(&started(None, None), " on Mini"), "Started on Mini.");
+    }
+
+    /// An agent reads a start's answer as JSON, which named only the session: a bot whose helper went
+    /// to another machine had told it it was on this one.
+    #[test]
+    fn a_start_names_the_machine_it_went_to_and_why() {
+        let started = start::Started { key: Some("@0a1b2c3d4e:claude:claude:s1".into()), message: None };
+        let json = |device: Option<&str>, why: Option<&str>| -> Value { serde_json::from_str(&started_said(&started, device, why.map(String::from), true).unwrap()).unwrap() };
+        let picked = "Picked Atlas: CPUs 90% idle, against 5% here.";
+        assert_eq!(json(Some("Atlas"), Some(picked)), serde_json::json!({ "key": "@0a1b2c3d4e:claude:claude:s1", "message": null, "device": "Atlas", "why": picked }));
+        // Named by the command or a bot's setting, it needs no why; one that stayed here says no device.
+        assert_eq!(json(Some("Atlas"), None), serde_json::json!({ "key": "@0a1b2c3d4e:claude:claude:s1", "message": null, "device": "Atlas" }));
+        let stayed = "Picked this machine: no other machine is ready to take it.";
+        assert_eq!(json(None, Some(stayed)), serde_json::json!({ "key": "@0a1b2c3d4e:claude:claude:s1", "message": null, "why": stayed }));
+        assert_eq!(json(None, None), serde_json::json!({ "key": "@0a1b2c3d4e:claude:claude:s1", "message": null }));
+        assert_eq!(started_said(&started, Some("Atlas"), Some(picked.into()), false).unwrap(), format!("{picked}\nStarted @0a1b2c3d4e:claude:claude:s1 on Atlas."));
+        assert_eq!(started_said(&started, None, None, false).unwrap(), "Started @0a1b2c3d4e:claude:claude:s1.");
     }
 
     fn target_cfg(socket: &Path) -> crate::config::Config {
