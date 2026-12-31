@@ -283,6 +283,10 @@ html.is-quick body {
 .ca-quick-scope-all {
   width: 22px;
 }
+/* The repo menu's foot is its whole width, with the way back to all projects at its end. */
+.ca-picker-foot > .ca-picker-foot-row:has(.ca-quick-foot-all) {
+  flex: 1;
+}
 .ca-quick-foot-all {
   margin-left: auto;
 }
