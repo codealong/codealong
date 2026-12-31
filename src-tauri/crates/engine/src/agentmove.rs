@@ -57,6 +57,9 @@ const CONFIRM_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 const SETTLES_MS: i64 = 2 * 60_000;
 /// How long after a bot moved itself off a signed-out account it doesn't move itself back there.
 const JUST_LEFT_MS: i64 = 60 * 60_000;
+/// How long after a bot at a usage limit is started afresh it isn't asked about the session it had:
+/// its new one takes that long to start at most, and is waited for longer where it's yet to show.
+const AFRESH_MS: i64 = 2 * 60_000;
 /// How often the background clock checks between published boards.
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 
@@ -407,6 +410,9 @@ pub struct Queue {
     /// bot was started afresh instead (`start_instead`), by the session's key: it takes a read
     /// since then to look again.
     looked: HashMap<String, i64>,
+    /// When the bot of a session you were asked to move was started afresh instead
+    /// (`start_instead`), by the session's key.
+    afresh: HashMap<String, i64>,
     /// The signed-out account each session moved itself off, and when, by the copy's key.
     left: HashMap<String, (String, i64)>,
 }
@@ -472,11 +478,11 @@ impl Queue {
         self.entries.get(key).is_some_and(|e| !matches!(e.phase, Phase::WaitingTurn))
     }
 
-    /// Whether a move of `key` off its signed-out account is being decided or made now, so the
-    /// account signing in doesn't have the session told to carry on where it is (reconnect.rs):
-    /// two of it would go on.
+    /// Whether `key`'s bot is moving it now, or its account is being read for it to: what's asked of
+    /// the bot waits for that (runner.rs `moving_off`), and the account it leaves signing in doesn't
+    /// have the session told to carry on where it is (reconnect.rs), or two of it would go on.
     pub fn leaving(&self, key: &str) -> bool {
-        self.entries.get(key).is_some_and(|e| e.req.signed_out.is_some() && matches!(e.phase, Phase::Looking | Phase::Making { .. }))
+        self.entries.get(key).is_some_and(|e| matches!(e.phase, Phase::Looking | Phase::Making { .. }))
     }
 
     /// The account `key` only just moved itself off as it was signed out.
@@ -526,20 +532,25 @@ impl Queue {
         }
     }
 
-    /// Makes way for a new session of `key`'s bot, started afresh: a move of the one it has off its
-    /// signed-out account, about to be made or waiting on you, is let go, or the bot would go on in
-    /// both. One being made can't be called back: false, and the start waits for it. Whether a move
-    /// was let go doesn't show here; a question at a usage limit isn't touched.
+    /// Makes way for a new session of `key`'s bot, started afresh: a move of the one it has that
+    /// holds the bot (`holds`), waiting on you or about to be made, is let go, or the bot would go on
+    /// in both. One being made can't be called back: false, and the start waits for it.
     fn start_instead(&mut self, key: &str, now: i64) -> bool {
-        match self.entries.get(key).filter(|e| e.req.signed_out.is_some()).map(|e| &e.phase) {
-            None => true,
-            Some(Phase::Making { .. }) => false,
-            Some(_) => {
-                self.entries.remove(key);
-                self.looked.insert(key.to_string(), now);
-                true
-            }
+        let Some(e) = self.entries.get(key).filter(|_| self.holds(key)) else { return true };
+        if matches!(e.phase, Phase::Making { .. }) {
+            return false;
         }
+        let noted = if e.req.signed_out.is_some() { &mut self.looked } else { &mut self.afresh };
+        noted.retain(|_, at| now - *at < crate::util::DAY_MS);
+        noted.insert(key.to_string(), now);
+        self.entries.remove(key);
+        true
+    }
+
+    /// Whether `key`'s bot was started afresh just now, or its new session is still starting
+    /// (`starting`): it isn't asked about the one it had, which goes as the new one shows.
+    fn gives_way(&self, key: &str, starting: bool, now: i64) -> bool {
+        self.afresh.get(key).is_some_and(|at| starting || now - at < AFRESH_MS)
     }
 
     /// When the read that found the account of `key`'s session signed out began, while its bot
@@ -684,23 +695,28 @@ pub fn holds(key: &str) -> bool {
 }
 
 /// Makes way for a new session of `key`'s bot, started afresh (`Queue::start_instead`); false while
-/// a move of it off its signed-out account is being made, which the start waits for.
+/// a move of it is being made, which the start waits for.
 pub fn start_instead(engine: &Handle, key: &str) -> bool {
     let free = queue().lock().map_or(true, |mut q| q.start_instead(key, now_ms()));
     engine.hosted_changed();
     free
 }
 
-/// A move of `key` off its signed-out account, under way or about to be, for bots/run.rs's tests.
+/// A move of `key` proposed by Codealong, off its signed-out account or at a usage limit, under way
+/// or not yet (a question at a limit), for bots/run.rs's tests.
 #[cfg(test)]
-pub(crate) fn moving_off_for_tests(key: &str, under_way: bool) {
-    let req = MoveRequest { id: new_id().0, session: key.into(), signed_out: Some(1), why: Some("claude is signed out".into()), ..MoveRequest::default() };
-    let phase = if under_way { Phase::Making { ready_at: 2 } } else { Phase::Settling { read: 2 } };
+pub(crate) fn moving_for_tests(key: &str, signed_out: bool, under_way: bool) {
+    let why = if signed_out { "claude is signed out" } else { "claude is at its 5-hour limit" };
+    let req = MoveRequest { id: new_id().0, session: key.into(), signed_out: signed_out.then_some(1), why: Some(why.into()), ..MoveRequest::default() };
+    let phase = match (under_way, signed_out) {
+        (true, _) => Phase::Making { ready_at: 2 },
+        (false, true) => Phase::Settling { read: 2 },
+        (false, false) => Phase::Confirming { ready_at: 2 },
+    };
     queue().lock().unwrap().entries.insert(key.into(), Entry { req, phase });
 }
 
-/// Whether a move of `key` off its signed-out account is being decided or made now
-/// (`Queue::leaving`).
+/// Whether `key`'s bot is moving it now, or about to know whether it does (`Queue::leaving`).
 pub fn leaving(key: &str) -> bool {
     queue().lock().is_ok_and(|q| q.leaving(key))
 }
@@ -1017,9 +1033,10 @@ fn propose_limit_moves(q: &mut Queue, board: &Board, now: i64) -> bool {
 
 /// `propose_limit_moves`, with the settings and the moves noted. Not one being moved now, nor one
 /// whose copy hasn't shown yet: Move took its question out of `q`, and its card would come back to
-/// be clicked again while the move goes.
+/// be clicked again while the move goes; nor one whose bot was started afresh instead.
 fn propose_limit_moves_with(q: &mut Queue, board: &Board, cfg: &Config, origins: &crate::origins::Store, now: i64) -> bool {
-    let asked = |k: &str| q.has(k) || crate::placemove::moving(k) || origins.moving_out(k, now).is_some();
+    let starting = |k: &str| board.bots.iter().any(|i| i.starting && i.session.as_deref() == Some(k));
+    let asked = |k: &str| q.has(k) || q.gives_way(k, starting(k), now) || crate::placemove::moving(k) || origins.moving_out(k, now).is_some();
     let proposed = crate::bots::switch::proposals(board, cfg, now, asked, |k| q.declined_at(k), qualifies_on(board, now));
     let any = !proposed.is_empty();
     for req in proposed {
@@ -1642,10 +1659,37 @@ mod tests {
         look(&mut q, &cfg, &board, due);
         assert!(found(&mut q, &cfg, &board, true, due).is_some());
         assert!(!q.start_instead(OUT, due + 1) && q.leaving(OUT));
-        // A question at a usage limit is left as it is, and holds the start as before.
+    }
+
+    /// The same at a usage limit: started afresh while you're asked whether to move its session, a
+    /// bot starts its new one and the question goes. It isn't asked again while that's starting,
+    /// but is where none came of it. A move the bot is making goes on, and one its agent asked for
+    /// that waits on you gives way too.
+    #[test]
+    fn a_bot_at_its_limit_started_afresh_isnt_asked_about_the_session_it_had() {
+        let (cfg, none) = (ops_group(), crate::origins::Store::default());
+        let mut board = signed_out_board(NOW, NOW, false);
+        let s = &mut board.lanes[0].sessions[0];
+        (s.signed_out, s.status) = (None, Status::Error);
+        s.limit = Some(SessionLimit { resets_at: Some(NOW + 5 * 3_600_000), at: NOW - MIN, ..Default::default() });
         let mut q = Queue::default();
-        q.hold_for_confirm(MoveRequest { why: Some("claude is at its 5-hour limit".into()), ..req(OUT, NOW, true, false) }, NOW);
-        assert!(q.start_instead(OUT, NOW) && q.confirming_for(OUT).is_some());
+        assert!(propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW) && q.holds(OUT));
+        assert!(q.start_instead(OUT, NOW + MIN) && !q.holds(OUT));
+        assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW + 2 * MIN));
+        let mut starting = board.clone();
+        starting.bots[0].starting = true;
+        assert!(!propose_limit_moves_with(&mut q, &starting, &cfg, &none, NOW + 10 * MIN), "its new session is yet to show");
+        assert!(propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW + MIN + AFRESH_MS), "it never did");
+        // Being made, as nobody answered, it can't be called back.
+        let id = q.confirming_for(OUT).unwrap().0.id;
+        q.take_to_make(OUT, &id).unwrap();
+        assert!(!q.start_instead(OUT, NOW + 40 * MIN) && q.leaving(OUT));
+        // Asked for by its agent: held while it waits on you, not while its turn goes on.
+        let mut q = Queue::default();
+        q.hold_for_confirm(req(OUT, NOW, true, false), NOW);
+        assert!(q.start_instead(OUT, NOW) && q.is_empty());
+        q.enqueue(req(OUT, NOW, true, false));
+        assert!(q.start_instead(OUT, NOW) && q.has(OUT));
     }
 
     /// Two accounts that take turns at being signed out don't pass a bot back and forth: within the

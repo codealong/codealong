@@ -39,9 +39,9 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
     // account (bots/switch.rs), or whether its next session may start outside a boundary group
     // (cross.rs): what's sent waits, rather than resume it where its account is out, or go to a
     // session the question has waiting on you.
-    // Started afresh, a bot goes on in a new session, not in the one it has moved off its signed-out
-    // account: that move is let go. While it's being made, the start is asked for again, and taken
-    // once it's over (runner.rs `moving_off`).
+    // Started afresh, a bot goes on in a new session, not in the one it has moved to another account:
+    // a move that waits, on you or to be made, is let go. While it's being made, the start is asked
+    // for again, and taken once it's over (runner.rs `moving_off`).
     if cause.fresh && !runner::target(board, s, Some(track)).is_none_or(|key| crate::agentmove::start_instead(engine, &key)) {
         let again = Fired { id: schedules::fired_id(), schedule: s.id.clone(), at: now, title: cause.why.clone(), text: messages.join("\n\n"), by_hand: cause.by_hand, fresh: true, codealong: cause.codealong, ..Fired::default() };
         if let Err(e) = schedules::change_runs_in(support, |r| r.fired.push(again)) {
@@ -575,13 +575,13 @@ mod tests {
         assert!(matches!(jobs.as_slice(), [runner::Job::Deliver { queued, .. }] if queued.messages.len() == 2), "{jobs:?}");
     }
 
-    /// Started afresh while its session is about to leave a signed-out account, a bot starts its new
-    /// session at once and the move is let go; while the move is being made, the start is asked for
-    /// again, whole, and nothing starts beside it. It went with neither before: the request was
-    /// taken, and nothing came of it.
+    /// Started afresh while a move of its session waits (you're asked at a usage limit, or it's about
+    /// to leave a signed-out account), a bot starts its new session at once and the move is let go;
+    /// while the move is being made, the start is asked for again, whole, and nothing starts beside
+    /// it. It went with neither before: the request was taken, and nothing came of it.
     #[test]
-    fn a_bot_started_afresh_as_its_session_leaves_a_signed_out_account_isnt_lost() {
-        let dir = crate::fixtures::scratch("bot-fresh-signed-out");
+    fn a_bot_started_afresh_while_its_session_is_to_move_isnt_lost() {
+        let dir = crate::fixtures::scratch("bot-fresh-moving");
         let s = super::super::schedule(&super::super::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() });
         let fresh = |key: &str, text: &str| {
             let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![crate::fixtures::session(key)])], ..Board::default() };
@@ -593,20 +593,22 @@ mod tests {
             assert_eq!(done.fired, ["f1"]);
             (done.record.map(|r| (r.outcome, r.said)), schedules::change_runs_in(&dir, |r| std::mem::take(&mut r.fired)).unwrap())
         };
-        let about_to = "claude:claude:fresh-settling";
-        crate::agentmove::moving_off_for_tests(about_to, false);
-        let (record, again) = fresh(about_to, "");
-        assert!(matches!(&record, Some((Outcome::Failed, said)) if said.contains("account")), "it went to start one: {record:?}");
-        assert!(again.is_empty() && !crate::agentmove::holds(about_to), "and the move is let go");
-        let going = "claude:claude:fresh-moving";
-        crate::agentmove::moving_off_for_tests(going, true);
-        for text in ["", "Look at #12 first."] {
-            let (record, again) = fresh(going, text);
-            assert_eq!(record, None, "no session beside the move");
-            let [f] = again.as_slice() else { panic!("{again:?}") };
-            assert_eq!((f.schedule.as_str(), f.fresh, f.by_hand, f.text.as_str()), ("b-1", true, true, text));
+        for signed_out in [true, false] {
+            let waits = format!("claude:claude:fresh-waits-{signed_out}");
+            crate::agentmove::moving_for_tests(&waits, signed_out, false);
+            let (record, again) = fresh(&waits, "");
+            assert!(matches!(&record, Some((Outcome::Failed, said)) if said.contains("account")), "signed out {signed_out}: it went to start one: {record:?}");
+            assert!(again.is_empty() && !crate::agentmove::holds(&waits), "signed out {signed_out}: and the move is let go");
+            let going = format!("claude:claude:fresh-going-{signed_out}");
+            crate::agentmove::moving_for_tests(&going, signed_out, true);
+            for text in ["", "Look at #12 first."] {
+                let (record, again) = fresh(&going, text);
+                assert_eq!(record, None, "signed out {signed_out}: no session beside the move");
+                let [f] = again.as_slice() else { panic!("signed out {signed_out}: {again:?}") };
+                assert_eq!((f.schedule.as_str(), f.fresh, f.by_hand, f.text.as_str()), ("b-1", true, true, text));
+            }
+            assert!(crate::agentmove::leaving(&going), "signed out {signed_out}: what's asked of the bot waits for it");
         }
-        assert!(crate::agentmove::leaving(going));
     }
 
     /// A session of yours made a bot is told what it is with the first of what's sent to it, which

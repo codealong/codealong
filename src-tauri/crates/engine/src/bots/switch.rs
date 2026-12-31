@@ -165,7 +165,7 @@ pub const UNANSWERED_MS: i64 = 30 * 60_000;
 /// harness), that skips no permission prompt its session has, and on its own side of any boundary
 /// group, so what it says is kept where it was. None for a session kept out of automatic moves
 /// (`[sessions] block_flagged_sessions`), or with nowhere in its group like that: it's still put
-/// to you. Nor for one with a command or agents its turn left running, until they're done
+/// to you. Nor for a bot you archived meanwhile. Nor for one with a command or agents its turn left running, until they're done
 /// (`limits::would_end_work`).
 pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[(MoveRequest, i64)], qualifies: impl Fn(&AccountCfg) -> bool) -> Vec<(String, MoveRequest)> {
     if !away {
@@ -176,10 +176,9 @@ pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[
         .filter(|(req, ready_at)| req.why.is_some() && now - ready_at >= UNANSWERED_MS && !board.automation_blocked(&req.session))
         .filter(|(req, _)| !board.session(&req.session).is_some_and(|(_, s)| crate::limits::would_end_work(s)))
         .filter_map(|(req, _)| {
-            let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()))?;
+            // The question keeps its session in view though you archived the bot, which stays put.
+            let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()) && i.bot.archived_at.is_none())?;
             let fresh = match req.signed_out {
-                // A question up for you keeps its session in view though you archived the bot.
-                Some(_) if item.bot.archived_at.is_some() => return None,
                 Some(at) => {
                     let (_, s) = board.session(&req.session).filter(|(_, s)| s.status != Status::Working && still_signed_out(board, &s.key, at))?;
                     as_signed_out(elsewhere(board, cfg, item, s, now, true, None, &qualifies)?, at)
@@ -576,6 +575,10 @@ mod tests {
         let mut flagged = board.clone();
         flagged.lanes[0].sessions[0].flagged = true;
         assert!(made(&cfg, &flagged, &asked, later, true).is_empty(), "kept out of automatic moves");
+        // Nor once you archived the bot, though the question keeps its session in view.
+        let mut put_away = board.clone();
+        put_away.bots[0].bot.archived_at = Some(NOW);
+        assert!(made(&cfg, &put_away, &asked, later, true).is_empty(), "you archived it");
         // Nor while a command or agents its stopped turn left go on, which the move would end.
         let mut left = board.clone();
         left.lanes[0].sessions[0].background = Some("npm run build".into());

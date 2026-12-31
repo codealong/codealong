@@ -184,14 +184,14 @@ fn bot_signed_out(s: &Session) -> bool {
 }
 
 /// A handoff's next step: your own words, else what the move withdrew, else the reason's own
-/// (`Reason::default_directive`, which an empty one gets). A copy kept beside a bot's session that
-/// stopped as its account is signed out isn't the bot's, so it waits for you, as a native one does
-/// (`native_prompt`).
+/// (`Reason::default_directive`, which an empty one gets). A copy kept beside a session that a usage
+/// limit stopped, or a bot's its account's sign-in did, waits for you, as a native one does
+/// (`native_prompt`): the original goes on where it is once it can, and both would do its work.
 fn directive(s: &Session, ask: &Ask) -> String {
     match &ask.withdrew {
         _ if !ask.prompt.trim().is_empty() => ask.prompt.clone(),
         Some(waited) => withdrew_note(waited),
-        None if bot_signed_out(s) && !ask.takes_over() => Reason::Manual.default_directive().to_string(),
+        None if (s.limit.is_some() || bot_signed_out(s)) && !ask.takes_over() => Reason::Manual.default_directive().to_string(),
         None => ask.prompt.clone(),
     }
 }
@@ -2095,6 +2095,26 @@ mod tests {
         let packet = build_packet(&input, &items);
         assert!(packet.prompt.contains("Which strategy? → A: Tiered deterministic"));
         assert!(packet.prompt.contains("## Next step"));
+    }
+
+    /// A copy kept beside a session a usage limit stopped waits for you, natively or in a handoff to
+    /// another harness, as Keep original open says of it: the original carries on once its limit
+    /// lifts, and both would take up the same work. One that takes the session's place carries on.
+    #[test]
+    fn a_copy_kept_beside_a_session_at_its_limit_waits() {
+        let limited = Session { limit: Some(Default::default()), ..Session::new(Harness::Claude, "claude", "s1") };
+        let bots = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), ..Default::default() }), ..limited.clone() };
+        for s in [&limited, &bots] {
+            let told = |ask: Ask| render_directive(&Reason::of(s), &directive(s, &ask));
+            let to = Ask { account: "codex".into(), ..Default::default() };
+            let kept = Ask { keep: true, ..to.clone() };
+            assert_eq!(native_prompt(s, &kept), "");
+            assert!(told(kept.clone()).contains("wait for the user's next instruction"), "{}", told(kept.clone()));
+            assert!(told(Ask { prompt: "Look at #12".into(), ..kept.clone() }).ends_with("Look at #12"));
+            for goes_on in [to, Ask { replaces: true, ..kept }] {
+                assert!(told(goes_on.clone()).contains("handed off here to carry on"), "{}", told(goes_on));
+            }
+        }
     }
 
     /// A bot's session its account's sign-in stopped carries on where it's moved, natively or in a

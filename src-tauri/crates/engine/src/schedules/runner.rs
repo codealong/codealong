@@ -115,7 +115,7 @@ pub struct Cx<'a> {
     /// Whether you're asked to move session `key` to another account (agentmove.rs), which what
     /// waits for a bot's session waits on (bots/run.rs `waits_for_a_move`).
     pub moving: fn(&str) -> bool,
-    /// Whether session `key` is being moved off its signed-out account now (agentmove.rs), which
+    /// Whether session `key` is being moved to another account by its bot now (agentmove.rs), which
     /// what's asked of its bot waits for (`moving_off`).
     pub leaving: fn(&str) -> bool,
     /// Whether what waits for bot `id` stays put, for a day: it asks you whether its next session
@@ -1780,8 +1780,8 @@ fn awaiting_bot(board: &Board, archived: &ArchivedIndex, s: &Schedule, track: Op
         && target(board, s, Some(t)).is_none()
 }
 
-/// Whether a bot's session is being moved off its signed-out account now (agentmove.rs `leaving`),
-/// for the minute that takes: what's asked of the bot stays where it is until it's over, a start
+/// Whether a bot is moving its session to another account now (agentmove.rs `leaving`), for the
+/// minute that takes: what's asked of the bot stays where it is until it's over, a start
 /// afresh among it, and then goes to the copy, or where it stayed.
 fn moving_off(board: &Board, cx: &Cx, s: &Schedule, track: Option<&Track>) -> bool {
     s.bot.is_some() && target(board, s, track).is_some_and(|key| (cx.leaving)(&key))
@@ -2506,9 +2506,9 @@ mod tests {
     }
 
     /// What's asked of a bot stays asked, a start afresh and a message both, for as long as its
-    /// session is being moved off its signed-out account, and goes once that's over.
+    /// session is being moved to another account, and goes once that's over.
     #[test]
-    fn whats_asked_of_a_bot_waits_while_its_session_leaves_a_signed_out_account() {
+    fn whats_asked_of_a_bot_waits_while_its_session_is_moving() {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
         let s = crate::bots::schedule(&crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() });
