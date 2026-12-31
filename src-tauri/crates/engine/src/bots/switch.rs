@@ -131,13 +131,13 @@ pub enum Off {
 /// its session has, on its own side of any boundary group, and not for a session kept out of
 /// automatic moves. Nor back to `left`, an account it only just moved itself off as it was signed
 /// out: two that take turns at it would pass the bot back and forth. Where only another move is
-/// there, you're asked, as at a usage limit; None with nowhere in its group to go, and while it's
-/// at work.
+/// there, you're asked, as at a usage limit; None with nowhere in its group to go, while it's at
+/// work, and for a bot you archived.
 pub fn off_signed_out(board: &Board, cfg: &Config, item: &super::Item, now: i64, left: Option<&str>, qualifies: impl Fn(&AccountCfg) -> bool) -> Option<Off> {
     let key = item.session.as_deref()?;
     let (_, s) = board.session(key)?;
     let out = s.signed_out.as_ref()?;
-    if s.archived || s.status == Status::Working {
+    if s.archived || s.status == Status::Working || item.bot.archived_at.is_some() {
         return None;
     }
     let to = |alone: bool, not: Option<&str>| elsewhere(board, cfg, item, s, now, alone, not, &qualifies).map(|m| as_signed_out(m, out.at));
@@ -178,6 +178,8 @@ pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[
         .filter_map(|(req, _)| {
             let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()))?;
             let fresh = match req.signed_out {
+                // A question up for you keeps its session in view though you archived the bot.
+                Some(_) if item.bot.archived_at.is_some() => return None,
                 Some(at) => {
                     let (_, s) = board.session(&req.session).filter(|(_, s)| s.status != Status::Working && still_signed_out(board, &s.key, at))?;
                     as_signed_out(elsewhere(board, cfg, item, s, now, true, None, &qualifies)?, at)
@@ -804,6 +806,10 @@ mod tests {
         let mut back = b.clone();
         back.usage = vec![read("claude2", true)];
         assert!(made(&asking, &back, &waiting, NOW + UNANSWERED_MS, true).is_empty());
+        // Nor once you archived the bot, whose question still has its session in view.
+        let mut put_away = b.clone();
+        put_away.bots[0].bot.archived_at = Some(NOW);
+        assert!(made(&asking, &put_away, &waiting, NOW + UNANSWERED_MS, true).is_empty() && off(&cfg, &put_away).is_none());
     }
 
     /// Signed out, an account no longer qualifies for its boundary group, whose members do by their
