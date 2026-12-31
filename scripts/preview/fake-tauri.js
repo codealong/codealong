@@ -1451,6 +1451,24 @@ window.__TAURI_INTERNALS__ = {
         return all[0];
       });
     }
+    // Settings › Automation › Delete old conversations: what the days would delete, made up from the
+    // accounts config.toml has, and the days kept once they're saved (calls.rs `keep_conversations`).
+    if (cmd === 'keep_conversations') {
+      return fetch('./config.json').then(function (r) { return r.json(); }).then(function (view) {
+        var base = window.__keptConfig || view.config;
+        if (!args.dryRun) {
+          window.__keepConfig = true;
+          window.__keptConfig = Object.assign({}, base, { sessions: Object.assign({}, base.sessions, { keep_conversations: args.days, keep_conversations_for: args.daysFor }) });
+          return [];
+        }
+        return base.accounts.map(function (a, i) {
+          var days = a.name in args.daysFor ? args.daysFor[a.name] : args.days;
+          var how = a.harness === 'claude' ? 'itself' : a.harness === 'codex' ? 'asked' : 'never';
+          var goes = days && how === 'asked' ? 5060 - i * 40 : 0;
+          return { account: a.name, days: days || null, how: how, goes: goes, bytes: goes * 397000, stays: goes ? 3 : 0, problem: null };
+        });
+      });
+    }
     if (cmd === 'save_config' && window.__keepConfig) {
       window.__keptConfig = (args || {}).config;
       return Promise.resolve(null);

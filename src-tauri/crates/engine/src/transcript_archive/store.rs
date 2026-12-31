@@ -371,6 +371,13 @@ impl Store {
         Ok(())
     }
 
+    /// The sessions whose last upload failed, to any destination.
+    pub fn failed_sessions(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT session_key FROM session_archives WHERE status = 'failed'")?;
+        let keys = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(keys)
+    }
+
     /// Returns `(failed_count, quarantined_count, latest_error)` for a destination key directly
     /// from the ledger, so notices persist across backoff windows and quarantined passes until
     /// every issue for the target actually clears.

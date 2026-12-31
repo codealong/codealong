@@ -966,6 +966,8 @@ resume_for_pr_news = true      # resume a PR's primary session that isn't runnin
 live_replies = false           # Claude Code sessions hand Codealong a reply as their terminal shows it, so Codealong shows it as it's written; their terminals then show a reply a paragraph at a time; new sessions only (Settings › Agents)
 hibernate_after = 0            # minutes a session in a terminal, a Claude Code background job, or a hosted ACP session sits idle, wanting nothing from you, before it closes to free what its agent holds; opening it or replying resumes it; 0 is off (Settings › Automation)
 keep_done_worktrees = 3        # days the worktree made for a session stays after you mark it done (it's Done meanwhile, and Archived once that's gone; Archive removes it at once), before Codealong removes it where nothing in it would be lost, and how long a Claude Code background job's record and scratch files stay once it has finished and its session is done (its conversation stays); 0 removes a worktree as its session is done (Settings › Automation)
+keep_conversations = 0         # days a session's conversation is kept on this machine after it was last active, before it's deleted for good (14 or more); 0 leaves it to each agent (Claude Code deletes after 30 days, Codex keeps everything); fewer days than you've agreed to in Settings delete nothing until you do there (Settings › Automation)
+keep_conversations_for = {}    # an account's own days, by its name, such as { claude-work = 14 }; 0 leaves that one to its agent
 show_started = false           # a session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list (the quick panel's agent menu, Settings › General)
 agent_move = "ask"             # an agent moving its own session to another account (`codealong session handoff me`): "ask" asks you in the session first; "move" moves it once its turn ends, still asking when that account skips permission prompts where this one doesn't (Settings › Automation)
 env = {}                       # environment variables for every session Codealong starts or resumes in a terminal, tmux or Claude Code's background service (as its --settings' env there), such as { GOMAXPROCS = "2" }; a project's env goes over them; not for sessions in an app or run by Codealong; not CODEALONG_… (config.toml only)
@@ -1242,7 +1244,8 @@ in the guide's [Files Codealong keeps](docs/guide.md#files-codealong-keeps).
   terminals end only the sessions and tabs you pick, and their conversations stay, to resume. A
   few days after a Claude Code background job has finished and its session is done, its record and
   scratch files go as `claude rm` removes them (`[sessions] keep_done_worktrees`), and its
-  conversation stays.
+  conversation stays. Conversations are deleted by age only once you've picked how long to
+  keep them and seen what goes (`[sessions] keep_conversations`, off by default).
 - **Sessions you start** in a terminal open in a new one running the account's own command, with
   your prompt passed in the window's environment (`CODEALONG_PROMPT`), so nothing in it is typed or
   needs quoting. A session run *In Codealong*, where new sessions start by default, is a child of

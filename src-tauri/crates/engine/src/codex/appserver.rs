@@ -132,7 +132,7 @@ impl Server {
     }
 }
 
-fn with_server<T>(codex_home: &Path, f: impl FnOnce(&Server) -> Result<T>) -> Result<T> {
+pub(super) fn with_server<T>(codex_home: &Path, f: impl FnOnce(&Server) -> Result<T>) -> Result<T> {
     serve(app_server(codex_home)?, f)
 }
 
@@ -408,6 +408,11 @@ pub fn delete_thread(codex_home: &Path, thread_id: &str) -> Result<()> {
 /// found"; 0.158.0-alpha.2, checked on a scratch `CODEX_HOME`).
 pub fn set_name(codex_home: &Path, thread_id: &str, name: &str) -> Result<()> {
     call(codex_home, "thread/name/set", json!({ "threadId": thread_id, "name": name })).map(|_| ())
+}
+
+#[cfg(test)]
+pub(super) fn serve_for_test<T>(cmd: Command, f: impl FnOnce(&Server) -> Result<T>) -> Result<T> {
+    serve(cmd, f)
 }
 
 #[cfg(test)]

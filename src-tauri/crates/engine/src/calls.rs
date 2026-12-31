@@ -20,11 +20,13 @@ use crate::util::{self, words};
 use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, remote_terminals, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
 mod archive_checks;
-use archive_checks::{check_archive_add_folder, check_archive_policy_change, check_archive_policy_text_change};
+use archive_checks::check_archive_add_folder;
 mod bots;
 pub(crate) use bots::merge_for as merge_for_bot;
 #[cfg(test)]
 use bots::{attach_bot_session_in, put_away_there};
+mod retention;
+use retention::check_settings_change;
 mod who;
 pub use who::Caller;
 use who::{app_only, app_only_asked, by_app, caller_session, team_caller, theirs, user_only, yours_to_call};
@@ -1003,8 +1005,14 @@ calls! {
     /// Saves every setting from the Settings form, in place in config.toml.
     fn save_config(c, config: config::Config) -> Result<(), String> {
         let current = config::current().map_err(words)?;
-        check_archive_policy_change(c, &current, &config)?;
+        check_settings_change(c, &current, &config)?;
         c.engine.save_config(&config).map_err(words)
+    }
+
+    /// Keeps conversations that long, by your click in Settings (retention.rs); `dry_run` only says
+    /// what that would delete now, by account.
+    fn keep_conversations(c, days: u32, days_for: BTreeMap<String, u32>, dry_run: bool) -> Result<Vec<crate::retention::AccountPlan>, String> {
+        retention::keep(c, days, days_for, dry_run)
     }
 
     /// Takes what a repo's team suggests in its `.codealong/config.toml` on `branch`, writing it
@@ -1030,7 +1038,7 @@ calls! {
     /// Saves config.toml as typed in Settings, once it parses.
     fn save_config_text(c, text: String) -> Result<(), String> {
         let current = config::current().map_err(words)?;
-        check_archive_policy_text_change(c, &current, &text)?;
+        check_settings_change(c, &current, &config::from_text(&text).map_err(words)?)?;
         c.engine.save_config_text(&text).map_err(words)
     }
 
@@ -2671,16 +2679,26 @@ require_commercial = false
         let agent_ctx = Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::Agent("claude:c:s1".into()) };
         let unverified_ctx = Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::for_tests(), reviews: Default::default(), caller: Caller::Unverified };
 
-        assert!(check_archive_policy_change(&user_ctx, &base, &enrolled).is_ok());
-        assert!(check_archive_policy_text_change(&user_ctx, &base, &text).is_ok());
-        assert!(check_archive_policy_change(&agent_ctx, &base, &enrolled).is_err());
-        assert!(check_archive_policy_text_change(&agent_ctx, &base, &text).is_err());
-        assert!(check_archive_policy_change(&unverified_ctx, &base, &enrolled).is_err());
-        assert!(check_archive_policy_text_change(&unverified_ctx, &base, &text).is_err());
+        assert!(check_settings_change(&user_ctx, &base, &enrolled).is_ok());
+        assert!(check_settings_change(&user_ctx, &base, &config::from_text(&text).unwrap()).is_ok());
+        assert!(check_settings_change(&agent_ctx, &base, &enrolled).is_err());
+        assert!(check_settings_change(&agent_ctx, &base, &config::from_text(&text).unwrap()).is_err());
+        assert!(check_settings_change(&unverified_ctx, &base, &enrolled).is_err());
+        assert!(check_settings_change(&unverified_ctx, &base, &config::from_text(&text).unwrap()).is_err());
         // Non-archive config edits are unaffected.
         let mut non_archive = base.clone();
         non_archive.appearance.zoom = 110;
-        assert!(check_archive_policy_change(&agent_ctx, &base, &non_archive).is_ok());
+        assert!(check_settings_change(&agent_ctx, &base, &non_archive).is_ok());
+        assert!(check_settings_change(&agent_ctx, &base, &non_archive).is_ok());
+
+        // How long conversations are kept is your user's to say, an account's own days too.
+        for change in [|s: &mut config::SessionsCfg| s.keep_conversations = 14, |s: &mut config::SessionsCfg| { s.keep_conversations_for.insert("codex".into(), 14); }] {
+            let mut kept = base.clone();
+            change(&mut kept.sessions);
+            assert!(check_settings_change(&agent_ctx, &base, &kept).is_err());
+            assert!(check_settings_change(&unverified_ctx, &base, &kept).is_err());
+            assert!(check_settings_change(&user_ctx, &base, &kept).is_ok());
+        }
 
         // Changing boundary routing membership while any project is enrolled requires user caller.
         let mut with_proj = enrolled.clone();
@@ -2704,8 +2722,8 @@ require_commercial = false
         });
         let mut weakened_boundary = with_proj.clone();
         weakened_boundary.boundaries[0].accounts.clear();
-        assert!(check_archive_policy_change(&agent_ctx, &with_proj, &weakened_boundary).is_err());
-        assert!(check_archive_policy_change(&user_ctx, &with_proj, &weakened_boundary).is_ok());
+        assert!(check_settings_change(&agent_ctx, &with_proj, &weakened_boundary).is_err());
+        assert!(check_settings_change(&user_ctx, &with_proj, &weakened_boundary).is_ok());
 
         // Adding a folder into an enrolled project requires user caller.
         assert!(check_archive_add_folder(&agent_ctx, &with_proj, "/tmp/sensitive", Some("Demo")).is_err());

@@ -8,7 +8,7 @@
 use serde::Serialize;
 
 use crate::config::{
-    check_boundaries, check_browser, check_effort_level, check_harnesses_with, check_projects, check_queue, check_routing_with, check_transcript_archive, config_path, editor_profiles, from_text,
+    check_boundaries, check_browser, check_effort_level, check_harnesses_with, check_keep_conversations, check_projects, check_queue, check_routing_with, check_transcript_archive, config_path, editor_profiles, from_text,
     terminal_profiles, valid_model, valid_reviewer, AccountCfg, AsideProfile, Config, Profile, ShortcutsCfg, SoundsCfg,
     DEFAULT_DEVICES_PORT, HARNESSES, MAX_SEARCH_DAYS, MEETING_COUNTDOWN_MAX, MEETING_LEAD_MAX, TELL_EVERY_MIN,
 };
@@ -186,6 +186,7 @@ pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&
     if !browser.is_empty() && crate::chrome::Browser::from_id(browser).is_none() {
         return Err(format!("[apps] browser is {browser:?}; use \"aside\", \"chrome\", or \"\" for the system default."));
     }
+    check_keep_conversations(cfg)?;
     if cfg.search.days > MAX_SEARCH_DAYS {
         return Err(format!("[search] days is {}; the board goes back {MAX_SEARCH_DAYS} days, so that's the most.", cfg.search.days));
     }
@@ -525,6 +526,29 @@ start = \" terminal \"
         // Back on, the key stays where it was written.
         let on = with_config(&out, &full()).unwrap();
         assert!(on.contains("use_expiring_resets = true\n"), "{on}");
+    }
+
+    #[test]
+    fn how_long_conversations_are_kept_is_written_only_once_its_set_and_checked() {
+        let off = Config { sessions: SessionsCfg::default(), ..full() };
+        assert!(!render(&off).contains("\nkeep_conversations"), "off isn't written");
+        let mut on = off.clone();
+        on.sessions.keep_conversations = 30;
+        on.sessions.keep_conversations_for = [("claude-work".to_string(), 14)].into();
+        for out in [render(&on), with_config(&render(&off), &on).unwrap()] {
+            assert!(out.contains("\nkeep_conversations = 30\n") && out.contains("\nkeep_conversations_for = { claude-work = 14 }\n"), "{out}");
+            assert_eq!(parse(&out).unwrap().sessions, on.sessions);
+        }
+        // Turned off again, the accounts' own go and the key says so.
+        let back = with_config(&render(&on), &off).unwrap();
+        assert!(back.contains("\nkeep_conversations = 0\n") && !back.contains("\nkeep_conversations_for ="), "{back}");
+        // Fewer days than the board goes back would delete what it lists.
+        for (days, own) in [(13, 0), (30, 7), (30, 4000)] {
+            let mut bad = on.clone();
+            bad.sessions.keep_conversations = days;
+            bad.sessions.keep_conversations_for = [("codex".to_string(), own)].into();
+            assert!(check(&bad).unwrap_err().contains("keep_conversations"), "{days} {own}");
+        }
     }
 
     #[test]

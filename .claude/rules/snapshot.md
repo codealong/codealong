@@ -193,6 +193,10 @@ All **Real**.
   why (worktree_sweep.rs, job_sweep.rs). It says `goes` of every job that's due, however many the
   server takes at a look. Removes none.
 
+- `--snapshot --retention [days]`: each account's conversations that `[sessions]
+  keep_conversations` would delete now, or the days given for every account: `goes` with their
+  `bytes`, `stays`, and `how` (`itself`, `asked` or `never`: retention.rs). Deletes none.
+
 ## Starting a session
 
 Starting is checked without starting one.

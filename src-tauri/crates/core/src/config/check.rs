@@ -6,7 +6,7 @@ use crate::util::expand;
 
 use super::{
     AccountCfg, ArchiveAuth, ArchiveProvider, Config, HarnessCfg, ProjectCfg, QueueCfg,
-    ALWAYS_WAITS, DUE_WITHIN_MAX, QUEUE_KINDS,
+    ALWAYS_WAITS, DUE_WITHIN_MAX, MAX_KEEP_CONVERSATIONS, MIN_KEEP_CONVERSATIONS, QUEUE_KINDS,
 };
 
 pub const HARNESSES: [&str; 6] = ["claude", "codex", "opencode", "antigravity", "cursor", "aside"];
@@ -282,6 +282,20 @@ impl super::SessionTargetCfg {
         }
         Ok(())
     }
+}
+
+/// Why `[sessions] keep_conversations` can't be saved, in words. A name in `keep_conversations_for`
+/// that's no account is let be: it deletes nothing, and an account taken out may be back.
+pub fn check_keep_conversations(cfg: &Config) -> std::result::Result<(), String> {
+    let everyones = std::iter::once((None, cfg.sessions.keep_conversations));
+    let own = cfg.sessions.keep_conversations_for.iter().map(|(a, d)| (Some(a), *d));
+    for (account, days) in everyones.chain(own) {
+        if days != 0 && !(MIN_KEEP_CONVERSATIONS..=MAX_KEEP_CONVERSATIONS).contains(&days) {
+            let of = account.map(|a| format!("_for has {a} = {days}")).unwrap_or_else(|| format!(" is {days}"));
+            return Err(format!("[sessions] keep_conversations{of}; it goes from {MIN_KEEP_CONVERSATIONS} (the board goes back that far) to {MAX_KEEP_CONVERSATIONS} days, or 0 to leave it to each agent."));
+        }
+    }
+    Ok(())
 }
 
 /// Validates `[transcript_archive]` targets and every project's `[projects.archive]` reference.

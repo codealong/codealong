@@ -357,6 +357,9 @@ pub fn spawn(engine: Handle) {
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::job_sweep::look(&engine, &cfg, crate::util::now_ms()))).is_err() {
                     eprintln!("The sweep of finished background jobs stopped partway.");
                 }
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::retention::look(&engine, &cfg, crate::util::now_ms()))).is_err() {
+                    eprintln!("The sweep of old conversations stopped partway.");
+                }
             }
             std::thread::sleep(LOOK_EVERY);
         }

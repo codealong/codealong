@@ -298,7 +298,12 @@ pub fn rollout_files(codex_home: &Path, since_ms: i64, keep: &HashSet<String>) -
 /// Mac's 3,081 on 2026-11-06, all from before 2026-10-17), which nothing else here reads, but
 /// whose thread it still opens.
 pub fn kept_threads(codex_home: &Path) -> HashSet<String> {
-    fn walk(dir: &Path, depth: usize, out: &mut HashSet<String>) {
+    kept_rollouts(codex_home).into_keys().collect()
+}
+
+/// The rollout of each thread Codex still has (`kept_threads`), by the thread's id.
+pub fn kept_rollouts(codex_home: &Path) -> HashMap<String, PathBuf> {
+    fn walk(dir: &Path, depth: usize, out: &mut HashMap<String, PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for e in entries.flatten() {
             let path = e.path();
@@ -311,11 +316,11 @@ pub fn kept_threads(codex_home: &Path) -> HashSet<String> {
             let name = file_name(&path);
             let stem = name.strip_suffix(".zst").unwrap_or(&name).strip_suffix(".jsonl");
             if let Some(stem) = stem.filter(|s| s.starts_with("rollout-") && s.len() >= 36) {
-                out.insert(stem[stem.len() - 36..].to_string());
+                out.insert(stem[stem.len() - 36..].to_string(), path);
             }
         }
     }
-    let mut out = HashSet::new();
+    let mut out = HashMap::new();
     walk(&codex_home.join("sessions"), 3, &mut out);
     walk(&codex_home.join("archived_sessions"), 0, &mut out);
     out

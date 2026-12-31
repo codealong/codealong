@@ -71,6 +71,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--unqueue", takes: "<session key> <queued message id>", run: unqueue },
     Mode { flag: "--remove-worktree", takes: "<worktree folder> [--dry-run]", run: remove_worktree },
     Mode { flag: "--sweep", takes: "", run: sweeping },
+    Mode { flag: "--retention", takes: "[days]", run: retaining },
     Mode { flag: "--send", takes: "<session key> <text> [--now]", run: send_text },
     Mode { flag: "--tell", takes: "<session key> <text>", run: tell },
     Mode { flag: "--fork", takes: "<session key> [prompt] [--from <cursor>]", run: fork },
@@ -286,6 +287,19 @@ fn sweeping(_: &Args, _: &[String]) -> Done {
     let worktrees = crate::worktree_sweep::plan_now(&board, &cfg).map_err(failed)?;
     let jobs = crate::job_sweep::plan_now(&board, &cfg).map_err(failed)?;
     Ok(pretty(&serde_json::json!({ "worktrees": worktrees, "jobs": jobs })))
+}
+
+/// `codealong --snapshot --retention [days]`: each account's conversations that would be deleted
+/// now by config.toml's `[sessions] keep_conversations`, or by the days given for every account
+/// (retention.rs), deleting none.
+fn retaining(_: &Args, rest: &[String]) -> Done {
+    let cfg = config::current().map_err(failed)?;
+    let sessions = match rest.first() {
+        Some(days) => config::SessionsCfg { keep_conversations: days.parse().map_err(|_| Stop::Usage)?, ..Default::default() },
+        None => cfg.sessions.clone(),
+    };
+    let plan = crate::retention::plan(&sessions, &cfg, &engine::snapshot(false, false), &Default::default(), crate::util::now_ms());
+    Ok(pretty(&plan.map_err(failed)?))
 }
 
 /// `codealong --snapshot --hibernate [wait]`: the sessions that would hibernate now and why the

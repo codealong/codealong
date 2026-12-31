@@ -47,6 +47,7 @@ describe('LimitsField', () => {
         live_replies: false,
         hibernate_after: 0,
         keep_done_worktrees: 3,
+        keep_conversations: 0,
         show_started: false,
         agent_move: 'ask',
       },

@@ -282,6 +282,14 @@ pub fn compute_target_notices(cfg: &Config, store: &Store) -> HashMap<String, St
     out
 }
 
+/// The sessions a copy of which failed to go to some target, and will be tried again.
+pub fn failed_sessions() -> Result<HashSet<String>> {
+    if !Store::default_path().exists() {
+        return Ok(HashSet::new());
+    }
+    Store::open_default()?.failed_sessions()
+}
+
 fn needs_upload(cfg: &Config, lane: &Lane, s: &Session, archive: &ProjectArchiveCfg, dest_key: &str, store: Option<&Store>) -> bool {
     let Some(acc) = cfg.accounts.iter().find(|a| a.name == s.account) else { return false };
     let prev = store.and_then(|st| st.get_session(&s.key, dest_key).ok().flatten());

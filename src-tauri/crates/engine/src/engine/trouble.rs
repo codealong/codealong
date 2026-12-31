@@ -156,15 +156,18 @@ pub enum Trouble {
     /// Why transcript archiving failed to upload or quarantined a session
     /// (transcript_archive/mod.rs).
     TranscriptArchive,
+    /// Why old conversations aren't being deleted as `[sessions] keep_conversations` says
+    /// (retention.rs).
+    Retention,
     /// What the engine's own thread fell over on, when it did and carried on (`run_guarded`).
     Engine,
 }
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 30] = {
+    const ALL: [Trouble; 31] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, Resets, AgentMove, PlaceMove, Paging, AskNotify, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive]
+        [Engine, Config, Watch, Repos, Scan, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, Resets, AgentMove, PlaceMove, Paging, AskNotify, Nudges, TerminalRuns, Reconnect, Dns, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep, ChromeAllow, TranscriptArchive, Retention]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -200,6 +203,7 @@ impl Trouble {
             Trouble::Sweep => ("worktree-sweep", "A worktree wasn't removed"),
             Trouble::ChromeAllow => ("chrome-allow", "Chrome's prompt wasn't answered"),
             Trouble::TranscriptArchive => ("transcript-archive", "Transcript archiving has a problem"),
+            Trouble::Retention => ("retention", "Old conversations aren’t all being deleted"),
         }
     }
 }
@@ -304,6 +308,7 @@ impl Engine {
             trouble(Trouble::Sweep),
             trouble(Trouble::ChromeAllow),
             trouble(Trouble::TranscriptArchive),
+            trouble(Trouble::Retention),
             said("reviews", "A pull request wasn't reviewed", review.map(|s| &s.text)).map(|n| Notice { review_again: review.and_then(|s| s.again.clone()), ..n }),
             said("team-files", "A repo's team settings aren't used", team_files.as_ref()),
             said("clones", "A repo wasn't cloned for its review", clones.as_ref()),
@@ -397,7 +402,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "resets", "agent-move", "place-move", "paging", "ask-notify", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive"]
+            ["engine", "config", "watch", "repos", "scan", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "resets", "agent-move", "place-move", "paging", "ask-notify", "nudges", "terminal-runs", "reconnect", "dns", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep", "chrome-allow", "transcript-archive", "retention"]
         );
     }
 

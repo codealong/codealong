@@ -1,0 +1,27 @@
+/* Settings › Automation › Delete old conversations (KeepConversations.tsx): each account's own
+   days, and in the dialog what would go of each. */
+.ca-keep-accounts,
+.ca-keep-plan {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+.ca-keep-accounts { margin-top: var(--space-2); }
+.ca-keep-accounts > div {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 240px);
+  align-items: center;
+  gap: var(--space-3);
+  font: var(--type-body);
+  color: var(--ink);
+}
+.ca-keep-each { justify-self: start; }
+.ca-keep-plan > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.ca-keep-plan dt { font: var(--type-body-strong); color: var(--ink); }
+.ca-keep-plan dt small { margin-left: var(--space-2); font: var(--type-meta); color: var(--ink-3); }
+.ca-keep-plan dd { margin: 0; font: var(--type-body); color: var(--ink-2); text-align: right; }
+.ca-keep-kept { margin: 0; font: var(--type-meta); color: var(--ink-3); }
