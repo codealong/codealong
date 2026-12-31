@@ -61,6 +61,8 @@ fn your_reply_is_read_from_the_copy_your_turn_moved_to() {
     let answer = "It's ready: merge it.";
     for (name, kind, prompt, closes) in [
         ("word", "codealong", crate::start::GO_ON.to_string(), Kind::Reply),
+        ("signed-out-word", "codealong", crate::bots::switch::GO_ON_SIGNED_OUT.to_string(), Kind::Reply),
+        ("signed-out", "you", packet(Reason::SignedOut("Stopped as claude's sign-in was turned down".into()), ""), Kind::Reply),
         ("limit", "you", packet(Reason::Limit("Stopped at claude's 5-hour limit".into()), ""), Kind::Reply),
         ("cut-off", "you", packet(Reason::CutOff, ""), Kind::Reply),
         ("api-error", "you", packet(Reason::ApiError("Overloaded".into()), ""), Kind::Reply),

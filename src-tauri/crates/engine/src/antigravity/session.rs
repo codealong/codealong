@@ -70,7 +70,7 @@ pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, pr
         _ => None,
     });
     let connection_lost = failed.filter(|f| f.on == FailedOn::Connection).map(|f| ConnectionLost { at: f.at, continues: false });
-    let signed_out = failed.filter(|f| f.on == FailedOn::SignIn).map(|f| SignedOut { at: f.at, said: f.said.clone(), continues: false });
+    let signed_out = failed.filter(|f| f.on == FailedOn::SignIn).map(|f| SignedOut { at: f.at, said: f.said.clone(), continues: false, read_out: None });
     let blocked = failed.filter(|f| f.on == FailedOn::Blocked).map(|f| Blocked { at: f.at, said: f.said.clone(), by: None });
     // What went wrong, but for a quota's refusal, which is its limit, a sign-in's and a safety
     // filter's.
@@ -351,7 +351,7 @@ mod tests {
         c.failed = failed(FailedOn::SignIn, "UNAUTHENTICATED (code 401): Request is missing required authentication credential");
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.api_error.is_some(), s.connection_lost.is_some()), (Status::Unread, false, false));
-        assert_eq!(s.signed_out, Some(SignedOut { at: NOW - 1_000, said: "UNAUTHENTICATED (code 401): Request is missing required authentication credential".into(), continues: false }));
+        assert_eq!(s.signed_out, Some(SignedOut { at: NOW - 1_000, said: "UNAUTHENTICATED (code 401): Request is missing required authentication credential".into(), continues: false, read_out: None }));
         // Anything else is an error until it's seen, in its own words.
         c.failed = failed(FailedOn::Other, "NOT_FOUND (code 404): models/barium-b-agy is not found");
         let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();

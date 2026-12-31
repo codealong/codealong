@@ -262,8 +262,9 @@ pub enum Msg {
     Reviewed(Option<autoreview::Said>),
     /// pr-links.json was changed from a window: read now, without waiting for the watcher.
     PrLinksChanged,
-    /// The usage read is over: what it read, or none when it fell over or never started.
-    UsageDone(Option<Vec<Usage>>),
+    /// The usage read that began then (ms) is over: what it read, or none when it fell over or
+    /// never started.
+    UsageDone(i64, Option<Vec<Usage>>),
     /// The tick's process table, listed off this thread (`list_processes`), or none when the
     /// listing fell over or never started.
     Processes(Option<procs::Listed>),
@@ -731,6 +732,9 @@ struct Engine {
     /// Usage by account for the harnesses whose usage is asked for in the background
     /// (`Adapter::polls_usage`), from the last read.
     usage: HashMap<String, Usage>,
+    /// When the latest read of each account that isn't signed in began, for those that latest read
+    /// found so (`SignedOut::read_out`).
+    signed_out_reads: HashMap<String, i64>,
     usage_inflight: bool,
     usage_last: Option<Instant>,
     usage_backoff: bool,
@@ -910,6 +914,7 @@ impl Engine {
             watcher: None,
             missing_homes: Vec::new(),
             usage: HashMap::new(),
+            signed_out_reads: HashMap::new(),
             usage_inflight: false,
             usage_last: None,
             usage_backoff: false,
@@ -1042,6 +1047,8 @@ impl Engine {
         }
         if again >= Reload::Accounts {
             self.usage.retain(|name, _| self.cfg.accounts.iter().any(|a| &a.name == name));
+            // An account's folder may be another's now: what an earlier read found is no word on it.
+            self.signed_out_reads.clear();
             self.usage_inflight = false;
             self.training.keep_only(&self.cfg.accounts);
             self.local_privacy.keep_only(&self.cfg.accounts);
@@ -1367,7 +1374,7 @@ impl Engine {
                     let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::TodoStarted { ids, lane, session, pending }) => self.todos_started(ids, lane, session, pending),
-                Ok(Msg::UsageDone(list)) => self.on_usage(list),
+                Ok(Msg::UsageDone(began, list)) => self.on_usage(began, list),
                 Ok(Msg::Processes(listed)) => self.on_processes(listed),
                 Ok(Msg::TeamFiles(answers)) => {
                     let changed = self.team_files.on_read(answers);

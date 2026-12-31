@@ -979,6 +979,9 @@ pub struct SessionsCfg {
     /// What Codealong does when an agent asks to move its own session (`config/sessions.rs`).
     #[serde(default)]
     pub agent_move: AgentMove,
+    /// What a bot does whose session stopped because its account is signed out (bots/switch.rs).
+    #[serde(default)]
+    pub when_bot_signed_out: WhenBotSignedOut,
     /// Environment variables for every session Codealong starts or resumes on a command line,
     /// `[sessions.env]`: in the shell a terminal or tmux start types into, and, for Claude Code's
     /// background service (whose jobs keep the service's own environment), as `--settings`'
@@ -1011,6 +1014,28 @@ impl AgentMove {
     }
 }
 
+/// What a bot does whose session stopped because its account is signed out, when another account
+/// of its routing group has room: `move` (default) moves it there by itself, and it carries on,
+/// asking you first only where the only move there is needs it (another harness, or one that skips
+/// permission prompts its session has); `ask` always asks you, as at a usage limit.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum WhenBotSignedOut {
+    #[default]
+    Move,
+    Ask,
+}
+
+impl WhenBotSignedOut {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WhenBotSignedOut::Move => "move",
+            WhenBotSignedOut::Ask => "ask",
+        }
+    }
+}
+
 impl SessionsCfg {
     /// The days `account`'s conversations are kept, or None where its harness is left to it.
     pub fn keeps_for(&self, account: &str) -> Option<u32> {
@@ -1025,7 +1050,7 @@ impl SessionsCfg {
 
 impl Default for SessionsCfg {
     fn default() -> Self {
-        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), keep_conversations: 0, keep_conversations_for: BTreeMap::new(), show_started: false, agent_move: AgentMove::default(), env: BTreeMap::new() }
+        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), keep_conversations: 0, keep_conversations_for: BTreeMap::new(), show_started: false, agent_move: AgentMove::default(), when_bot_signed_out: WhenBotSignedOut::default(), env: BTreeMap::new() }
     }
 }
 

@@ -45,6 +45,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
     keep_conversations: 0,
     show_started: false,
     agent_move: 'ask',
+    when_bot_signed_out: 'move',
     ...rawSessions,
   };
   const continues = sessions.continue_after_network_error;

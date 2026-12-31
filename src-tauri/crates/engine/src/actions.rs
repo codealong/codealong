@@ -2515,6 +2515,7 @@ mod tests {
             at: at - 10_000,
             why: None,
             until: None,
+            signed_out: None,
         });
         // Transition into confirming once turn ends.
         let mut ended = crate::fixtures::session(key);

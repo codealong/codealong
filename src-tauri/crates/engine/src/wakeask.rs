@@ -1009,6 +1009,7 @@ mod tests {
             at: at - 10_000,
             why: None,
             until: None,
+            signed_out: None,
         });
         let (handle, _) = crate::engine::Handle::for_tests_engine();
         let mut ended = Session { key: key.into(), title: "Stopped with move".into(), live: true, status: Status::Unread, status_since: Some(at - 1_000), ..Session::new(Harness::Claude, "claude2", "wake-vs-move") };

@@ -1443,6 +1443,11 @@ pub struct SignedOut {
     /// (config.toml's `[sessions] continue_after_sign_in`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continues: bool,
+    /// When the latest read of its account that found it signed out began, where that was after
+    /// the turn ended: the account itself is signed out, not only the one request turned down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub read_out: Option<i64>,
 }
 
 /// Replies suggested for a session by another session that read it (a supervisor going over the

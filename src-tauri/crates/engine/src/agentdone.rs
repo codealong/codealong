@@ -846,7 +846,7 @@ mod tests {
         // Nor one stopped on its account's sign-in, whose turn didn't end.
         let mut signed_out = started.clone();
         signed_out.status = Status::Idle;
-        signed_out.signed_out = Some(crate::model::SignedOut { at: 1, said: "OAuth token revoked · Please run /login".into(), continues: true });
+        signed_out.signed_out = Some(crate::model::SignedOut { at: 1, said: "OAuth token revoked · Please run /login".into(), continues: true, ..Default::default() });
         assert!(may(&b, Some("me"), &signed_out).unwrap_err().contains("waiting on its user"));
     }
 
@@ -1295,7 +1295,7 @@ mod tests {
         unread.title = "Unread reply".into();
         let mut signed_out = session("signed-out", Status::Idle);
         signed_out.title = "Signed out".into();
-        signed_out.signed_out = Some(crate::model::SignedOut { at: 1, said: "Please run /login".into(), continues: true });
+        signed_out.signed_out = Some(crate::model::SignedOut { at: 1, said: "Please run /login".into(), continues: true, ..Default::default() });
         let mut bg = session("bg", Status::Idle);
         bg.title = "Running bg".into();
         bg.background = Some("npm run dev".into());

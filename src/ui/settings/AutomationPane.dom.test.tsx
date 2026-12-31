@@ -50,6 +50,7 @@ describe('LimitsField', () => {
         keep_conversations: 0,
         show_started: false,
         agent_move: 'ask',
+        when_bot_signed_out: 'move',
       },
     });
     const suggest = host.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]');

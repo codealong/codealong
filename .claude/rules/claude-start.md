@@ -108,6 +108,13 @@ under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` for `launc
   copy showed the call as waiting with nothing to answer, while an Allow on the archived original
   would still have run it). So a move withdraws a waiting request first, as Stop does, and tells
   the copy the call never ran (`handoff.rs` `stop_to_move`, `WITHDREW`).
+- Moving one off an account that's signed out works, as nothing in the move asks the old account's
+  sign-in for anything (bots/switch.rs `off_signed_out`). Tried on 2.1.358 (2026-12-31) in two
+  config folders of their own against a made-up API: a `--bg` job whose turn ended on a 401
+  (`authentication_failed`, "Please run /login · API Error: 401 …") went on under the other folder by
+  its transcript's path (`--bg --resume <path> --fork-session`) and answered there, told to carry on;
+  and `claude stop <job>` in the old folder, with no sign-in left there at all (`auth status` says
+  `loggedIn: false`), stopped the old job in 0.1 s.
 - `--model`'s aliases (2.1.282) and the account's `settings.json` `model` a start goes on without
   it: `claude/start.rs` (`MODELS`, `default_model`); it takes a full name too (`claude/mod.rs`
   `offers_model`). Quote it when typing it: zsh reads `fable[1m]` as a file pattern ("no matches

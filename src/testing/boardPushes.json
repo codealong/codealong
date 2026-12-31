@@ -530,7 +530,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -1115,7 +1116,8 @@
           "resume_for_any_session": true,
           "resume_for_pr_news": true,
           "resume_for_sessions_it_started": true,
-          "show_started": false
+          "show_started": false,
+          "when_bot_signed_out": "move"
         },
         "showKeys": false,
         "showStarted": false,
@@ -1703,7 +1705,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -2329,7 +2332,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -2954,7 +2958,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -3645,7 +3650,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -4311,7 +4317,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -4967,7 +4974,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -5579,7 +5587,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -6284,7 +6293,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,
@@ -7023,7 +7033,8 @@
         "resume_for_any_session": true,
         "resume_for_pr_news": true,
         "resume_for_sessions_it_started": true,
-        "show_started": false
+        "show_started": false,
+        "when_bot_signed_out": "move"
       },
       "showKeys": false,
       "showStarted": false,

@@ -8185,6 +8185,10 @@ show_started: boolean,
  */
 agent_move: AgentMove, 
 /**
+ * What a bot does whose session stopped because its account is signed out (bots/switch.rs).
+ */
+when_bot_signed_out: WhenBotSignedOut, 
+/**
  * Environment variables for every session Codealong starts or resumes on a command line,
  * `[sessions.env]`: in the shell a terminal or tmux start types into, and, for Claude Code's
  * background service (whose jobs keep the service's own environment), as `--settings`'
@@ -8561,7 +8565,12 @@ said: string,
  * Codealong on its Mac tells it to carry on once its account reads signed in again
  * (config.toml's `[sessions] continue_after_sign_in`).
  */
-continues?: boolean, };
+continues?: boolean, 
+/**
+ * When the latest read of its account that found it signed out began, where that was after
+ * the turn ended: the account itself is signed out, not only the one request turned down.
+ */
+readOut?: number, };
 
 export type Since = { 
 /**
@@ -10095,6 +10104,8 @@ place: string,
 escalates?: boolean, };
 
 export type Way = { "kind": "typed", app: string, } | { "kind": "background" } | { "kind": "message" } | { "kind": "resume", app: string, } | { "kind": "claude-app" } | { "kind": "codex-app" } | { "kind": "opencode" } | { "kind": "antigravity" } | { "kind": "cursor" } | { "kind": "aside" };
+
+export type WhenBotSignedOut = "move" | "ask";
 
 export type WhenLimited = "suggest" | "move";
 

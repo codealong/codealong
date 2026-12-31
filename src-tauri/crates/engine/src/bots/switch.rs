@@ -15,18 +15,27 @@
 //! boundary group (`moves_itself`), and its conversation says so (`moved_itself_note`). With
 //! nowhere like that to go it's still asked.
 //!
+//! An account signed out stops a bot's session as well, and nothing goes on there until somebody
+//! signs in: one stayed on such an account for five hours, woken about 15 times. So once the
+//! account itself reads signed out (`signed_out_since`, agentmove.rs `leave_signed_out`), the
+//! session moves itself the same way, without asking first and whether or not you're there (asked
+//! 2026-12-31: "Yes lets automatically move (or maybe have it be a settings)"; `[sessions]
+//! when_bot_signed_out = "ask"` asks you first). It's asked too where the only move there is needs
+//! your yes, one to another harness say; with nowhere in its group to go it stays, and carries on
+//! once the account is signed in again (`off_signed_out`).
+//!
 //! A bot on one account has no group to move in, but you can move its session yourself. Its next
 //! session (one taking over from a session grown full, or started afresh) then goes on where you
-//! moved it while its own account is out, rather than back to one that would refuse its first turn
-//! (`moved_on`).
+//! moved it while its own account is out (at a limit, or signed out), rather than back to one that
+//! would refuse its first turn (`moved_on`).
 
 use std::borrow::Cow;
 use std::path::Path;
 
 use crate::agentmove::{self, MoveRequest};
 use crate::archived::ArchivedIndex;
-use crate::config::{self, AccountCfg, Config};
-use crate::model::{Board, Session, Status};
+use crate::config::{self, AccountCfg, Config, WhenBotSignedOut};
+use crate::model::{Board, Session, SignedOut, Status};
 use crate::schedules::Schedule;
 
 use super::Bot;
@@ -81,8 +90,71 @@ pub fn proposals(board: &Board, cfg: &Config, now: i64, asked: impl Fn(&str) -> 
         .collect()
 }
 
-/// How long a move put to you for a bot's session at a usage limit waits for your answer, while
-/// nobody's at this machine, before the bot makes it by itself (`moves_itself`).
+/// The sign-in that stopped session `s`, where its account itself is signed out, with when the
+/// read that found it so began. A refusal alone isn't that: most often the harness's renewal of
+/// the sign-in lost a race with another process's, and the next read goes through (reconnect.rs).
+/// So it takes a read that began after the turn ended and found the account signed out, which is
+/// still the latest word on it; agentmove.rs `leave_signed_out` has it read once more before
+/// anything moves. None once the refusal is a day old, as nothing carries a session on after that.
+pub fn signed_out_since<'a>(board: &Board, s: &'a Session, now: i64) -> Option<(&'a SignedOut, i64)> {
+    let out = s.signed_out.as_ref()?;
+    let began = out.read_out.filter(|began| *began > out.at)?;
+    let signed_out = board.usage.iter().any(|u| u.account == s.account && u.needs_sign_in);
+    (signed_out && !s.archived && now - out.at <= crate::reconnect::MAX_AGE_MS).then_some((out, began))
+}
+
+/// Whether what a move of session `key` off its signed-out account is for still stands: it's
+/// stopped on the refusal at `at`, no turn of its has begun since, and its account hasn't read
+/// signed in since, when it's told to carry on where it is instead (reconnect.rs). A read that
+/// couldn't say (offline, turned away for coming too often) changes nothing.
+pub fn still_signed_out(board: &Board, key: &str, at: i64) -> bool {
+    board.session(key).is_some_and(|(_, s)| !s.archived && s.signed_out.as_ref().is_some_and(|o| o.at == at) && !crate::reconnect::signed_in_since(&board.usage, &s.account, at))
+}
+
+/// What a bot's session stopped by its account's sign-in is told as it goes on under another
+/// account, as start.rs `GO_ON` is after a usage limit.
+pub const GO_ON_SIGNED_OUT: &str = "Your last turn ended when your account's sign-in was turned down, and this conversation has moved to another account that's signed in. Carry on where you left off.";
+
+/// A move of a bot's session off the account that's signed out (`off_signed_out`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Off {
+    /// Its bot makes it by itself.
+    Itself(MoveRequest),
+    /// You're asked first.
+    Ask(MoveRequest),
+}
+
+/// Where `item`'s session goes as its account is signed out, which its caller has made sure of
+/// (`signed_out_since`): by itself (`[sessions] when_bot_signed_out`, unless it says to ask) to the
+/// account of its group that a bot left unanswered at a usage limit would go to by itself
+/// (`moves_itself`): with room, where the whole conversation goes, skipping no permission prompt
+/// its session has, on its own side of any boundary group, and not for a session kept out of
+/// automatic moves. Nor back to `left`, an account it only just moved itself off as it was signed
+/// out: two that take turns at it would pass the bot back and forth. Where only another move is
+/// there, you're asked, as at a usage limit; None with nowhere in its group to go, and while it's
+/// at work.
+pub fn off_signed_out(board: &Board, cfg: &Config, item: &super::Item, now: i64, left: Option<&str>, qualifies: impl Fn(&AccountCfg) -> bool) -> Option<Off> {
+    let key = item.session.as_deref()?;
+    let (_, s) = board.session(key)?;
+    let out = s.signed_out.as_ref()?;
+    if s.archived || s.status == Status::Working {
+        return None;
+    }
+    let to = |alone: bool, not: Option<&str>| elsewhere(board, cfg, item, s, now, alone, not, &qualifies).map(|m| as_signed_out(m, out.at));
+    let itself = cfg.sessions.when_bot_signed_out == WhenBotSignedOut::Move && !board.automation_blocked(key);
+    itself.then(|| to(true, left)).flatten().map(Off::Itself).or_else(|| to(false, None).map(Off::Ask))
+}
+
+/// `req`, a move among `among`, as one made because its account is signed out, which stopped its
+/// session's turn at `at`.
+fn as_signed_out((req, among): (MoveRequest, String), at: i64) -> MoveRequest {
+    let why = Some(format!("{} is signed out, and {} has room, in {among}", req.source_account, req.target_account));
+    MoveRequest { why, signed_out: Some(at), ..req }
+}
+
+/// How long a move put to you for a bot's session at a usage limit, or on an account signed out,
+/// waits for your answer, while nobody's at this machine, before the bot makes it by itself
+/// (`moves_itself`).
 pub const UNANSWERED_MS: i64 = 30 * 60_000;
 
 /// The moves bots make by themselves now, as you said they should at night (asked 2026-12-11:
@@ -105,21 +177,27 @@ pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[
         .filter(|(req, _)| !board.session(&req.session).is_some_and(|(_, s)| crate::limits::would_end_work(s)))
         .filter_map(|(req, _)| {
             let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()))?;
-            let fresh = propose(board, cfg, item, now, true, &qualifies)?;
+            let fresh = match req.signed_out {
+                Some(at) => {
+                    let (_, s) = board.session(&req.session).filter(|(_, s)| s.status != Status::Working && still_signed_out(board, &s.key, at))?;
+                    as_signed_out(elsewhere(board, cfg, item, s, now, true, None, &qualifies)?, at)
+                }
+                None => propose(board, cfg, item, now, true, &qualifies)?,
+            };
             (fresh.native && !fresh.escalates).then(|| (req.id.clone(), fresh))
         })
         .collect()
 }
 
-/// What the bot's conversation says once it has moved itself (`moves_itself`), `req` being the
-/// move it made: from which account to which, and why, for you to read when you're back.
-pub fn moved_itself_note(req: &MoveRequest) -> String {
+/// What the bot's conversation says once it has moved itself, `req` being the move it made: from
+/// which account to which, and why, for you to read when you're back. `unanswered` for one put to
+/// you first (`moves_itself`), rather than made unasked as its account was signed out
+/// (`off_signed_out`).
+pub fn moved_itself_note(req: &MoveRequest, unanswered: bool) -> String {
     let minutes = UNANSWERED_MS / 60_000;
+    let alone = if unanswered { format!(", as nobody answered for {minutes} minutes and this machine was locked") } else { String::new() };
     let why = req.why.as_deref().map(|w| format!(": {w}")).unwrap_or_default();
-    format!(
-        "Moved itself from {} to {}, as nobody answered for {minutes} minutes and this machine was locked{why}. What was sent to it while it waited goes to it there.",
-        req.source_account, req.target_account
-    )
+    format!("Moved itself from {} to {}{alone}{why}. What was sent to it while it waited goes to it there.", req.source_account, req.target_account)
 }
 
 /// Whether account `a` has room for a session on `model` now: no usage limit refuses it
@@ -174,10 +252,7 @@ pub fn start_on<'a>(board: &Board, cfg: &Config, named: &'a str, last: Option<&'
 }
 
 /// The move for `item`'s session, if a usage limit stopped it and its group has an account with
-/// room. `alone` is for a move nobody confirms (`moves_itself`): only where the whole conversation
-/// goes, no permission prompt its session has is skipped, and on its own side of any boundary
-/// group, each account weighed before its group picks one, so one that doesn't fit never stands in
-/// for one that does.
+/// room (`elsewhere`). `alone` is for a move nobody confirms (`moves_itself`).
 fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: bool, qualifies: &impl Fn(&AccountCfg) -> bool) -> Option<MoveRequest> {
     let key = item.session.as_deref()?;
     let (_, s) = board.session(key)?;
@@ -185,6 +260,24 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
     if limit.resets_at.is_some_and(|at| at <= now) || s.archived || s.status == Status::Working {
         return None;
     }
+    let (mut req, among) = elsewhere(board, cfg, item, s, now, alone, None, qualifies)?;
+    let noun = crate::exhausted::limit_noun(limit.meter.as_deref());
+    let lifts = limit.resets_at.map(|at| format!(", which lifts in {}", crate::exhausted::in_words(at - now))).unwrap_or_default();
+    req.until = limit.resets_at;
+    req.why = Some(format!("{} is at its {noun}{lifts}, and {} has room, in {among}", req.source_account, req.target_account));
+    Some(req)
+}
+
+/// The move that takes `item`'s session `s` off its account, to one of its group with room that the
+/// group would start on now, but for `not`, its own harness first, with the group in words ("the
+/// group schedules"). Its caller says why (`MoveRequest::why`). `alone` is for a move nobody
+/// confirms: only where the whole conversation goes, no permission prompt its session has is
+/// skipped, and on its own side of any boundary group, each account weighed before its group picks
+/// one, so one that doesn't fit never stands in for one that does. Which side its own account is
+/// on goes by the boundary that lists it, whatever its sign-in says now: signed out it doesn't
+/// qualify, and its session still never leaves by itself.
+#[allow(clippy::too_many_arguments)]
+fn elsewhere(board: &Board, cfg: &Config, item: &super::Item, s: &Session, now: i64, alone: bool, not: Option<&str>, qualifies: &impl Fn(&AccountCfg) -> bool) -> Option<(MoveRequest, String)> {
     let bot = &item.bot;
     let source = cfg.accounts.iter().find(|a| a.name == s.account)?;
     let project = item.project.as_deref();
@@ -199,6 +292,7 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
     };
     let fits = |a: &AccountCfg, same: bool| {
         a.name != source.name
+            && not != Some(a.name.as_str())
             && (!same || a.harness == source.harness)
             && roomy(a, bot.model.as_deref())
             && in_group(cfg, bot, project, &a.name)
@@ -217,7 +311,7 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
     let (id, _) = agentmove::new_id();
     let mut req = MoveRequest {
         id,
-        session: key.to_string(),
+        session: s.key.clone(),
         source_account: source.name.clone(),
         target_account: target.name.clone(),
         target_harness,
@@ -227,16 +321,12 @@ fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: boo
         native,
         needs_confirm: true,
         at: now,
-        until: limit.resets_at,
         ..MoveRequest::default()
     };
     let place = agentmove::resolved_place(s, target, &req, native);
     req.escalates = agentmove::escalates_to(s, source, target, Path::new(&s.cwd), place);
     let among = if group == "auto" { "Auto".to_string() } else { format!("the group {group}") };
-    let noun = crate::exhausted::limit_noun(limit.meter.as_deref());
-    let lifts = limit.resets_at.map(|at| format!(", which lifts in {}", crate::exhausted::in_words(at - now))).unwrap_or_default();
-    req.why = Some(format!("{} is at its {noun}{lifts}, and {} has room, in {among}", source.name, target.name));
-    Some(req)
+    Some((req, among))
 }
 
 #[cfg(test)]
@@ -384,6 +474,13 @@ mod tests {
         assert_eq!(on(&capped, Some("claude3")), "claude3", "its own past its buffer");
         capped.usage.push(usage("claude3", 99.0));
         assert_eq!(on(&capped, Some("claude3")), "claude2", "out where it was moved too");
+        // Signed out counts as out too, wherever it is.
+        let mut signed_out = lifted.clone();
+        signed_out.usage = vec![crate::model::Usage { needs_sign_in: true, meters: Vec::new(), ..usage("claude2", 0.0) }];
+        assert_eq!(on(&signed_out, Some("claude3")), "claude3", "its own is signed out");
+        assert_eq!(on(&signed_out, Some("claude2")), "claude2", "nowhere else to go");
+        signed_out.usage.push(crate::model::Usage { needs_sign_in: true, meters: Vec::new(), ..usage("claude3", 0.0) });
+        assert_eq!(on(&signed_out, Some("claude3")), "claude2", "signed out where it was moved too");
         assert_eq!(start_on(&out, &cfg, "schedules", Some("claude3"), None, &[], NOW), "schedules");
         assert_eq!(start_on(&out, &cfg, "auto", Some("claude3"), None, &[], NOW), "auto");
     }
@@ -469,7 +566,7 @@ mod tests {
         assert_eq!((id.as_str(), r.session.as_str(), r.source_account.as_str(), r.target_account.as_str()), (asked[0].0.id.as_str(), "claude:claude2:s", "claude2", "claude3"));
         let why = r.why.as_deref().unwrap_or_default();
         assert!(why.starts_with("claude2 is at its ") && why.contains("claude3 has room, in the group schedules"), "{why}");
-        let note = moved_itself_note(r);
+        let note = moved_itself_note(r, true);
         assert!(note.starts_with("Moved itself from claude2 to claude3, as nobody answered for 30 minutes and this machine was locked: claude2 is at its "), "{note}");
         assert!(note.ends_with("What was sent to it while it waited goes to it there."), "{note}");
         assert!(made(&cfg, &board, &asked, later - 1, true).is_empty(), "not sooner");
@@ -585,6 +682,157 @@ mod tests {
         let meter = crate::model::Meter { key: "session".into(), label: "session".into(), window: "session".into(), percent: 99.0, resets_at: None, severity: crate::model::Severity::Normal, model: None };
         capped.usage = vec![crate::model::Usage { account: "claude3".into(), harness: Harness::Claude, plan: None, meters: vec![meter], as_of: Some(NOW), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None }];
         assert!(made(&cfg, &capped, &asked, NOW + UNANSWERED_MS, true).is_empty());
+    }
+
+    /// `account`'s usage as last read, signed in or not.
+    fn read(account: &str, signed_in: bool) -> crate::model::Usage {
+        crate::model::Usage { account: account.into(), harness: Harness::Claude, plan: None, meters: Vec::new(), as_of: signed_in.then_some(NOW), error: None, needs_sign_in: !signed_in, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None }
+    }
+
+    /// A bot on `account` whose session `claude:claude2:s` was refused for its sign-in 10 minutes
+    /// ago, and whose account has read signed out since.
+    fn signed_out(account: &str) -> Board {
+        let mut b = board(account, NOW - 600_000);
+        let s = &mut b.lanes[0].sessions[0];
+        (s.limit, s.status) = (None, Status::Unread);
+        s.signed_out = Some(SignedOut { at: NOW - 600_000, said: "OAuth token revoked · Please run /login".into(), read_out: Some(NOW - 300_000), ..Default::default() });
+        b.usage = vec![read("claude2", false)];
+        b
+    }
+
+    fn off(cfg: &Config, board: &Board) -> Option<Off> {
+        off_signed_out(board, cfg, &board.bots[0], NOW, None, |_| true)
+    }
+
+    /// Where it goes by itself, and where you're asked about.
+    fn itself(o: Option<Off>) -> Option<String> {
+        match o {
+            Some(Off::Itself(r)) => Some(r.target_account),
+            _ => None,
+        }
+    }
+    fn asks(o: Option<Off>) -> Option<(String, bool)> {
+        match o {
+            Some(Off::Ask(r)) => Some((r.target_account, r.escalates)),
+            _ => None,
+        }
+    }
+
+    /// A refusal alone doesn't say its account is signed out: most often the sign-in was renewed as
+    /// it was refused. It takes a read that began after the turn ended, which is still the last word
+    /// on the account.
+    #[test]
+    fn an_account_is_signed_out_only_once_a_read_after_the_refused_turn_says_so() {
+        let b = signed_out("schedules");
+        let since = |b: &Board, now: i64| signed_out_since(b, &b.lanes[0].sessions[0], now).map(|(o, began)| (o.at, began));
+        assert_eq!(since(&b, NOW), Some((NOW - 600_000, NOW - 300_000)));
+        let mut unread = b.clone();
+        unread.lanes[0].sessions[0].signed_out.as_mut().unwrap().read_out = None;
+        assert_eq!(since(&unread, NOW), None, "its account reads signed out, but wasn't read since");
+        let mut before = b.clone();
+        before.lanes[0].sessions[0].signed_out.as_mut().unwrap().read_out = Some(NOW - 600_000);
+        assert_eq!(since(&before, NOW), None, "that read had begun as the turn ended");
+        let mut back = b.clone();
+        back.usage = vec![read("claude2", true)];
+        assert_eq!(since(&back, NOW), None, "it's signed in again");
+        assert_eq!(since(&b, NOW + crate::reconnect::MAX_AGE_MS), None, "a day old");
+        // What it was for stands until the account reads signed in, or its session goes on; a read
+        // that couldn't say changes nothing.
+        let key = "claude:claude2:s";
+        assert!(still_signed_out(&b, key, NOW - 600_000) && !still_signed_out(&back, key, NOW - 600_000));
+        assert!(!still_signed_out(&b, key, NOW - 700_000), "it was for an earlier refusal");
+        let mut offline = b.clone();
+        offline.usage = vec![crate::model::Usage { needs_sign_in: false, error: Some("Couldn't read usage: offline".into()), as_of: None, ..read("claude2", true) }];
+        assert!(still_signed_out(&offline, key, NOW - 600_000));
+        let mut went_on = b.clone();
+        went_on.lanes[0].sessions[0].signed_out = None;
+        assert!(!still_signed_out(&went_on, key, NOW - 600_000));
+    }
+
+    /// Its account signed out, a bot moves itself to another account of its group, unasked, and its
+    /// conversation says from where to where and why. A usage limit on it is still only proposed.
+    #[test]
+    fn a_bot_on_a_signed_out_account_moves_itself_within_its_group() {
+        let (cfg, b) = (cfg(), signed_out("schedules"));
+        let Some(Off::Itself(r)) = off(&cfg, &b) else { panic!("it moves itself") };
+        assert_eq!((r.session.as_str(), r.source_account.as_str(), r.target_account.as_str(), r.signed_out, r.until), ("claude:claude2:s", "claude2", "claude3", Some(NOW - 600_000), None));
+        assert!(r.native && !r.escalates);
+        assert_eq!(moved_itself_note(&r, false), "Moved itself from claude2 to claude3: claude2 is signed out, and claude3 has room, in the group schedules. What was sent to it while it waited goes to it there.");
+        assert!(proposed(&cfg, &b, false, None).is_empty(), "no limit stopped it");
+        assert_eq!(itself(off(&cfg, &signed_out(""))).as_deref(), Some("claude"), "Auto's group: every account");
+        // At work, or put away, it stays.
+        for change in [|s: &mut Session| s.status = Status::Working, |s: &mut Session| s.archived = true, |s: &mut Session| s.signed_out = None] {
+            let mut b = b.clone();
+            change(&mut b.lanes[0].sessions[0]);
+            assert_eq!(off(&cfg, &b), None);
+        }
+        // Nowhere in its group to go: it stays, and carries on once the account is signed in.
+        assert_eq!((off(&cfg, &signed_out("lone")), off(&cfg, &signed_out("claude2"))), (None, None));
+        let mut all_out = b.clone();
+        all_out.usage.extend([read("claude3", false), read("codex", false)]);
+        assert_eq!(off(&cfg, &all_out), None);
+    }
+
+    /// Where the only move there is needs your yes, you're asked, as at a usage limit: to another
+    /// harness, to an account that skips permission prompts, for a session kept out of automatic
+    /// moves, back to the account it just left as signed out, or whenever config.toml says to ask.
+    #[test]
+    fn a_bot_on_a_signed_out_account_asks_where_only_another_move_is_there() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let (mut cfg, b) = (cfg(), signed_out("schedules"));
+        let mut other_harness = b.clone();
+        other_harness.usage.push(read("claude3", false));
+        assert_eq!(asks(off(&cfg, &other_harness)), Some(("codex".into(), false)));
+        let mut flagged = b.clone();
+        flagged.lanes[0].sessions[0].flagged = true;
+        assert_eq!(asks(off(&cfg, &flagged)), Some(("claude3".into(), false)));
+        assert_eq!(asks(off_signed_out(&b, &cfg, &b.bots[0], NOW, Some("claude3"), |_| true)), Some(("claude3".into(), false)), "it just left claude3");
+        let asking = Config { sessions: crate::config::SessionsCfg { when_bot_signed_out: WhenBotSignedOut::Ask, ..Default::default() }, ..cfg.clone() };
+        assert_eq!(asks(off(&asking, &b)), Some(("claude3".into(), false)));
+        // One that skips prompts is asked about only with no other to go to by itself.
+        cfg.accounts[2].command = Some("claude --dangerously-skip-permissions".into());
+        cfg.accounts.push(account("claude4", "claude"));
+        assert_eq!(asks(off(&cfg, &b)), Some(("claude3".into(), true)));
+        cfg.routing.groups[0].members.push(member("claude4"));
+        assert_eq!(itself(off(&cfg, &b)).as_deref(), Some("claude4"));
+        // Asked and left unanswered with nobody here, it moves itself as at a limit, while it's
+        // still signed out.
+        let Some(Off::Ask(req)) = off(&asking, &b) else { panic!("it asks") };
+        let waiting = [(req, NOW)];
+        assert_eq!(made(&asking, &b, &waiting, NOW + UNANSWERED_MS, true), vec!["claude3"]);
+        assert!(made(&asking, &b, &waiting, NOW + UNANSWERED_MS, false).is_empty(), "not while you're here");
+        let mut back = b.clone();
+        back.usage = vec![read("claude2", true)];
+        assert!(made(&asking, &back, &waiting, NOW + UNANSWERED_MS, true).is_empty());
+    }
+
+    /// Signed out, an account no longer qualifies for its boundary group, whose members do by their
+    /// sign-in. What its session said is kept inside all the same: it moves itself, or is asked
+    /// about, only to another member that qualifies, and with none it stays, whoever outside has
+    /// room. Nor does one outside take itself in.
+    #[test]
+    fn being_signed_out_never_lets_a_bot_out_of_its_boundary() {
+        let boundary = |accounts: &[&str]| vec![crate::config::BoundaryCfg { name: "vault".into(), accounts: accounts.iter().map(|a| a.to_string()).collect(), ..Default::default() }];
+        let mut cfg = cfg();
+        // Its group has claude3, inside with it, and claude and codex, outside.
+        cfg.routing.groups[0].members.insert(0, GroupMemberCfg { account: "claude".into(), model: String::new(), effort: String::new() });
+        cfg.boundaries = boundary(&["claude2", "claude3"]);
+        assert!(cfg.boundaries[0].require_commercial, "membership goes by the sign-in");
+        let sign_in = |a: &str, ok: bool| crate::signin::SignIn { account: a.into(), commercial: true, verified: ok, ..Default::default() };
+        let on = |cfg: &Config, inside: bool| {
+            let b = Board { sign_ins: vec![sign_in("claude2", false), sign_in("claude3", inside)], ..signed_out("schedules") };
+            assert!(!b.sign_ins[0].qualifies(), "signed out, it doesn't qualify");
+            off_signed_out(&b, cfg, &b.bots[0], NOW, None, |a| crate::start::qualifies_on(Some(&b), a, NOW))
+        };
+        assert_eq!(itself(on(&cfg, true)).as_deref(), Some("claude3"));
+        assert_eq!(on(&cfg, false), None, "the other inside is signed out too: it stays, unasked");
+        // The bot's group naming the boundary itself comes to the same.
+        cfg.boundaries[0].name = "schedules".into();
+        assert_eq!((itself(on(&cfg, true)).as_deref(), on(&cfg, false)), (Some("claude3"), None));
+        // Outside, with the only other Claude account of its group inside: that takes your yes.
+        cfg.routing.groups[0].members.retain(|m| m.account != "claude");
+        cfg.boundaries = boundary(&["claude3"]);
+        assert_eq!(asks(on(&cfg, true)), Some(("claude3".into(), false)));
     }
 
     /// A bot's group: its routing group's members, every account where it names none; Auto's for a

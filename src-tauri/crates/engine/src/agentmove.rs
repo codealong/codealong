@@ -19,6 +19,12 @@
 //! once denied isn't asked again until its account is refused again (`Queue::declined`). Left
 //! unanswered while nobody's at this machine, the bot makes it by itself (`night_moves`, by
 //! bots/switch.rs `moves_itself`).
+//!
+//! One whose account is signed out moves itself without being asked first, unless config.toml says
+//! to ask (bots/switch.rs `off_signed_out`), once two reads of the account say so: the first the
+//! engine's, begun after the refused turn ended (`leave_signed_out`), and one of its own at least
+//! `SETTLES_MS` later, straight before it goes (`look_again`). From the first on, what's sent to
+//! its bot waits, to go to it where it goes on (`Queue::holds`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -29,6 +35,7 @@ use std::time::Duration;
 use anyhow::{bail, Result};
 use codealong_peer::api;
 
+use crate::bots::switch::{self, Off};
 use crate::config::{AccountCfg, AgentMove, Config};
 use crate::engine::{Handle, Trouble};
 use crate::harness::{adapter, of, Ctx};
@@ -43,6 +50,13 @@ const PREFIX: &str = "move-";
 const TURN_WAIT_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long an unanswered confirmation card stays on a session before expiring.
 const CONFIRM_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long after the read that found a bot's account signed out it's read once more, before the
+/// bot moves off it or you're asked to have it. A renewal that lost a race is renewed within half
+/// a minute by the process that won it, and a read can fail alone (a keychain that didn't answer
+/// in time): neither lasts this long, and the read itself is up to five minutes behind the turn.
+const SETTLES_MS: i64 = 2 * 60_000;
+/// How long after a bot moved itself off a signed-out account it doesn't move itself back there.
+const JUST_LEFT_MS: i64 = 60 * 60_000;
 /// How often the background clock checks between published boards.
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 
@@ -305,9 +319,12 @@ pub struct MoveRequest {
     pub native: bool,
     pub needs_confirm: bool,
     pub at: i64,
-    /// Why Codealong proposes it, said after where it goes: a bot's account at its usage limit
-    /// (bots/switch.rs), which only such a move has.
+    /// Why Codealong proposes it, said after where it goes: a bot's account at its usage limit, or
+    /// signed out (bots/switch.rs), which only such a move has.
     pub why: Option<String>,
+    /// When the turn ended that its account's sign-in stopped, for one made or proposed because
+    /// that account is signed out: it stands while that does (bots/switch.rs `still_signed_out`).
+    pub signed_out: Option<i64>,
     /// When it lapses unanswered: as the limit it's proposed for lifts, where that's known.
     pub until: Option<i64>,
 }
@@ -350,8 +367,14 @@ impl MoveRequest {
 enum Phase {
     WaitingTurn,
     Confirming { ready_at: i64 },
-    /// Left unanswered, its bot is making it (bots/switch.rs `moves_itself`): it isn't put to you
-    /// meanwhile, nor proposed again, and goes back to you if it doesn't go (`Queue::put_back`).
+    /// Its bot's account read signed out at `read` (when that read began), and is read once more
+    /// `SETTLES_MS` later, before the bot moves itself or you're asked (`leave_signed_out`).
+    Settling { read: i64 },
+    /// That second read is out (`look_again`).
+    Looking,
+    /// Left unanswered, or off a signed-out account, its bot is making it (bots/switch.rs
+    /// `moves_itself`, `off_signed_out`): it isn't put to you meanwhile, nor proposed again, and
+    /// goes to you if it doesn't go (`Queue::put_back`).
     Making { ready_at: i64 },
 }
 
@@ -374,12 +397,17 @@ pub struct TickResult {
 #[derive(Debug, Default)]
 pub struct Queue {
     entries: HashMap<String, Entry>,
-    /// When you last turned down a move proposed for a session at a usage limit, by its key: not
-    /// asked again until its account is refused after that.
+    /// When you last turned down a move proposed for a session at a usage limit, or on an account
+    /// signed out, by its key: not asked again until its account is refused after that.
     declined: HashMap<String, i64>,
     /// The moves proposed at a usage limit that their bots tried to make by themselves, by id: one
     /// that didn't go is put to you again, and left to you.
     tried: HashSet<String>,
+    /// When a second read of a session's account last didn't find it signed out after all, by the
+    /// session's key: it takes a read since then to look again.
+    looked: HashMap<String, i64>,
+    /// The signed-out account each session moved itself off, and when, by the copy's key.
+    left: HashMap<String, (String, i64)>,
 }
 
 impl Queue {
@@ -437,10 +465,80 @@ impl Queue {
         Some((e.req.clone(), ready_at))
     }
 
-    /// Whether a move proposed at a usage limit holds `key`'s bot: it waits on you, or its bot is
-    /// making it.
+    /// Whether a move proposed at a usage limit, or off a signed-out account, holds `key`'s bot: it
+    /// waits on you, or its bot is making it or about to.
     pub fn holds(&self, key: &str) -> bool {
-        self.entries.get(key).is_some_and(|e| matches!(e.phase, Phase::Confirming { .. } | Phase::Making { .. }))
+        self.entries.get(key).is_some_and(|e| !matches!(e.phase, Phase::WaitingTurn))
+    }
+
+    /// Whether a move of `key` off its signed-out account is being decided or made now, so the
+    /// account signing in doesn't have the session told to carry on where it is (reconnect.rs):
+    /// two of it would go on.
+    pub fn leaving(&self, key: &str) -> bool {
+        self.entries.get(key).is_some_and(|e| e.req.signed_out.is_some() && matches!(e.phase, Phase::Looking | Phase::Making { .. }))
+    }
+
+    /// The account `key` only just moved itself off as it was signed out.
+    fn just_left(&self, key: &str, now: i64) -> Option<&str> {
+        self.left.get(key).filter(|(_, at)| now - at < JUST_LEFT_MS).map(|(account, _)| account.as_str())
+    }
+
+    /// Notes that the session `copy` is where one went as it moved itself off `account`, which was
+    /// signed out.
+    fn moved_off(&mut self, copy: &str, account: &str, now: i64) {
+        self.left.retain(|_, (_, at)| now - *at < JUST_LEFT_MS);
+        self.left.insert(copy.to_string(), (account.to_string(), now));
+    }
+
+    /// What a second read of the account of `key`'s session came to: it's signed out still
+    /// (`signed_out`), and the move that `off` finds now is its bot's to make, which comes back, or
+    /// is put to you; or it isn't, or couldn't be read, or nothing's left to move or nowhere to go,
+    /// and it stays. One whose turn left a command or agents running, which the move would end,
+    /// waits for them, and its account is read again then.
+    fn settle(&mut self, board: &Board, key: &str, signed_out: bool, now: i64, off: impl FnOnce(Option<&str>) -> Option<Off>) -> Option<MoveRequest> {
+        let e = self.entries.get(key).filter(|e| e.phase == Phase::Looking)?;
+        let at = e.req.signed_out?;
+        let left = self.just_left(key, now).map(String::from);
+        let stands = switch::still_signed_out(board, key, at);
+        self.entries.remove(key);
+        if !signed_out {
+            self.looked.retain(|_, at| now - *at < crate::util::DAY_MS);
+            self.looked.insert(key.to_string(), now);
+        }
+        if !signed_out || !stands {
+            return None;
+        }
+        match off(left.as_deref())? {
+            Off::Itself(req) if board.session(key).is_some_and(|(_, s)| crate::limits::would_end_work(s)) => {
+                self.entries.insert(key.to_string(), Entry { req, phase: Phase::Settling { read: now } });
+                None
+            }
+            Off::Itself(req) => {
+                self.tried.insert(req.id.clone());
+                self.entries.insert(key.to_string(), Entry { req: req.clone(), phase: Phase::Making { ready_at: now } });
+                Some(req)
+            }
+            Off::Ask(req) => {
+                self.hold_for_confirm(req, now);
+                None
+            }
+        }
+    }
+
+    /// When the read that found the account of `key`'s session signed out began, while its bot
+    /// waits to have it read once more.
+    fn settling(&self, key: &str) -> Option<i64> {
+        match self.entries.get(key)?.phase {
+            Phase::Settling { read } => Some(read),
+            _ => None,
+        }
+    }
+
+    /// Lets the move `id` that `key`'s bot was making go: its session stays where it is.
+    fn let_go(&mut self, key: &str, id: &str) {
+        if self.entries.get(key).is_some_and(|e| e.req.id == id) {
+            self.entries.remove(key);
+        }
     }
 
     /// Puts the move `id` its bot couldn't make for `key` back to you, as it was.
@@ -499,9 +597,17 @@ impl Queue {
                 }
                 // One its bot made stays till its session no longer waits on it, so it isn't
                 // proposed again meanwhile.
-                Phase::Confirming { .. } | Phase::Making { .. } => {
-                    // One proposed at a usage limit lapses as the limit lifts.
-                    let lifted = entry.req.why.is_some() && (entry.req.until.is_some_and(|until| until <= now) || s.limit.is_none());
+                Phase::Confirming { .. } | Phase::Making { .. } | Phase::Settling { .. } | Phase::Looking => {
+                    let lifted = match (entry.req.signed_out, &entry.phase) {
+                        // One off a signed-out account lapses as it's signed in again. Not while
+                        // the bot makes it: its session would be told to carry on where it is, and
+                        // go on in two places (`Queue::leaving`).
+                        (Some(at), Phase::Confirming { .. }) => !switch::still_signed_out(board, &key, at),
+                        (Some(at), Phase::Settling { .. }) => switch::signed_out_since(board, s, now).is_none_or(|(out, _)| out.at != at),
+                        (Some(_), _) => false,
+                        // One proposed at a usage limit lapses as the limit lifts.
+                        (None, _) => entry.req.why.is_some() && (entry.req.until.is_some_and(|until| until <= now) || s.limit.is_none()),
+                    };
                     if lifted || now - entry.req.at > CONFIRM_WAIT_MS {
                         self.entries.remove(&key);
                         out.board_changed = true;
@@ -517,7 +623,7 @@ impl Queue {
         let entry = self.entries.get(key)?;
         match entry.phase {
             Phase::Confirming { ready_at } => Some((entry.req.clone(), ready_at)),
-            Phase::WaitingTurn | Phase::Making { .. } => None,
+            _ => None,
         }
     }
 
@@ -558,6 +664,12 @@ pub fn pending_for(key: &str) -> Option<api::Pending> {
 /// to its bot waits meanwhile (bots/run.rs).
 pub fn holds(key: &str) -> bool {
     queue().lock().is_ok_and(|q| q.holds(key))
+}
+
+/// Whether a move of `key` off its signed-out account is being decided or made now
+/// (`Queue::leaving`).
+pub fn leaving(key: &str) -> bool {
+    queue().lock().is_ok_and(|q| q.leaving(key))
 }
 
 /// Takes a confirming request for `key` matching `id` when the user answers it.
@@ -740,18 +852,20 @@ pub fn tick(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
-    let (result, night) = {
+    let (result, night, looks) = {
         let mut q = queue.lock().map_err(|_| POISONED_MSG.to_string())?;
         // A bot's session whose account hit its limit is asked whether to move (bots/switch.rs).
         let proposed = propose_limit_moves(&mut q, board, now);
-        if q.is_empty() {
+        let mut result = q.tick(board, now);
+        // One whose account is signed out moves itself, once a second read says so too.
+        let looks = leave_signed_out(&mut q, board, now);
+        if q.is_empty() && !result.board_changed && result.auto_move.is_empty() {
             return Ok(());
         }
-        let mut result = q.tick(board, now);
         // Asked and left unanswered while nobody's here, the bot moves itself.
         let night = night_moves(&mut q, board, now, crate::launch::screen_locked);
         result.board_changed |= proposed || !night.is_empty();
-        (result, night)
+        (result, night, looks)
     };
     if result.board_changed {
         engine.hosted_changed();
@@ -762,9 +876,91 @@ pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now:
     }
     for n in night {
         let engine = engine.clone();
-        std::thread::spawn(move || make_night_move(&engine, n));
+        std::thread::spawn(move || make_own_move(&engine, n));
+    }
+    for key in looks {
+        look_again(engine, key);
     }
     Ok(())
+}
+
+/// Takes on the moves of bots' sessions off accounts that are signed out (bots/switch.rs
+/// `off_signed_out`), and says which sessions' accounts to read once more now (`look_again`).
+fn leave_signed_out(q: &mut Queue, board: &Board, now: i64) -> Vec<String> {
+    let stopped = |i: &crate::bots::Item| i.session.as_deref().and_then(|k| board.session(k)).is_some_and(|(_, s)| s.signed_out.is_some());
+    if !board.bots.iter().any(stopped) {
+        return Vec::new();
+    }
+    let Ok(cfg) = crate::config::current() else { return Vec::new() };
+    leave_signed_out_with(q, board, &cfg, &crate::origins::current(), now)
+}
+
+/// `leave_signed_out`, with the settings and the moves noted. A session whose account a read since
+/// its refused turn found signed out, and that has somewhere to go, is taken on, which has what's
+/// sent to its bot wait (`Queue::holds`): on that account it would only fail. Its account is read
+/// again once `SETTLES_MS` have gone by, and a command or agents the turn left running are done,
+/// where the bot is to move itself. Not one being moved already, one you turned down a move for
+/// since it was refused, nor one whose account a second read found signed in, until the engine's
+/// own next finds it out again.
+fn leave_signed_out_with(q: &mut Queue, board: &Board, cfg: &Config, origins: &crate::origins::Store, now: i64) -> Vec<String> {
+    let mut looks = Vec::new();
+    for item in &board.bots {
+        let Some((_, s)) = item.session.as_deref().and_then(|k| board.session(k)) else { continue };
+        let Some((out, began)) = switch::signed_out_since(board, s, now) else { continue };
+        let key = s.key.as_str();
+        let settled = q.settling(key).is_some_and(|read| now - read >= SETTLES_MS);
+        let spoken_for = || crate::placemove::moving(key) || origins.moving_out(key, now).is_some() || q.declined_at(key).is_some_and(|d| d >= out.at) || q.looked.get(key).is_some_and(|at| *at >= began);
+        if !settled && (q.has(key) || spoken_for()) {
+            continue;
+        }
+        match switch::off_signed_out(board, cfg, item, now, q.just_left(key, now), qualifies_on(board, now)) {
+            None => {
+                q.entries.remove(key);
+            }
+            Some(Off::Itself(_)) if settled && crate::limits::would_end_work(s) => {}
+            Some(Off::Itself(req) | Off::Ask(req)) => {
+                let phase = if settled { Phase::Looking } else { Phase::Settling { read: began } };
+                q.entries.insert(key.to_string(), Entry { req, phase });
+                if settled {
+                    looks.push(key.to_string());
+                }
+            }
+        }
+    }
+    looks
+}
+
+/// Reads the account of session `key` once more, off this thread, and moves its bot or asks you as
+/// that comes out (`Queue::settle`). It's the last word before the bot goes, made just then, so an
+/// account signed in since the engine's own read keeps its session.
+fn look_again(engine: &Handle, key: String) {
+    let account = engine.read(|b| b.session(&key).map(|(_, s)| s.account.clone())).unwrap_or_default();
+    let engine = engine.clone();
+    crate::throttle::background("codealong-signed-out", move || reads_signed_out(&account), move |found| looked(&engine, &key, found == Some(true)));
+}
+
+/// Whether a read of `account` made now finds it signed out, as the engine's own does
+/// (`Limits::read_usage`): one that fails otherwise doesn't say so.
+fn reads_signed_out(account: &str) -> bool {
+    let Ok(cfg) = crate::config::current() else { return false };
+    let Some(a) = cfg.accounts.iter().find(|a| a.name == account && !a.disabled) else { return false };
+    of(a).filter(|h| h.polls_usage(a)).is_some_and(|h| h.read_usage(a, now_ms()).needs_sign_in)
+}
+
+/// What a second read of the account of session `key` came to (`Queue::settle`).
+fn looked(engine: &Handle, key: &str, signed_out: bool) {
+    let (board, now) = (engine.board(), now_ms());
+    let cfg = crate::config::current().ok();
+    let off = |left: Option<&str>| {
+        let item = board.bots.iter().find(|i| i.session.as_deref() == Some(key))?;
+        switch::off_signed_out(&board, cfg.as_deref()?, item, now, left, qualifies_on(&board, now))
+    };
+    let made = queue().lock().ok().and_then(|mut q| q.settle(&board, key, signed_out, now, off));
+    engine.hosted_changed();
+    if let Some(req) = made {
+        let engine = engine.clone();
+        std::thread::spawn(move || make_own_move(&engine, OwnMove { asked: req.clone(), to: req, unanswered: false }));
+    }
 }
 
 /// Whether an account's sign-in qualifies for a boundary group now, as `board` says it.
@@ -799,15 +995,17 @@ fn propose_limit_moves_with(q: &mut Queue, board: &Board, cfg: &Config, origins:
 }
 
 /// A move a bot makes by itself: the one you were asked (`asked`), and the one it makes (`to`), to
-/// the account its group would start on now.
-struct NightMove {
+/// the account its group would start on now. One made unasked, off a signed-out account, is both,
+/// and not `unanswered`.
+struct OwnMove {
     asked: MoveRequest,
     to: MoveRequest,
+    unanswered: bool,
 }
 
 /// Takes from `q` the moves bots make by themselves now (bots/switch.rs `moves_itself`): those
 /// left unanswered long enough, with nobody at this machine now (`away`, asked only then).
-fn night_moves(q: &mut Queue, board: &Board, now: i64, away: impl FnOnce() -> bool) -> Vec<NightMove> {
+fn night_moves(q: &mut Queue, board: &Board, now: i64, away: impl FnOnce() -> bool) -> Vec<OwnMove> {
     let asked = q.unanswered(now - crate::bots::switch::UNANSWERED_MS);
     // The window server is asked only once a move has waited that long.
     if asked.is_empty() {
@@ -818,16 +1016,18 @@ fn night_moves(q: &mut Queue, board: &Board, now: i64, away: impl FnOnce() -> bo
     night_moves_with(q, board, &cfg, now, &asked, away)
 }
 
-fn night_moves_with(q: &mut Queue, board: &Board, cfg: &Config, now: i64, asked: &[(MoveRequest, i64)], away: bool) -> Vec<NightMove> {
+fn night_moves_with(q: &mut Queue, board: &Board, cfg: &Config, now: i64, asked: &[(MoveRequest, i64)], away: bool) -> Vec<OwnMove> {
     let moves = crate::bots::switch::moves_itself(board, cfg, now, away, asked, qualifies_on(board, now));
-    moves.into_iter().filter_map(|(id, to)| q.take_to_make(&to.session, &id).map(|(asked, _)| NightMove { asked, to })).collect()
+    moves.into_iter().filter_map(|(id, to)| q.take_to_make(&to.session, &id).map(|(asked, _)| OwnMove { asked, to, unanswered: true })).collect()
 }
 
-/// Makes a move a bot makes by itself (`night_moves`), checked again as Allow checks one (with its
-/// sign-ins asked afresh), and says so in its conversation; one that doesn't go is put back to
-/// you, with a notice saying why.
-fn make_night_move(engine: &Handle, n: NightMove) {
-    let NightMove { asked, to } = n;
+/// Makes a move a bot makes by itself (`night_moves`, `looked`), checked again as Allow checks one
+/// (with its sign-ins asked afresh), and says so in its conversation; one that doesn't go is put to
+/// you, with a notice saying why. One off a signed-out account that was signed in just now, or whose
+/// session is at work again, isn't made: it goes on where it is.
+fn make_own_move(engine: &Handle, n: OwnMove) {
+    let OwnMove { asked, to, unanswered } = n;
+    let asks = if unanswered { "it's still asking" } else { "it's asking you" };
     let board = engine.board();
     let title = board.session(&to.session).map(|(_, s)| s.title.clone()).unwrap_or_else(|| to.session.clone());
     let put_back = |why: String| {
@@ -845,7 +1045,14 @@ fn make_night_move(engine: &Handle, n: NightMove) {
     let now = now_ms();
     match revalidate_allow(&board, &cfg, &to, now, |t| crate::signin::current(t, now, crate::signin::Ask::IfStale).qualifies()) {
         Ok(()) => {}
-        Err(Revalidate::Refresh(_, why) | Revalidate::Reject(why)) => return put_back(format!("“{title}” didn't move itself to {}, so it's still asking: {why}", to.target_account)),
+        Err(Revalidate::Refresh(_, why) | Revalidate::Reject(why)) => return put_back(format!("“{title}” didn't move itself to {}, so {asks}: {why}", to.target_account)),
+    }
+    let stands = |at: i64| engine.read(|b| switch::still_signed_out(b, &to.session, at) && b.session(&to.session).is_some_and(|(_, s)| !crate::harness::turn_running(s) && !crate::acp::begun_a_turn(s)));
+    if to.signed_out.is_some_and(|at| !stands(at)) {
+        if let Ok(mut q) = queue().lock() {
+            q.let_go(&asked.session, &asked.id);
+        }
+        return engine.hosted_changed();
     }
     let bot = board.bots.iter().find(|i| i.session.as_deref() == Some(to.session.as_str())).map(|i| (i.bot.id.clone(), i.n));
     let params = crate::actions::params::Move { account: to.target_account.clone(), model: to.model.clone(), effort: to.effort.clone(), place: to.place, ..Default::default() };
@@ -853,13 +1060,19 @@ fn make_night_move(engine: &Handle, n: NightMove) {
         Ok(started) => {
             engine.went(Trouble::AgentMove, Ok(()));
             eprintln!("“{title}” moved itself to {}: {}", to.target_account, started.message.as_deref().unwrap_or("ok"));
+            if let (Some(copy), Some(_), Ok(mut q)) = (&started.key, to.signed_out, queue().lock()) {
+                q.moved_off(copy, &to.source_account, now_ms());
+            }
             let Some((id, n)) = bot else { return };
-            let note = crate::bots::voice::Entry { kind: crate::bots::voice::Kind::Post, at: now_ms(), text: crate::bots::switch::moved_itself_note(&to), session: to.session.clone(), n, ..Default::default() };
+            let note = crate::bots::voice::Entry { kind: crate::bots::voice::Kind::Post, at: now_ms(), text: switch::moved_itself_note(&to, unanswered), session: to.session.clone(), n, ..Default::default() };
             if let Err(e) = crate::bots::voice::append_in(&crate::config::support_dir(), &id, &[note]) {
                 eprintln!("codealong: couldn't note in a bot's conversation that it moved itself: {e:#}");
             }
         }
-        Err(e) => put_back(format!("“{title}” stopped at its usage limit, and moving itself to {} didn't work, so it's still asking: {e}", to.target_account)),
+        Err(e) => {
+            let stopped = if to.signed_out.is_some() { "stopped as its account is signed out" } else { "stopped at its usage limit" };
+            put_back(format!("“{title}” {stopped}, and moving itself to {} didn't work, so {asks}: {e}", to.target_account));
+        }
     }
 }
 
@@ -1226,6 +1439,158 @@ mod tests {
         assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &waits, NOW + 5 * 60_000) && !q.has(key));
         // It didn't go: it's asked again.
         assert!(propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW) && q.has(key));
+    }
+
+    const OUT: &str = "claude:claude:out";
+    const MIN: i64 = 60_000;
+
+    /// A bot's session `OUT`, refused for its sign-in at `at`, on an account last read at `read`
+    /// (when that read began), which found it signed out or not.
+    fn signed_out_board(at: i64, read: i64, out: bool) -> Board {
+        let mut s = session(OUT, Status::Unread);
+        s.signed_out = Some(crate::model::SignedOut { at, said: "OAuth token revoked · Please run /login".into(), read_out: (out && read > at).then_some(read), ..Default::default() });
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), account: "ops".into(), ..Default::default() };
+        let usage = Usage { needs_sign_in: out, as_of: (!out).then_some(read), meters: Vec::new(), ..claude_usage("claude", 0.0) };
+        Board { bots: vec![crate::bots::Item { bot, session: Some(OUT.into()), ..Default::default() }], usage: vec![usage], ..board_with(vec![s]) }
+    }
+
+    fn ops_group() -> Config {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), ..Default::default() };
+        let mut cfg = Config { accounts: vec![acct("claude", "claude"), acct("work", "claude")], ..Config::default() };
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "ops".into(), members: vec![member("claude"), member("work")], ..Default::default() }];
+        cfg
+    }
+
+    /// One look at `board`, as `tick_on` takes one: the sessions whose accounts are read again now.
+    fn look(q: &mut Queue, cfg: &Config, board: &Board, now: i64) -> Vec<String> {
+        q.tick(board, now);
+        leave_signed_out_with(q, board, cfg, &crate::origins::Store::default(), now)
+    }
+
+    /// What that second read, made at `now`, comes to: the account the bot moves itself to.
+    fn found(q: &mut Queue, cfg: &Config, board: &Board, signed_out: bool, now: i64) -> Option<MoveRequest> {
+        q.settle(board, OUT, signed_out, now, |left| switch::off_signed_out(board, cfg, &board.bots[0], now, left, |_| true))
+    }
+
+    /// A bot's session refused for its sign-in stays until the engine's next read of its account,
+    /// begun since, finds it signed out; what's sent to it waits from then. The account is read once
+    /// more two minutes on, and the bot moves itself, once, when that says so too.
+    #[test]
+    fn a_bot_leaves_a_signed_out_account_after_two_reads_of_it() {
+        let (cfg, mut q, at) = (ops_group(), Queue::default(), NOW);
+        // Refused, and read signed out before that alone: nothing yet, and what's sent goes to it.
+        assert!(look(&mut q, &cfg, &signed_out_board(at, at - MIN, true), NOW + MIN).is_empty() && !q.holds(OUT));
+        // Read since: it waits to be read again, and its bot's messages with it, no question up.
+        let read = at + 3 * MIN;
+        let board = signed_out_board(at, read, true);
+        assert!(look(&mut q, &cfg, &board, read).is_empty());
+        assert!(q.holds(OUT) && !q.leaving(OUT) && q.confirming_for(OUT).is_none());
+        assert!(look(&mut q, &cfg, &board, read + SETTLES_MS - 1).is_empty());
+        let due = read + SETTLES_MS;
+        assert_eq!(look(&mut q, &cfg, &board, due), [OUT]);
+        assert!(q.leaving(OUT) && look(&mut q, &cfg, &board, due + 1).is_empty(), "read once");
+        // Signed out still: the bot makes the move, once.
+        let made = found(&mut q, &cfg, &board, true, due).expect("it moves itself");
+        assert_eq!((made.target_account.as_str(), made.signed_out), ("work", Some(at)));
+        assert!(found(&mut q, &cfg, &board, true, due).is_none() && look(&mut q, &cfg, &board, due + 10 * MIN).is_empty());
+        // Signing in as it goes changes nothing: the move is still under way, and it isn't told to
+        // carry on where it was (reconnect.rs) until the move has put it away or was let go.
+        let signed_in = signed_out_board(at, due + 1, false);
+        assert!(look(&mut q, &cfg, &signed_in, due + 1).is_empty() && q.leaving(OUT) && q.holds(OUT));
+        let gone = Board { lanes: Vec::new(), ..signed_in };
+        look(&mut q, &cfg, &gone, due + 2);
+        assert!(q.is_empty() && !q.leaving(OUT));
+    }
+
+    /// One read that finds the account signed out moves nothing by itself: the engine's next one,
+    /// or the bot's own second one, finding it signed in lets its session carry on where it is. And
+    /// that second read isn't made again until the engine's own finds the account out once more.
+    #[test]
+    fn a_bot_stays_where_one_read_alone_found_its_account_signed_out() {
+        let (cfg, at, read) = (ops_group(), NOW, NOW + 3 * MIN);
+        let board = signed_out_board(at, read, true);
+        let mut q = Queue::default();
+        look(&mut q, &cfg, &board, read);
+        assert!(look(&mut q, &cfg, &signed_out_board(at, read + MIN, false), read + MIN).is_empty() && !q.holds(OUT), "signed in at the next read");
+        // The second read finds it signed in, or can't say.
+        look(&mut q, &cfg, &board, read);
+        let due = read + SETTLES_MS;
+        assert_eq!(look(&mut q, &cfg, &board, due), [OUT]);
+        assert!(found(&mut q, &cfg, &board, false, due).is_none() && !q.holds(OUT) && !q.leaving(OUT));
+        assert!(look(&mut q, &cfg, &board, due + 10 * MIN).is_empty() && !q.holds(OUT), "nothing new to go by");
+        look(&mut q, &cfg, &signed_out_board(at, due + MIN, true), due + MIN);
+        assert!(q.holds(OUT), "found out again");
+        // Refused again meanwhile (you sent it something), it's the read after that that counts.
+        let again = due + 2 * MIN;
+        assert!(look(&mut q, &cfg, &signed_out_board(again, due + MIN, true), due + 4 * MIN).is_empty() && !q.holds(OUT));
+        // The account signed in just before the second read came back: its session goes on there.
+        look(&mut q, &cfg, &signed_out_board(again, again + MIN, true), again + MIN);
+        assert_eq!(look(&mut q, &cfg, &signed_out_board(again, again + MIN, true), again + 4 * MIN), [OUT]);
+        assert!(found(&mut q, &cfg, &signed_out_board(again, again + 4 * MIN, false), true, again + 4 * MIN).is_none() && q.is_empty());
+    }
+
+    /// A command its refused turn left running isn't cut off by the move: it waits for that, its
+    /// account read again once it's done.
+    #[test]
+    fn a_bot_leaves_a_signed_out_account_only_once_its_turns_command_is_done() {
+        let (cfg, mut q, read) = (ops_group(), Queue::default(), NOW + 3 * MIN);
+        let board = signed_out_board(NOW, read, true);
+        let mut building = board.clone();
+        building.lanes[0].sessions[0].background = Some("npm run build".into());
+        look(&mut q, &cfg, &building, read);
+        let due = read + SETTLES_MS;
+        assert!(look(&mut q, &cfg, &building, due).is_empty() && q.holds(OUT));
+        assert_eq!(look(&mut q, &cfg, &board, due + MIN), [OUT]);
+        // One begun as its account was read again is waited for too.
+        assert!(found(&mut q, &cfg, &building, true, due + MIN).is_none() && q.holds(OUT) && !q.leaving(OUT));
+        assert_eq!(look(&mut q, &cfg, &board, due + 4 * MIN), [OUT]);
+        assert!(found(&mut q, &cfg, &board, true, due + 4 * MIN).is_some());
+    }
+
+    /// Set to ask, the bot asks you after the same two reads. The question lapses as the account
+    /// signs in; turned down, it isn't asked again until the account refuses a turn after that.
+    #[test]
+    fn a_bot_set_to_ask_asks_before_it_leaves_a_signed_out_account() {
+        let (mut cfg, read) = (ops_group(), NOW + 3 * MIN);
+        cfg.sessions.when_bot_signed_out = crate::config::WhenBotSignedOut::Ask;
+        let (board, due) = (signed_out_board(NOW, read, true), read + SETTLES_MS);
+        let ask = |q: &mut Queue| {
+            look(q, &cfg, &board, read);
+            assert!(q.confirming_for(OUT).is_none(), "not on one read");
+            assert_eq!(look(q, &cfg, &board, due), [OUT]);
+            assert!(found(q, &cfg, &board, true, due).is_none(), "it moves only on your word");
+            q.confirming_for(OUT).expect("you're asked").0
+        };
+        let mut q = Queue::default();
+        let asked = ask(&mut q);
+        assert_eq!(asked.label(), "Move to work (Claude Code): claude is signed out, and work has room, in the group ops");
+        assert!(q.holds(OUT) && !q.leaving(OUT));
+        look(&mut q, &cfg, &signed_out_board(NOW, due + MIN, false), due + MIN);
+        assert!(!q.holds(OUT), "signed in again");
+        let mut q = Queue::default();
+        let asked = ask(&mut q);
+        let denied = q.take(OUT, &asked.id).unwrap();
+        q.decline(&denied, due + MIN);
+        look(&mut q, &cfg, &signed_out_board(NOW, due + 5 * MIN, true), due + 5 * MIN);
+        assert!(!q.holds(OUT), "you said to leave it");
+        look(&mut q, &cfg, &signed_out_board(due + 6 * MIN, due + 8 * MIN, true), due + 8 * MIN);
+        assert!(q.holds(OUT), "refused again since");
+    }
+
+    /// Two accounts that take turns at being signed out don't pass a bot back and forth: within the
+    /// hour it asks before it goes back to the one it left.
+    #[test]
+    fn a_bot_asks_before_it_goes_back_to_an_account_it_just_left() {
+        let (cfg, read) = (ops_group(), NOW + 3 * MIN);
+        let (board, due) = (signed_out_board(NOW, read, true), read + SETTLES_MS);
+        for (left_at, itself) in [(due - 10 * MIN, false), (due - JUST_LEFT_MS, true)] {
+            let mut q = Queue::default();
+            q.moved_off(OUT, "work", left_at);
+            look(&mut q, &cfg, &board, read);
+            look(&mut q, &cfg, &board, due);
+            assert_eq!(found(&mut q, &cfg, &board, true, due).is_some(), itself);
+            assert_eq!(q.confirming_for(OUT).is_some(), !itself);
+        }
     }
 
     #[test]
@@ -1672,7 +2037,7 @@ mod tests {
         cfg.accounts = vec![acct("claude", "claude")];
 
         let (id, at) = new_id();
-        enqueue(MoveRequest { id: id.clone(), session: key.into(), source_account: "personal".into(), target_account: "work".into(), target_harness: "Claude Code".into(), model: None, effort: None, place: None, prompt: "Check Slack".into(), mcp: Some("Slack".into()), escalates: false, native: true, needs_confirm: true, at: at - 10_000, why: None, until: None });
+        enqueue(MoveRequest { id: id.clone(), session: key.into(), source_account: "personal".into(), target_account: "work".into(), target_harness: "Claude Code".into(), model: None, effort: None, place: None, prompt: "Check Slack".into(), mcp: Some("Slack".into()), escalates: false, native: true, needs_confirm: true, at: at - 10_000, why: None, until: None, signed_out: None });
         let mut ended = session(key, Status::Unread);
         ended.status_since = Some(at - 1_000);
         // Advance the request into confirming state without a refreshing engine first.
