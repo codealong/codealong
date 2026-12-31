@@ -22,7 +22,7 @@ use crate::calls::Ctx;
 use crate::engine::Handle;
 use crate::server::{self, Request, Status};
 use crate::util::words;
-use crate::{acp, actions, agentdone, agentmove, api, automate, autoreview, config, engine, experiments, helpers, hibernate, ledger, limits, listen, meetings, nudges, origins, os, outbox, peers, perf, reconnect, rerequest, reviewdone, schedules, search, send, side, store, terminal, terminals, util, views};
+use crate::{acp, actions, agentdone, agentmove, api, automate, autoreview, bots, config, engine, experiments, helpers, hibernate, ledger, limits, listen, meetings, nudges, origins, os, outbox, peers, perf, reconnect, rerequest, reviewdone, schedules, search, send, side, store, terminal, terminals, util, views};
 
 /// What the engine was built from (build.rs): a hash of the Rust that goes into it, so two builds
 /// that differ only in their windows have the same.
@@ -410,17 +410,23 @@ pub fn start() -> Result<Ctx, String> {
     // What a command you ran for a session printed goes to that session once it ends, as your
     // message: the `!` you ran it with is for the session to read it.
     {
-        let (board, asked, bots) = (engine.clone(), engine.clone(), engine.clone());
+        let (board, asked, bots, sessions) = (engine.clone(), engine.clone(), engine.clone(), engine.clone());
+        // The session it was for may have moved to another account, or been its bot's and gone on
+        // from, while the command ran.
+        let goes_to = move |key: &str| {
+            let (board, archived) = sessions.snapshot();
+            terminal::goes_to(&origins::current(), &board, &archived, key, util::now_ms())
+        };
         let tellable = move |key: &str| config::current().is_ok_and(|cfg| send::takes_unattended(&asked.board(), &cfg, key));
         // A bot's session takes nothing while its bot moves (bots/home.rs `report_hold`), and a
         // non-hosted session waiting at a prompt refuses sends until you answer (`report_hold_for`).
         let hold = move |key: &str, waited: Option<&str>| {
-            let (kept_by, waits_prompt) = bots.read(|b| (crate::bots::keeping(b, key).map(|bot| bot.id.clone()), terminal::session_waits_on_prompt(b, key)));
+            let (kept_by, waits_prompt) = bots.read(|b| (crate::bots::id_of_stand_in(key).or_else(|| crate::bots::keeping(b, key).map(|bot| bot.id.as_str())).map(String::from), terminal::session_waits_on_prompt(b, key)));
             terminal::report_hold_for(&config::support_dir(), kept_by, waits_prompt, waited)
         };
-        terminal::report_ended(move || board.read(|b| !b.loading), tellable, hold, move |run, text| {
+        terminal::report_ended(move || board.read(|b| !b.loading), goes_to, tellable, hold, move |run, to, text| {
             let command = util::one_line(&run.run.command, 60);
-            let told = tell_run(&engine, &peers, &run.run, text).map_err(|why| format!("What `{command}` printed didn't reach “{}”: {why} `codealong terminal read {}` has it.", run.run.session_title, run.run.id));
+            let told = tell_run(&engine, &peers, to, text).map_err(|why| format!("What `{command}` printed didn't reach “{}”: {why} `codealong terminal read {}` has it.", run.run.session_title, run.run.id));
             let went = told.is_ok();
             engine.went(engine::Trouble::TerminalRuns, told);
             went
@@ -942,18 +948,29 @@ fn run_lock(dir: &std::path::Path) -> Result<std::fs::File, String> {
 }
 
 /// Sends a session what a command you ran for it printed, as yours (terminal.rs `report_ended`):
-/// not to one that takes a message only pasted into its app (send.rs `pasted_only`).
-fn tell_run(engine: &Handle, peers: &peers::Peers, run: &terminal::Run, text: String) -> Result<(), String> {
+/// not to one that takes a message only pasted into its app (send.rs `pasted_only`). To a bot that
+/// keeps no session now, by its stand-in key (terminal.rs `goes_to`), as what you write to it goes.
+fn tell_run(engine: &Handle, peers: &peers::Peers, key: &str, text: String) -> Result<(), String> {
+    if let Some(bot) = bots::id_of_stand_in(key) {
+        return tell_bot_run(&config::support_dir(), &engine.board(), bot, &text);
+    }
     let cfg = config::current().map_err(words)?;
-    let way = send::way_in(&engine.board(), &cfg, &run.session).map_err(words)?;
+    let way = send::way_in(&engine.board(), &cfg, key).map_err(words)?;
     if way.as_ref().is_some_and(send::pasted_only) {
         return Err("it takes a message only pasted into its app, so it wasn't sent.".into());
     }
-    let sent = actions::run(engine, peers, api::SESSION_SEND, &run.session, actions::params::Send { text, ..Default::default() })?;
+    let sent = actions::run(engine, peers, api::SESSION_SEND, key, actions::params::Send { text, ..Default::default() })?;
     match sent.get("opened").and_then(serde_json::Value::as_bool) {
         Some(true) => Err("its app opened with it to paste, which nobody did.".into()),
         _ => Ok(()),
     }
+}
+
+/// Has the bot `id` take what a command you ran for an earlier session of its printed, with
+/// Codealong's data folder `support`: the session it starts next has it.
+fn tell_bot_run(support: &std::path::Path, board: &crate::model::Board, id: &str, text: &str) -> Result<(), String> {
+    let item = board.bots.iter().find(|b| b.bot.id == id).ok_or("its bot isn't here any more.")?;
+    bots::send_in(support, &item.bot, text, None, Some(board), util::now_ms()).map(|_| ()).map_err(words)
 }
 
 /// Whatever answers on the socket now: a server, or an app from before there were servers.
@@ -1728,6 +1745,20 @@ mod tests {
     #[test]
     fn a_server_that_worked_ends_in_an_error_and_one_that_never_started_ends_done() {
         assert_eq!((last_exit(true), last_exit(false)), (70, 0));
+    }
+
+    /// What a command you ran for a bot's session printed goes to the bot itself while it keeps no
+    /// session, as what you write to it does: noted as yours, for its next session to start on.
+    #[test]
+    fn what_a_run_printed_waits_with_a_bot_that_keeps_no_session() {
+        let dir = crate::fixtures::scratch("run-to-a-bot");
+        let bot = bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), ..Default::default() };
+        let board = crate::model::Board { bots: vec![bots::Item { bot, ..Default::default() }], ..Default::default() };
+        tell_bot_run(&dir, &board, "b-1", "[Codealong · user ran in terminal · exit 0]").unwrap();
+        let fired: Vec<_> = schedules::load_runs_in(&dir).unwrap().fired.into_iter().map(|f| (f.schedule, f.text, f.codealong)).collect();
+        assert_eq!(fired, [("b-1".to_string(), "[Codealong · user ran in terminal · exit 0]".to_string(), false)]);
+        assert_eq!(bots::voice::read_in(&dir, "b-1").last().map(|e| e.kind), Some(bots::voice::Kind::You));
+        assert!(tell_bot_run(&dir, &board, "b-gone", "text").is_err());
     }
 
     /// A hand-over that hasn't come back is recorded once it's well past what one takes, and
