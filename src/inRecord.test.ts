@@ -79,6 +79,25 @@ describe('inRecord', () => {
     expect(ids(inRecord([send('n', NOW, 'Use staging', {}, { given: 'words' })], [said('you', NOW + 500, 'Use staging')])).found).toEqual(['n']);
   });
 
+  it('finds your answers to questions asked without waiting as the prompt Codex’s record has them as', () => {
+    const asks = (question: string) => ({ question, header: null, options: [], multiSelect: false });
+    const pick = (answers: Record<string, string | string[]>, ...questions: string[]) => send('a', NOW, '', {}, { given: { answers, questions: questions.map(asks) } });
+    // As codex/aside.rs `shown` words them (its test has the same two).
+    const two = pick({ 'Which color?': 'Blue', 'Anything else?\nSay so.': ' Ship it today ' }, 'Which color?', 'Anything else?\nSay so.');
+    const shown = said('you', NOW + 500, '> Which color?\n\nBlue\n\n> Anything else? Say so.\n\nShip it today');
+    expect(inRecord([two], [shown, said('agent', NOW + 1_800)])).toEqual({ showing: [], found: [{ id: 'a', as: `${NOW + 500}:0` }] });
+    // Several picked of one question are joined, and one left unanswered is left out.
+    const some = pick({ 'Which days?': ['Mon', 'Wed'] }, 'Which color?', 'Which days?');
+    expect(ids(inRecord([some], [said('you', NOW + 500, '> Which days?\n\nMon, Wed')])).found).toEqual(['a']);
+    // Codex cuts a long question.
+    const long = 'Which of these should go first? '.repeat(40).trim();
+    expect(ids(inRecord([pick({ [long]: 'Docs' }, long)], [said('you', NOW + 500, `> ${long.slice(0, 512)}\n\nDocs`)])).found).toEqual(['a']);
+    // Not another answer, a prompt that only says the same, nor an answer from before.
+    const blue = pick({ 'Which color?': 'Blue' }, 'Which color?');
+    expect(ids(inRecord([blue], [said('you', NOW + 500, '> Which color?\n\nRed'), said('you', NOW + 600, 'Blue')])).showing).toEqual(['a']);
+    expect(ids(inRecord([blue], [said('you', NOW - 60_000, '> Which color?\n\nBlue')])).showing).toEqual(['a']);
+  });
+
   it('finds words written in place of picking an answer as the answer a hosted session keeps, or a prompt', () => {
     const words = send('w', NOW, 'Use the main repo', {}, { given: 'words' });
     const answers = (says: string) => said('result', NOW + 800, '', { answers: { 'What should I change?': [says], 'And where?': [says] } });

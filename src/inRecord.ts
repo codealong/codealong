@@ -14,7 +14,7 @@
 import { fromCodealong, SLACK_MS, TAKEN_MS, type Ahead } from './aheadModel';
 import { wordsOf } from './liveReply';
 import { hasAnswers, itemKey } from './turnFolds';
-import type { BotEntry, TranscriptItem } from './types';
+import type { Answers, BotEntry, Question, TranscriptItem } from './types';
 
 type SendChange = Extract<Ahead['change'], { kind: 'send' }>;
 
@@ -37,10 +37,11 @@ export interface Found {
 
 /** Whether a step could be the message: a prompt of yours, or one of Codealong's own that its harness
  *  held and you sent into the turn (Send now), which is Codealong's there (transcript.rs). Your
- *  answers are what you picked, whatever they say, or words you wrote in place of picking, which a
- *  session Codealong runs keeps as the answer (acp/forms.rs `Form::saying`) and others as a prompt. */
+ *  answers are what you picked, whatever they say, or a prompt that says them (`saysPicked`), or
+ *  words you wrote in place of picking, which a session Codealong runs keeps as the answer
+ *  (acp/forms.rs `Form::saying`) and others as a prompt. */
 function couldBe({ given, text }: SendChange, s: Step, worded: boolean): boolean {
-  if (given && given !== 'words') return s.kind === 'answers';
+  if (given && given !== 'words') return s.kind === 'answers' || (worded && s.kind === 'prompt');
   if (given && worded && s.kind === 'answers') return true;
   return s.kind === (fromCodealong(text) ? 'codealong' : 'prompt');
 }
@@ -78,6 +79,23 @@ export function saysSame(sent: string, step: string): boolean {
   return a.length >= LONG && b.length >= LONG && a.slice(0, LONG) === b.slice(0, LONG);
 }
 
+/** Whether a prompt is the answers you picked: Codex has them as your next message where its agent
+ *  asked without waiting on you, each question quoted with its answer under it (codex/aside.rs
+ *  `reply`, `shown`). A prompt that only says the same as an answer isn't it. */
+function saysPicked({ answers, questions }: { answers: Answers; questions: readonly Question[] }, step: string): boolean {
+  const quoted = questions.flatMap(({ question }) => {
+    const answer = [answers[question] ?? []].flat().map((x) => x.trim()).filter(Boolean).join(', ');
+    return answer ? [`> ${question}\n\n${answer}`] : [];
+  });
+  return step.startsWith('> ') && saysSame(quoted.join('\n\n'), step);
+}
+
+/** Whether a step says what a message did. Your answers in the record are the ones you picked. */
+function says({ given, text }: SendChange, s: Step): boolean {
+  if (!given || given === 'words') return s.says.some((x) => saysSame(text, x));
+  return s.kind === 'answers' || s.says.some((x) => saysPicked(given, x));
+}
+
 /**
  * The messages the thread should still show, and those its record has or went on past. Each is
  * looked for from about when it was sent, in the order they were, by what it says first; then,
@@ -97,8 +115,7 @@ export function readBack(sends: readonly Ahead[], steps: readonly Step[], claime
     for (const a of left) {
       const c = a.change;
       if (as.has(a.id) || c.kind !== 'send') continue;
-      const picked = !!c.given && c.given !== 'words';
-      const step = steps.find((s) => couldBe(c, s, worded) && since(a, s, worded) && !used.has(s.id) && !claimed(s.id) && (!worded || picked || s.says.some((x) => saysSame(c.text, x))));
+      const step = steps.find((s) => couldBe(c, s, worded) && since(a, s, worded) && !used.has(s.id) && !claimed(s.id) && (!worded || says(c, s)));
       if (!step) continue;
       used.add(step.id);
       as.set(a.id, step.id);
