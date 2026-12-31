@@ -4,7 +4,7 @@
 // quickRows.ts the rows that are the panel's own.
 
 import type { RefObject } from 'react';
-import { ago } from '../format';
+import { ago, agoPhrase } from '../format';
 import { dueWords } from '../due';
 import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
@@ -322,7 +322,7 @@ function SkillRowView({ r, active, n, handlers }: { r: SkillRow; active: boolean
  *  was last written, and what its face is where it has one. */
 function keptWords(r: ScheduleRow | DashboardRow | BoardRow, now: number): { name: string; project: string | null; age: string; tip: string } {
   if (r.kind === 'schedule') return { name: scheduleRowLabel(r.item), project: r.project, age: runsIn(r.item, now), tip: nextWords(r.item, now) };
-  if (r.kind === 'dashboard') return { name: r.dashboard.name, project: r.dashboard.project, age: ago(r.dashboard.updatedAt, now), tip: `Written ${ago(r.dashboard.updatedAt, now)} ago` };
+  if (r.kind === 'dashboard') return { name: r.dashboard.name, project: r.dashboard.project, age: ago(r.dashboard.updatedAt, now), tip: `Written ${agoPhrase(r.dashboard.updatedAt, now)}` };
   return { name: r.board.name, project: r.board.project, age: '', tip: '' };
 }
 

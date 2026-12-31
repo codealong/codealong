@@ -366,7 +366,11 @@ export function Quick() {
   });
   const machines = useMemo((): Machines => ({ lanes: quickArchived.deviceLanes, on: deviceNow }), [quickArchived.deviceLanes, deviceNow]);
   const searchBoard = quickArchived.board;
-  const foundSessions = useMemo(() => (searchBoard && searching ? findSessions(searchBoard, current, query, now, FOUND_ALL, said, archivedMode, machines) : []), [searchBoard, current, query, searching, said, archivedMode, now, machines]);
+  // Of a type picked, as many as there's room for, however many of another rank ahead of them.
+  const foundSessions = useMemo(
+    () => (searchBoard && searching ? ofType(findSessions(searchBoard, current, query, now, type ? Infinity : FOUND_ALL, said, archivedMode, machines), type).slice(0, FOUND_ALL) : []),
+    [searchBoard, current, query, searching, said, archivedMode, now, machines, type],
+  );
   const archivedFound = useMemo(() => {
     if (!searchBoard || !query) return 0;
     const local = inSendTo ? sendTargets(searchBoard, current, sendTo, [], now, said, 'only', 0).count : findSessions(searchBoard, current, query, now, FOUND_ALL, said, 'only', machines).length;
@@ -490,7 +494,7 @@ export function Quick() {
 
   // Whether ⏎ starts what's typed: a prompt, or words that can only be one (a skill's, Improve's, an app's).
   const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
-  const ranked = ofType(rankedBy(foundSessions, route ?? lastRoute, !asPrompt), type);
+  const ranked = rankedBy(foundSessions, route ?? lastRoute, !asPrompt);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
   const { foundStandInBots, sendable, sendBots, sendList, hasPromptInput, promptRows } = useQuickBots({
     board,
@@ -532,14 +536,14 @@ export function Quick() {
   // pointer picked leaving the list as it changed took the list back up to the row that leads.
   useEffect(() => {
     scrolledByYou.current = false;
-  }, [text, sendTo, current, opens]);
+  }, [text, sendTo, current, type, opens]);
   useEffect(() => {
     if (scrolledByYou.current) return;
     const rowEls = list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [];
     Array.from(rowEls)
       .find((el) => el.dataset.row === active)
       ?.scrollIntoView({ block: 'nearest' });
-  }, [active, activeKey, text, sendTo, current, opens]);
+  }, [active, activeKey, text, sendTo, current, type, opens]);
 
   const move = (delta: number) => {
     scrolledByYou.current = false;
@@ -750,8 +754,9 @@ export function Quick() {
     setActiveKey(null);
     closePicker();
   };
-  // Send to has a list of its own, and a name being typed after / or @ lists what it can finish as.
-  const types = inSendTo || listen || slash || mentionActive ? null : { picked: !!type, all: () => pickType(null) };
+  // Send to has a list of its own, a name being typed after / or @ lists what it can finish as, and a
+  // start set up for a todo lists nothing.
+  const types = inSendTo || listen || slash || mentionActive || todo ? null : { picked: !!type, all: () => pickType(null) };
 
   const recallAt = (at: number, el: HTMLTextAreaElement) => {
     const next = at < 0 ? '' : recallable[at];
