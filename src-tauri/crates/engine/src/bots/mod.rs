@@ -1549,9 +1549,11 @@ pub(crate) fn gone_on_from_in<'a>(board: &'a Board, archived: &crate::archived::
 }
 
 /// The bot that takes what's written to session `key` in its place, having gone on from it
-/// (`gone_on_from_in`): not while that session is at work, which takes it into its turn.
+/// (`gone_on_from_in`): not while that session is at work, which takes it into its turn. One shown
+/// working only on a command you ran for it (`RunningIn::yours`) has no turn to take it into.
 pub(crate) fn takes_instead_of<'a>(board: &'a Board, archived: &crate::archived::ArchivedIndex, key: &str) -> Option<&'a Item> {
-    let at_work = board.session(key).or_else(|| archived.get(key)).is_some_and(|(_, s)| s.live && crate::automate::in_turn(s));
+    let yours = |s: &crate::model::Session| s.running.as_ref().is_some_and(|r| r.yours);
+    let at_work = board.session(key).or_else(|| archived.get(key)).is_some_and(|(_, s)| s.live && crate::automate::in_turn(s) && !yours(s));
     gone_on_from_in(board, archived, key).filter(|_| !at_work)
 }
 
