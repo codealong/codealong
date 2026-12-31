@@ -5,8 +5,9 @@
 //!
 //! The command also keeps a note of what it presented (`keep`, `presented.json` next to the
 //! config, by session), for what its call can't say: a path the shell wrote out (`$OUT/*.png`),
-//! and a script that presents. A call with one of the first takes its files from the note made as
-//! it ran, and a note no call accounts for is listed by itself (`api::NOTED`).
+//! and a script that presents. A call takes its files from the note made as it ran when it has one
+//! of the first, and when the note names the same files: the command knew the folder it ran in,
+//! which is only worked out here. A note no call accounts for is listed by itself (`api::NOTED`).
 //!
 //! `of_session` lists all a session presented, for its header and the file preview's list. It
 //! reads the session's whole record once, back from its end, and then only what's new.
@@ -103,19 +104,29 @@ struct Word {
     unsaid: bool,
 }
 
-/// A script's commands, each as its words, split where one ends (`;`, `&&`, `|`, a newline).
+/// What a script does next, as `commands` reads it.
+enum Step {
+    /// A command, as its words.
+    Run(Vec<Word>),
+    /// A subshell starts (`(`, `$(`): the folder it goes to is its own.
+    Open,
+    /// It ends, and what comes after runs where the script was before it.
+    Close,
+}
+
+/// A script's commands, split where one ends (`;`, `&&`, `|`, a newline), and its subshells.
 /// Where output goes (`> out.txt`, `2>&1`) isn't among a command's words. Read loosely, unlike
 /// `util::only_looks`, which has to be sure: what isn't understood is a word left `unsaid`.
-fn commands(script: &str) -> Vec<Vec<Word>> {
-    let mut out: Vec<Vec<Word>> = vec![Vec::new()];
+fn commands(script: &str) -> Vec<Step> {
+    let mut out = vec![Step::Run(Vec::new())];
     let mut word: Option<Word> = None;
     let mut chars = script.chars().peekable();
     // The next word is where output goes.
     let mut to = false;
-    fn end(out: &mut [Vec<Word>], word: &mut Option<Word>, to: &mut bool) {
+    fn end(out: &mut [Step], word: &mut Option<Word>, to: &mut bool) {
         if let Some(w) = word.take() {
-            if !std::mem::take(to) {
-                out.last_mut().expect("never empty").push(w);
+            if let (false, Some(Step::Run(words))) = (std::mem::take(to), out.last_mut()) {
+                words.push(w);
             }
         }
     }
@@ -139,7 +150,7 @@ fn commands(script: &str) -> Vec<Vec<Word>> {
             ' ' | '\t' => end(&mut out, &mut word, &mut to),
             '#' if word.is_none() => {
                 chars.by_ref().take_while(|&q| q != '\n').for_each(drop);
-                out.push(Vec::new());
+                out.push(Step::Run(Vec::new()));
             }
             '>' | '<' => {
                 // The descriptor before it (`2>`) isn't a word.
@@ -154,7 +165,12 @@ fn commands(script: &str) -> Vec<Vec<Word>> {
             '\n' | ';' | '&' | '|' | '(' | ')' => {
                 end(&mut out, &mut word, &mut to);
                 to = false;
-                out.push(Vec::new());
+                out.extend(match c {
+                    '(' => Some(Step::Open),
+                    ')' => Some(Step::Close),
+                    _ => None,
+                });
+                out.push(Step::Run(Vec::new()));
             }
             c => {
                 let w = word.get_or_insert_with(blank);
@@ -164,7 +180,7 @@ fn commands(script: &str) -> Vec<Vec<Word>> {
         }
     }
     end(&mut out, &mut word, &mut to);
-    out.retain(|words| !words.is_empty());
+    out.retain(|step| !matches!(step, Step::Run(words) if words.is_empty()));
     out
 }
 
@@ -182,24 +198,36 @@ fn of_command(command: &str, cwd: &str) -> Option<Found> {
     if !command.contains("present") {
         return None;
     }
-    let mut cwd = cwd.to_string();
+    // None once it's a folder only the shell knows.
+    let mut cwd = Some(cwd.to_string());
+    let mut outer = Vec::new();
     let mut found: Option<Found> = None;
-    for words in commands(command) {
+    for step in commands(command) {
+        let words = match step {
+            Step::Run(words) => words,
+            Step::Open => {
+                outer.push(cwd.clone());
+                continue;
+            }
+            Step::Close => {
+                // One that opened nothing (`case … a)`) changes nothing.
+                cwd = outer.pop().unwrap_or(cwd);
+                continue;
+            }
+        };
         let assigns = |w: &Word| w.text.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         let mut words = words.into_iter().skip_while(assigns).peekable();
         let Some(program) = words.next() else { continue };
         match program.text.rsplit('/').next() {
             Some("cd") => {
-                if let Some(to) = words.next().filter(|w| !w.unsaid && w.text != "-") {
-                    cwd = resolve(&cwd, &to.text);
-                }
+                cwd = words.next().filter(|w| !w.unsaid && w.text != "-").and_then(|to| from(cwd.as_deref(), &to.text));
             }
             Some("codealong" | "codealong.exe") => {
                 while words.next_if(|w| w.text == "--json").is_some() {}
                 if words.next().is_none_or(|w| w.text != "present") {
                     continue;
                 }
-                let Some(one) = given(words, &cwd) else { continue };
+                let Some(one) = given(words, cwd.as_deref()) else { continue };
                 let all = found.get_or_insert_with(Found::default);
                 all.unsaid |= one.unsaid;
                 all.caption = all.caption.take().or(one.caption);
@@ -215,9 +243,15 @@ fn of_command(command: &str, cwd: &str) -> Option<Found> {
     found.filter(|f| f.unsaid || !f.files.is_empty())
 }
 
+/// `path` as a full path from `cwd`. None where it hangs on a folder that isn't known.
+fn from(cwd: Option<&str>, path: &str) -> Option<String> {
+    let full = path.starts_with('/') || crate::util::expand(path).is_absolute();
+    cwd.or(full.then_some("/")).map(|cwd| resolve(cwd, path))
+}
+
 /// What `codealong present`'s own words say, those after it. None where it's for another session,
 /// or only asks for its help.
-fn given(mut words: impl Iterator<Item = Word>, cwd: &str) -> Option<Found> {
+fn given(mut words: impl Iterator<Item = Word>, cwd: Option<&str>) -> Option<Found> {
     let mut found = Found::default();
     let mut flags = true;
     while let Some(w) = words.next() {
@@ -241,7 +275,10 @@ fn given(mut words: impl Iterator<Item = Word>, cwd: &str) -> Option<Found> {
                 }
             }
             _ if w.unsaid => found.unsaid = true,
-            _ => found.files.push(resolve(cwd, &w.text)),
+            _ => match from(cwd, &w.text) {
+                Some(file) => found.files.push(file),
+                None => found.unsaid = true,
+            },
         }
     }
     Some(found)
@@ -267,23 +304,19 @@ pub fn show_in(items: &mut [Item], key: &str, folder: &str) {
         let (command, own) = command_in(input);
         let cwd = it.cwd.clone().or(own).unwrap_or_else(|| folder.to_string());
         let Some(found) = of_command(&command, &cwd) else { continue };
-        it.sent = said(found, || note_near(&notes_of(key), it.at));
+        it.sent = said(found, &notes_of(key), it.at);
     }
 }
 
-/// What a call presented: as its command says, else as the note made while it ran does.
-fn said(found: Found, note: impl FnOnce() -> Option<Note>) -> Option<SentFiles> {
-    if found.unsaid {
-        if let Some(note) = note() {
-            return Some(SentFiles { files: note.files, caption: note.caption });
-        }
+/// What the call at `at` presented: as the first note made once it was written has it, where the
+/// command left some to the shell or the note names the same files, else as the command says.
+fn said(found: Found, notes: &[Note], at: i64) -> Option<SentFiles> {
+    let names = |files: &[String]| files.iter().map(|f| f.rsplit(['/', '\\']).next().map(String::from)).collect::<Vec<_>>();
+    let mut near = notes.iter().filter(|n| n.at >= at - BEFORE_MS && n.at <= at + AFTER_MS);
+    if let Some(note) = near.find(|n| found.unsaid || names(&n.files) == names(&found.files)) {
+        return Some(SentFiles { files: note.files.clone(), caption: note.caption.clone() });
     }
     (!found.files.is_empty()).then_some(SentFiles { files: found.files, caption: found.caption })
-}
-
-/// The first note made once the call at `at` was written.
-fn note_near(notes: &[Note], at: i64) -> Option<Note> {
-    notes.iter().find(|n| n.at >= at - BEFORE_MS && n.at <= at + AFTER_MS).cloned()
 }
 
 // ---- All a session presented ----
@@ -466,6 +499,23 @@ mod tests {
         }
     }
 
+    /// The card said its files weren't there any more: it looked for them in the folder a command
+    /// before had gone to in parentheses.
+    #[test]
+    fn a_folder_gone_to_in_a_subshell_ends_with_it() {
+        let files = |command: &str| of(command).map(|(files, _, unsaid)| (files.join(" "), unsaid));
+        let said = |files: &str| Some((files.to_string(), false));
+        assert_eq!(files("(cd site && npm run render >/dev/null); N=2\ncodealong present \"out/floor plan.png\" out | tail -3"), said("/w/app/out/floor plan.png /w/app/out"));
+        assert_eq!(files("(cd out && codealong present a.png .) | head -c 700; codealong present b.png"), said("/w/app/out/a.png /w/app/out /w/app/b.png"));
+        assert_eq!(files("cd site; (cd a; (cd b); codealong present 1.png); codealong present 2.png"), said("/w/app/site/a/1.png /w/app/site/2.png"));
+        assert_eq!(files("ROOT=$(cd .. && pwd); codealong present a.png"), said("/w/app/a.png"));
+        assert_eq!(files("case $1 in a) cd site;; esac; codealong present a.png"), said("/w/app/site/a.png"));
+        // A folder only the shell knows leaves what hangs on it to the note.
+        assert_eq!(files("cd \"$OUT\" && codealong present a.png /tmp/x.mp4"), Some(("/tmp/x.mp4".into(), true)));
+        assert_eq!(files("cd \"$OUT\"; cd /w/site && codealong present a.png"), said("/w/site/a.png"));
+        assert_eq!(files("(cd \"$OUT\"; make); codealong present a.png"), said("/w/app/a.png"));
+    }
+
     #[test]
     fn a_call_shows_what_it_presented_in_every_harness() {
         let call = |input: &str| Item { input: Some(input.into()), ..item(1_000, "tool", "Bash") };
@@ -492,8 +542,13 @@ mod tests {
         let notes = FILE.current(&file).sessions["k"].0.clone();
         assert_eq!(notes.len(), 2);
         let found = of_command("codealong present out/*.png", "/w").unwrap();
-        assert_eq!(said(found.clone(), || note_near(&notes, 60_000)).unwrap().files, ["/w/out/a.png"]);
-        assert_eq!(said(found, || note_near(&notes, 9_000_000)), None);
+        assert_eq!(said(found.clone(), &notes, 60_000).unwrap().files, ["/w/out/a.png"]);
+        assert_eq!(said(found, &notes, 9_000_000), None);
+        // The note knew the folder, where the command was read as run in another; one of other
+        // files is another call's.
+        let of = |command: &str| said(of_command(command, "/w").unwrap(), &notes, 500).unwrap().files;
+        assert_eq!(of("pushd out; codealong present a.png"), ["/w/out/a.png"]);
+        assert_eq!(of("codealong present b.png"), ["/w/b.png"]);
         for i in 0..MOST as i64 {
             keep_in(&file, "k", note(100_000 + i, "/w/more.png")).unwrap();
         }
