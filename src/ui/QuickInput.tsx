@@ -8,7 +8,7 @@ import { filesToAttach, keepFiles } from '../attachInput';
 import { IMPROVE_PLACEHOLDER } from '../improve';
 import { nowPlaceholder, type ListenKept } from '../listening';
 import { keysIn } from '../platform';
-import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER, type QuickDraft } from '../quick';
+import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER } from '../quick';
 import { errorText } from '../report';
 import type { Attachment, Talk } from '../types';
 import { AttachmentStrip } from './DescriptionEditor';
@@ -33,8 +33,6 @@ export interface QuickInputProps {
   listenHow: ListenKept | null;
   improve: { shots: Attachment[] } | null;
   setImprove: Dispatch<SetStateAction<{ shots: Attachment[] } | null>>;
-  draft: QuickDraft | null;
-  historyCount: number;
   shortcut: string | null;
   attached: Attachment[];
   setAttached: Dispatch<SetStateAction<Attachment[]>>;
@@ -75,8 +73,6 @@ export function QuickInput(props: QuickInputProps) {
     listenHow,
     improve,
     setImprove,
-    draft,
-    historyCount,
     shortcut,
     attached,
     setAttached,
@@ -108,7 +104,7 @@ export function QuickInput(props: QuickInputProps) {
           rows={1}
           spellCheck={!inSendTo}
           aria-label={inSendTo ? SEND_TO_PLACEHOLDER : listen ? 'What the meeting is' : 'Search or prompt'}
-          placeholder={inSendTo ? SEND_TO_PLACEHOLDER : talking ? 'Listening…' : listen && listenHow ? nowPlaceholder(listenHow.role) : improve ? IMPROVE_PLACEHOLDER : draft ? `${QUICK_PLACEHOLDER} · ↑ brings back your draft` : historyCount ? `${QUICK_PLACEHOLDER} · ↑ for earlier prompts` : QUICK_PLACEHOLDER}
+          placeholder={inSendTo ? SEND_TO_PLACEHOLDER : talking ? 'Listening…' : listen && listenHow ? nowPlaceholder(listenHow.role) : improve ? IMPROVE_PLACEHOLDER : QUICK_PLACEHOLDER}
           onChange={(e) => {
             setActiveKey(null);
             if (inSendTo) {

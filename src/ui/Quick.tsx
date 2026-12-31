@@ -833,8 +833,6 @@ export function Quick() {
             listenHow={listenHow}
             improve={improve}
             setImprove={setImprove}
-            draft={draft}
-            historyCount={history.length}
             shortcut={shortcut}
             attached={attached}
             setAttached={setAttached}
