@@ -334,6 +334,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
     menu: (r) => r.kind === 'session' && onSessionMenu(r.lane, r.session),
   };
 
+  const projectsMenu = <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />;
   return (
     <aside ref={root} className="ca-insp ca-sessinsp ca-newsess" aria-label="New session" onKeyDown={onKeyDown}>
       <PanelHead name={<h3 className="ca-sessinsp-title">New session</h3>} of="this session" onClose={onClose} closeTitle={CLOSES} />
@@ -399,6 +400,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
         {!inSendTo && (
           <QuickBar
             {...box.bar}
+            projectMenu={projectsMenu}
             pickProject={pickProject}
             listen={false}
             picker={picker}
@@ -424,7 +426,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
             }
           />
         )}
-        {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
+        {picker === 'project' && projectsMenu}
       </div>
     </aside>
   );

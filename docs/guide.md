@@ -4254,8 +4254,8 @@ screen too short for it), its top edge staying where it is. While you type it on
 suggestions are in. The box's menus open over the list, the panel growing to hold one. A click does a row,
 but for one the list has moved under a pointer that stayed put in the last half second (as
 suggestions and what was said come in): that one is selected by the click, and a second click does it. The
-project it lists is at the head of the list, whatever it lists: a click there (or ⌘P, or the foot of
-the repo menu) opens the project menu, which narrows everything to one project or to General chat,
+project it lists is at the head of the list, whatever it lists: a click there (or ⌘P) opens the
+project menu, as the foot of the repo menu does in that menu's place, which narrows everything to one project or to General chat,
 and the × beside it (⌥⌘0) goes back to all of them. Narrowed or not, a
 search finds in every project: the sessions it finds in other projects come after the project's own, as if they were eight times older, each saying its
 project before its worktree. A search finds the sessions on your other machines too (Settings ›
@@ -4503,7 +4503,7 @@ its repo's main checkout; with nothing selected, the repo of a pinned worktree, 
 the panel opened, which stays put while it's up wherever your agents go to work.
 Picking another project (⌘P) moves it to that project's first repo, as its repo menu lists them,
 unless where it starts is in that project too (All projects has every repo), so the repo menu
-lists the new project's repos first; Improve Codealong goes with it. The repo menu lists each repo once (after its project's name, where it lists several), ones with
+lists the new project's repos first; Improve Codealong goes with it. The repo menu lists each repo once (by its project's picture, and after its name where it lists several), ones with
 a pinned worktree first, with where a session would start in it under its name, and the other projects' repos a row away
 (*3 more, in your other projects*) or by typing; one of those picked takes the panel to its project, for this open alone. A worktree's name or branch typed there, where it names no repo,
 lists the worktrees it names, in any project. A repo picked starts where new work goes in it: its main checkout

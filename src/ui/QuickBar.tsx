@@ -3,7 +3,7 @@
 // Start (`end`), each chip with its Picker menu, the folder-path lookup, and AgentFoot
 // (effort/place/default controls). It's one line whatever it holds (`useOneLine`).
 
-import { useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import type { AppStartChoice } from './startInApp';
 import { addFolder } from '../api';
 import { deviceLabel } from '../devices';
@@ -59,6 +59,8 @@ export interface QuickBarProps {
   setLaneId: (id: string | null) => void;
   repoList: RepoChoice[];
   repoNow: RepoChoice | null;
+  /** The projects' menu, for the repo menu's foot, which opens it in the repo menu's place. */
+  projectMenu: ReactNode;
   /** Has the panel list another project, for this open alone unless `keep`. */
   pickProject: (name: string, keep?: boolean) => void;
   pinnedWorktrees: string[] | undefined;
@@ -225,7 +227,13 @@ function AgentMore({ chip, place }: { chip: QuickBarProps['agentChip']; place: Q
   );
 }
 
-/** The projects (⌘P, the button at the head of the list, or the repo menu's foot): what the panel
+/** The repo menu, whose filter takes a folder's path too on this machine: one being typed is looked
+ *  for (`looking`), and on another machine (`elsewhere`) there's none to look in. */
+function RepoPicker({ elsewhere, looking, ...menu }: { elsewhere: boolean; looking: boolean } & Pick<ComponentProps<typeof Picker>, 'sections' | 'value' | 'onPick' | 'onFilter' | 'onClose' | 'foot'>) {
+  return <Picker {...menu} placeholder={elsewhere ? 'Repo, or a worktree by name' : 'Repo, a worktree by name, or a folder’s path'} empty={looking ? 'Looking for it…' : undefined} />;
+}
+
+/** The projects (⌘P, the button at the head of the list, or the repo menu's foot, which has it in that menu's place): what the panel
  *  lists, and the repos a session can start in. It's over the
  *  list, which would cut it off, under the button. */
 export function ProjectMenu({ projects, counts, chatShortcut, current, onPick, onClose }: { projects: ProjectSummary[]; counts: Record<string, { needs: number; unread: number }>; chatShortcut: string | null | undefined; current: string; onPick: (name: string) => void; onClose: () => void }) {
@@ -258,6 +266,7 @@ export function QuickBar(props: QuickBarProps) {
     setLaneId,
     repoList,
     repoNow,
+    projectMenu: projectsMenu,
     pickProject,
     pinnedWorktrees,
     adding,
@@ -328,7 +337,7 @@ export function QuickBar(props: QuickBarProps) {
   }, [allLanes, lanes, repoList, pinnedWorktrees]);
   const repoMenuSections: PickerSection[] = typingFolder
     ? folderMenu(looked, current, projects, folderTyped, board?.lanes ?? [])
-    : repoMenu({ typed: folderTyped, chat: chatLane, folderStart: deviceNow ? null : folderStart(board?.lanes ?? []), repos: repoList, elsewhere: otherRepos, worktrees, current, startsIn: (r) => startsInRepo(r.lanes) });
+    : repoMenu({ typed: folderTyped, chat: chatLane, folderStart: deviceNow ? null : folderStart(board?.lanes ?? []), repos: repoList, elsewhere: otherRepos, worktrees, current, startsIn: (r) => startsInRepo(r.lanes), icons: projectIcons });
   const repoValue = lane ? (lane.startsChats ? lane.id : `${REPO}${repoKey(lane)}`) : null;
 
   // The worktree menu: the repo's, its main checkout first, then where new work starts, the ones
@@ -484,18 +493,22 @@ export function QuickBar(props: QuickBarProps) {
 
   return (
     <div ref={bar} className={cx('ca-quick-bar', aside && 'is-aside')}>
-      <FootChip className="is-named" open={picker === 'repo'} disabled={(!board || board.loading) && lanes.length === 0}
-        title={repoTitle(lane, addingNow)} icon={repoIcon} label={repoSaid} onClick={() => togglePicker('repo')}>
-        <Picker
-          sections={repoMenuSections}
-          value={repoValue}
-          placeholder={deviceNow ? 'Repo, or a worktree by name' : 'Repo, a worktree by name, or a folder’s path'}
-          empty={typingFolder ? 'Looking for it…' : undefined}
-          onPick={pickRepo}
-          onFilter={setFolderTyped}
-          onClose={closePicker}
-          foot={<ProjectFoot current={current} icons={projectIcons} onPick={() => setPicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
-        />
+      <FootChip className="is-named" open={picker === 'repo' || picker === 'repo-project'} disabled={(!board || board.loading) && lanes.length === 0}
+        title={repoTitle(lane, addingNow)} icon={repoIcon} label={repoSaid} onClick={() => togglePicker(picker === 'repo-project' ? 'repo-project' : 'repo')}>
+        {picker === 'repo-project' ? (
+          projectsMenu
+        ) : (
+          <RepoPicker
+            sections={repoMenuSections}
+            value={repoValue}
+            elsewhere={!!deviceNow}
+            looking={typingFolder}
+            onPick={pickRepo}
+            onFilter={setFolderTyped}
+            onClose={closePicker}
+            foot={<ProjectFoot current={current} icons={projectIcons} onPick={() => setPicker('repo-project')} onAll={() => pickProject(ALL_PROJECTS)} />}
+          />
+        )}
       </FootChip>
       {treeSaid && lane && (
         <FootChip

@@ -12,7 +12,7 @@ import { laneWaits } from '../lanes';
 import { shortOf } from '../devices';
 import { ALL_PROJECTS, CHATS, GENERAL_CHAT, folderChoices, inProject, laneBranch, macUnavailable, projectLabel, shortcutLabel, worktreeCount, worktreeName, type FolderChoice, type LaneGroup, type RepoChoice, type RepoWorktrees } from '../quick';
 import { REUSE_STATE } from '../reusable';
-import type { DevicesView, DeviceView, FolderLook, Lane, Load, ProjectSummary, Session } from '../types';
+import type { DevicesView, DeviceView, FolderLook, Lane, Load, ProjectIcon as IconSource, ProjectSummary, Session } from '../types';
 import { LoadTag } from './LoadTag';
 import { filterWords, matches, type PickerOption, type PickerSection } from './Picker';
 import { Icon, SessionGlyph, StatusGlyph } from './primitives';
@@ -31,23 +31,23 @@ export function laneOption(l: Lane, id: string = l.id): PickerOption {
   };
 }
 
-/** A repo in the quick panel's repo menu, picked by `REPO` and its key (quick.ts `repoKey`), with
- *  where a session would start in it; named after its project too where the panel lists several,
+/** A repo in the quick panel's repo menu, picked by `REPO` and its key (quick.ts `repoKey`), led by its project's picture
+ *  (`icon`), with where a session would start in it; named after its project too where the panel lists several,
  *  as laneGroups' headings are. */
 export const REPO = 'repo:';
-export function repoOption(r: RepoChoice, startsIn: string, withProject = false): PickerOption {
-  return { id: `${REPO}${r.key}`, text: `${r.repo} ${r.project}`, label: withProject ? `${r.project} · ${r.repo}` : r.repo, detail: startsIn || undefined, lead: <Icon name="folder" size={12} /> };
+export function repoOption(r: RepoChoice, startsIn: string, withProject = false, icon?: IconSource): PickerOption {
+  return { id: `${REPO}${r.key}`, text: `${r.repo} ${r.project}`, label: withProject ? `${r.project} · ${r.repo}` : r.repo, detail: startsIn || undefined, lead: <ProjectIcon src={icon} size={14} fallback /> };
 }
 
 /** The repo menu's repos, in `repoChoices`' order (the ones with a pinned worktree first,
  *  whatever their project), then the other projects' (`elsewhere`), each after its project's name
  *  and folded away under the panel's own: with none of its own, as on General chat, they're what
  *  there is to pick. */
-export function repoSections(repos: RepoChoice[], elsewhere: RepoChoice[], startsIn: (r: RepoChoice) => string): PickerSection[] {
+export function repoSections(repos: RepoChoice[], elsewhere: RepoChoice[], startsIn: (r: RepoChoice) => string, icons: ReadonlyMap<string, IconSource> = new Map()): PickerSection[] {
   const several = new Set(repos.map((r) => r.project)).size > 1;
   return [
-    { key: 'repos', options: repos.map((r) => repoOption(r, startsIn(r), several)) },
-    { key: 'elsewhere-repos', head: repos.length > 0 ? 'In your other projects' : 'In your projects', folded: repos.length > 0, away: 'in your other projects', options: elsewhere.map((r) => repoOption(r, startsIn(r), true)) },
+    { key: 'repos', options: repos.map((r) => repoOption(r, startsIn(r), several, icons.get(r.project))) },
+    { key: 'elsewhere-repos', head: repos.length > 0 ? 'In your other projects' : 'In your projects', folded: repos.length > 0, away: 'in your other projects', options: elsewhere.map((r) => repoOption(r, startsIn(r), true, icons.get(r.project))) },
   ];
 }
 
@@ -98,8 +98,8 @@ export function laneSections(groups: LaneGroup[], id?: (l: Lane) => string): Pic
 
 /** A general chat: a question for none of your repos, in a folder of its own among Codealong's
  *  chats, apart from every worktree. */
-export function chatOption(id: string): PickerOption {
-  return { id, text: 'general chat question no project no repo', label: GENERAL_CHAT, detail: 'In no repo: a folder of its own', lead: <Icon name="message-circle" size={12} /> };
+export function chatOption(id: string, size = 12): PickerOption {
+  return { id, text: 'general chat question no project no repo', label: GENERAL_CHAT, detail: 'In no repo: a folder of its own', lead: <Icon name="message-circle" size={size} /> };
 }
 
 /** The id of a folder row that adds the folder to `project` (to a project of its own with none). */
@@ -134,7 +134,7 @@ export function folderOptions(choices: FolderChoice[], typed: string, lanes: rea
 /** The worktree menu's way to a folder it doesn't list: picked, it puts `start` (quick.ts
  *  `folderStart`) in the filter, to type the folder's name after. */
 export function anotherFolderOption(start: string): PickerOption {
-  return { id: 'folder:another', text: 'another folder new project path', label: 'Another folder…', detail: 'New, or not listed here: type its path', lead: <Icon name="folder-plus" size={12} />, fill: start };
+  return { id: 'folder:another', text: 'another folder new project path', label: 'Another folder…', detail: 'New, or not listed here: type its path', lead: <Icon name="folder-plus" size={14} />, fill: start };
 }
 
 /** What the quick panel's repo menu lists while a folder's path is typed in it (`folderOptions`),
@@ -148,12 +148,12 @@ export function folderMenu(looked: FolderLook | null, current: string, projects:
  *  doesn't hide them, then the repos of the project the panel lists and the other projects'
  *  (`repoSections`). A worktree's name or branch typed where it names no repo lists the worktrees it
  *  names, so one you know by name is a pick away from here too. */
-export function repoMenu({ typed, chat, folderStart, repos, elsewhere, worktrees, current, startsIn }: { typed: string; chat: Lane | null; folderStart: string | null; repos: RepoChoice[]; elsewhere: RepoChoice[]; worktrees: Lane[]; current: string; startsIn: (r: RepoChoice) => string }): PickerSection[] {
+export function repoMenu({ typed, chat, folderStart, repos, elsewhere, worktrees, current, startsIn, icons }: { typed: string; chat: Lane | null; folderStart: string | null; repos: RepoChoice[]; elsewhere: RepoChoice[]; worktrees: Lane[]; current: string; startsIn: (r: RepoChoice) => string; icons?: ReadonlyMap<string, IconSource> }): PickerSection[] {
   const words = filterWords(typed);
   const namesRepo = words.length === 0 || [...repos, ...elsewhere].some((r) => matches(repoOption(r, ''), words));
   return [
-    { key: 'elsewhere', options: [...(chat ? [chatOption(chat.id)] : []), ...(folderStart === null ? [] : [anotherFolderOption(folderStart)])] },
-    ...repoSections(repos, elsewhere, startsIn),
+    { key: 'elsewhere', options: [...(chat ? [chatOption(chat.id, 14)] : []), ...(folderStart === null ? [] : [anotherFolderOption(folderStart)])] },
+    ...repoSections(repos, elsewhere, startsIn, icons),
     ...(namesRepo ? [] : [{ key: 'worktrees', head: 'Worktrees', options: worktrees.map((l) => namedWorktreeOption(l, current)) }]),
   ];
 }

@@ -25,8 +25,9 @@ import type { Attachment, Lane, ProjectSummary, Session } from './types';
 import { dialogUp } from './ui/focusTrap';
 import { projectForDigit } from './ui/ProjectSwitcher';
 
-/** The panel's menus, by what each picks. */
-export type PickerKind = 'project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
+/** The panel's menus, by what each picks. The projects' opens where it's asked for: at the head of the
+ *  list, or in the repo menu's place, from its foot (`repo-project`). */
+export type PickerKind = 'project' | 'repo-project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
 
 /** What the box's keys read and do, as the panel has it. */
 export interface QuickBoxKeys {
@@ -228,7 +229,7 @@ export function onMenuKey(k: string, { inSendTo, listen, repoNow, macs, places, 
   if (k !== 'p' && !startMenu) return false;
   // ⌘O opens the agent menu too, its ← → stepping where it runs, a row under its lines
   // (AgentMenu.tsx `AgentFoot`); with the menu up, ⌘O and ⌘L switch which row they step.
-  const kind = k === 'p' ? 'project' : k === 'd' ? 'device' : k === 't' ? 'repo' : k === 'b' ? 'worktree' : 'agent';
+  const kind = k === 'p' ? (picker === 'repo' || picker === 'repo-project' ? 'repo-project' : 'project') : k === 'd' ? 'device' : k === 't' ? 'repo' : k === 'b' ? 'worktree' : 'agent';
   const forPlace = k === 'o';
   if (kind === 'agent' && picker === 'agent' && forPlace !== stepsPlace) setStepsPlace(forPlace);
   else {

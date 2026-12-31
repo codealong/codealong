@@ -25,6 +25,15 @@ describe('repoSections', () => {
     expect(repoSections(repoChoices([lane('a', { repo: 'a' })], []), [], () => '')[0].options.map((o) => [o.label, o.detail])).toEqual([['a', undefined]]);
   });
 
+  it('leads each repo with its project’s picture, and a folder where it has none', () => {
+    const repos = repoChoices([lane('a', { repo: 'a', project: 'Acme' }), lane('c', { repo: 'c', project: 'Globex' })], ['a', 'c']);
+    const icons = new Map([['Acme', 'data:image/png;base64,acme']]);
+    const leads = (s: ReturnType<typeof repoSections>) => s.flatMap((x) => x.options.map((o) => renderToStaticMarkup(o.lead as React.ReactElement).includes('acme')));
+    expect(leads(repoSections(repos, [], () => '', icons))).toEqual([true, false]);
+    // The other projects' too.
+    expect(leads(repoSections([repos[1]], [repos[0]], () => '', icons))).toEqual([false, true]);
+  });
+
   it('lists the other projects’ repos after the panel’s own, folded away unless it has none', () => {
     const own = repoChoices([lane('a', { repo: 'a', project: 'Acme' })], []);
     const others = repoChoices([lane('c', { repo: 'c', project: 'Globex' })], []);
