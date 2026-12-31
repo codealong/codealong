@@ -136,8 +136,10 @@ export function offeredBots(board: Pick<Board, 'projects' | 'bots'> | null | und
 }
 
 /** What a bot answers on, which the box's own settings have no say in: its session's account and
- *  model, or with no session yet those it would start on. */
-export function botRunsOn(bot: Pick<BotItem, 'account' | 'model'>, session: Pick<Session, 'account' | 'model'> | null): string {
+ *  model, or with no session yet those it would start on, which another machine keeps to itself
+ *  (nothing then: its badge says which machine). */
+export function botRunsOn(bot: Pick<BotItem, 'id' | 'account' | 'model'>, session: Pick<Session, 'account' | 'model'> | null): string {
+  if (!session && shortOf(bot.id)) return '';
   const model = session ? session.model : bot.model;
   return [session?.account ?? (bot.account || 'Auto'), model && modelName(model, [])].filter(Boolean).join(' · ');
 }

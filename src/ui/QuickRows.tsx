@@ -250,7 +250,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         <span className="ca-quick-row-why">{why}</span>
       </span>
       {r.device && <DeviceBadge device={r.device} now={now} />}
-      {!r.mentionBlockedTitle && <span className="ca-quick-row-where">{where}</span>}
+      {!r.mentionBlockedTitle && where && <span className="ca-quick-row-where">{where}</span>}
       {r.p != null && <span className={`ca-quick-sure is-${sureness(r.p)}`}>{Math.round(r.p * 100)}%</span>}
       {active && isMention && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⇥ Complete')}</span>}
       {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">Send</span>}

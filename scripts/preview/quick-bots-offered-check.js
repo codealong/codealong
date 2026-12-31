@@ -32,8 +32,7 @@
   var aside = function () { return !!q('.ca-quick-bar.is-aside'); };
 
   say('quick bots offered check: waiting for the quick panel');
-  until(function () { return !!input() && !!quickBox.start(); }, 20000, 'the panel')
-    .then(function () { return wait(250); })
+  until(function () { return !!input() && !!quickBox.start() && calls('quick_ready').length > 0; }, 20000, 'the panel')
     .then(function () {
       type(input(), PROMPT);
       return until(function () { return bots().length > 0; }, 3000, 'a bot under the box');
@@ -60,7 +59,7 @@
     })
     .then(function () {
       key(input(), { key: 'ArrowDown' });
-      return wait(200);
+      return until(function () { return aside() && bots()[0].getAttribute('aria-selected') === 'true'; }, 3000, 'the bot’s row');
     })
     .then(function () {
       check('with ⏎ on the bot’s row, the box’s settings stand back and Start keeps ⌘⏎', aside() && !quickBox.lit() && bots()[0].getAttribute('aria-selected') === 'true', q('.ca-quick-bar').className);

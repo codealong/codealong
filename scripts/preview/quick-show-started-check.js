@@ -129,7 +129,7 @@
         .then(function () {
           check('and is what it says at once', goes(), '');
           key(document.activeElement, { key: 'Escape' });
-          return wait(150);
+          return until(function () { return !lines().length; }, 2000, 'Escape leaves the menu up');
         })
         .then(function () { return startWith('Tidy the parser'); })
         .then(function (did) {
