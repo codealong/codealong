@@ -193,6 +193,8 @@ describe('quickBots', () => {
   it('says what a bot answers on: its session’s account and model, or those it would start on', () => {
     expect(botRunsOn(bot({ account: 'a' }), { account: 'claude2', model: 'claude-opus-5-5' })).toBe('claude2 · Opus 5.5');
     expect([botRunsOn(bot({ account: '' }), null), botRunsOn(bot({ account: 'claude', model: 'claude-opus-5-5' }), null)]).toEqual(['Auto', 'claude · Opus 5.5']);
+    // Another machine doesn't say what one of its bots would start on.
+    expect([botRunsOn(bot({ id: '@mini:b-2', account: '' }), null), botRunsOn(bot({ id: '@mini:b-2', account: '' }), { account: 'codex' })]).toEqual(['', 'codex']);
   });
 
   it('lists stand-in and linked bots at the top of Send to and deduplicates their sessions below', () => {

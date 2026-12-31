@@ -152,7 +152,7 @@ fn others() -> Vec<Pair> {
             codealong_peer::api: FormField, GroupMember, HeldMessage, ModeSwitched, MoveAsk, Pending, Question, Ran, ResumeIn, Route, RoutingGroup, Sent, Side, SideKept, SideTurn, StartAccount, StartOptions, StartSpec, Started, ToolOutput, Unqueued, WakeAsk
         ),
         of!(codealong_peer::pr: CommitText, MergeBox, Turn),
-        of!(codealong_peer::bots: AskArchive, AskArchiveSession, AskMerge, BotAsk, BotConversation, BotEntry, BotHanded, BotStatusLine, PrBot),
+        of!(codealong_peer::bots: AskArchive, AskArchiveSession, AskMerge, BotAsk, BotConversation, BotEntry, BotHanded, BotStatusLine, BotWrote, PrBot),
         of!(codealong_peer::glance: Glance),
     ]
     .into_iter()

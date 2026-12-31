@@ -1087,7 +1087,7 @@ export function Quick() {
               setError={setError}
                 incognito={incognitoFor(startPicks, deviceInfo, listen)}
               projectIcons={projectIcons}
-              aside={asPrompt && active !== COMPOSE}
+              aside={(asPrompt || !!resolvedMention) && active !== COMPOSE}
               endWords={[!!board?.experimental?.voice, incognito, !!showChoice, active === COMPOSE, board?.showKeys, opens].join()}
               end={
                 <>

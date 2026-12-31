@@ -1426,6 +1426,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(box().value).toBe('@nw-coord ');
     await write('@nw-coord tighten the button spacing');
     expect(rows()[0]).toBe('bot-mention:b-nw');
+    expect(stoodBack()).toBe(true);
     const [, mentionCalls] = await key('Enter');
     expect(mentionCalls).toContain(`send_to_bot ${JSON.stringify({ id: 'b-nw', text: 'tighten the button spacing', now: false })}`);
 
