@@ -18,12 +18,13 @@
 // adds (a queue, a pin that keeps it on the desktop). The card holds Merge and done…'s dialog
 // (MergeDone.tsx) for every one of them, for its menus and its header.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { accountLimitFor } from '../accountLimit';
 import { openUrl, setPinned, showMain } from '../api';
 import { showContextMenu, type MenuAction, type MenuSpec } from '../contextMenu';
 import { useEditorIcons } from '../editors';
 import * as menus from '../menus';
+import { chordPressed } from '../platform';
 import { errorText, type Report } from '../report';
 import { useLatest } from '../latest';
 import { sessionContext } from '../sessionContext';
@@ -109,6 +110,45 @@ function pinItem(board: CardBoard | null | undefined, s: Session, report: Report
   return { label: on ? 'Unpin session' : 'Pin session', run: () => void save() };
 }
 
+/** Listens for a session card's keyboard chords (`menus.CHORDS`), zoom and reload. Pressing ⇧⌘E
+ *  on an already-archived session still moves the queue on (or puts a peek away), as Mark as done
+ *  does. */
+function useCardKeys({
+  enabled,
+  actions,
+  leaving,
+  archived,
+  left,
+  report,
+}: {
+  enabled: boolean;
+  actions: menus.SessionActions;
+  leaving: boolean;
+  archived: boolean;
+  left: WindowCan['left'];
+  report: Report;
+}) {
+  const now = useLatest({ actions, leaving, archived, left, report });
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const cur = now.current;
+      if (zoomKey(e, cur.report) || reloadKey(e, cur.report) || dialogUp()) return;
+      const run =
+        menus.chorded(cur.actions, e)?.run ??
+        (cur.archived && cur.left && chordPressed(menus.CHORDS.done ?? '', e) ? () => cur.left?.('archived already') : null);
+      if (!run) return;
+      e.preventDefault();
+      // Taken, so nothing else acts on it, but not run: it would be for the session going.
+      if (cur.leaving) return;
+      run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enabled, now]);
+}
+
 export function SessionCard({ lane, session, apps, now, board, there, prsElsewhere, can, canFor, outgoing = false, onShowSession, onShowLane, onShowTodo, onShowPr, onFollowPr, prCan, renaming, ...panel }: SessionCardProps) {
   const { report } = can;
   const icons = useEditorIcons(apps);
@@ -163,26 +203,14 @@ export function SessionCard({ lane, session, apps, now, board, there, prsElsewhe
 
   // The Sessions list's shortcuts, for the session shown, and ⌘= ⌘- ⌘0, which zoom it as they do
   // the board's windows. Not while its name is being typed or a pending helper is open in its place.
-  const latest = useRef(actions);
-  latest.current = actions;
-  const leaving = useRef(outgoing);
-  leaving.current = outgoing || !!panel.reconnecting;
-  const reportNow = useLatest(report);
-  useEffect(() => {
-    if (renaming || shownStarting) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      if (zoomKey(e, reportNow.current) || reloadKey(e, reportNow.current) || dialogUp()) return;
-      const action = menus.chorded(latest.current, e);
-      if (!action) return;
-      e.preventDefault();
-      // Taken, so nothing else acts on it, but not run: it would be for the session going.
-      if (leaving.current) return;
-      action.run();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [renaming, shownStarting, reportNow]);
+  useCardKeys({
+    enabled: !renaming && !shownStarting,
+    actions,
+    leaving: outgoing || !!panel.reconnecting,
+    archived: !!session.archived && !lane.teammate,
+    left: can.left,
+    report,
+  });
 
   const open = (url: string) => void openUrl(url).catch((e: unknown) => report.error(errorText(e)));
   /** A PR's menu, as every window has it: for one the board lists, with showing it in Codealong

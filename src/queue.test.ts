@@ -593,6 +593,20 @@ describe('a session that left what waits on you', () => {
   it('moves nothing when it isn’t the one shown', () => {
     expect(left(card(B), none, 'A', 'archived', NOW)).toMatchObject({ went: 'away' });
   });
+
+  it('still advances on archived already, even where non-waiting rows stay, without changing handled', () => {
+    // ⇧⌘E on an archived session in Sessions (`leftStays: true`) advances to the first waiting row.
+    const step = left(sessions(W), none, 'W', 'archived already', NOW);
+    expect(step).toMatchObject({ went: 'on', to: A, words: 'Queue W: archived already.' });
+    expect(step.handled).toBe(none);
+    expect(step.handled.has('W')).toBe(false);
+    // An existing `handled` entry from marking it done a moment ago isn't erased either.
+    const kept: Handled = new Map([['W', 10]]);
+    expect(left(card(W), kept, 'W', 'archived already', NOW).handled).toBe(kept);
+    // With nothing else waiting, both Sessions and cards report `last`.
+    expect(left(sessions(W, []), none, 'W', 'archived already', NOW)).toMatchObject({ went: 'last', words: 'Queue W: archived already.', handled: none });
+    expect(left(card(W, []), none, 'W', 'archived already', NOW)).toMatchObject({ went: 'last', words: 'Queue W: archived already.', handled: none });
+  });
 });
 
 describe('queue advance policy', () => {

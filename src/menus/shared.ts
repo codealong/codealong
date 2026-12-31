@@ -19,7 +19,7 @@ export interface Editors {
 
 /** How a session, or a PR waiting on your review, left the list of what waits on you: the strip
  *  says it on the one gone on to (queue.ts `wentWords`). */
-export type Left = 'marked seen' | 'set aside' | 'snoozed' | 'quieted' | 'closed' | 'done' | 'archived' | 'approved' | 'commented on' | 'changes requested' | 'review started' | 'merged' | 'started' | 'rescheduled';
+export type Left = 'marked seen' | 'set aside' | 'snoozed' | 'quieted' | 'closed' | 'done' | 'archived' | 'archived already' | 'approved' | 'commented on' | 'changes requested' | 'review started' | 'merged' | 'started' | 'rescheduled';
 
 /** Groups of items, with a line between the ones that have any. */
 export function sections(...groups: MenuSpec[]): MenuSpec {

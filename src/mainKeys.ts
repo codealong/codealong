@@ -15,7 +15,7 @@ import { useLatest } from './latest';
 import * as menus from './menus';
 import type { Pins } from './pins';
 import { chordPressed, cmd, ctrl, held, platform, typed } from './platform';
-import { queueKey, type QueueAction } from './queue';
+import { queueKey, type QueueAction, type Went } from './queue';
 import { reloadPressed } from './reload';
 import { autoSnoozeIn, snoozeChordIndex } from './snooze';
 import type { TodoItem } from './todos';
@@ -155,6 +155,9 @@ export interface MainKeys<V extends string> {
   actionsRef: { readonly current: { session: (lane: Lane, s: Session, pin: 'session' | 'worktree') => menus.SessionActions; lane: (lane: Lane) => menus.LaneActions } };
   openSettings: () => void;
   runQueue: (action: QueueAction, box?: boolean) => boolean;
+  /** Advances Sessions' waiting queue as a session leaves (useWaitingQueue.ts `left`): used by
+   *  ⇧⌘E on an already-archived session so it still moves on when another session waits. */
+  leaveQueue: (from: string, done: menus.Left, box?: boolean) => Went;
   /** Next or Back through what waits on you in the view shown (useViewQueues.ts `step`): in PRs,
    *  Todo and Kanban, and in Sessions from a worktree's heading or past the last session, on to
    *  the view where the next kind waits. */
@@ -190,6 +193,28 @@ export interface MainKeys<V extends string> {
   zoom: (step: ZoomStep) => void;
   /** Reads again what the window shows (reload.ts). */
   reload: () => void;
+}
+
+/** Runs ⇧⌘E on the selected session (or picked sessions): marks it done, advances past an
+ *  already-archived session in Sessions when another session waits, or says why nothing ran. */
+function runDoneKey<V extends string>(
+  keys: Pick<MainKeys<V>, 'view' | 'selected' | 'actionsRef' | 'leaveQueue' | 'say'>,
+  picking: boolean,
+  picked: (name: string) => MenuAction | undefined,
+  inBox: boolean,
+): void {
+  if (picking) {
+    const act = picked('done');
+    if (act) act.run();
+    else if (keys.view === 'sessions') keys.say('They’re archived already.');
+    return;
+  }
+  if (keys.selected?.kind !== 'agent') return;
+  const { lane, session } = keys.selected;
+  const act = keys.actionsRef.current.session(lane, session, 'session').done;
+  if (act) return act.run();
+  if (keys.view === 'sessions' && session.archived && !lane.teammate && keys.leaveQueue(session.key, 'archived already', inBox) === 'on') return;
+  keys.say('It’s archived already.');
 }
 
 /** Does what a key pressed in the main window does. */
@@ -302,20 +327,12 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
     return;
   }
   // ⇧⌘E marks the selected session done (menus.ts `CHORDS`), in any view, and from Sessions' box
-  // as ⌘E beside it marks seen there. Done goes on to the next that waits, as ⌘E does.
+  // as ⌘E beside it marks seen there. Done goes on to the next that waits, as ⌘E does; on an
+  // already-archived session in Sessions it still advances when another session waits.
   // A panel shown in the row's place (StartingPanel.tsx, TodoStrip.tsx) takes it first.
   if (!e.defaultPrevented && chordPressed(menus.CHORDS.done ?? '', e)) {
     e.preventDefault();
-    if (picking) {
-      const act = picked('done');
-      if (act) act.run();
-      else if (view === 'sessions') say('They’re archived already.');
-      return;
-    }
-    if (selected?.kind !== 'agent') return;
-    const act = actionsRef.current.session(selected.lane, selected.session, 'session').done;
-    if (act) act.run();
-    else say('It’s archived already.');
+    runDoneKey(keys, picking, picked, inBox);
     return;
   }
   // ⇧⌘M asks to merge the selected session's PR and mark the session done (menus.ts `CHORDS`,
@@ -635,10 +652,10 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
  *  ⌘.) keeps hearing a key before this one does. */
 export function useMainKeys<V extends string>(keys: MainKeys<V>): void {
   const latest = useLatest(keys);
-  const { visible, selected, pickedRows, listPicks, selectedLane, startLaneId, terminalAt, move, open, openRow, copy, say, settings, previewFor, renaming, openSettings, newSession, startForTodo, startForTodos, view, setView, runQueue, markSeen, sessionPins, prPins, pinnedRows, botsListed, orderedLanes, pinnedPrRows, movePinnedSession, moveBot, moveGroupLane, projects, pickProject, toggleSidebar, panelMax, togglePanelMax, togglePrPanelMax, actionsRef, todoKeys, travel } = keys;
+  const { visible, selected, pickedRows, listPicks, selectedLane, startLaneId, terminalAt, move, open, openRow, copy, say, settings, previewFor, renaming, openSettings, newSession, startForTodo, startForTodos, view, setView, runQueue, leaveQueue, markSeen, sessionPins, prPins, pinnedRows, botsListed, orderedLanes, pinnedPrRows, movePinnedSession, moveBot, moveGroupLane, projects, pickProject, toggleSidebar, panelMax, togglePanelMax, togglePrPanelMax, actionsRef, todoKeys, travel } = keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => onMainKey(e, latest.current);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [latest, visible, selected, pickedRows, listPicks?.count, selectedLane, startLaneId, terminalAt, move, open, openRow, copy, say, settings, previewFor, renaming, openSettings, newSession, startForTodo, startForTodos, view, setView, runQueue, markSeen, sessionPins, prPins, pinnedRows, botsListed, orderedLanes, pinnedPrRows, movePinnedSession, moveBot, moveGroupLane, projects, pickProject, toggleSidebar, panelMax, togglePanelMax, togglePrPanelMax, actionsRef, todoKeys, travel]);
+  }, [latest, visible, selected, pickedRows, listPicks?.count, selectedLane, startLaneId, terminalAt, move, open, openRow, copy, say, settings, previewFor, renaming, openSettings, newSession, startForTodo, startForTodos, view, setView, runQueue, leaveQueue, markSeen, sessionPins, prPins, pinnedRows, botsListed, orderedLanes, pinnedPrRows, movePinnedSession, moveBot, moveGroupLane, projects, pickProject, toggleSidebar, panelMax, togglePanelMax, togglePrPanelMax, actionsRef, todoKeys, travel]);
 }

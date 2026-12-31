@@ -464,16 +464,19 @@ export function answered<T>(view: QueueView<T>, handled: Handled, from: string, 
 
 /**
  * The session `from` left what waits on you: marked seen, snoozed, set aside, closed or archived.
- * The window goes on as `leftGoesOn` says. A snoozed one isn't kept as dealt with: the snooze
- * shows at once and ends by itself, and when its time comes the session waits on you again, with
- * the status it had. Nor is one set aside, which comes back the same way once its side
+ * The window goes on as `leftGoesOn` says, and `archived already` (⇧⌘E pressed on an archived
+ * session) always advances where another item waits without adding `from` to `handled` so
+ * unarchiving it later still lets it wait on you. A snoozed one isn't kept as dealt with: the
+ * snooze shows at once and ends by itself, and when its time comes the session waits on you again,
+ * with the status it had. Nor is one set aside, which comes back the same way once its side
  * conversation has answered (board.rs `apply_aside`).
  */
 export function left<T>(view: QueueView<T>, handled: Handled, from: string, done: Left, now: number): Step<T> {
   const s = view.shown;
   if (!s || s.key !== from) return { went: 'away', handled };
-  if (!leftGoesOn(waits(view.waiting, s.key, view.reads.keyOf), !!view.leftStays)) return { went: 'stay', handled };
+  if (done !== 'archived already' && !leftGoesOn(waits(view.waiting, s.key, view.reads.keyOf), !!view.leftStays)) return { went: 'stay', handled };
   const step = dealt(view, handled, s, `${done}.`, now);
+  if (done === 'archived already') return { ...step, handled };
   // What comes back by itself once its time or its session is over isn't kept as dealt with.
   if (done === 'snoozed' || done === 'set aside' || done === 'started' || s.comesBack) step.handled.delete(s.key);
   return step;
