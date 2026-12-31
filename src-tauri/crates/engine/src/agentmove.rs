@@ -403,8 +403,9 @@ pub struct Queue {
     /// The moves proposed at a usage limit that their bots tried to make by themselves, by id: one
     /// that didn't go is put to you again, and left to you.
     tried: HashSet<String>,
-    /// When a second read of a session's account last didn't find it signed out after all, by the
-    /// session's key: it takes a read since then to look again.
+    /// When a second read of a session's account last didn't find it signed out after all, or its
+    /// bot was started afresh instead (`start_instead`), by the session's key: it takes a read
+    /// since then to look again.
     looked: HashMap<String, i64>,
     /// The signed-out account each session moved itself off, and when, by the copy's key.
     left: HashMap<String, (String, i64)>,
@@ -521,6 +522,22 @@ impl Queue {
             Off::Ask(req) => {
                 self.hold_for_confirm(req, now);
                 None
+            }
+        }
+    }
+
+    /// Makes way for a new session of `key`'s bot, started afresh: a move of the one it has off its
+    /// signed-out account, about to be made or waiting on you, is let go, or the bot would go on in
+    /// both. One being made can't be called back: false, and the start waits for it. Whether a move
+    /// was let go doesn't show here; a question at a usage limit isn't touched.
+    fn start_instead(&mut self, key: &str, now: i64) -> bool {
+        match self.entries.get(key).filter(|e| e.req.signed_out.is_some()).map(|e| &e.phase) {
+            None => true,
+            Some(Phase::Making { .. }) => false,
+            Some(_) => {
+                self.entries.remove(key);
+                self.looked.insert(key.to_string(), now);
+                true
             }
         }
     }
@@ -664,6 +681,22 @@ pub fn pending_for(key: &str) -> Option<api::Pending> {
 /// to its bot waits meanwhile (bots/run.rs).
 pub fn holds(key: &str) -> bool {
     queue().lock().is_ok_and(|q| q.holds(key))
+}
+
+/// Makes way for a new session of `key`'s bot, started afresh (`Queue::start_instead`); false while
+/// a move of it off its signed-out account is being made, which the start waits for.
+pub fn start_instead(engine: &Handle, key: &str) -> bool {
+    let free = queue().lock().map_or(true, |mut q| q.start_instead(key, now_ms()));
+    engine.hosted_changed();
+    free
+}
+
+/// A move of `key` off its signed-out account, under way or about to be, for bots/run.rs's tests.
+#[cfg(test)]
+pub(crate) fn moving_off_for_tests(key: &str, under_way: bool) {
+    let req = MoveRequest { id: new_id().0, session: key.into(), signed_out: Some(1), why: Some("claude is signed out".into()), ..MoveRequest::default() };
+    let phase = if under_way { Phase::Making { ready_at: 2 } } else { Phase::Settling { read: 2 } };
+    queue().lock().unwrap().entries.insert(key.into(), Entry { req, phase });
 }
 
 /// Whether a move of `key` off its signed-out account is being decided or made now
@@ -904,7 +937,8 @@ fn leave_signed_out(q: &mut Queue, board: &Board, now: i64) -> Vec<String> {
 /// own next finds it out again.
 fn leave_signed_out_with(q: &mut Queue, board: &Board, cfg: &Config, origins: &crate::origins::Store, now: i64) -> Vec<String> {
     let mut looks = Vec::new();
-    for item in &board.bots {
+    // One whose new session is starting is left to it: the one it has is put away as that shows.
+    for item in board.bots.iter().filter(|i| !i.starting) {
         let Some((_, s)) = item.session.as_deref().and_then(|k| board.session(k)) else { continue };
         let Some((out, began)) = switch::signed_out_since(board, s, now) else { continue };
         let key = s.key.as_str();
@@ -1575,6 +1609,43 @@ mod tests {
         assert!(!q.holds(OUT), "you said to leave it");
         look(&mut q, &cfg, &signed_out_board(due + 6 * MIN, due + 8 * MIN, true), due + 8 * MIN);
         assert!(q.holds(OUT), "refused again since");
+    }
+
+    /// Started afresh, a bot goes on in a new session, so the one it has isn't moved too: a move
+    /// waiting to go, being looked at or put to you is let go, and isn't taken up again until its
+    /// account is read out once more, nor while the new one is starting. One being made goes on.
+    #[test]
+    fn a_bot_started_afresh_isnt_moved_too() {
+        let (cfg, read) = (ops_group(), NOW + 3 * MIN);
+        let (board, due) = (signed_out_board(NOW, read, true), read + SETTLES_MS);
+        // Waiting to be read again.
+        let mut q = Queue::default();
+        look(&mut q, &cfg, &board, read);
+        assert!(q.start_instead(OUT, read + MIN) && !q.holds(OUT));
+        assert!(look(&mut q, &cfg, &board, due + MIN).is_empty() && !q.holds(OUT), "nothing new to go by");
+        // Its new session never showed, and its account still reads signed out: it moves after all.
+        let later = signed_out_board(NOW, due + 2 * MIN, true);
+        let mut starting = later.clone();
+        starting.bots[0].starting = true;
+        look(&mut q, &cfg, &starting, due + 2 * MIN);
+        assert!(!q.holds(OUT), "its new session is starting");
+        look(&mut q, &cfg, &later, due + 3 * MIN);
+        assert!(q.holds(OUT));
+        // Being read again: what that finds moves nothing.
+        let mut q = Queue::default();
+        look(&mut q, &cfg, &board, read);
+        assert_eq!(look(&mut q, &cfg, &board, due), [OUT]);
+        assert!(q.start_instead(OUT, due) && found(&mut q, &cfg, &board, true, due + 1).is_none() && q.is_empty());
+        // Being made, it can't be called back, and the start waits for it.
+        let mut q = Queue::default();
+        look(&mut q, &cfg, &board, read);
+        look(&mut q, &cfg, &board, due);
+        assert!(found(&mut q, &cfg, &board, true, due).is_some());
+        assert!(!q.start_instead(OUT, due + 1) && q.leaving(OUT));
+        // A question at a usage limit is left as it is, and holds the start as before.
+        let mut q = Queue::default();
+        q.hold_for_confirm(MoveRequest { why: Some("claude is at its 5-hour limit".into()), ..req(OUT, NOW, true, false) }, NOW);
+        assert!(q.start_instead(OUT, NOW) && q.confirming_for(OUT).is_some());
     }
 
     /// Two accounts that take turns at being signed out don't pass a bot back and forth: within the
