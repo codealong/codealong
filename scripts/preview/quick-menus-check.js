@@ -14,6 +14,7 @@
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
   };
   var filter = function () { return q('.ca-picker-filter'); };
+  var repoAt = null;
   var picked;
 
   say('quick menus check: waiting for the panel');
@@ -50,12 +51,15 @@
     })
     .then(function () {
       var foot = q('.ca-picker-foot .ca-quick-chip');
+      repoAt = q('.ca-picker').getBoundingClientRect();
       check('the repo menu’s foot says the project', foot.textContent === 'All projects', foot.textContent);
       press(foot);
       foot.click();
       return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the repo menu');
     })
     .then(function () {
+      var at = q('.ca-picker').getBoundingClientRect();
+      check('it opens where the repo menu was', Math.abs(at.left - repoAt.left) < 1 && Math.abs(at.top - repoAt.top) < 1 && all('.ca-picker').length === 1, JSON.stringify([at.left - repoAt.left, at.top - repoAt.top]));
       picked = all('.ca-picker-opt')[0];
       var name = q('.ca-picker-title', picked).textContent;
       picked.click();

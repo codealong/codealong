@@ -801,6 +801,7 @@ export function Quick() {
   const showChoice = !startPicks.appName && opensNothing(placeNow) ? { on: showOn, onFlip: flipShow } : null;
   const shortcut = shortcutLabel(listen ? board?.listenShortcut : improve ? board?.improveShortcut : asChat ? board?.chatShortcut : board?.quickShortcut);
 
+  const projectsMenu = <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />;
   const page = (
     <div
       ref={root}
@@ -847,6 +848,7 @@ export function Quick() {
           {!inSendTo && (
             <QuickBar
               {...box.bar}
+              projectMenu={projectsMenu}
               pickProject={pickProject}
               listen={listen}
               picker={picker}
@@ -930,7 +932,7 @@ export function Quick() {
               )}
             </div>
           </div>
-          {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
+          {picker === 'project' && projectsMenu}
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
         </div>
         <QuickNotes error={error} info={info} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />

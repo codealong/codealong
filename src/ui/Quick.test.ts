@@ -907,8 +907,13 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     press(all);
     expect([project(), rows()]).toEqual(['All projects', LISTED]);
     await key('Cmd+T');
+    // From there the projects open in the repo menu's place, as ⌘P does while it's open.
+    const inItsPlace = () => !!document.querySelector('.ca-quick-pick.is-named .ca-picker-filter');
     press('.ca-picker-foot .ca-quick-chip');
-    expect(menu()).toBe(MENUS.project);
+    expect([menu(), inItsPlace()]).toEqual([MENUS.project, true]);
+    expect([await key('Cmd+P'), menu()]).toEqual([[true, []], null]);
+    await key('Cmd+T');
+    expect([await key('Cmd+P'), menu(), inItsPlace()]).toEqual([[true, []], MENUS.project, true]);
     act(() => menuOption('Atlas').click());
     await key('Cmd+T');
     press('.ca-picker-foot .ca-linkbtn');
