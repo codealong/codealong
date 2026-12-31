@@ -934,6 +934,19 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Enter')).toEqual([true, [HIDE, showSession(APP, KESTREL)]]);
   });
 
+  it('in Send to, keeps the session the pointer picked as it leaves the list, for ⏎ to send to', async () => {
+    setPlatform(platform);
+    await panel();
+    await write(PROMPT);
+    await key('Cmd+F');
+    const row = document.querySelector<HTMLElement>(`[data-row="${WREN}"]`)!;
+    for (const at of [10, 12]) act(() => void row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: at, screenY: 15 })));
+    expect(selected()).toBe(WREN);
+    act(() => void row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: box() })));
+    expect(selected()).toBe(WREN);
+    expect(await key('Enter')).toEqual([true, [HIDE, send(WREN, PROMPT)]]);
+  });
+
   it('in Send to, goes back to the prompt with ⌫ in the empty box, and answers the session selected with ⇥', async () => {
     setPlatform(platform);
     await panel();
