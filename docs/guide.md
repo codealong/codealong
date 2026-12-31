@@ -4197,7 +4197,7 @@ What ⏎ does goes by what you've typed, and by nothing else: suggestions that c
   suggests, and *Another bot or session…* (⌘F), each done with its key or a click.
 - **A prompt in a project with a default bot** (`default_bot`, Settings › Projects) starts under the
   bot: Start says *Start under* with the bot's face, and the session reports back to it when its turn
-  ends. The caret beside it has *On its own*, for that one start.
+  ends. The caret beside it has *On its own*, for that one start (↑, ↓ and ⏎ pick there).
 - **A search**, three words or fewer: ⏎ opens the first thing found, or starts it when nothing is.
 - **Nothing typed**: ⏎ does the first row.
 
@@ -4317,7 +4317,8 @@ changes the box's settings; they stay as you set them. The same call says whethe
 a running session may already be doing it (the line under the box says so, and sending to it is offered) or a
 teammate's may, by its title, repo and branch, as far as they share it (that line says so, and
 looking at it is offered; *Check for overlapping work*), and
-puts the sessions it thinks you mean first among the search results and in Send to, which lists
+puts the sessions it thinks you mean next among the search results, after the first one, which ⏎
+opens and keeps its place, and first in Send to, which lists
 every one it weighed (up to 20), not only the ones it suggests. A session that's running leads one that isn't when Jev finds them close (a
 stopped one counts half against running ones), since sending to it doesn't resume anything. A bot's
 session goes to Jev as the bot's, by its name and, where Jev may read what the session says, the
@@ -4970,7 +4971,8 @@ no server it reads the files and asks the provider itself.
 
 A session you want kept to itself starts incognito: the hat and glasses in the quick
 panel's box, on for that one start (the box turns dark, Start says so, and what you type is
-suggested to nobody), or `codealong start --incognito`. It and your other sessions are
+suggested to nobody; a bot you name with `@` still gets it in its own session, and the line under
+the box says so), or `codealong start --incognito`. It and your other sessions are
 kept from each other, both ways:
 
 - **Its helpers are in it with it.** What an incognito session starts (`codealong start`, with

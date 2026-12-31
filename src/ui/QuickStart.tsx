@@ -5,7 +5,7 @@
 // helper it will be, that it's incognito), its tooltip all of it, and the line under the box what
 // can't wait for a tooltip: why it can't start, or that someone may be on it already.
 
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { deviceLabel } from '../devices';
 import { keysIn } from '../platform';
 import { startUnderNote } from '../quickBots';
@@ -26,6 +26,8 @@ export interface StartExtras {
   title: string;
   under: UnderBotOption | null;
   incognito: boolean;
+  /** The bot an `@` names, which ⏎ sends to: its session isn't incognito, whatever the box is. */
+  named: string | null;
   /** What's typed is a prompt, which an incognito start keeps from everyone else. */
   prompt: boolean;
   /** Who may be on it already, the skill it runs, and the like, each a sentence or nothing. */
@@ -45,7 +47,7 @@ export function startSaid(plan: StartPlan & { lane: Lane | null }, x: StartExtra
   const happens = app ? (app.why ?? `Starts ${account}${onModel} in ${app.name}.`) : startHappens(plan);
   const newToCodex = !app && place === 'codex-app' && !prompted && !!lane && !!x.codexProjects && !x.codexProjects.includes(lane.path);
   const under = x.under && !x.under.standalone && startUnderNote(x.under.bot, x.under.device);
-  const apart = x.incognito && (x.prompt ? 'Kept apart from your other sessions, so there’s no one else to send it to.' : 'Kept apart from your other sessions.');
+  const apart = x.incognito && (x.named ? `Sent to ${x.named}, this isn’t incognito.` : x.prompt ? 'Kept apart from your other sessions, so there’s no one else to send it to.' : 'Kept apart from your other sessions.');
   return {
     ready,
     tip: `${lane ? `${x.title} · ${startWhereWords(lane)}` : x.title}\n${sentences([under, happens, !app && x.also])}`,
@@ -59,9 +61,22 @@ function BotFace({ bot, size }: { bot: BotItem; size: number }) {
 }
 
 /** The two ways to start where the project has a default bot: reporting back to it, as its helper,
- *  or on its own. */
-function UnderMenu({ option, onPick }: { option: UnderBotOption; onPick: (standalone: boolean) => void }) {
+ *  or on its own. The keyboard is the menu's while it's open, as in the box's other menus: ↑ and ↓
+ *  go between the two and ⏎ picks one, none of them reaching the rows behind it. */
+function UnderMenu({ option, onPick, onLeave }: { option: UnderBotOption; onPick: (standalone: boolean) => void; onLeave: () => void }) {
   const { bot, device, standalone } = option;
+  const menu = useRef<HTMLDivElement>(null);
+  const lines = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role=menuitemradio]') ?? []);
+  useLayoutEffect(() => {
+    menu.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const at = lines().indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') lines()[e.key === 'ArrowDown' ? 1 : 0]?.focus();
+    else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) onPick(at === 1);
+    else return;
+    e.preventDefault();
+  };
   const line = (own: boolean, icon: ReactNode, title: string, detail: string) => (
     <button type="button" className={cx('ca-menu-item', own === standalone && 'is-on')} role="menuitemradio" aria-checked={own === standalone} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(own)}>
       {icon}
@@ -73,7 +88,8 @@ function UnderMenu({ option, onPick }: { option: UnderBotOption; onPick: (standa
     </button>
   );
   return (
-    <div className="ca-menu ca-quick-startmenu" role="menu" aria-label="How it starts">
+    // The keyboard going elsewhere (another menu's key, a press in the box) puts it away.
+    <div ref={menu} className="ca-menu ca-quick-startmenu" role="menu" aria-label="How it starts" onKeyDown={onKeyDown} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && onLeave()}>
       {line(false, <BotFace bot={bot} size={16} />, `Under ${bot.name}`, `Reports back${device ? ` on ${deviceLabel(device.name)}` : ''} when its turn ends`)}
       {line(true, <Icon name="user" size={16} />, 'On its own', 'Reports to nobody')}
     </div>
@@ -86,7 +102,11 @@ export function StartButton({ active, ready, tip, under, incognito, onStart, ref
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const shown = open && !!under;
-  useDismiss(wrap, () => setOpen(false), { when: shown });
+  const close = () => {
+    setOpen(false);
+    refocus();
+  };
+  useDismiss(wrap, close, { when: shown });
   const bot = under && !under.standalone ? under.bot : null;
   return (
     <div ref={wrap} className={cx('ca-quick-go', active && 'is-active', !ready && 'is-disabled')}>
@@ -115,9 +135,9 @@ export function StartButton({ active, ready, tip, under, incognito, onStart, ref
           option={under}
           onPick={(standalone) => {
             if (standalone !== under.standalone) under.onToggle();
-            setOpen(false);
-            refocus();
+            close();
           }}
+          onLeave={() => setOpen(false)}
         />
       )}
     </div>

@@ -50,8 +50,23 @@
       var spec = sent('start_from_quick')[0] && sent('start_from_quick')[0].spec;
       check('⌘⏎ starts under the default bot as a reporting helper', !!spec && spec.from === 'bot:b-sec' && spec.helper === true && spec.report === true && spec.prompt === PROMPT, JSON.stringify(spec));
 
-      // 2. The caret's menu has it start on its own.
-      return how('On its own');
+      // 2. The caret's menu has it start on its own, picked with the keyboard, which is the menu's
+      // while it's open: with a prompt typed, the bot's row is right behind it.
+      type(input(), PROMPT);
+      return wait(150);
+    })
+    .then(function () {
+      more().click();
+      return until(function () { return document.activeElement && document.activeElement.getAttribute('role') === 'menuitemradio'; }, 3000, 'the keyboard in the menu');
+    })
+    .then(function () {
+      key(document.activeElement, { key: 'ArrowDown' });
+      check('↓ goes to On its own, and the list behind stays as it was', /^On its own/.test(q('.ca-menu-label', document.activeElement).textContent) && !q('.ca-quick-list .is-active'), document.activeElement.textContent);
+      key(document.activeElement, { key: 'Enter' });
+      return until(function () { return document.activeElement === input(); }, 3000, 'the keyboard back in the box');
+    })
+    .then(function () {
+      check('⏎ picks it, sending and starting nothing', sent('send_to_bot').length === 0 && sent('start_from_quick').length === 1 && input().value === PROMPT, input().value);
     })
     .then(function () {
       check('on its own, Start names no bot, and the menu goes', !under() && !/Reports back/.test(quickBox.does()) && !q('.ca-quick-startmenu') && document.activeElement === input(), quickBox.does());
