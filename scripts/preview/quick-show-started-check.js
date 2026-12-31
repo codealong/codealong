@@ -2,7 +2,7 @@
 // newSession.ts `showsStart`, `[sessions] show_started`): the caret beside Start, there only where
 // nothing of the session's own opens (Background, Codealong), says whether you stay where you are,
 // as you do until you pick otherwise, or go to it. Off, ⌘⏎ on a prompt starts it from the panel (`start_from_quick`) and ⌥⌘⏎
-// hands it to the main window already sent (`show_main` with a new session whose `sent` is the
+// hands it to the main window already sent (`show_main` with a new session whose `sent` is on the
 // prompt), which shows it as it starts; on, the two swap. Picking the other keeps it in config.toml
 // (`keep_show_started`).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-show-started-check.js
@@ -63,8 +63,8 @@
   };
   var shownSent = function (did, words) {
     var r = did.reveal || {};
-    var draft = r.draft || {};
-    return did.shown && !did.started && r.kind === 'new' && draft.sent === words && (draft.spec || {}).prompt === words && (draft.spec || {}).place === 'background';
+    var going = r.sent || {};
+    return did.shown && !did.started && r.kind === 'new' && going.written === words && (going.spec || {}).prompt === words && (going.spec || {}).place === 'background';
   };
 
   localStorage.setItem('codealong.quick.project', 'All projects');

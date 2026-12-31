@@ -8,20 +8,30 @@ import type { RepoChoice } from './quick';
 import { agentId, agentOptions, autoGroupIn, autoPick, effortStep, initialChoice, OWN_EFFORT, parseAgent, placeTakesModel, settledPlace, startChoice, withLists } from './start';
 import type { Lane, StartOptions, StartPlace, Usage } from './types';
 
+/** What a box opens picked already: what isn't said is as it would be with nothing picked. */
+export interface StartsFrom {
+  laneId?: string | null;
+  agent?: string | null;
+  effort?: string | null;
+  place?: StartPlace | null;
+  newWorktree?: boolean;
+  incognito?: boolean;
+}
+
 /** What's picked, with its setters. The quick panel keeps these from one open to the next only
  *  when an open says to, so it sets them back itself. */
-export function useStartPicks() {
+export function useStartPicks(from: StartsFrom = {}) {
   // The agent menu's choice; null is the first it offers, Auto where there's one.
-  const [agent, setAgent] = useState<string | null>(null);
+  const [agent, setAgent] = useState<string | null>(from.agent ?? null);
   // `--effort` for the agent chosen; null is the account's own.
-  const [effort, setEffort] = useState<string | null>(null);
+  const [effort, setEffort] = useState<string | null>(from.effort ?? null);
   // A local app is a one-start choice in the quick panel, never a StartPlace on the wire.
-  const [destination, setPlace] = useState<StartPlace | { app: string } | null>(null);
+  const [destination, setPlace] = useState<StartPlace | { app: string } | null>(from.place ?? null);
   const place = typeof destination === 'string' ? destination : null;
   const appName = destination && typeof destination === 'object' ? destination.app : null;
-  const [newWorktree, setNewWorktree] = useState(false);
+  const [newWorktree, setNewWorktree] = useState(from.newWorktree ?? false);
   // Kept apart from your other sessions, for this start alone.
-  const [incognito, setIncognito] = useState(false);
+  const [incognito, setIncognito] = useState(from.incognito ?? false);
   return { agent, setAgent, effort, setEffort, place, appName, setPlace, newWorktree, setNewWorktree, incognito, setIncognito };
 }
 

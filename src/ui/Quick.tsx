@@ -281,8 +281,8 @@ export function Quick() {
     setActiveKey,
     setError,
   });
-  const { projects, projectIcons, current, chatting, macs, deviceNow, deviceInfo, startOptionsNow, addingNow, allLanes, lane, repoNow, inNewWorktree, startLane, choiceForAgent, terminalName, onModel, behind } = box;
-  const { typing, repos, listedSkills, skillNow, slash, skillsListed, skillLeftOut, pickSkill, models, account, accountInfo, harness, places, placeNow, harnessMakesWorktree, isolatesIn, modelNow, effortNow } = box;
+  const { projects, projectIcons, current, chatting, macs, deviceNow, deviceInfo, startOptionsNow, addingNow, allLanes, lane, repoNow, inNewWorktree, startLane, choiceForAgent, terminalName, onModel } = box;
+  const { typing, repos, listedSkills, skillNow, slash, skillsListed, skillLeftOut, pickSkill, models, account, harness, places, placeNow, harnessMakesWorktree, isolatesIn, modelNow, effortNow } = box;
   const counts = useMemo(() => (board ? projectCounts(board, [...projects.map((p) => p.name), CHATS, ALL_PROJECTS]) : {}), [board, projects]);
   const listenRow = listenState.listenRowAt(lane);
   const startsOnName = deviceInfo?.name ?? (devices?.me.name || 'This machine');
@@ -546,6 +546,7 @@ export function Quick() {
 
   const { reopen, openSession, openHere, revealSession, revealBot, showBot, suggest, showSession, answerIn, inWaiting, answerSession, prepareTodo, revealTodo, openLink, openPr, revealPr, showPr, barActions, start, send, sendBot, saveTodo } = useQuickActions({
     board,
+    project: current,
     input,
     shownNow,
     text,
@@ -572,7 +573,6 @@ export function Quick() {
     addingNow,
     startLane,
     account,
-    accountInfo,
     harness,
     placeNow,
     places,
@@ -582,8 +582,6 @@ export function Quick() {
     newWorktree,
     models,
     onModel,
-    terminalName,
-    behind,
     showOn,
     skillNow,
     forTodos,

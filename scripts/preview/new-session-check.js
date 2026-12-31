@@ -1,54 +1,37 @@
-// Checks a new session waiting for its first prompt (newSession.ts, useNewSession.ts,
-// NewSession.tsx): the
-// quick panel's start with nothing typed, in the background, asks the main window for one, and
-// Sessions shows it in place of the selected row's panel with the cursor in its box, saying what
-// sending does, with Send off while the box is empty. Its place chip switches it to another place
-// before it's sent, saying what sending does there, through another view and back. What's written is kept for the worktree: a
-// row picked puts the panel away, and opening another there brings it back. A start that fails says
-// why in the box, keeping what was written; one that goes says it's starting, through another view
-// and back without a second start, until the board lists the session, which then takes the panel's
-// place, selected, with the cursor in its box, and the kept words are gone. A start answered after
-// another new session opened there leaves that one, and what's written in it, as it is.
+// Checks New session in the main window (newSession.ts, useNewSession.ts, NewSession.tsx): + opens it
+// in Sessions' panel in place of the selected row's, with the cursor in its box, whose foot is the
+// quick panel's (what it starts on, changed from there), and over it the bots you write to and the
+// todos ready to start. An account at the window's foot opens it on that account. What's written is
+// kept: a row picked puts the panel away, and ⌘N brings it back. With a prompt who else could take it
+// is over the box, ↑ going up to them, and ⏎ there sends it and shows who to. A start that fails says
+// why, with what was written back in the box; one that goes shows it as the first of its
+// conversation, through another view and back without a second start, until the board lists the
+// session, which then takes the panel's place, selected, with the cursor in its box. A start answered
+// after another New session opened leaves that one, and what's written in it, as it is.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/new-session-check.js
 (function () {
-  // This runs before the app's script: pick a worktree of this Mac's and an account that starts
-  // in the background.
-  var read = function (url) {
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', url, false);
-    xhr.send();
-    return JSON.parse(xhr.responseText);
-  };
-  var board = read('./board.json');
-  var accounts = read('./start-options.json').accounts;
-  var account = accounts.filter(function (a) { return a.places.some(function (p) { return p.place === 'background'; }); })[0];
-  var lane = board.lanes.filter(function (l) { return !l.hidden && !l.device && !l.startsChats && l.sessions.some(function (s) { return !s.archived; }); })[0];
-  if (!account || !lane) { stopped('no worktree with a session, or no account that starts in the background (start-options.json)'); return; }
-  localStorage.setItem('codealong.project', 'All projects');
+  window.__BOTS__ = {};
+  localStorage.setItem('codealong.project', 'Northwind');
   localStorage.setItem('codealong.age', 'all');
-  var kept = 'codealong.draft.new:' + lane.id;
-  localStorage.removeItem(kept);
+  localStorage.removeItem('codealong.draft.new');
 
-  var PROMPT = 'Tidy the login page';
-  var KEY = 'claude:' + account.name + ':0f5e1a2b-new-session-check';
-  var spec = { laneId: lane.id, account: account.name, place: 'background', prompt: '', model: null, effort: null, worktree: false, todos: [] };
-  var draft = {
-    spec: spec,
-    does: 'Starts ' + account.name + ' in ' + lane.callsign + ' in the background.',
-    placeLabel: 'Background',
-    harness: account.harness,
-  };
-  // The places its chip switches it to (start.ts `newSessionPlaces`).
-  var inCodealong = 'Codealong runs ' + account.name + ' in ' + lane.callsign + '.';
-  draft.places = [
-    { place: 'background', label: 'Background', spec: spec, does: draft.does },
-    { place: 'codealong', label: 'Codealong', spec: Object.assign({}, spec, { place: 'codealong' }), does: inCodealong },
-  ];
+  var PROMPT = 'Tidy the login page and its errors';
   // The first start fails; the rest wait until the check answers them (`answer`).
   var starts = 0;
   var pending = null;
+  var KEY = 'claude:claude2:0f5e1a2b-new-session-check';
+  var board = null;
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
+    if (cmd === 'route_quick') return new Promise(function () {});
+    if (cmd === 'get_board') {
+      return Promise.resolve(real(cmd, args, options)).then(function (b) {
+        // Both bots are Northwind's, and written to.
+        b.bots = (b.bots || []).map(function (x) { return Object.assign({}, x, { project: 'Northwind', wrote: { at: Date.now() - 3600e3, times: x.id === 'b-sec' ? 9 : 2 } }); });
+        board = b;
+        return b;
+      });
+    }
     if (cmd !== 'start_from_quick') return real(cmd, args, options);
     window.__calls.push([cmd, args]);
     starts += 1;
@@ -66,172 +49,210 @@
     return wait(300);
   };
 
-  var panel = function () { return q('.ca-newsess'); };
-  var box = function () { return q('.ca-newsess .ca-composer textarea'); };
-  var send = function () { return q('.ca-newsess .ca-composer-send'); };
-  var note = function () { var n = q('.ca-newsess .ca-composer-note'); return n ? n.textContent : ''; };
+  var panel = newSession.panel;
+  var box = function () { return q('.ca-newsess .ca-quick-input textarea'); };
+  var start = function () { return q('.ca-newsess .ca-quick-start'); };
+  var ready = function () { return !!q('.ca-newsess .ca-quick-go:not(.is-disabled)'); };
+  var said = function () { var n = q('.ca-newsess > .ca-quick-said'); return n ? n.textContent : ''; };
   var title = function () { var t = q('.ca-sessinsp .ca-sessinsp-title'); return t ? t.textContent : null; };
+  var chip = newSession.chip;
+  var chipSays = function (key) { var c = chip(key); return c ? q('span', c).textContent : null; };
+  var heads = function () { return all('.ca-newsess .ca-quick-glabel').map(function (h) { return h.textContent; }); };
+  var over = function () { return all('.ca-newsess-list .ca-quick-row-title').map(function (t) { return t.textContent; }); };
+  var row = function (words) { return all('.ca-newsess-list .ca-quick-row').filter(function (r) { return q('.ca-quick-row-title', r).textContent === words; })[0]; };
+  var aside = function () { return !!q('.ca-newsess .ca-quick-bar.is-aside'); };
   var write = function (text) {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box(), text);
-    box().dispatchEvent(new Event('input', { bubbles: true }));
+    type(box(), text);
     return wait(100);
   };
-  var open = function () {
-    window.__emit('reveal', { kind: 'new', draft: draft });
-    return until(function () { return !!box(); }, 3000, 'no new session in the panel');
-  };
-  var rows = function () { return all('[role="listbox"] [role="option"]'); };
-  // Its place chip, and the place picked from its menu.
-  var placeChip = function () { return q('.ca-newsess .ca-composer-who .ca-modemenu-chip'); };
-  var placeSaid = function () { var c = placeChip() || q('.ca-newsess .ca-boxplace'); return c ? c.textContent.trim() : ''; };
-  var pickPlace = function (label) {
-    placeChip().click();
-    return until(function () { return all('.ca-newsess .ca-composer-who .ca-picker-opt').length > 0; }, 3000, 'the place chip opens nothing').then(function () {
-      var line = all('.ca-newsess .ca-composer-who .ca-picker-opt').filter(function (o) { return q('.ca-picker-title', o).textContent.trim() === label; })[0];
-      if (!line) throw new Error('no ' + label + ' among its places');
-      line.click();
-      return wait(100);
-    });
+  var opened = function () { return until(function () { return !!box() && document.activeElement === box(); }, 3000, 'New session with the cursor in its box'); };
+  var rows = function () { return all('.ca-board [role="listbox"] [role="option"]'); };
+  var enter = function (o) { key(box(), Object.assign({ key: 'Enter', code: 'Enter' }, o)); };
+  // From the list: ⌘N in a session's box is left to it.
+  var openByKey = function () {
+    if (document.activeElement) document.activeElement.blur();
+    key(document.body, { key: 'n', code: 'KeyN', metaKey: true });
+    return opened();
   };
 
   say('new session check: waiting for Sessions');
   until(function () { return rows().length > 1; }, 20000, 'Sessions lists fewer than two rows')
-    .then(open)
+    .then(function () { return showView('prs'); })
     .then(function () {
-      check('Sessions shows the new session in the panel', title() === 'New session', title());
-      return until(function () { return document.activeElement === box(); }, 2000, 'the cursor isn’t in its box').catch(function (e) { check('the cursor is in its box', false, String(e)); });
+      q('.ca-win-bar-group [aria-label="New session"]').click();
+      return opened();
     })
     .then(function () {
-      check('the cursor is in its box', document.activeElement === box(), document.activeElement && document.activeElement.className);
-      check('it says what sending does', panel().textContent.indexOf(draft.does + ' Nothing starts until you send its first prompt.') >= 0, panel().textContent.slice(0, 300));
-      check('its box says where it runs, as a chip that switches it', !!placeChip() && placeSaid() === 'Background', placeSaid());
-      check('Send is off while the box is empty', send().disabled, String(send().disabled));
-      return pickPlace('Codealong');
+      check('+ opens New session in the panel, from another view too', title() === 'New session' && !!q('.ca-newsess'), title());
+      return until(function () { return !!chipSays('Repo (⌘T)') && !!chipSays('(⌘L)'); }, 5000, 'what it starts on');
     })
     .then(function () {
-      check('a place picked there is where it starts now, and says so', placeSaid() === 'Codealong' && panel().textContent.indexOf(inCodealong + ' Nothing starts until you send its first prompt.') >= 0, placeSaid() + ' / ' + panel().textContent.slice(0, 200));
-      return showView('prs').then(function () { return showView('sessions'); }).then(function () { return until(function () { return !!box(); }, 3000, 'no new session after Sessions again'); });
+      check('its box says the repo, the worktree and the agent', /^northwind-/.test(chipSays('Repo (⌘T)')) && !!chipSays('Worktree (⌘B)') && !!chipSays('(⌘L)'), [chipSays('Repo (⌘T)'), chipSays('Worktree (⌘B)'), chipSays('(⌘L)')].join(' | '));
+      check('Start is off while the box is empty', !ready());
+      check('over it are the bots you write to and the todos ready to start', heads().join().indexOf('Or write to') === 0 && over()[0] === 'Security obligations' && over()[1] === 'Release captain' && heads().join().indexOf('Ready todos') > 0, heads().join(' | ') + ': ' + over().join(' | '));
+      var last = all('.ca-newsess-list .ca-quick-row').pop().getBoundingClientRect();
+      var at = q('.ca-newsess .ca-quick-box').getBoundingClientRect();
+      check('right over it, and it’s at the panel’s foot', at.top >= last.bottom && at.top - last.bottom < 24 && panel().getBoundingClientRect().bottom - at.bottom < 24, JSON.stringify([at.top - last.bottom, panel().getBoundingClientRect().bottom - at.bottom]));
+      newSession.close();
+      return until(function () { return !panel() && !!q('.ca-prrow'); }, 3000, 'closing it to go back to the PRs');
     })
     .then(function () {
-      check('and still is after another view', placeSaid() === 'Codealong', placeSaid());
-      return pickPlace('Background');
+      check('closing it goes back to the view it opened from', true);
+      var account = all('.ca-uchip').filter(function (b) { return !b.closest('[aria-hidden="true"]') && q('.ca-uchip-name', b).textContent === 'codex'; })[0];
+      account.click();
+      return opened();
+    })
+    .then(function () { return until(function () { return chipSays('(⌘L)') === 'codex'; }, 3000, 'the account clicked on the agent’s chip (it says ' + chipSays('(⌘L)') + ')'); })
+    .then(function () {
+      check('an account at the window’s foot opens it on that account', true);
+      key(box(), { key: 't', code: 'KeyT', metaKey: true });
+      return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker'); }, 2000, 'the repo menu on ⌘T');
     })
     .then(function () {
-      check('switched back, it starts in the background again', placeSaid() === 'Background' && panel().textContent.indexOf(draft.does) >= 0, placeSaid());
+      var menu = q('.ca-newsess .ca-picker').getBoundingClientRect();
+      var at = q('.ca-newsess .ca-quick-box').getBoundingClientRect();
+      check('its menus open up over the rows, within the box', menu.bottom <= at.top && menu.left >= at.left && menu.right <= at.right && menu.top >= 0, JSON.stringify([at.top - menu.bottom, menu.left - at.left, at.right - menu.right, menu.top]));
+      var api = all('.ca-newsess .ca-picker-opt').filter(function (o) { return q('.ca-picker-title', o).textContent === 'northwind-api'; })[0];
+      api.click();
+      return until(function () { return chipSays('Repo (⌘T)') === 'northwind-api'; }, 2000, 'the repo picked');
+    })
+    .then(function () { return write(PROMPT); })
+    .then(function () { return showView('prs').then(function () { return showView('sessions'); }).then(opened); })
+    .then(function () {
+      check('another view and back leaves it as it was', box().value === PROMPT && chipSays('Repo (⌘T)') === 'northwind-api' && chipSays('(⌘L)') === 'codex', [box().value, chipSays('Repo (⌘T)'), chipSays('(⌘L)')].join(' | '));
+      check('what it says is what ⏎ starts', ready() && !aside() && /^Start/.test(start().textContent), start().textContent);
+      // Another row takes the panel's place, and what was written and picked waits for the next.
+      rows()[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      return until(function () { return !panel(); }, 3000, 'the panel giving way to the row picked');
+    })
+    .then(openByKey)
+    .then(function () {
+      check('a row picked puts it away, and ⌘N brings back what was written', box().value === PROMPT, box().value);
+      return until(function () { return heads()[0] && heads()[0].indexOf('Or send it to') === 0; }, 3000, 'who else could take it');
+    })
+    .then(function () {
+      check('with a prompt, who could take it instead is over the box', over()[0] === 'Security obligations' && over()[1] === 'Release captain', over().join(' | '));
+      enter();
+      return until(function () { return !!said(); }, 3000, 'why the start failed');
+    })
+    .then(function () {
+      check('a start that fails says why, with what was written back in the box', /That worktree just changed/.test(said()) && !!box() && box().value === PROMPT && starts === 1, said() + ' / ' + (box() ? box().value : 'no box'));
+      return opened();
+    })
+    .then(function () {
+      enter();
+      return until(function () { return starts === 2; }, 3000, 'the second start');
+    })
+    .then(function () {
+      var spec = sent('start_from_quick')[1].spec;
+      check('⏎ starts it on what the box is set to, for nobody', spec.prompt === PROMPT && !!spec.laneId && !!spec.account && !spec.from, JSON.stringify(spec));
+      check('and shows it as the first of its conversation, starting', !box() && panel().textContent.indexOf(PROMPT) >= 0 && /Starting /.test(panel().textContent), panel().textContent.slice(0, 200));
+      return showView('prs').then(function () { return showView('sessions'); });
+    })
+    .then(function () {
+      check('through another view and back, without a second start', !!panel() && /Starting /.test(panel().textContent) && starts === 2, panel() ? panel().textContent.slice(0, 120) : 'gone');
+      return answer({ key: KEY, message: null });
+    })
+    .then(function () {
+      // The board lists the session it started.
+      var next = JSON.parse(JSON.stringify(board));
+      var spec = sent('start_from_quick')[1].spec;
+      var lane = next.lanes.filter(function (l) { return l.id === spec.laneId; })[0];
+      var like = JSON.parse(JSON.stringify(next.lanes.filter(function (l) { return l.sessions.length; })[0].sessions[0]));
+      lane.sessions.unshift(Object.assign(like, { key: KEY, id: KEY.split(':')[2], title: 'Tidy the login page', status: 'working', live: true, archived: false, helper: null, origin: null, bot: null, pinned: false, lastActivity: Date.now(), statusSince: Date.now() }));
+      window.__emit('board', { rev: (next.rev || 0) + 1, full: Object.assign(next, { rev: (next.rev || 0) + 1 }) });
+      return until(function () { return !panel() && title() === 'Tidy the login page'; }, 5000, 'the session in the panel’s place (it shows ' + title() + ')');
+    })
+    .then(function () { return until(function () { return document.activeElement && !!document.activeElement.closest('.ca-sessinsp .ca-composer'); }, 3000, 'the cursor in its box'); })
+    .then(function () {
+      check('the session takes its place once the board lists it, with the cursor in its box', true);
+      return openByKey();
+    })
+    .then(function () {
+      check('and the next one opens empty', box().value === '', box().value);
       return write(PROMPT);
     })
+    .then(function () { return until(function () { return heads()[0] && heads()[0].indexOf('Or send it to') === 0; }, 3000, 'who else could take it'); })
     .then(function () {
-      // A press in its place menu's filter keeps the cursor there: what's typed and ⏎ go to the
-      // menu, never to the box, which would start it where it was.
-      placeChip().click();
-      return until(function () { return !!q('.ca-newsess .ca-composer-who .ca-picker-filter'); }, 3000, 'the place chip opens nothing');
-    })
-    .then(function () {
-      var filter = q('.ca-newsess .ca-composer-who .ca-picker-filter');
-      var before = calls('start_from_quick').length;
-      var pressed = filter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-      if (pressed) filter.focus();
-      return wait(100).then(function () {
-        check('a press in its place menu’s filter keeps the cursor there', document.activeElement === filter, document.activeElement && (document.activeElement.className || document.activeElement.tagName));
-        key(document.activeElement, { key: 'Enter' });
-        return wait(200).then(function () {
-          check('and ⏎ there starts nothing', calls('start_from_quick').length === before, String(calls('start_from_quick').length - before));
-          check('nor takes it from the background', placeSaid() === 'Background', placeSaid());
-          if (placeChip() && q('.ca-newsess .ca-composer-who .ca-picker')) placeChip().click();
-          return wait(100);
-        });
+      // Up past who else there is to the first of them.
+      var ups = over().length;
+      var step = function (n) { if (n === 0) return Promise.resolve(); key(box(), { key: 'ArrowUp', code: 'ArrowUp' }); return wait(40).then(function () { return step(n - 1); }); };
+      key(box(), { key: 'ArrowUp', code: 'ArrowUp' });
+      return wait(60).then(function () {
+        var lit = q('.ca-newsess-list .ca-quick-row.is-active');
+        check('↑ goes to the row over the box, and the box’s settings stand back', !!lit && lit === all('.ca-newsess-list .ca-quick-row').pop() && aside(), lit ? lit.textContent : 'none');
+        return step(ups - 1);
       });
     })
     .then(function () {
-      check('Send is on once something is written', !send().disabled, String(send().disabled));
-      check('what’s written is kept for the worktree', (localStorage.getItem(kept) || '').indexOf(PROMPT) >= 0, localStorage.getItem(kept));
-      // Another row picked: the session's panel shows in its place.
-      var other = rows().filter(function (r) { return r.getAttribute('aria-selected') !== 'true'; })[0];
-      other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-      return until(function () { return !panel(); }, 2000, 'picking a row left the new session up');
+      check('and on up to the first', q('.ca-newsess-list .ca-quick-row.is-active') === row('Security obligations'), (q('.ca-newsess-list .ca-quick-row.is-active') || { textContent: 'none' }).textContent);
+      enter();
+      return until(function () { return sent('send_to_bot').length === 1; }, 3000, 'the send to the bot');
     })
     .then(function () {
-      check('a row picked puts it away', !panel() && title() !== 'New session', title());
-      return open();
+      var to = sent('send_to_bot')[0];
+      check('⏎ there sends it to that bot and shows it', to.id === 'b-sec' && to.text === PROMPT && !panel(), JSON.stringify(to));
+      return openByKey();
     })
     .then(function () {
-      check('opening another there brings back what was written', box().value === PROMPT, box().value);
-      key(box(), { key: 'Enter' });
-      return until(function () { return /worktree just changed/.test(note()); }, 3000, 'a failed start said nothing');
+      check('with nothing left in the box', box().value === '', box().value);
+      return wait(700);
     })
     .then(function () {
-      check('a failed start says why in the box', /worktree just changed/.test(note()), note());
-      check('keeping what was written', box().value === PROMPT && !!panel(), box().value);
-      send().click();
-      return until(function () { return /Starting/.test(note()); }, 3000, 'no Starting… once the start went');
+      // That bot is the row selected now, under New session.
+      row('Security obligations').click();
+      return until(function () { return !panel(); }, 3000, 'New session giving way to the bot it’s over');
     })
     .then(function () {
-      var spec = calls('start_from_quick').pop()[1].spec;
-      check('the send starts it as the quick panel would have, on what was written', spec.laneId === lane.id && spec.account === account.name && spec.place === 'background' && spec.prompt === PROMPT, JSON.stringify(spec));
-      check('what was written is no longer kept', !localStorage.getItem(kept), localStorage.getItem(kept));
-      // Another view and back while the start runs: it's still on its way, and can't go twice.
-      return showView('prs').then(function () { return showView('sessions'); }).then(function () { return until(function () { return !!box(); }, 3000, 'no new session after Sessions again'); });
+      check('with nothing typed a bot is shown, the one selected too', title() === 'Security obligations', title());
+      return openByKey();
     })
     .then(function () {
-      check('back from another view mid-start, it still says it’s starting', /Starting/.test(note()) && box().readOnly && box().value === PROMPT, note() + ' / ' + box().value);
-      check('with Send off', send().disabled, String(send().disabled));
-      check('and its place said, not switched, while it starts', !placeChip() && placeSaid() === 'Background', placeSaid());
-      var before = calls('start_from_quick').length;
-      key(box(), { key: 'Enter' });
-      return wait(200).then(function () { check('and ⏎ starts nothing more', calls('start_from_quick').length === before, String(calls('start_from_quick').length - before)); });
-    })
-    .then(function () { return answer({ key: KEY, message: null }); })
-    .then(function () {
-      check('it says it’s starting until the board lists it', !!panel() && box().readOnly && /Starting/.test(note()), note());
-      // The board lists the session it started.
-      var b = JSON.parse(JSON.stringify(board));
-      var home = b.lanes.filter(function (l) { return l.id === lane.id; })[0];
-      var made = JSON.parse(JSON.stringify(home.sessions[0]));
-      made.key = KEY;
-      made.id = '0f5e1a2b-new-session-check';
-      made.account = account.name;
-      made.title = PROMPT;
-      made.status = 'working';
-      made.archived = false;
-      made.live = true;
-      made.lastActivity = made.lastPromptAt = made.startedAt = Date.now();
-      home.sessions.unshift(made);
-      window.__emit('board', b);
-      return until(function () { return title() === PROMPT; }, 5000, 'the session it started didn’t take the panel’s place');
+      var at = all('.ca-sessionlist [role="option"][aria-selected="true"], .ca-board [role="listbox"] [role="option"][aria-selected="true"]')[0];
+      at.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      return until(function () { return !panel(); }, 3000, 'New session giving way to the row it’s over');
     })
     .then(function () {
-      var row = document.getElementById('row-' + lane.id + '::' + KEY);
-      check('the session it started takes the panel’s place', !panel() && title() === PROMPT, title());
-      check('selected in Sessions', !!row && row.getAttribute('aria-selected') === 'true', row ? row.outerHTML.slice(0, 160) : 'no row');
-      return until(function () { var a = document.activeElement; return !!a && !!a.closest('.ca-sessinsp .ca-composer'); }, 3000, 'the cursor isn’t in its box').then(
-        function () { check('with the cursor in its box', true); },
-        function (e) { check('with the cursor in its box', false, String(e)); },
-      );
-    })
-    // A start answered after another new session opened there leaves that one as it is.
-    .then(open)
-    .then(function () {
-      check('the next new session there starts empty', box().value === '', box().value);
-      return write('An earlier ask');
+      check('and a click on the row it’s over goes back to that', true);
+      return openByKey();
     })
     .then(function () {
-      send().click();
-      return until(function () { return !!pending; }, 3000, 'the start didn’t go');
+      // A click does a row once it has sat still a moment (aim.ts `SEEN_MS`).
+      return wait(700);
     })
     .then(function () {
-      // Over the one whose start runs, which reads only.
-      window.__emit('reveal', { kind: 'new', draft: draft });
-      return until(function () { return !!box() && !box().readOnly; }, 3000, 'no newer new session over the one starting');
+      row('Rotate the API keys').click();
+      return until(function () { return !!box() && box().value.indexOf('Rotate the API keys') === 0; }, 3000, 'the todo’s prompt');
+    })
+    .then(opened)
+    .then(function () {
+      check('a todo ready to start gets the box ready for it', /For “Rotate the API keys”/.test(q('.ca-newsess .ca-quick-todo').textContent), q('.ca-newsess .ca-quick-todo').textContent);
+      newSession.close();
+      return until(function () { return !panel(); }, 3000, 'the panel closed');
+    })
+    .then(openByKey)
+    .then(function () {
+      check('put away, its prompt isn’t left in the next one’s box', box().value === '', box().value);
+      return write('One start');
     })
     .then(function () {
-      check('one opened while another there starts doesn’t bring back what that one sent', box().value === '', box().value);
-      return write('A later ask');
+      enter();
+      return until(function () { return starts === 3; }, 3000, 'the third start');
     })
-    // A harness that names its own sessions answers with no key.
-    .then(function () { return answer({ key: null, message: account.name + ' is starting in the background.' }); })
+    .then(openByKey)
+    .then(function () { return write('Another, half written'); })
+    .then(function () { return answer({ key: KEY + '-late', message: null }); })
     .then(function () {
-      check('a late answer leaves the newer new session up', !!panel() && box().value === 'A later ask' && !box().readOnly, panel() ? box().value : 'gone');
-      check('and what’s written there kept', (localStorage.getItem(kept) || '').indexOf('A later ask') >= 0, localStorage.getItem(kept));
+      check('a start answered after another opened leaves that one as it is', !!box() && box().value === 'Another, half written', box() ? box().value : 'gone');
+    })
+    .then(function () {
+      // The quick panel's Start with nothing typed: its box's settings come along.
+      var lane = board.lanes.filter(function (l) { return l.repo === 'northwind-api' && !l.device; })[0];
+      window.__emit('reveal', { kind: 'new', ask: { project: 'Northwind', laneId: lane.id, agent: 'codex|', effort: null, place: 'codealong', newWorktree: false, todos: [] } });
+      return until(function () { return !!panel() && chipSays('(⌘L)') === 'codex' && chipSays('Repo (⌘T)') === 'northwind-api'; }, 3000, 'New session as the quick panel’s box was set');
+    })
+    .then(function () {
+      check('the quick panel’s Start opens it as its box was set', true);
     })
     .then(done, stopped);
 })();

@@ -234,7 +234,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
       type="button"
       className={cx('ca-uchip', fit === 'tight' && 'is-tight', stale && 'is-stale', training && 'is-training', sort?.className)}
       style={sort?.style}
-      title={measure || peeks ? undefined : `${about}. Open the quick panel with this account’s default model`}
+      title={measure || peeks ? undefined : `${about}. Click to start a session on it`}
       aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${flagSummary(training)}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}${usedReset ? `. ${USED_TITLE}` : ''}${updates ? `. ${runs}` : ''}`}
       onClick={onOpen}
       onPointerDown={sort?.onPointerDown}
@@ -450,7 +450,7 @@ export function listsInOrder(usage: Usage[], order: string[]): boolean {
 interface StatusBarProps {
   usage: Usage[];
   now: number;
-  /** An account opens the quick panel. The heartbeat opens Analytics. */
+  /** An account opens New session on it. The heartbeat opens Analytics. */
   onQuick: (account: string) => void;
   onAnalytics: () => void;
   onSignIn: (account: string) => void;

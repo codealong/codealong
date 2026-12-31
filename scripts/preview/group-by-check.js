@@ -124,9 +124,11 @@
   var keysActOn = function (lane) {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     keyDown({ key: 'n', code: 'KeyN', metaKey: true });
-    return wait(200).then(function () {
-      var asked = last('show_quick');
-      check('⌘N starts a session in ' + lane.callsign, !!asked && asked.context.laneId === lane.id, JSON.stringify(asked && asked.context));
+    return until(function () { return newSession.startsIn(lane.path); }, 3000, 'New session in ' + lane.callsign).then(function () {
+      check('⌘N starts a session in ' + lane.callsign, true);
+      newSession.close();
+      return until(function () { return !newSession.panel(); }, 3000, 'New session closed');
+    }).then(function () {
       keyDown({ key: 'p', code: 'KeyP', metaKey: true, ctrlKey: true });
       return wait(200);
     }).then(function () {

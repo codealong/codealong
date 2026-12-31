@@ -17,7 +17,7 @@ import { usePins } from './pins';
 import { statusSection, useTodoStore, type TodoItem } from './todos';
 import type { ScheduleItem, Session } from './types';
 import { useKeptSessions } from './kept';
-import { shortOf, type DeviceFilter } from './devices';
+import { type DeviceFilter } from './devices';
 import { leaveBotPage } from './botDialog';
 import { NEW_PROJECT } from './ui/SettingsDialog';
 import { useMergeDone } from './ui/MergeDone';
@@ -85,7 +85,8 @@ import { BotPageHost, MainDialogs } from './ui/MainDialogs';
 import { canvasBatchKeys, canvasPanelKind, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { Toasts, useToasts } from './ui/Toasts';
-import { NewSessionPanel } from './ui/NewSession';
+import { NewSessionHost } from './ui/NewSession';
+import { useStartHere } from './useStartHere';
 import { MeetingOffered } from './ui/Meeting';
 import { currentProject, projectsOf, type Facets } from './boardLists';
 import { columnShown, type KanbanColumn } from './boardKanban';
@@ -312,16 +313,11 @@ export function App() {
     },
     [lists.sessionParts, lists.groupedSecs, unfoldSection, groupPrefs],
   );
-  // Open the quick panel in this window's project. The panel tells this window how the start goes.
+  // Shows a session, a PR, New session or any other thing here, as another window asks for one:
+  // synced to `useMainReveal`'s latest handler once `focusLane` and `takeLink` exist.
+  const reveal = useRef<(r: Reveal) => void>(() => {});
   const projectNow = useLatest(current);
-  const newSession = useCallback(
-    (at: { laneId: string | null; account?: string; todo?: string | null; todos?: string[]; prompt?: string; project?: string }) => {
-      // The quick panel starts sessions on this device; one on another device's worktree starts without one.
-      const laneId = at.laneId && shortOf(at.laneId) ? null : at.laneId;
-      void showQuick({ project: projectNow.current, ...at, laneId, opener: windowLabel() });
-    },
-    [projectNow],
-  );
+  const { openQuick, newSession } = useStartHere(projectNow, reveal);
 
   const mainCanvas = useMainCanvas({ board, loading, now, prefs, lists, boards, todoStore, query, said: textSearch.said, bayFilter, since, facets, setToast, selection: canvasSelection, setSelection: setCanvasSelection });
   const { canvas, applyBoard, focusIds: focusCanvasIds, keys: canvasKeys, sel: canvasSel, selCtrl: canvasSelCtrl, setFit: setCanvasFit, lane: canvasLane, pick: canvasPick, barLayout: boardBarLayout, canvasFacetOptions } = mainCanvas;
@@ -384,8 +380,6 @@ export function App() {
     [view, lists.todoSecs, prefs.todoGroup, prefs.todoSort],
   );
 
-  // Shared ref synced to `useMainReveal`'s latest handler once `focusLane` and `takeLink` exist.
-  const reveal = useRef<(r: Reveal) => void>(() => {});
   // A terminal of Codealong's the server asked to show (useShownTerminal.ts): its session's panel,
   // or a window of its own for one that's no session's, once the board says whose it is.
   const { showTerminal } = useShownTerminal({ board, reveal, setToast });
@@ -449,7 +443,10 @@ export function App() {
    *  worktree in its place, it brings the row's own panel back, which selecting a row that's
    *  selected already wouldn't. */
   const pressRow = (key: string, how: SelectHow) => {
-    if (how === 'one' && drill?.from === key) setDrill(null);
+    if (how !== 'one') return;
+    if (drill?.from === key) setDrill(null);
+    // New session is over the row selected as it opened, which a click on goes back to.
+    news.setNewShown((n) => (n?.over === key ? null : n));
   };
   // The Schedules view (useSchedulesView.ts): the schedule selected and a session selected under
   // it, whose panel shows meanwhile; the project's schedules as the find narrows them and as the
@@ -574,11 +571,11 @@ export function App() {
     setBoxFocus((box) => (box && key !== box ? null : box));
   }, [selected?.key]);
 
-  // A start the quick panel left for its first prompt (useNewSession.ts, newSession.ts): Sessions'
+  // New session (useNewSession.ts, newSession.ts): Sessions'
   // panel shows it in place of the selected row's until another row is picked, and once sent, until
   // the board lists the session it started, which then takes its place with the cursor in its box.
-  const { newShown, setNewShown, sendNew, placeNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, report });
-  followNew.current = (from, to) => setNewShown((n) => (n && n.over === from ? { ...n, over: to } : n));
+  const news = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, report });
+  followNew.current = (from, to) => news.setNewShown((n) => (n && n.over === from ? { ...n, over: to } : n));
   // A session you click in Sessions is one you mean to answer: the cursor goes to its panel's box,
   // once the click has given the list the keyboard, as a press does. The list's chords work from
   // the box too (`listChord`), and Escape in the box gives the list the keyboard back.
@@ -712,7 +709,7 @@ export function App() {
     pickProject,
     focusCanvasIds,
     unfoldSessionRow,
-    openNew, setBoxFocus,
+    openNew: news.openNew, setBoxFocus,
     showTerminal, openSettings,
     focusLane: mainActs.focusLane,
     setToast,
@@ -795,6 +792,7 @@ export function App() {
     startForTodos: todoView.startForTodos,
     startForTodo: todoView.startForTodo,
     newSession,
+    openQuick,
     openFind: view === 'team' ? () => document.querySelector<HTMLButtonElement>('.ca-team-search')?.click() : openFind,
     setQuery,
     setCanvasFit,
@@ -923,7 +921,7 @@ export function App() {
         historyTitle={historyTitle}
         onTravel={(dir) => (leaveBotPage(), travel.current(dir, false))}
         switcher={<ProjectSwitcher logoStatus={logoStatus} projects={projects} current={current} total={lists.totalLanes} actions={lists.actions} onPick={(name) => (leaveBotPage(), pickProject(name))} onOpenWindow={switcherWindow} onAddProject={() => openSettings('projects', NEW_PROJECT)} onEditProjects={() => openSettings('projects')} />}
-        onQuick={() => newSession({ laneId: startLaneId })}
+        onQuick={() => openQuick({ laneId: startLaneId })}
         onShowListening={(l) => reveal.current({ kind: 'session', laneId: l.laneId, key: l.key })}
         onPanel={(on) => void showQuick({ [on]: true, project: projectNow.current, opener: windowLabel() })}
         onMeetings={() => setMeetingsOpen(true)}
@@ -1079,21 +1077,7 @@ export function App() {
             actionsRef={mainActs.actionsRef}
             open={open}
             newSession={newSession}
-            newSessionPanel={
-              newShown && (
-                <NewSessionPanel
-                  key={newShown.opened}
-                  draft={newShown.draft}
-                  lane={[...(board?.lanes ?? []), ...deviceLanes].find((l) => l.id === newShown.draft.spec.laneId) ?? null}
-                  sending={newShown.sending}
-                  error={newShown.error}
-                  started={!!newShown.started}
-                  onSend={sendNew(newShown)}
-                  onPlace={placeNew(newShown)}
-                  onClose={() => setNewShown(null)}
-                />
-              )
-            }
+            newSessionPanel={news.newShown && <NewSessionHost news={news} project={current} board={board} devices={devices} deviceLanes={deviceLanes} reveal={reveal} onSessionMenu={(lane, s) => mainActs.sessionMenu(lane, s, 'session')} setView={(v) => setView(v as View)} report={report} />}
             showLaneFromPanel={mainActs.showLaneFromPanel}
             showSessionFromPanel={mainActs.showSessionFromPanel}
             showTodoFromPanel={mainActs.showTodoFromPanel}
@@ -1141,7 +1125,7 @@ export function App() {
         usage={board?.usage ?? []}
         loading={loading}
         now={now}
-        onQuick={(account) => newSession({ laneId: startLaneId, account, prompt: '' })}
+        onQuick={(account) => newSession({ laneId: startLaneId, account })}
         onAnalytics={() => setUsageOpen(true)}
         onSignIn={startSignIn}
         training={board?.training}

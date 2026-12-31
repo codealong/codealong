@@ -76,7 +76,7 @@ what's pinned, a bot listed under Bots, and a worktree's heading in Sessions gro
 ⌥⌘F filters where you are, as Mail and Notes filter their lists: a PR's files in its panel, else
 the view's list (*Find in the list*), which `/` opens too. ⌘K, or the box in the middle of the
 title bar, opens the quick panel, to find a session, a todo or a PR anywhere or to start one.
-The three icons at the title bar's right end are New session (+, ⌘N), General chat (the speech
+The three icons at the title bar's right end are New session (+, ⌘N: *In the main window*), General chat (the speech
 bubble, ⌥⌘' from any app: *Chats*) and Improve Codealong (the bulb). ⌃- goes back to what you
 were looking at before and ⌃⇧- goes forward again, from any view or text field. The two arrows
 beside the sidebar toggle do the same and say where they go. They remember Queue cards, sessions,
@@ -2999,7 +2999,7 @@ One an agent is already on stays In progress. Mark a todo as waiting by hand (`w
 menu, or type what it waits for under Add) when it waits on something outside the list, like a
 person's answer or a release; it stays there until you stop it waiting, start it or finish it. Stop
 waiting (`w` again) also drops what it waits on that isn't done, so it's Ready at once; the toast
-can undo it. Start session (⌘N) opens the quick panel with the todo as the prompt, and the session
+can undo it. Start session (⌘N) opens New session with the todo as the prompt, and the session
 it starts is linked to the todo, which moves to In progress; one started in the Claude app is linked
 when it shows up. ⌘-click (or ⇧-click, ⇧↑ ⇧↓) picks several todos: Start one session (⌘N) starts a
 single session on a prompt that numbers each of them, linked to all of them, and `x`, `w`, `r`, `a`
@@ -3503,7 +3503,7 @@ several sessions (picking one kind lets the other go), which the panel lists wit
 done to all of them. `n`
 adds a todo in the box at the top of the column a new todo goes in. Dragged to another column, a
 card does what lands it there, which the drag says as it goes, and nothing where nothing would: in
-the stages, a todo goes back to To do, starts a session (the quick panel, as ⌘N does) from To do to
+the stages, a todo goes back to To do, starts a session (New session, as ⌘N does) from To do to
 In progress, is marked ready for review, is sent back from In review to In progress, or is marked
 done, and the toast can undo what it did (Validating and Ready to merge are its PR's to say, so
 nothing dropped there lands there); a session dropped on Done is marked done as its menu
@@ -4180,9 +4180,8 @@ before it's done stops the sign-in there, and one left waiting stops after 15 mi
 
 ### Quick panel
 
-*⌥⌘/ from any app, over full-screen ones too, or ⌥⌘' set to a chat; ⌘K, ⌘N, the box in the middle
-of the title bar (which says the panel's shortcut) or its +, the inspector, or a worktree's or
-session's right-click menu in Codealong*
+*⌥⌘/ from any app, over full-screen ones too, or ⌥⌘' set to a chat; ⌘K, or the box in the middle
+of the title bar (which says the panel's shortcut), in Codealong*
 
 A box to write in, which is a new session's, and under it what else you can do: the panel finds and
 starts, and answering is the waiting window's (below). At the foot of the box is where the session
@@ -4250,7 +4249,7 @@ prompt's first line, which stays over every app while you copy from them. A clic
 panel's shortcut, opens the panel again as you left it, the caret where it was; sending it, Escape
 or the chip's × puts it away, and ↑ brings it back later as any draft. An open that brings a prompt
 of its own (a todo's, one Codealong writes for you) takes the box, what you'd written going to ↑;
-⌘N and New session open it again as it was. The panel is as tall as what's in it, up to a height past which the list scrolls (less on a
+⌘K opens it again as it was. The panel is as tall as what's in it, up to a height past which the list scrolls (less on a
 screen too short for it), its top edge staying where it is. While you type it only grows, and it takes the size of what it shows once you pause and the
 suggestions are in. The box's menus open over the list, the panel growing to hold one. A click does a row,
 but for one the list has moved under a pointer that stayed put in the last half second (as
@@ -4657,19 +4656,35 @@ sessions has had a turn for 15 minutes and nothing on it is running (a command a
 included), queued or waiting on you, while the account is on, and the next prompt to one starts it
 again and picks the session up, a few seconds later than it would.
 
-#### With nothing typed
+#### In the main window
 
-A start with nothing typed opens where you write its first prompt: a terminal's agent, the Claude
-app's new-session page, the Codex app's new-thread page. In the background and In Codealong nothing
-of the session's own opens, so nothing starts yet: the main window comes forward on Sessions with a
-**New session** in its panel, in place of the selected row's, saying where it goes and on what,
-with the cursor in its box. Until you send, the place at the left of its box's foot is a chip
-that switches where it starts, among the places its account offers: those that would change more
-than that (one that can't make the new worktree asked for, say) aren't offered. ⏎ sends (⇧⏎
-starts a new line), which starts it there on what you wrote, as the quick panel would have; the panel says it's starting until the session shows on the
-board, which then takes its place, selected, with the cursor in its box. A start that fails says why
-in the box, with what you wrote still there. Picking another row or × puts it away; what you wrote
-is kept for the worktree, so the next new session started there with nothing typed brings it back.
+*+ at the title bar's right end, ⌘N, an account at the window's foot, New session in the inspector or
+a worktree's or session's right-click menu, Start session on a todo*
+
+**New session** opens in Sessions' panel, in place of the selected row's: a session's panel before
+there's a session, with the cursor in its box, which is at the foot, where the reply box will be. The
+box is the quick panel's, with the same menus and keys while the cursor is in it (⌘T, ⌘B, ⌘D, ⌘L, ⌘O
+and ⌘P): it starts in the worktree selected, or the one you asked for, on the account you clicked, or
+for the todo, and you change any of it there. In a narrow panel this machine is its icon alone, and
+what runs it goes under where it starts.
+
+Over the box, with nothing typed, are the bots you write to most (*Or write to*), each a click from
+its conversation, and the first todos ready to start, one of which gets the box ready for it. With a
+prompt they're who could take it instead, as under the quick panel's box: your bots, the sessions the
+decision model suggests, and *Another bot or session…*. A click sends it, or ↑ and ⏎, and shows who
+to; ⌥ only shows them. The project they're of is at their head, as in the quick panel.
+
+⏎ starts it (⇧⏎ starts a new line). What you wrote is then the first of its conversation, with the
+panel saying it's starting until the board lists the session, which takes its place, selected, with
+the cursor in its box; one that starts in a terminal or an app opens there too. A start or a send that
+fails says why, with what you wrote back in the box. Picking another row or × (back to the view you
+opened it from) puts it away, and what you wrote is there the next time you open New session,
+wherever that starts; a todo's prompt takes nothing of it.
+
+The quick panel's Start with nothing typed opens it too, set as its box was, in the background or In
+Codealong, where nothing of the session's own opens to write its first prompt in. In a terminal, the
+Claude app or the Codex app it opens where you write it there: a terminal's agent, the app's
+new-session or new-thread page.
 
 #### Showing it as it starts
 
@@ -7539,10 +7554,9 @@ the chip's other limits; a chip that shows only that one doesn't name it, and it
 does. How long until a limit resets follows its percentage, with a clock once it's over 70%. Add
 accounts in Settings › Accounts, and turn off one you'd rather not see here.
 
-Click a signed-in account to open the quick panel with that account and its default model
-selected. It opens in the same project and worktree as the panel's shortcut does, with an empty
-box. If you left a draft folded up, ↑ brings it back. If the account can't start sessions on
-this machine, the line under the box says why. The choice lasts for this open only.
+Click a signed-in account to open New session on that account and its default model, in the
+worktree selected. What you'd written there before is still in its box. If the account can't start
+sessions on this machine, the line over the box says why. The choice lasts for this open only.
 
 The chips are in the order config.toml lists the accounts. Drag one sideways to put it in another
 place: the others make way as it goes, Escape puts it back, and letting go moves its
@@ -7619,7 +7633,7 @@ An account that falls short of its level has its chip in amber with a crossed-ou
 on hover, lists what's on and stays up while the pointer is on it: **Turn off training** (or **Fix
 privacy settings** when local settings need changing too) turns off everything Codealong can change
 and reads it back to check, and **Open settings** opens the provider's page for anything only its
-website can change. A click on the chip still opens the quick panel. Settings › Accounts shows
+website can change. A click on the chip still opens New session on it. Settings › Accounts shows
 every check per account (including optional stricter checks like Claude telemetry with their
 tradeoffs), lets you change `[privacy] level`, and offers a 1-click **Fix N accounts** button for
 everything Codealong can apply locally or via API. Local config edits preserve comments and
@@ -8601,7 +8615,7 @@ dashboards; an older one shows none.
   message isn't sent: the box says so, with **Add** beside it, and keeps what you wrote.
 - Choose **Select for draft** on one or more messages. **Draft for bot** adds the selected,
   attributed feedback to a local bot's editable draft with an active session in this project.
-  **Draft new session** opens the quick panel. You choose whether to send. A team member never
+  **Draft new session** opens New session with it. You choose whether to send. A team member never
   gets access to your shell or a way to start an agent on your Mac.
 - The host can add channels. Messages, linked work and mentions in them and in session
   discussions are visible to the whole team, including people who join later. Choose a

@@ -69,12 +69,17 @@
       check('a session picked there shows its own panel, the way back naming the schedule', back.textContent.indexOf('Morning triage') >= 0 && !q('.ca-schedinsp'), back.textContent);
       check('and its schedule’s row isn’t the one selected meanwhile', !named('Morning triage').classList.contains('is-selected'), named('Morning triage').className);
       // The window's keys go by it, as by a session selected in a list: ⌘N starts in its worktree.
-      var n = sent('show_quick').length;
       q('.ca-schedlist').focus();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', metaKey: true, bubbles: true, cancelable: true }));
-      var asked = sent('show_quick').slice(n)[0];
-      check('⌘N starts a session in its worktree', !!asked && !!asked.context && !!asked.context.laneId, JSON.stringify(asked));
-      back.click();
+      return until(function () { return !!newSession.chip('Worktree (⌘B)'); }, 3000, 'New session in its worktree');
+    })
+    .then(function () {
+      check('⌘N starts a session in its worktree', true);
+      newSession.close();
+      return until(function () { return !!q('.ca-panelback'); }, 3000, 'the schedule’s session again');
+    })
+    .then(function () {
+      q('.ca-panelback').click();
       return until(function () { return !!q('.ca-schedinsp'); }, 3000, 'the schedule’s panel again');
     })
     .then(function () {

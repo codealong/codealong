@@ -10,13 +10,14 @@ import { suggestedApart, type MoreRow, type Row, type SendToRow, type SuggestRow
 import { modelName } from './start';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, RoutePick, Session } from './types';
 
-/** A bot row in the quick panel: one a prompt is offered to by default (`handoff`), an `@` mention
+/** A bot row in the quick panel: one a prompt is offered to by default (`handoff`), one of those to
+ *  open and write to while New session has nothing typed (`write`), an `@` mention
  *  completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a stand-in bot
  *  found by search (`found`). */
 export interface BotRow {
   kind: 'bot';
   key: string;
-  group: 'handoff' | 'mention' | 'bots' | 'found';
+  group: 'handoff' | 'write' | 'mention' | 'bots' | 'found';
   bot: BotItem;
   /** The bot's current session when one exists on the board or a connected machine. */
   session: { lane: Lane; session: Session } | null;

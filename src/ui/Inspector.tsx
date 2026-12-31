@@ -153,8 +153,8 @@ function laneButtons(lane: Lane, apps: Board['apps'], onOpen: (id: string) => vo
   const key = (chord: string) => (keys ? chord : undefined);
   const here = lane.device ? `: ${lane.callsign} is on another device` : '';
   return [
-    // On another device's worktree, the quick panel asks which of this Mac's to start in.
-    { label: 'New session', headIcon: 'plus', inHead: 'main', chord: key(PLACE_CHORDS.newSession), title: lane.device ? `New session: ${lane.callsign} is on another device, so the quick panel asks where here` : 'New session here', run: onNewSession },
+    // On another device's worktree, New session's box asks which of this Mac's to start in.
+    { label: 'New session', headIcon: 'plus', inHead: 'main', chord: key(PLACE_CHORDS.newSession), title: lane.device ? `New session: ${lane.callsign} is on another device, so its box asks where here` : 'New session here', run: onNewSession },
     { label: 'Terminal', headIcon: 'terminal', chord: key(PLACE_CHORDS.terminal), title: `New ${apps.terminal} terminal here${here}`, run: lane.device ? undefined : () => onOpen('l|terminal') },
     { label: 'Editor', headIcon: 'code', chord: key(PLACE_CHORDS.editor), title: `Open in ${apps.editor}${here}`, run: lane.device ? undefined : () => onOpen('l|editor') },
     { label: 'GitHub', headIcon: 'brand-github', chord: key(PLACE_CHORDS.github), title: pr ? `Open #${pr.number} on GitHub` : 'It has no PR', run: pr ? () => onOpen('p|github') : undefined },

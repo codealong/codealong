@@ -9,13 +9,13 @@ import { sendBotAhead, sendTargetAhead, startedAhead } from '../ahead';
 import { hideQuick, keepStartPlace, openUrl, showMain, showQuick, showWaiting, startFromQuick, tellOpener, todoOp } from '../api';
 import { floatingLanes } from '../devices';
 import { sessionHomes } from '../lanes';
-import { showsStart } from '../newSession';
+import { askOf, showsStart } from '../newSession';
 import { openWhere, where } from '../open';
 import type { TodoRow } from '../quick';
 import { errorText } from '../report';
 import { todoTitle, type Suggestion } from '../route';
 import { writtenFor, type SkillRow } from '../skills';
-import { keepPlaceFailed, newSessionPlaces, onModelWords, ownModels, startDoes, startingLabel, startsOnFirstSend, withChosen, worktreeMaker, type ChosenStart, type ModelOption } from '../start';
+import { agentId, keepPlaceFailed, onModelWords, ownModels, startingLabel, startsOnFirstSend, withChosen, type ChosenStart, type ModelOption } from '../start';
 import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
 import type { Attachment, Board, BotItem, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, TeammatePick, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
@@ -26,6 +26,8 @@ import type { Heard } from './useQuickDictation';
 
 export interface QuickActionsArgs {
   board: Board | null;
+  /** The project the panel lists. */
+  project: string;
   input: RefObject<HTMLTextAreaElement | null>;
   shownNow: RefObject<boolean>;
   text: string;
@@ -52,7 +54,6 @@ export interface QuickActionsArgs {
   addingNow: { name: string } | null;
   startLane: Lane | null;
   account: string | null;
-  accountInfo: StartAccount | undefined;
   harness: Harness | null;
   placeNow: StartPlace | null;
   places: StartAccount['places'];
@@ -62,8 +63,6 @@ export interface QuickActionsArgs {
   newWorktree: boolean;
   models: ModelOption[];
   onModel: string;
-  terminalName: string;
-  behind: boolean;
   showOn: boolean;
   skillNow: SkillRow | null;
   forTodos: Todo[];
@@ -108,6 +107,7 @@ function deliveryPrompt(words: string, overrideText: string | undefined, attache
 export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<number>, picks: ReturnType<typeof useStartPicks>) {
   const {
     board,
+    project,
     input,
     shownNow,
     text,
@@ -134,7 +134,6 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     addingNow,
     startLane,
     account,
-    accountInfo,
     harness,
     placeNow,
     places,
@@ -144,8 +143,6 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     newWorktree,
     models,
     onModel,
-    terminalName,
-    behind,
     showOn,
     skillNow,
     forTodos,
@@ -331,10 +328,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const targetOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
     const shows = !!prompt.trim() && showsStart(targetPlace, showOn, flip);
     if (startsOnFirstSend(targetPlace, !!prompt.trim()) || shows) {
-      const doesIn = (place: StartPlace) => startDoes({ lane: whereLane, who: `${targetAccount}${targetOnModel}`, onModel: targetOnModel, place, newWorktree: newTree, prompted: true, terminal: terminalName, behind });
-      const does = doesIn(targetPlace);
-      const targetInfo = sgChoice ? sgChoice.accountInfo : accountInfo;
-      const switchable = shows ? undefined : newSessionPlaces(spec, sgChoice ? sgChoice.places : places, whereLane.path, (p) => worktreeMaker(targetInfo, p), doesIn);
+      const ask = { ...askOf(spec, over ? agentId(targetAccount, targetModel) : picks.agent), project };
       if (shows) keepPrompt(fullPrompt);
       clearPrompt();
       setTodoIds([]);
@@ -344,7 +338,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       setError(null);
       setActiveKey(null);
       void hideQuick();
-      void showMain({ kind: 'new', draft: { spec, does, placeLabel: places.find((p) => p.place === targetPlace)?.label ?? targetPlace, harness: harness ?? null, places: switchable, ...(shows && { sent: over?.prompt ?? fullPrompt }) } });
+      void showMain({ kind: 'new', ask, ...(shows && { sent: { spec, written: over?.prompt ?? fullPrompt } }) });
       return;
     }
     const label = startingLabel(targetPlace, targetAccount, targetOnModel, whereLane, newTree, deviceInfo?.name ?? null);

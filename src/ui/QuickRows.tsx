@@ -35,8 +35,9 @@ type Describe = (sg: Suggestion) => ReturnType<typeof suggestionWords>;
 export interface RowsShown {
   /** The row selected, by its key. */
   active: string;
-  /** The rows ⌘1 to ⌘9 reach, in order. */
-  numbered: Row[];
+  /** The rows ⌘1 to ⌘9 reach, in order; null where neither those nor ⌘F are the list's (New
+   *  session's, in a window that has other uses for them), so no row says a key but ⏎. */
+  numbered: Row[] | null;
   now: number;
   /** The open questions on the same queue rows as the main window. */
   bots?: Board['bots'];
@@ -172,7 +173,7 @@ function SuggestedStandIn({ last: lastSuggested, describe, now, routing, routePr
 /** A group's heading: its name, how many there are of it when that's more than are listed, and for
  *  sessions the box that lists archived ones too. `working`: the next answer is being worked out while the last one's
  *  suggestions stand in. */
-function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: () => void }) {
+function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: (() => void) | null }) {
   return (
     <div className={`ca-quick-glabel is-${s.group}`}>
       {GROUP_WORD[s.group]}
@@ -184,7 +185,7 @@ function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived
             </span>
           )
         : count > s.rows.length && <span>{count}</span>}
-      {(s.group === 'found' || s.group === 'sendto') && (
+      {onArchived && (s.group === 'found' || s.group === 'sendto') && (
         <label
           className="ca-check ca-quick-archived"
           title={keysIn(withArchived ? 'Searches list archived sessions too, after the others that match as closely. ⇧⌘A leaves them out' : `Searches leave archived sessions out${archivedFound > 0 ? `; ${archivedFound} ${archivedFound === 1 ? 'matches' : 'match'} this one` : ''}. ⇧⌘A lists them`)}
@@ -200,13 +201,15 @@ function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived
   );
 }
 
-/** The key that does a row: ⏎ while it's the one ⏎ does, else ⌘ and its number, down to the ninth. */
+/** The key that does a row: ⏎ while it's the one ⏎ does, else ⌘ and its number, down to the ninth;
+ *  none where rows aren't numbered. */
 function RowKeys({ n, active }: { n: number; active: boolean }) {
   if (active) return <Kbd keys={['⏎']} />;
-  return n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : <span className="ca-kbds" aria-hidden="true" />;
+  return n >= 1 && n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : <span className="ca-kbds" aria-hidden="true" />;
 }
 
-/** One bot row in the quick panel: one a prompt is offered to (`handoff`), with what it answers on,
+/** One bot row in the quick panel: one a prompt is offered to (`handoff`, or `write` with nothing
+ *  typed yet), with what it answers on,
  *  since the box's settings aren't its; an `@`
  *  mention completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a
  *  stand-in bot found by search (`found`). */
@@ -224,7 +227,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
   const titleText = r.mentionBlockedTitle ?? r.bot.name;
   const handle = r.mentionHandle ?? r.bot.slug;
-  const where = r.group === 'handoff' ? botRunsOn(r.bot, r.session?.session ?? null) : isMention ? `@${handle}` : `bot:${r.bot.slug}`;
+  const where = r.group === 'handoff' || r.group === 'write' ? botRunsOn(r.bot, r.session?.session ?? null) : isMention ? `@${handle}` : `bot:${r.bot.slug}`;
   const tip = keysIn(
     isBlocked
       ? `${titleText}\n${why}`
@@ -260,7 +263,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
 }
 
 /** Row opening Send to (`⌘F`), last of who else a prompt could go to. */
-function SendToRowView({ r, active, handlers, extraClass }: { r: SendToRow; active: boolean; handlers: Record<string, unknown>; extraClass?: string }) {
+function SendToRowView({ r, active, keyed, handlers, extraClass }: { r: SendToRow; active: boolean; keyed: boolean; handlers: Record<string, unknown>; extraClass?: string }) {
   const bots = r.bots ?? 0;
   const sessions = r.count - bots;
   const said = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -269,7 +272,7 @@ function SendToRowView({ r, active, handlers, extraClass }: { r: SendToRow; acti
       role="option"
       aria-selected={active}
       className={cx('ca-quick-row', 'is-more', active && 'is-active', extraClass)}
-      title={keysIn('Lists every bot and session this prompt could go to, the suggested ones first, and finds one by its name, its worktree or what was said in it (⌘F)')}
+      title={keysIn(`Lists every bot and session this prompt could go to, the suggested ones first, and finds one by its name, its worktree or what was said in it${keyed ? ' (⌘F)' : ''}`)}
       {...handlers}
     >
       <span className="ca-quick-plus">
@@ -279,7 +282,7 @@ function SendToRowView({ r, active, handlers, extraClass }: { r: SendToRow; acti
         <span className="ca-quick-row-title">{bots > 0 ? 'Another bot or session…' : 'Another session…'}</span>
         <span className="ca-quick-row-why">{[bots > 0 && said(bots, 'bot'), said(sessions, 'session')].filter(Boolean).join(' · ')}</span>
       </span>
-      <Kbd keys={active ? ['⏎'] : ['⌘', 'F']} />
+      {(active || keyed) && <Kbd keys={active ? ['⏎'] : ['⌘', 'F']} />}
     </div>
   );
 }
@@ -287,7 +290,7 @@ function SendToRowView({ r, active, handlers, extraClass }: { r: SendToRow; acti
 /** One row of the list, as its kind is drawn. */
 function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
   const { active, numbered, now, route, lastRoute, sendLikely, describe, inWaiting } = list;
-  const n = numbered.indexOf(r) + 1;
+  const n = numbered ? numbered.indexOf(r) + 1 : 0;
   // What every row does with the pointer: hovering selects (the list's pointerAt, by the row's
   // data-row), a click does it, a right-click has the rest, and dragging it out of the panel pins
   // it to the desktop.
@@ -391,7 +394,7 @@ function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
     );
   }
   if (r.kind === 'sendto') {
-    return <SendToRowView r={r} active={active === r.key} handlers={handlers} extraClass={held.extraClass} />;
+    return <SendToRowView r={r} active={active === r.key} keyed={!!numbered} handlers={handlers} extraClass={held.extraClass} />;
   }
   if (r.kind === 'pr' || r.kind === 'review') {
     const pr = r.pr;
@@ -512,7 +515,8 @@ interface Sections {
   asPrompt: boolean;
   routeProblem: string | null;
   foundNothing: boolean;
-  archived: { on: boolean; found: number; flip: () => void };
+  /** Whether what's looked for takes in archived sessions; null where that isn't offered. */
+  archived: { on: boolean; found: number; flip: () => void } | null;
   refocus: () => void;
   sendList: { rows: unknown[]; count: number } | null;
   building: boolean;
@@ -532,18 +536,21 @@ export function QuickSections({ sections, rows, suggestedGroup, count, stale, ro
           s={s}
           count={count(s.group, s.rows.length)}
           working={routing && (last.length > 0 || (suggests && asPrompt))}
-          withArchived={archived.on}
-          archivedFound={archived.found}
-          onArchived={() => {
-            archived.flip();
-            refocus();
-          }}
+          withArchived={!!archived?.on}
+          archivedFound={archived?.found ?? 0}
+          onArchived={
+            archived &&
+            (() => {
+              archived.flip();
+              refocus();
+            })
+          }
         />
         {awaits && <SuggestedStandIn last={last} describe={rows.describe} now={rows.now} routing={suggests && routing && asPrompt} routeProblem={suggests ? routeProblem : null} />}
         {s.rows.map((r) => (
           <QuickRow key={r.key} r={r} list={rows} />
         ))}
-        <GroupNotes s={s} foundNothing={foundNothing} archivedFound={archived.found} withArchived={archived.on} sendList={sendList} building={building} />
+        <GroupNotes s={s} foundNothing={foundNothing} archivedFound={archived?.found ?? 0} withArchived={!!archived?.on} sendList={sendList} building={building} />
       </div>
     );
   });

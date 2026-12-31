@@ -332,6 +332,15 @@
   // The quick panel's box, which is the new session's (Quick.tsx, QuickStart.tsx): its Start, what
   // its tooltip says it does, the line under the box, the project its list keeps to, and where a
   // session would run, as the agent chip's tooltip says it.
+  // New session (NewSession.tsx), whose box is the quick panel's: where it starts, by its worktree's
+  // folder, and whom it starts, and the way out of it.
+  window.newSession = {
+    panel: function () { return q('.ca-newsess'); },
+    chip: function (key) { return all('.ca-newsess .ca-quick-bar .ca-quick-chip').filter(function (c) { return c.title.indexOf(key) >= 0; })[0]; },
+    startsIn: function (path) { var c = window.newSession.chip('Worktree (⌘B)'); return !!c && c.title.split('\n')[0] === path.replace(/^\/Users\/[^/]+/, '~'); },
+    agent: function () { var c = window.newSession.chip('(⌘L)'); return c ? q('span', c).textContent : ''; },
+    close: function () { q('.ca-newsess [aria-label="Close"]').click(); },
+  };
   window.quickBox = {
     start: function () { return q('.ca-quick-start'); },
     lit: function () { return !!q('.ca-quick-go.is-active'); },

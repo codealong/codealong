@@ -671,7 +671,12 @@ html.is-quick body {
   font: var(--type-meta);
   color: var(--ink-3);
 }
-.ca-quick-agent {
+/* What runs it, with the box's own tools and Start, kept together at the right. */
+.ca-quick-run {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
 }
 /* While ⏎ goes to a bot or a session, which has settings of its own, the new session's stand back. */

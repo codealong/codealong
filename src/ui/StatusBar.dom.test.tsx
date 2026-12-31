@@ -109,7 +109,7 @@ describe('StatusBar account email', () => {
     const host = mountBar([codex]);
     const chip = host.querySelector<HTMLButtonElement>('.ca-statusbar-accts .ca-uchip')!;
     expect(chip.title).toContain('sam@work.example');
-    expect(chip.title).toContain('Open the quick panel with this account’s default model');
+    expect(chip.title).toContain('Click to start a session on it');
     expect(chip.getAttribute('aria-label')).toContain('codex, Pro, sam@work.example.');
   });
 });

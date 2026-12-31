@@ -40,8 +40,9 @@ export interface QuickBoxKeys {
   rows: Row[];
   active: string;
   /** The draft and the prompts before it that ↑ walks back through, where the walk is (null
-   *  while it isn't on one), and what's attached to what the box holds. */
-  recallable: string[];
+   *  while it isn't on one), and what's attached to what the box holds. No list where ↑ brings back
+   *  nothing and only moves (New session's box, whose rows are over it). */
+  recallable: string[] | null;
   recall: number | null;
   attached: Attachment[];
   setError: (message: string) => void;
@@ -147,9 +148,9 @@ export function onQuickBoxKey(e: ReactKeyboardEvent<HTMLTextAreaElement>, box: Q
   }
   // ↑ in the empty input brings back the draft, then earlier prompts, and ↓ goes forward again
   // to the empty input; once you change what came back, the arrows move through the list.
-  const recalled = recall !== null && withAttachments(el.value, attached) === recallable[recall];
+  const recalled = recallable !== null && recall !== null && withAttachments(el.value, attached) === recallable[recall];
   const plainKey = bare(e);
-  const walk = (e.key === 'ArrowUp' && (recalled || (!el.value && attached.length === 0 && onTop(rows, active)))) || (e.key === 'ArrowDown' && recalled);
+  const walk = recallable !== null && ((e.key === 'ArrowUp' && (recalled || (!el.value && attached.length === 0 && onTop(rows, active)))) || (e.key === 'ArrowDown' && recalled));
   if (plainKey && walk) {
     const at = recalled ? recall + (e.key === 'ArrowUp' ? 1 : -1) : 0;
     if (at >= recallable.length) return e.preventDefault();
@@ -216,9 +217,30 @@ export interface QuickKeys {
   start: () => void;
 }
 
+/** Opens or closes the menu ⌘ and `k` is the key of, or says it's none's here: the projects' (P), and
+ *  while the box starts a session its machine's (D), repo's (T), worktree's (B) and agent's (L, and O
+ *  for where it runs). */
+export function onMenuKey(k: string, { inSendTo, listen, repoNow, macs, places, picker, stepsPlace, setStepsPlace, togglePicker }: Pick<QuickKeys, 'inSendTo' | 'listen' | 'repoNow' | 'macs' | 'places' | 'picker' | 'stepsPlace' | 'setStepsPlace' | 'togglePicker'>): boolean {
+  // The menus for a new session are put away in Send to, with their keys.
+  // And set to listen, all but the repo's and the worktree's: its session starts on this
+  // Mac, on the account Settings names for meetings.
+  const startMenu = !inSendTo && (k === 't' || (k === 'b' && !!repoNow) || (!listen && (k === 'l' || (k === 'd' && macs.length > 0) || (k === 'o' && places.length > 1))));
+  if (k !== 'p' && !startMenu) return false;
+  // ⌘O opens the agent menu too, its ← → stepping where it runs, a row under its lines
+  // (AgentMenu.tsx `AgentFoot`); with the menu up, ⌘O and ⌘L switch which row they step.
+  const kind = k === 'p' ? 'project' : k === 'd' ? 'device' : k === 't' ? 'repo' : k === 'b' ? 'worktree' : 'agent';
+  const forPlace = k === 'o';
+  if (kind === 'agent' && picker === 'agent' && forPlace !== stepsPlace) setStepsPlace(forPlace);
+  else {
+    setStepsPlace(forPlace);
+    togglePicker(kind);
+  }
+  return true;
+}
+
 /** Does what a key pressed anywhere in the panel does. */
 export function onQuickKey(e: KeyboardEvent, panel: QuickKeys): void {
-  const { askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start } = panel;
+  const { askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, setPicker, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start } = panel;
   // Switch to Codealong Dev? has the keys while it's up, Escape closing it (useEscape), and
   // so does any other dialog (Mark as done's about helpers).
   if (e.defaultPrevented || e.isComposing || askingDev || dialogUp()) return;
@@ -280,21 +302,8 @@ export function onQuickKey(e: KeyboardEvent, panel: QuickKeys): void {
     takeCalmer(calmer);
     return;
   }
-  // The menus for a new session are put away in Send to, with their keys.
-  // And set to listen, all but the repo's and the worktree's: its session starts on this
-  // Mac, on the account Settings names for meetings.
-  const startMenu = !inSendTo && (k === 't' || (k === 'b' && !!repoNow) || (!listen && (k === 'l' || (k === 'd' && macs.length > 0) || (k === 'o' && places.length > 1))));
-  if (k === 'p' || startMenu) {
+  if (onMenuKey(k, panel)) {
     e.preventDefault();
-    // ⌘O opens the agent menu too, its ← → stepping where it runs, a row under its lines
-    // (AgentMenu.tsx `AgentFoot`); with the menu up, ⌘O and ⌘L switch which row they step.
-    const kind = k === 'p' ? 'project' : k === 'd' ? 'device' : k === 't' ? 'repo' : k === 'b' ? 'worktree' : 'agent';
-    const forPlace = k === 'o';
-    if (kind === 'agent' && picker === 'agent' && forPlace !== stepsPlace) setStepsPlace(forPlace);
-    else {
-      setStepsPlace(forPlace);
-      togglePicker(kind);
-    }
   } else if (k === 'q' || k === 'h') {
     // The menu bar is the other app's while the panel is up, so ⌘Q and ⌘H mean that app,
     // not Codealong: they close the panel instead of quitting or hiding Codealong.

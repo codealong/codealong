@@ -112,12 +112,7 @@ async function openNewDraft(c: HTMLElement, laneId: string) {
   await act(async () => {
     engine.emit('reveal', {
       kind: 'new',
-      draft: {
-        spec: { laneId, account: 'claude', place: 'background', prompt: '', worktree: false },
-        does: 'Starts in the background.',
-        placeLabel: 'Background',
-        harness: 'claude',
-      },
+      ask: { laneId },
     });
   });
   await settle();
