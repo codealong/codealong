@@ -188,7 +188,7 @@
     .then(function () {
       check('an ordinary open after lists and starts as before', !q('.ca-quick-listen') && Math.round(q('.ca-quick').getBoundingClientRect().height) === 640 && !!treeChip(), String(q('.ca-quick').getBoundingClientRect().height));
       var draft = JSON.parse(localStorage.getItem('codealong.quick.draft') || 'null');
-      check('and a meeting’s name is no draft to bring back', !!draft && draft.text === 'Fix the login redirect on the settings page' && /brings back your draft/.test(input().placeholder), JSON.stringify(draft));
+      check('and a meeting’s name is no draft to bring back', !!draft && draft.text === 'Fix the login redirect on the settings page', JSON.stringify(draft));
       done();
     })
     .catch(stopped);

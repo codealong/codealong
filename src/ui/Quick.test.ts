@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { QuickOpen } from '../api';
 import { setPlatform, type Platform } from '../platform';
-import { SEND_TO_PLACEHOLDER } from '../quick';
+import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER } from '../quick';
 import * as fx from '../testing/fixtures';
 import { withAttachments } from '../todos';
 import { DEVICES_OFF, type Board, type DevicesView, type Skill, type StartOptions } from '../types';
@@ -1032,13 +1032,13 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([await key('Up'), box().value]).toEqual([[true, []], 'the second prompt, changed']);
   });
 
-  it('brings back the draft you left with ↑, then the prompts before it', async () => {
+  it('brings back the draft you left with ↑, then the prompts before it, the empty box saying only what it’s for', async () => {
     setPlatform(platform);
     await panel({ history: ['the first prompt'] });
     await write('a draft left unsent');
     await key('Esc');
     await open();
-    expect(box().value).toBe('');
+    expect([box().value, box().placeholder]).toEqual(['', QUICK_PLACEHOLDER]);
     expect([await key('Up'), box().value]).toEqual([[true, []], 'a draft left unsent']);
     expect([await key('Up'), box().value]).toEqual([[true, []], 'the first prompt']);
   });

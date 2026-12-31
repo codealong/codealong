@@ -24,7 +24,7 @@
     .then(function () { return wait(200); })
     .then(function () {
       check('the panel opens empty', input().value === '', input().value);
-      check('it says ↑ brings back the draft', input().placeholder.indexOf('brings back your draft') >= 0, input().placeholder);
+      check('and says only what it’s for, with a draft to bring back too', input().placeholder === 'Start something, or search', input().placeholder);
       up();
       return wait(100);
     })
