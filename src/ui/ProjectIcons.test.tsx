@@ -40,6 +40,8 @@ describe('ProjectSwitcher org icons', () => {
       const mono = view.el.querySelector<HTMLImageElement>('.ca-projicon.is-custom.is-monochrome img')!;
       expect(mono.src).toContain(mark.picture);
       expect(mono.width).toBe(16);
+      // Its shape in the text's color, drawn where it is: moved out of sight, WebKit left it out.
+      expect(mono.parentElement!.style.maskImage).toContain(mark.picture);
       expect(view.el.querySelector<HTMLImageElement>('img.ca-projicon.is-custom')?.width).toBe(12);
       act(() => mono.dispatchEvent(new Event('error')));
       expect(view.el.querySelector('.ca-projicon.is-monochrome')).toBeNull();

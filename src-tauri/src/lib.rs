@@ -153,20 +153,38 @@ fn serve_image( request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSch
             view::call("image_from", serde_json::json!({ "device": device, "path": path })).ok()?;
             attachments::locate(&path).and_then(|p| std::fs::read(p).ok())
         });
-        let response = match found {
-            Some(bytes) => tauri::http::Response::builder()
-                .header(tauri::http::header::CONTENT_TYPE, attachments::mime(&name))
-                // A name is the image's content, so it never changes.
-                .header(tauri::http::header::CACHE_CONTROL, "max-age=31536000, immutable")
-                .body(bytes),
-            None => tauri::http::Response::builder().status(tauri::http::StatusCode::NOT_FOUND).body(Vec::new()),
-        };
-        responder.respond(response.unwrap_or_else(|_| {
-            let mut r = tauri::http::Response::new(Vec::new());
-            *r.status_mut() = tauri::http::StatusCode::INTERNAL_SERVER_ERROR;
-            r
-        }));
+        responder.respond(image_answer(&name, found));
     });
+}
+
+/// The kept image `name`, as the windows are answered: not found without its bytes.
+fn image_answer(name: &str, found: Option<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let response = match found {
+        Some(bytes) => Response::builder()
+            .header(header::CONTENT_TYPE, attachments::mime(name))
+            // A name is the image's content, so it never changes.
+            .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+            // An image shows on any page, but as a mask (a project's one-color icon, ProjectSaid.css)
+            // only where the answer lets the page's origin read it: the app's own pages, and not
+            // what they frame (a dashboard, a page a session made).
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, page_origin())
+            .body(bytes),
+        None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()),
+    };
+    response.unwrap_or_else(|_| {
+        let mut r = Response::new(Vec::new());
+        *r.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+        r
+    })
+}
+
+/// The origin of the app's own pages, as Tauri serves them on each system.
+fn page_origin() -> &'static str {
+    match os::current() {
+        os::Os::Windows => "http://tauri.localhost",
+        _ => "tauri://localhost",
+    }
 }
 
 /// Whose image a window asks for (`from`), as api/todos.ts `imageUrl` writes it: a teammate's
@@ -797,6 +815,16 @@ mod tests {
         let plain = line(&["/Applications/Codealong.app/Contents/MacOS/codealong"]);
         assert!(!is_cli_in(&plain, || false) && !is_cli_in(&plain, || panic!("a plain open needn't ask")));
         assert!(is_cli_in(&line(&["codealong", "todo", "list"]), || panic!("a command needn't ask")));
+    }
+
+    #[test]
+    fn a_kept_image_can_be_a_mask_on_the_apps_own_pages_alone() {
+        let origin = |r: &tauri::http::Response<Vec<u8>>| r.headers().get("access-control-allow-origin").map(|v| v.to_str().unwrap().to_string());
+        let image = image_answer("0123456789abcdef.png", Some(vec![1, 2]));
+        assert_eq!((image.status().as_u16(), image.body().as_slice(), origin(&image).as_deref()), (200, &[1, 2][..], Some(page_origin())));
+        assert_eq!(image.headers()["content-type"], "image/png");
+        let gone = image_answer("0123456789abcdef.png", None);
+        assert_eq!((gone.status().as_u16(), origin(&gone)), (404, None));
     }
 
     #[test]

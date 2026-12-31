@@ -39,21 +39,26 @@
 }
 /* The app can override the system theme, so a picture element's media query alone
    would choose the wrong artwork. Match the theme selectors in tokens.css. */
-.ca-projicon.is-paired img { display: block; }
-.ca-projicon.is-paired img:last-child { display: none; }
-:root[data-theme="dark"] .ca-projicon.is-paired img:first-child { display: none; }
-:root[data-theme="dark"] .ca-projicon.is-paired img:last-child { display: block; }
+.ca-projicon.is-paired > * { display: block; }
+.ca-projicon.is-paired > :last-child { display: none; }
+:root[data-theme="dark"] .ca-projicon.is-paired > :first-child { display: none; }
+:root[data-theme="dark"] .ca-projicon.is-paired > :last-child { display: block; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .ca-projicon.is-paired img:first-child { display: none; }
-  :root:not([data-theme]) .ca-projicon.is-paired img:last-child { display: block; }
+  :root:not([data-theme]) .ca-projicon.is-paired > :first-child { display: none; }
+  :root:not([data-theme]) .ca-projicon.is-paired > :last-child { display: block; }
 }
-/* Show only the image's shadow in the surrounding text color. An img can load the
-   kept image scheme in every webview, while a CSS mask needs a same-origin URL. */
-.ca-projicon.is-monochrome {
-  overflow: hidden;
+/* The picture's shape, cut out of the surrounding text color. It's a mask, which the app's own
+   scheme for kept images lets its pages use (lib.rs `image_answer`), and drawn in place: a picture
+   moved out of sight for its shadow to be all that shows, as this was, is one WebKit leaves out
+   when it paints only part of a page. */
+.ca-projicon.is-monochrome > * {
+  background: currentColor;
+  mask: center / contain no-repeat;
+}
+.ca-projicon.is-monochrome:not(.is-paired) > * {
+  display: block;
 }
 .ca-projicon.is-monochrome img {
   display: block;
-  transform: translateX(-48px);
-  filter: drop-shadow(48px 0 currentColor);
+  visibility: hidden;
 }
