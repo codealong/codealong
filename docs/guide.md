@@ -7512,8 +7512,8 @@ accounts in Settings › Accounts, and turn off one you'd rather not see here.
 
 Click a signed-in account to open the quick panel with that account and its default model
 selected. It opens in the same project and worktree as **Search or prompt…**, with an empty
-box. If you left a draft folded up, ↑ brings it back. The next ordinary open uses the usual
-account selection.
+box. If you left a draft folded up, ↑ brings it back. If the account can't start sessions on
+this machine, the start row says why. The choice lasts for this open only.
 
 The chips are in the order config.toml lists the accounts. Drag one sideways to put it in another
 place: the others make way as it goes, Escape puts it back, and letting go moves its
