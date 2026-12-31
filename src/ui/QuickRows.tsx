@@ -11,7 +11,7 @@ import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
 import { GROUP_WORD, statusTime, type RowGroup, type TodoRow } from '../quick';
 import { queueWants } from '../queueView';
-import { botRowWhy, type BotRow } from '../quickBots';
+import { botRowWhy, botRunsOn, type BotRow } from '../quickBots';
 import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
 import { sureness, toSessionSuggestion, type Suggestion, type suggestionWords } from '../route';
 import { skillWhere } from '../skills';
@@ -93,7 +93,7 @@ function RowPlace({ lead, project, place }: { lead?: string; project: string; pl
 /** A suggestion's row in words. Who a prompt could go to is under Or send it to, so a session or bot
  *  is just named, with how it stands; what sending does is in the row's tooltip. */
 function faceWords(sg: Suggestion, said: ReturnType<Describe>): { title: string; why: string; where: string } {
-  if (sg.kind === 'bot') return { title: sg.bot.name, why: said.why, where: '' };
+  if (sg.kind === 'bot') return { title: sg.bot.name, why: said.why, where: botRunsOn(sg.bot, sg.session?.session ?? null) };
   if (sg.kind === 'send') return { title: sg.session.title, why: `${said.where} · ${sg.session.live ? STATUS_WORD[sg.session.status].toLowerCase() : 'not running'}`, where: '' };
   return said;
 }
@@ -206,7 +206,8 @@ function RowKeys({ n, active }: { n: number; active: boolean }) {
   return n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : <span className="ca-kbds" aria-hidden="true" />;
 }
 
-/** One bot row in the quick panel: the project's default hand-off target (`handoff`), an `@`
+/** One bot row in the quick panel: one a prompt is offered to (`handoff`), with what it answers on,
+ *  since the box's settings aren't its; an `@`
  *  mention completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a
  *  stand-in bot found by search (`found`). */
 function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; active: boolean; n: number; now: number; handlers: Record<string, unknown>; extraClass?: string }) {
@@ -223,7 +224,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
   const titleText = r.mentionBlockedTitle ?? r.bot.name;
   const handle = r.mentionHandle ?? r.bot.slug;
-  const where = isMention ? `@${handle}` : `bot:${r.bot.slug}`;
+  const where = r.group === 'handoff' ? botRunsOn(r.bot, r.session?.session ?? null) : isMention ? `@${handle}` : `bot:${r.bot.slug}`;
   const tip = keysIn(
     isBlocked
       ? `${titleText}\n${why}`
@@ -249,7 +250,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         <span className="ca-quick-row-why">{why}</span>
       </span>
       {r.device && <DeviceBadge device={r.device} now={now} />}
-      {!r.mentionBlockedTitle && r.group !== 'handoff' && <span className="ca-quick-row-where">{where}</span>}
+      {!r.mentionBlockedTitle && <span className="ca-quick-row-where">{where}</span>}
       {r.p != null && <span className={`ca-quick-sure is-${sureness(r.p)}`}>{Math.round(r.p * 100)}%</span>}
       {active && isMention && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⇥ Complete')}</span>}
       {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">Send</span>}
@@ -523,7 +524,7 @@ export function QuickSections({ sections, rows, suggestedGroup, count, stale, ro
   return sections.map((s) => {
     const last = stale(s.group);
     const suggests = s.group === 'suggested';
-    // The project's default bot is there before Jev answers, so nothing need stand in with it.
+    // The bots offered by default are there before Jev answers, so nothing need stand in with them.
     const awaits = !s.rows.some((r) => r.kind === 'suggest' || r.group === 'handoff');
     return (
       <div key={s.group} ref={suggests ? suggestedGroup : undefined} className="ca-quick-group" role="group" aria-label={GROUP_WORD[s.group]}>

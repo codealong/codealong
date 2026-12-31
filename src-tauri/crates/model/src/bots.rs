@@ -3,7 +3,7 @@
 
 use codealong_peer_types::api::Place;
 pub use codealong_peer_types::bots::{Heard, PrBot};
-use codealong_peer_types::bots::{BotAsk, BotStatusLine};
+use codealong_peer_types::bots::{BotAsk, BotStatusLine, BotWrote};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -254,6 +254,11 @@ pub struct Item {
     /// on: the server watches it (engine/watch.rs), whoever writes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<i64>,
+    /// How often you write to it (voice.rs `wrote`): the engine's, as it last read its conversation
+    /// (publish.rs). None before you have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub wrote: Option<BotWrote>,
     /// Its questions to you still open, oldest first (voice.rs `open_asks`): the engine's, as it
     /// last read its conversation (publish.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

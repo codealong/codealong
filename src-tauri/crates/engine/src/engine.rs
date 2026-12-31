@@ -672,9 +672,10 @@ struct Engine {
     /// Each bot's sessions, by number, whose last turn you didn't start (bots/voice.rs `silent`),
     /// by the bot's id, read with its asks: what such a turn's last words ask isn't asked of you.
     bot_silent: HashMap<String, HashSet<u32>>,
-    /// When you last wrote to or answered each bot (`Kind::You` in `conversation.jsonl`), by the
-    /// bot's id: ends a bot's snooze when you take it up, even across session rotation.
-    bot_you_at: HashMap<String, i64>,
+    /// When you last wrote to or answered each bot, and how often you do (bots/voice.rs `wrote`), by
+    /// the bot's id: ends a bot's snooze when you take it up, even across session rotation, and has
+    /// the quick panel offer a prompt to the ones you write to.
+    bot_wrote: HashMap<String, codealong_peer::bots::BotWrote>,
     /// Why one of those files doesn't read, while it doesn't.
     schedules_problem: Option<String>,
     /// Worktrees' preview URLs (`previews.json`) and the servers in their folders.
@@ -886,7 +887,7 @@ impl Engine {
             bot_asks: HashMap::new(),
             bot_asked: HashMap::new(),
             bot_silent: HashMap::new(),
-            bot_you_at: HashMap::new(),
+            bot_wrote: HashMap::new(),
             schedules_problem: None,
             previews: board::Previews::default(),
             reusable: HashMap::new(),
@@ -1894,15 +1895,12 @@ impl Engine {
         let support = config::support_dir();
         let logs: Vec<_> = self.bots.bots.iter().map(|b| (b.id.clone(), voice::read_in(&support, &b.id))).collect();
         let bot_asks: HashMap<_, _> = logs.iter().map(|(id, log)| (id.clone(), voice::open_asks(log))).filter(|(_, open)| !open.is_empty()).collect();
-        let bot_you_at: HashMap<_, _> = logs
-            .iter()
-            .filter_map(|(id, log)| Some((id.clone(), log.iter().filter(|e| e.kind == voice::Kind::You).map(|e| e.at).max()?)))
-            .collect();
-        let changed = bot_asks != self.bot_asks || bot_you_at != self.bot_you_at;
+        let bot_wrote: HashMap<_, _> = logs.iter().filter_map(|(id, log)| Some((id.clone(), voice::wrote(log)?))).collect();
+        let changed = bot_asks != self.bot_asks || bot_wrote != self.bot_wrote;
         self.bot_silent = logs.iter().map(|(id, log)| (id.clone(), voice::silent(log))).collect();
         self.bot_asked = logs.iter().map(|(id, log)| (id.clone(), voice::asked_about(log))).filter(|(_, prs)| !prs.is_empty()).collect();
         self.bot_asks = bot_asks;
-        self.bot_you_at = bot_you_at;
+        self.bot_wrote = bot_wrote;
         changed
     }
 

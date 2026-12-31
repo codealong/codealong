@@ -26,7 +26,6 @@
   var input = function () { return document.querySelector('.ca-quick-input textarea'); };
   var toggle = function () { return document.querySelector('.ca-quick-incognito'); };
   var on = function () { return toggle().getAttribute('aria-pressed') === 'true'; };
-  var under = function () { return document.querySelector('.ca-quick-startmore'); };
   var ground = function () { var c = getComputedStyle(document.querySelector('.ca-quick-box')).backgroundColor.match(/\d+/g).map(Number); return c[0] + c[1] + c[2]; };
   var light;
   var start = function (n) {
@@ -40,7 +39,7 @@
   };
 
   say('quick incognito check: waiting for the quick panel');
-  until(function () { return !!input() && !!toggle() && !!under(); }, 20000, 'the toggle, and Start under the bot')
+  until(function () { return !!input() && !!toggle() && calls('quick_ready').length > 0; }, 20000, 'the toggle')
     .then(function () {
       check('it opens off, by its icon alone', !on() && toggle().textContent === '' && toggle().getAttribute('aria-label') === 'Incognito', toggle().outerHTML);
       light = ground();
@@ -48,7 +47,7 @@
       return until(on, 3000, 'incognito on');
     })
     .then(function () {
-      check('on, Start says so, and names no bot', /^Start incognito/.test(quickBox.start().textContent) && !under(), quickBox.start().textContent);
+      check('on, Start says so', /^Start incognito/.test(quickBox.start().textContent), quickBox.start().textContent);
       check('and the whole box is dark', light > 700 && ground() < 120, light + ' → ' + ground());
       check('the prompt keeps the keyboard', document.activeElement === input(), document.activeElement && document.activeElement.className);
       type(input(), PROMPT);
@@ -64,7 +63,7 @@
     })
     .then(function () { return start(2); })
     .then(function (spec) {
-      check('the next start isn’t', !spec.incognito && spec.from === 'bot:b-sec', JSON.stringify(spec));
+      check('the next start isn’t', !spec.incognito, JSON.stringify(spec));
       done();
     })
     .catch(function (e) { check('ran to the end', false, String(e)); done(); });

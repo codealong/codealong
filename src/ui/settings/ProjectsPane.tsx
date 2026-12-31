@@ -328,7 +328,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, bot
         <label className="ca-field">
           <span>Default bot</span>
           <ProfileSelect value={draft.defaultBot} profiles={defaultBotProfiles(bots, devices, draft.defaultBot)} onChange={(defaultBot) => setDraft({ ...draft, defaultBot })} />
-          <small>{keysIn('The bot prompts in this project hand off to first in the quick panel (⏎) without waiting for suggestions, and where Improve Codealong sends requests. Stored by bot id so moving the bot to another Mac keeps working.')}</small>
+          <small>{keysIn('The bot the quick panel offers a prompt in this project to first, before the ones you write to most, and where Improve Codealong sends requests. Stored by bot id so moving the bot to another Mac keeps working.')}</small>
         </label>
       )}
       <label className="ca-field">

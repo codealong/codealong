@@ -124,8 +124,9 @@ html.is-quick body {
 .ca-quick-mic.is-on {
   background: var(--alert-tint);
 }
+/* What's attached is over the words, as in a session's box. */
 .ca-quick-attached {
-  padding: 0 var(--space-4) var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
 }
 /* Folded (quick.rs `put_aside`): the card goes and a chip holds the prompt, centered where the
    card's top was; the window shrinks round it, keeping the room for its shadow. */
@@ -577,19 +578,6 @@ html.is-quick body {
 .ca-quick-error.is-info {
   color: var(--ink-2);
 }
-/* Starting a helper under a bot across a boundary: keeps it inside by default, with a toggle to
-   allow that bot to read it (QuickBits.tsx). */
-.ca-quick-boundary {
-  align-items: center;
-}
-.ca-quick-boundary.is-allowed {
-  color: var(--attn);
-  background: var(--attn-tint);
-}
-.ca-quick-boundary .ca-btn {
-  flex: none;
-  margin-left: auto;
-}
 /* Improve Codealong with its source in no project: the words, and the button that makes one. */
 .ca-quick-improve {
   align-items: center;
@@ -681,6 +669,14 @@ html.is-quick body {
 }
 .ca-quick-agent {
   margin-left: auto;
+}
+/* While ⏎ goes to a bot or a session, which has settings of its own, the new session's stand back. */
+.ca-quick-pick,
+.ca-quick-incognito {
+  transition: opacity var(--dur-fast);
+}
+.ca-quick-bar.is-aside :is(.ca-quick-pick, .ca-quick-incognito):not(:hover, :focus-within) {
+  opacity: 0.4;
 }
 .ca-quick-bar:is([data-tight='1'], [data-tight='2'], [data-tight='3']) .ca-quick-chip-detail.is-effort,
 .ca-quick-bar:is([data-tight='2'], [data-tight='3']) .ca-quick-chip-detail {
@@ -784,6 +780,10 @@ html.is-quick body {
   right: 0;
   left: auto;
   min-width: 268px;
+}
+/* Its lines' details are words, not names. */
+.ca-quick-startmenu .ca-menu-detail {
+  font: var(--type-caption);
 }
 .ca-quick-counts {
   display: inline-flex;

@@ -1285,6 +1285,17 @@ fn the_last_reply_is_read_even_if_the_bot_was_archived_during_the_turn() {
     assert!(matches!(&jobs[..], [Job::Read { from: 1_000, last: 3_000, .. }]), "{jobs:?}");
 }
 
+/// The quick panel offers a prompt to the bots you write to: what you wrote and answered counts, in
+/// the month up to the last of it, and nothing the bot said.
+#[test]
+fn how_often_you_write_to_a_bot_is_counted_over_the_month_up_to_the_last_time() {
+    const DAY: i64 = crate::util::DAY_MS;
+    let said = |kind: Kind, day: i64| Entry { kind, at: day * DAY, ..Entry::default() };
+    assert_eq!(wrote(&[said(Kind::Reply, 1), said(Kind::Ask, 2)]), None);
+    let log = [said(Kind::You, 1), said(Kind::You, 40), said(Kind::Reply, 41), said(Kind::You, 60), said(Kind::Turn, 90)];
+    assert_eq!(wrote(&log), Some(BotWrote { at: 60 * DAY, times: 2 }));
+}
+
 /// What a PR asks you is taken for put to you by what a bot asked you about it, and by when you
 /// last answered (board/asked.rs), whichever way the ask named the PR.
 #[test]

@@ -1,15 +1,16 @@
-// Quick-panel bot targets (bots.ts, quick.ts, route.ts): resolving a project's default
-// coordinator bot across this Mac and connected linked Macs by bare id, building the instant
-// hand-off row (without waiting for the decision model), listing non-archived bots
+// Quick-panel bot targets (bots.ts, quick.ts, route.ts): the bots a prompt is offered to by default
+// (a project's default bot, by its bare id on this Mac or a linked one, then those you write to
+// most) without waiting for the decision model, listing non-archived bots
 // (including stand-in and linked bots) at the top of Send to, and finding stand-in bots in
 // search. Kept free of React so the rules have tests.
 
 import { deviceLabel, replyUnavailable, shortOf } from './devices';
 import { ALL_PROJECTS, CHATS, hasWords, queryWords, titleMarks, type PrRow, type SessionRow, type TodoRow } from './quick';
 import { suggestedApart, type MoreRow, type Row, type SendToRow, type SuggestRow } from './quickRows';
+import { modelName } from './start';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, RoutePick, Session } from './types';
 
-/** A bot row in the quick panel: the project's default hand-off target (`handoff`), an `@` mention
+/** A bot row in the quick panel: one a prompt is offered to by default (`handoff`), an `@` mention
  *  completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a stand-in bot
  *  found by search (`found`). */
 export interface BotRow {
@@ -46,33 +47,6 @@ export function bareBotId(id: string): string {
   const short = shortOf(trimmed);
   const own = short ? trimmed.slice(short.length + 2) : trimmed;
   return own.startsWith('bot:') ? own.slice(4) : own;
-}
-
-/** Parent reference placed in `StartSpec.from` when starting a reporting helper under `bot`
- *  (`bot:<id>` for a local bot, `@<device>:bot:<id>` for a linked bot). */
-export function botParentRef(bot: Pick<BotItem, 'id'>): string {
-  const short = shortOf(bot.id);
-  const bare = bareBotId(bot.id);
-  return short ? `@${short}:bot:${bare}` : `bot:${bare}`;
-}
-
-/** Resolves whether Start can start a reporting helper under `bot` (Cases A–D: local+local, same
- *  linked Mac, or either one local; skips incompatible 3-machine hops, general chats, todos,
- *  listening, and external app handoffs). */
-export function startUnderTarget(
-  bot: BotItem | null,
-  devices: DevicesView | null | undefined,
-  opts: { deviceNow: string | null; lane: Lane | null; forTodos: number; listen: boolean; appSelected: boolean },
-): { bot: BotItem; device: DeviceView | null } | null {
-  if (!bot || !canSendBot(bot, devices) || opts.listen || !opts.lane || opts.lane.startsChats || opts.forTodos > 0 || opts.appSelected) return null;
-  const botShort = shortOf(bot.id);
-  if (botShort && opts.deviceNow && botShort !== opts.deviceNow) return null;
-  return { bot, device: botDevice(bot, devices) };
-}
-
-/** What Start's tooltip says when it starts a reporting helper under `bot`. */
-export function startUnderNote(bot: Pick<BotItem, 'name'>, device: DeviceView | null): string {
-  return `Reports back to ${bot.name}${device ? ` on ${deviceLabel(device.name)}` : ''}. `;
 }
 
 /** The linked device `bot` runs on, or null when it runs on this machine. */
@@ -143,6 +117,31 @@ export function projectDefaultBot(
   return availableBots(board, devices).find((b) => bareBotId(b.id) === want && canSendBot(b, devices)) ?? null;
 }
 
+/** The most bots a prompt is offered to without asking for more. */
+const OFFERED = 3;
+/** One you've written to within this long is one you use. */
+const LATELY_MS = 30 * 24 * 3600e3;
+
+/** The bots a prompt is offered to by default, there before the decision model answers and whatever
+ *  it does: the project's default bot, then the ones of it you've written to most in the last
+ *  month. On General chat, which is in no project, they're the ones you write to in any. */
+export function offeredBots(board: Pick<Board, 'projects' | 'bots'> | null | undefined, devices: DevicesView | null | undefined, lanes: readonly Lane[], project: string | null, now: number): BotItem[] {
+  if (!board || !project) return [];
+  const scope = project === CHATS ? ALL_PROJECTS : project;
+  const first = projectDefaultBot(board, devices, scope);
+  const used = availableBots(board, devices)
+    .filter((b) => b.id !== first?.id && b.wrote && now - b.wrote.at < LATELY_MS && canSendBot(b, devices) && botInProject(b, scope, null, botSession(b, lanes)))
+    .sort((a, b) => (b.wrote?.times ?? 0) - (a.wrote?.times ?? 0) || (b.wrote?.at ?? 0) - (a.wrote?.at ?? 0));
+  return [...(first ? [first] : []), ...used].slice(0, OFFERED);
+}
+
+/** What a bot answers on, which the box's own settings have no say in: its session's account and
+ *  model, or with no session yet those it would start on. */
+export function botRunsOn(bot: Pick<BotItem, 'account' | 'model'>, session: Pick<Session, 'account' | 'model'> | null): string {
+  const model = session ? session.model : bot.model;
+  return [session?.account ?? (bot.account || 'Auto'), model && modelName(model, [])].filter(Boolean).join(' · ');
+}
+
 /** How many items are currently ahead of a new message sent to `bot`: queued messages/triggers plus
  *  an in-flight turn when its live session is actively working. */
 export function botAheadCount(bot: Pick<BotItem, 'waiting'>, session: Session | null): number {
@@ -175,7 +174,7 @@ export function botRowWhy(bot: BotItem, session: Session | null, shots = 0): str
   return parts.join(' · ');
 }
 
-/** Builds the instant hand-off row for a project's default coordinator bot. */
+/** Builds the row that sends a prompt to a bot at once. */
 export function handOffRow(bot: BotItem, lanes: readonly Lane[], devices: DevicesView | null | undefined, opts: { p?: number; shots?: number } = {}): BotRow {
   return {
     kind: 'bot',
@@ -342,8 +341,8 @@ export function defaultBotName(id: string | null | undefined, bots: readonly Bot
 }
 
 export interface PromptRowsArgs {
-  /** The project's default bot, where what's typed could be handed to it. */
-  defaultBot: BotItem | null;
+  /** The bots offered by default, where what's typed could go to one (`offeredBots`). */
+  offered: BotItem[];
   /** What's typed is a prompt, not a search. */
   prompt: boolean;
   improveShots: number;
@@ -362,18 +361,17 @@ export interface PromptRowsArgs {
 
 /** The rows under what's typed. A prompt's are who else it could go to, then what the search found
  *  for its words, then what else could be done with it; a search's are what it found, then the
- *  rest. The project's default bot is there without waiting for Jev, first unless Jev likes another
- *  bot or session better, and once however Jev suggests it. */
+ *  rest. The bots offered by default are there without waiting for Jev, first and in an order of
+ *  their own, so they hold still as its answers come, each once however Jev suggests it. */
 export function composePromptRows(args: PromptRowsArgs): Row[] {
-  const { defaultBot, prompt, improveShots, suggested, allLanes, devices, sendToRow, ranked, standInBots, showAll, foundLimit, moreRow, foundTodos, foundPrs } = args;
+  const { offered, prompt, improveShots, suggested, allLanes, devices, sendToRow, ranked, standInBots, showAll, foundLimit, moreRow, foundTodos, foundPrs } = args;
   const listed = showAll ? ranked : ranked.slice(0, foundLimit);
   const { likely, sends, otherwise } = suggestedApart(suggested, prompt, new Set(listed.map((r) => r.session.key)));
-  const wantBare = defaultBot && bareBotId(defaultBot.id);
-  const itsBot = (r: SuggestRow) => (r.s.kind === 'bot' && bareBotId(r.s.bot.id) === wantBare) || (r.s.kind === 'send' && !!r.s.session.bot?.current && bareBotId(r.s.session.bot.id) === wantBare);
-  const handOff = defaultBot ? [handOffRow(defaultBot, allLanes, devices, { p: sends.find(itsBot)?.s.p, shots: improveShots })] : [];
-  const others = defaultBot ? sends.filter((r) => !itsBot(r)) : sends;
-  const other = !!sends[0] && !itsBot(sends[0]);
-  const alternatives: Row[] = [...(other ? [...others, ...handOff] : [...handOff, ...others]), ...sendToRow];
+  const botOf = (r: SuggestRow) => (r.s.kind === 'bot' ? bareBotId(r.s.bot.id) : r.s.kind === 'send' && r.s.session.bot?.current ? bareBotId(r.s.session.bot.id) : null);
+  const bots = offered.map((bot) => handOffRow(bot, allLanes, devices, { p: sends.find((r) => botOf(r) === bareBotId(bot.id))?.s.p, shots: improveShots }));
+  const shown = new Set(offered.map((b) => bareBotId(b.id)));
+  const others = sends.filter((r) => !shown.has(botOf(r) ?? ''));
+  const alternatives: Row[] = [...bots, ...others, ...sendToRow];
   const found: Row[] = [...listed, ...standInBots, ...moreRow, ...foundTodos, ...foundPrs];
   return prompt ? [...alternatives, ...found, ...otherwise] : [...found, ...likely, ...alternatives, ...otherwise];
 }

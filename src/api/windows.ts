@@ -600,9 +600,9 @@ export async function startInApp(request: AppStart): Promise<void> {
 }
 
 /** Starts a session from the quick panel and brings the app it started in forward. */
-export async function startFromQuick(spec: StartSpec, allowBoundary = false): Promise<Started | null> {
+export async function startFromQuick(spec: StartSpec): Promise<Started | null> {
   if (!inTauri) throw new Error('Starting a session needs the app.');
-  return serverCall('start_from_quick', allowBoundary ? { spec, allowBoundary } : { spec });
+  return serverCall('start_from_quick', { spec });
 }
 
 /** A start from the quick panel, as the window that asked for it hears about it: when it

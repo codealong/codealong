@@ -1,5 +1,5 @@
-// The words of the quick panel's box: the text, which grows as you write, the shortcut's hint while
-// it's empty, the prompt Send to sends, and what's attached. QuickMic, which talks into it, is in
+// The words of the quick panel's box: what's attached, over them as in a session's box, the text,
+// which grows as you write, the shortcut's hint while it's empty, and the prompt Send to sends. QuickMic, which talks into it, is in
 // the box's foot (QuickBar.tsx).
 
 import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
@@ -77,6 +77,14 @@ export function QuickInput(props: QuickInputProps) {
 
   return (
     <div className="ca-quick-head">
+      {attached.length + shots.length > 0 && (
+        <div className="ca-quick-attached">
+          <AttachmentStrip
+            items={[...shots, ...attached]}
+            onRemove={(a) => (shots.some((s) => s.path === a.path) ? setImprove((i) => i && { shots: i.shots.filter((s) => s.path !== a.path) }) : setAttached((prev) => prev.filter((x) => x.path !== a.path)))}
+          />
+        </div>
+      )}
       <div className="ca-quick-input">
         <textarea
           ref={input}
@@ -123,14 +131,6 @@ export function QuickInput(props: QuickInputProps) {
           <span className="ca-quick-sending-text">{text.trim()}</span>
           <Kbd keys={['esc']} />
         </button>
-      )}
-      {attached.length + shots.length > 0 && (
-        <div className="ca-quick-attached">
-          <AttachmentStrip
-            items={[...shots, ...attached]}
-            onRemove={(a) => (shots.some((s) => s.path === a.path) ? setImprove((i) => i && { shots: i.shots.filter((s) => s.path !== a.path) }) : setAttached((prev) => prev.filter((x) => x.path !== a.path)))}
-          />
-        </div>
       )}
     </div>
   );

@@ -58,7 +58,7 @@ export function GeneralPane({ cfg, view, disabled, onSave, now }: PaneProps & { 
         <label className="ca-field ca-settings-check">
           <CheckBox checked={cfg.sessions?.show_started ?? false} onChange={(on) => void onSave({ ...cfg, sessions: { ...cfg.sessions, show_started: on } })} />
           <span>Show what the quick panel starts</span>
-          <small>{keysIn('A session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list. The quick panel’s agent menu (⌘O) has the same switch, and ⌥⌘⏎ there does the other for one start.')}</small>
+          <small>{keysIn('A session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list. The caret beside the quick panel’s Start has the same choice, and ⌥⌘⏎ there does the other for one start.')}</small>
         </label>
         <label className="ca-field">
           <span>Terminal</span>

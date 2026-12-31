@@ -279,28 +279,6 @@
 .ca-effort-own {
   position: relative;
 }
-/* The quick panel's switch for showing the session as it starts, at the end of where it runs. */
-.ca-picker-foot-show {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 22px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-picker-foot-show:hover {
-  color: var(--ink);
-}
-.ca-picker-foot-show.is-on {
-  background: var(--surface-selected);
-  color: var(--ink);
-}
 .ca-picker-foot-note {
   overflow: hidden;
   margin-left: auto;

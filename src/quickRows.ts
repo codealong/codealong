@@ -124,7 +124,7 @@ export interface RowSection {
  *  come apart join the first of them: a group is its heading's key (Quick.tsx), and two headings
  *  for one group left copies of old rows behind on the page, which the selection then scrolled
  *  to. The panel lists its rows in this order, so the arrows and ⌘1 to ⌘9
- *  go down them as they're drawn. A project's default bot is listed with who else could take a
+ *  go down them as they're drawn. The bots offered by default are listed with who else could take a
  *  prompt. `routed`: a prompt that goes to Jev; `stale`: the groups the last answer's suggestions
  *  stand in while the next is worked out; `searching`: what's typed is a search; `inSendTo`: the box
  *  finds the session a prompt goes to. */

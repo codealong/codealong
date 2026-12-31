@@ -313,6 +313,7 @@ impl Engine {
         board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));
         board.bots.iter_mut().for_each(|i| i.asks = self.bot_asks.get(&i.bot.id).cloned().unwrap_or_default());
+        board.bots.iter_mut().for_each(|i| i.wrote = self.bot_wrote.get(&i.bot.id).copied());
         board.bots.iter_mut().for_each(|i| i.asked_about = self.bot_asked.get(&i.bot.id).cloned().unwrap_or_default());
         crate::bots::home::carried(&crate::config::support_dir(), &mut board.bots);
         board.bots.iter_mut().for_each(|i| i.attached = self.seen.attached_to_bot(&i.bot.id));

@@ -3,20 +3,19 @@ import {
   availableBots,
   bareBotId,
   botAheadCount,
-  botParentRef,
   botRowWhy,
+  botRunsOn,
   canSendBot,
   composePromptRows,
   defaultBotName,
   defaultBotProfiles,
   findStandInBots,
+  offeredBots,
   projectDefaultBot,
   sendBotTargets,
-  startUnderNote,
-  startUnderTarget,
   withoutListedBotSessions,
 } from './quickBots';
-import { ALL_PROJECTS } from './quick';
+import { ALL_PROJECTS, CHATS } from './quick';
 import type { Board, BotItem, DevicesView, Lane, Session } from './types';
 import type { SuggestRow } from './quickRows';
 
@@ -142,13 +141,13 @@ describe('quickBots', () => {
     expect(botRowWhy(bot(), null)).toContain('Starts a session out of sight');
   });
 
-  it('offers the default bot at once, first and only once however Jev suggests it, unless Jev likes another better', () => {
+  it('offers a bot at once, first and only once however Jev suggests it', () => {
     const coord = bot({ id: 'b-coord', slug: 'coord', name: 'Coordinator', session: 'claude:a:bot' });
     const botSess = session({ key: 'claude:a:bot', bot: { id: 'b-coord', slug: 'coord', name: 'Coordinator', n: 1, current: true } as Session['bot'] });
     const otherSess = session({ key: 'claude:a:other', title: 'Lock screen notifications' });
     const l = lane({ sessions: [botSess, otherSess] });
     const foundRow = { kind: 'session' as const, key: 'claude:a:found', group: 'found' as const, lane: l, session: session({ key: 'claude:a:found' }), marks: [] };
-    const base = { defaultBot: coord, prompt: true, improveShots: 0, allLanes: [l], devices: null, sendToRow: [], ranked: [foundRow], standInBots: [], showAll: false, foundLimit: 6, moreRow: [], foundTodos: [], foundPrs: [] };
+    const base = { offered: [coord], prompt: true, improveShots: 0, allLanes: [l], devices: null, sendToRow: [], ranked: [foundRow], standInBots: [], showAll: false, foundLimit: 6, moreRow: [], foundTodos: [], foundPrs: [] };
     const suggest = (sess: Session, p: number): SuggestRow => ({ kind: 'suggest', key: `send:${sess.key}`, group: 'suggested', s: { kind: 'send', key: `send:${sess.key}`, lane: l, session: sess, p } });
     const keys = (over: Partial<Parameters<typeof composePromptRows>[0]>) => composePromptRows({ ...base, suggested: [], ...over }).map((r) => r.key);
 
@@ -160,12 +159,40 @@ describe('quickBots', () => {
     expect(dedup.map((r) => r.key)).toEqual(['bot-handoff:b-coord', 'send:claude:a:other', 'claude:a:found']);
     expect(dedup[0].kind === 'bot' && dedup[0].p).toBe(0.91);
 
-    // Jev likes another session better: that one is first.
-    expect(keys({ suggested: [suggest(otherSess, 0.9)] })).toEqual(['send:claude:a:other', 'bot-handoff:b-coord', 'claude:a:found']);
+    // Jev likes another session better: the bot holds still, and that one is under it.
+    expect(keys({ suggested: [suggest(otherSess, 0.9)] })).toEqual(['bot-handoff:b-coord', 'send:claude:a:other', 'claude:a:found']);
 
     // A search's own finds come first, and who else could take it after them.
-    expect(keys({ prompt: false, suggested: [suggest(otherSess, 0.9)] })).toEqual(['claude:a:found', 'send:claude:a:other', 'bot-handoff:b-coord']);
-    expect(keys({ defaultBot: null })).toEqual(['claude:a:found']);
+    expect(keys({ prompt: false, suggested: [suggest(otherSess, 0.9)] })).toEqual(['claude:a:found', 'bot-handoff:b-coord', 'send:claude:a:other']);
+    expect(keys({ offered: [] })).toEqual(['claude:a:found']);
+  });
+
+  it('offers a prompt to the project’s default bot, then the bots of it you write to most', () => {
+    const NOW = 100 * 86_400_000;
+    const wrote = (times: number, daysAgo = 1) => ({ times, at: NOW - daysAgo * 86_400_000 });
+    const of = (id: string, over: Partial<BotItem>) => bot({ id, name: id, project: 'Acme', ...over });
+    const bots = [
+      of('b-never', {}),
+      of('b-some', { wrote: wrote(3) }),
+      of('b-most', { wrote: wrote(9) }),
+      of('b-lately', { wrote: wrote(3, 0) }),
+      of('b-once', { wrote: wrote(80, 31) }),
+      of('b-default', {}),
+      of('b-away', { wrote: wrote(50), project: 'Globex' }),
+      of('b-gone', { wrote: wrote(60), archivedAt: 5 }),
+    ];
+    const projects = [{ name: 'Acme', lanes: 1, repos: [], defaultBot: 'b-default' }];
+    const offered = (project: string | null, over: Partial<Board> = {}) => offeredBots({ bots, projects, ...over } as unknown as Board, null, [], project, NOW).map((b) => b.id);
+    expect(offered('Acme')).toEqual(['b-default', 'b-most', 'b-lately']);
+    expect(offered('Acme', { projects: [{ name: 'Acme', lanes: 1, repos: [] }] })).toEqual(['b-most', 'b-lately', 'b-some']);
+    // In every project, and on General chat, which is in none.
+    expect([offered(ALL_PROJECTS), offered(CHATS)]).toEqual([['b-away', 'b-most', 'b-lately'], ['b-away', 'b-most', 'b-lately']]);
+    expect(offered(null)).toEqual([]);
+  });
+
+  it('says what a bot answers on: its session’s account and model, or those it would start on', () => {
+    expect(botRunsOn(bot({ account: 'a' }), { account: 'claude2', model: 'claude-opus-5-5' })).toBe('claude2 · Opus 5.5');
+    expect([botRunsOn(bot({ account: '' }), null), botRunsOn(bot({ account: 'claude', model: 'claude-opus-5-5' }), null)]).toEqual(['Auto', 'claude · Opus 5.5']);
   });
 
   it('lists stand-in and linked bots at the top of Send to and deduplicates their sessions below', () => {
@@ -212,7 +239,7 @@ describe('quickBots', () => {
     const foundRows = findStandInBots(board, null, [l], 'Acme', 'release');
     const suggestRow: SuggestRow = { kind: 'suggest', key: 'suggest-bot:b-rel', group: 'suggested', s: { kind: 'bot', key: 'suggest-bot:b-rel', bot: standIn, session: null, device: null, p: 0.8 } };
     const composed = composePromptRows({
-      defaultBot: null,
+      offered: [],
       prompt: true,
       improveShots: 0,
       suggested: [suggestRow],
@@ -272,40 +299,5 @@ describe('quickBots', () => {
     expect(availableBots(boardOk, devs).map((b) => b.id)).toEqual(['@noc:b-nc', '@nod:b-nd', '@mini:b-ok']);
     expect(findStandInBots(boardOk, devs, [], 'Acme', 'no').map((r) => r.bot.id)).toEqual(['@noc:b-nc', '@nod:b-nd']);
     expect(defaultBotProfiles(availableBots(boardOk, devs), devs, '').map((o) => o.id)).toEqual(['', 'b-nc', 'b-nd', 'b-ok']);
-  });
-
-  it('builds bot parent refs and resolves start-under-bot eligibility across Cases A–E', () => {
-    const localBot = bot({ id: 'b-1', name: 'Atlas' });
-    const miniBot = bot({ id: '@mini:b-2', name: 'Patrol' });
-    const lockedBot = bot({ id: '@noc:b-3', name: 'Locked' });
-    const devs = devices({
-      devices: [
-        { key: 'k-mini', short: 'mini', name: 'Mac mini', color: 'blue', online: true, remoteControl: true, delegation: true } as DevicesView['devices'][number],
-        { key: 'k-noc', short: 'noc', name: 'Locked Mac', color: 'amber', online: true, remoteControl: false, delegation: true } as DevicesView['devices'][number],
-        { key: 'k-off', short: 'off', name: 'Studio', color: 'green', online: false, remoteControl: true, delegation: true } as DevicesView['devices'][number],
-      ],
-    });
-    const normalLane = lane();
-    const chatLane = lane({ startsChats: true });
-
-    expect(botParentRef(localBot)).toBe('bot:b-1');
-    expect(botParentRef(miniBot)).toBe('@mini:bot:b-2');
-
-    // Case A (local+local), B (mini+mini), C (mini bot + local lane), D (local bot + mini lane) all eligible.
-    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toEqual({ bot: localBot, device: null });
-    expect(startUnderTarget(miniBot, devs, { deviceNow: 'mini', lane: normalLane, forTodos: 0, listen: false, appSelected: false })?.device?.short).toBe('mini');
-    expect(startUnderTarget(miniBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: false })?.device?.short).toBe('mini');
-    expect(startUnderTarget(localBot, devs, { deviceNow: 'mini', lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toEqual({ bot: localBot, device: null });
-
-    // Case E (mini bot + studio lane), locked linked Mac, and non-eligible starts (chat, todos, listen, app) return null.
-    expect(startUnderTarget(miniBot, devs, { deviceNow: 'studio', lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toBeNull();
-    expect(startUnderTarget(lockedBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: false })).toBeNull();
-    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: chatLane, forTodos: 0, listen: false, appSelected: false })).toBeNull();
-    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 1, listen: false, appSelected: false })).toBeNull();
-    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: true, appSelected: false })).toBeNull();
-    expect(startUnderTarget(localBot, devs, { deviceNow: null, lane: normalLane, forTodos: 0, listen: false, appSelected: true })).toBeNull();
-
-    expect(startUnderNote(localBot, null)).toBe('Reports back to Atlas. ');
-    expect(startUnderNote(miniBot, devs.devices[0])).toBe('Reports back to Patrol on Mac mini. ');
   });
 });
