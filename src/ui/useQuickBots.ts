@@ -18,7 +18,8 @@ export interface QuickBotsArgs {
   deviceLanes: readonly Lane[];
   current: string;
   incognito: boolean;
-  /** The list keeps to bots (quickTypes.ts), so a prompt is offered to every one of them. */
+  /** The list keeps to bots (quickTypes.ts), so a prompt is offered to every one of them, and a search
+   *  finds as many as there are. */
   everyBot: boolean;
   prompt: { query: string; asPrompt: boolean; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
   send: { inSendTo: boolean; sendTo: string | null; jevPicks: readonly RoutePick[] | undefined; said: ReadonlyMap<string, TextHit>; archivedMode: Archived; withArchived: boolean; extraCount: number; now: number; sendableSessions: number };
@@ -39,7 +40,7 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, curre
     [everyBot, board, devicesOn, knownLanes, botProject, now],
   );
   const sendScope = improve ? (improveProject ?? ALL_PROJECTS) : current;
-  const foundStandInBots = useMemo(() => (searchBoard && searching ? findStandInBots(searchBoard, devicesOn, knownLanes, current, query) : []), [searchBoard, devicesOn, knownLanes, current, query, searching]);
+  const foundStandInBots = useMemo(() => (searchBoard && searching ? findStandInBots(searchBoard, devicesOn, knownLanes, current, query, everyBot ? Infinity : undefined) : []), [searchBoard, devicesOn, knownLanes, current, query, searching, everyBot]);
   const sendableBots = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendBotTargets(board, devicesOn, knownLanes, sendScope, '', []).length : 0), [board, devicesOn, knownLanes, sendScope, query, inSendTo]);
   // An incognito prompt is kept apart from your other sessions and bots, so it goes to none of them.
   const sendable = incognito ? 0 : sendableSessions + sendableBots;

@@ -983,6 +983,52 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([rows().sort(), selected()]).toEqual([['bot-handoff:b-notes', 'bot-handoff:b-triage'], COMPOSE]);
   });
 
+  it('finds every bot in a list of bots, whatever else what’s typed finds', async () => {
+    setPlatform(platform);
+    const ROUND = 'claude:northwind:round';
+    const keeper = { id: 'b-keeper', slug: 'keeper', name: 'Login keeper' };
+    const [app, site] = board().lanes;
+    // Named by what's typed, each of these is a closer match than the bot's own session is.
+    const closer = Array.from({ length: 45 }, (_, i) => fx.session({ key: `claude:northwind:login-${i}`, title: `Login ${i}`, status: 'idle' }));
+    const on = board({
+      lanes: [{ ...app, sessions: [...closer, fx.session({ key: ROUND, title: 'Nightly round', status: 'idle', bot: { ...keeper, n: 1, current: true } as never })] }, site],
+      bots: [fx.bot({ ...keeper, project: 'Northwind', session: ROUND }), ...['a', 'b', 'c', 'd', 'e', 'f'].map((x) => fx.bot({ id: `b-${x}`, slug: x, name: `Login ${x}`, project: 'Northwind' }))],
+    });
+    await panel({ board: on });
+    await key('Cmd+S');
+    act(() => menuOption('Bots').click());
+    await write('login');
+    expect(rows().sort()).toEqual(['bot:b-a', 'bot:b-b', 'bot:b-c', 'bot:b-d', 'bot:b-e', 'bot:b-f', ROUND]);
+  });
+
+  it('puts the panel away on the first Escape once a todo picked from a list of todos has set up a start', async () => {
+    setPlatform(platform);
+    await panel();
+    await key('Cmd+S');
+    act(() => menuOption('Todos').click());
+    await refocused();
+    await key('Enter');
+    expect([selected(), document.querySelector('.ca-quick-todo') !== null, document.querySelector('.ca-quick-types')]).toEqual([COMPOSE, true, null]);
+    // Nothing's listed for a type to narrow.
+    expect([await key('Cmd+S'), menu()]).toEqual([[false, []], null]);
+    expect(await key('Esc')).toEqual([true, [HIDE]]);
+  });
+
+  it('starts a type’s list from its first row, wherever the last was scrolled to', async () => {
+    setPlatform(platform);
+    await panel();
+    const shown: (string | undefined)[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      shown.push(this.dataset?.row);
+    };
+    act(() => void document.querySelector('.ca-quick-list')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 400 })));
+    await key('Cmd+S');
+    shown.length = 0;
+    act(() => menuOption('Todos').click());
+    await refocused();
+    expect(shown).toContain(TODO);
+  });
+
   it('finds and shows a schedule, a dashboard and a board, which a type lists all of', async () => {
     setPlatform(platform);
     engine.answer('dashboards_list', [{ id: 'd-1', name: 'Release health', project: 'Atlas', pinned: false, updatedAt: fx.NOW, sections: 1, flagged: 0, stale: 0 }]);
