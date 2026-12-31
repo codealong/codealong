@@ -697,6 +697,14 @@ export function helperStands(g: Pick<HelperGlance, 'status' | 'since'>, now: num
         : `done ${agoPhrase(g.since, now)}`;
 }
 
+/** Where an unfinished helper stands, as its session's helpers chip says it, or what it left
+ *  running (used by DoneHelpers.tsx and sessionDelete.ts). */
+export function standsWords(h: Pick<Session, 'status' | 'statusSince' | 'lastActivity' | 'background' | 'agents'>, now: number): string {
+  const since = h.statusSince ?? h.lastActivity;
+  if (h.status === 'working' || h.status === 'needs' || h.status === 'error') return helperStands({ status: h.status, since }, now);
+  return h.background != null ? 'left a command running in the background' : 'left agents running in the background';
+}
+
 /** A helper's line in its session's chip's tooltip, where the chip has no card: what it is, and
  *  where it stands since when. */
 export function helperLine(g: Pick<HelperGlance, 'title' | 'review' | 'status' | 'since'>, now: number): string {

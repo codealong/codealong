@@ -10,10 +10,11 @@
 
 import { useState, type ReactNode } from 'react';
 import { count } from '../format';
-import { helperStands } from '../lanes';
+import { standsWords } from '../lanes';
 import type { DoneHelpersAsk } from '../menus';
-import type { Session } from '../types';
 import { Button, Dialog, StatusGlyph } from './primitives';
+
+export { standsWords };
 
 /** What the dialog says: whose helpers they are, how many, and what each choice does. */
 export function doneHelpersWords(ask: Pick<DoneHelpersAsk, 'sessions' | 'helpers'>): { title: string; lede: string } {
@@ -25,13 +26,6 @@ export function doneHelpersWords(ask: Pick<DoneHelpersAsk, 'sessions' | 'helpers
     title: sessions.length === 1 ? `Mark “${sessions[0].title}” as done?` : `Mark ${count(sessions.length, 'session')} as done?`,
     lede: `${whose} ${have} ${helpers.length === 1 ? 'a helper' : count(helpers.length, 'helper')} whose work isn’t over. Make ${them} your own to go on with ${them} in your lists, or end ${them} too: a turn under way stops, and a question waiting on you goes unanswered.`,
   };
-}
-
-/** Where one of them stands, as its session's helpers chip says it, or what it left running. */
-export function standsWords(h: Pick<Session, 'status' | 'statusSince' | 'lastActivity' | 'background' | 'agents'>, now: number): string {
-  const since = h.statusSince ?? h.lastActivity;
-  if (h.status === 'working' || h.status === 'needs' || h.status === 'error') return helperStands({ status: h.status, since }, now);
-  return h.background != null ? 'left a command running in the background' : 'left agents running in the background';
 }
 
 /** A window's dialog: `ask` opens it, for Mark as done in the session's menu and keys (menus.ts

@@ -614,8 +614,15 @@ fn archive_helper_only(
         return false;
     };
     let exits = matches!(ends, crate::idle::Ending::Exit(_));
-    let Ended { what: ended, left_worktree, .. } = end(engine, h, &account, ends, who, Some(Leave::Archive), None);
+    let stops_turn = matches!(ends, crate::idle::Ending::Turn);
+    let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(Leave::Archive), None);
     let left_worktree = left_after(left_worktree, false, ended.is_some());
+    if stops_turn && ended.is_none() {
+        let why = note.unwrap_or_else(|| "Its turn didn't stop.".into());
+        state.why_kept.push(format!("“{}” couldn't be ended ({}), so it's a session of your own now.", h.title, why.trim_end_matches('.')));
+        state.kept.push(h.key.clone());
+        return false;
+    }
     if exits && crate::idle::exit_noted(&h.key) {
         state.left += 1;
         return false;
@@ -661,24 +668,26 @@ fn prepare_helper_delete(
         return false;
     };
     if h.archived {
-        let left_worktree = if h.live {
-            let ends = match crate::idle::ending_in(board, archived_idx, h, true) {
-                Ok(ends) => hang_up_instead(ends, true),
-                Err(why) => {
-                    state.not_deleted.push(format!("“{}” isn't deleted: {why}", h.title));
-                    return false;
-                }
-            };
-            let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && h.runs() == crate::model::Runs::Hosted;
-            let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(Leave::Delete), None);
-            if let Some(why) = Leave::Delete.still_running(h, ended.as_deref(), note.as_deref(), idle) {
-                state.not_deleted.push(why);
+        let ends = match crate::idle::ending_in(board, archived_idx, h, true) {
+            Ok(ends) => hang_up_instead(ends, true),
+            Err(why) => {
+                state.not_deleted.push(format!("“{}” isn't deleted: {why}", h.title));
                 return false;
             }
-            left_after(left_worktree, true, ended.is_some())
-        } else {
-            h.own_worktree.as_deref().is_some_and(|w| crate::worktree::is_tracked(w) || h.done.is_some())
         };
+        let stops_turn = matches!(ends, crate::idle::Ending::Turn);
+        let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && h.runs() == crate::model::Runs::Hosted;
+        let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(Leave::Delete), None);
+        if stops_turn && ended.is_none() {
+            state.not_deleted.push(format!("“{}” isn't deleted: {}", h.title, note.unwrap_or_else(|| "Its turn didn't stop.".into())));
+            return false;
+        }
+        if let Some(why) = Leave::Delete.still_running(h, ended.as_deref(), note.as_deref(), idle) {
+            state.not_deleted.push(why);
+            return false;
+        }
+        let left_worktree = left_after(left_worktree, true, ended.is_some())
+            || (!h.live && h.own_worktree.as_deref().is_some_and(|w| crate::worktree::is_tracked(w) || h.done.is_some()));
         state.to_delete.push(PendingHelperDelete { account: account.into_owned(), session: h.clone(), left_worktree, was_archived: true, kept_in_harness: None });
         return true;
     }
@@ -692,10 +701,17 @@ fn prepare_helper_delete(
             return false;
         }
     };
+    let stops_turn = matches!(ends, crate::idle::Ending::Turn);
     let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && h.runs() == crate::model::Runs::Hosted;
     let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(Leave::Delete), None);
     let goes_on = h.running.as_ref().filter(|r| r.yours && r.terminal != crate::terminal::OWN).map(|r| format!("`{}` goes on in {}", r.command, r.terminal));
     if let Some(why) = goes_on.filter(|_| unfinished) {
+        state.why_kept.push(format!("“{}” couldn't be ended ({}), so it's a session of your own now.", h.title, why.trim_end_matches('.')));
+        state.kept.push(h.key.clone());
+        return false;
+    }
+    if stops_turn && ended.is_none() {
+        let why = note.unwrap_or_else(|| "Its turn didn't stop.".into());
         state.why_kept.push(format!("“{}” couldn't be ended ({}), so it's a session of your own now.", h.title, why.trim_end_matches('.')));
         state.kept.push(h.key.clone());
         return false;
@@ -1244,7 +1260,7 @@ mod tests {
 
     #[test]
     fn delete_removes_chosen_active_archived_and_nested_helpers_while_preserving_kept_and_unchecked() {
-        use crate::model::{Harness, Helper, Session, Status};
+        use crate::model::{Harness, Helper, Session, Status, Surface};
         let home = crate::fixtures::scratch("delete-with-helpers");
         let write_claude = |id: &str| {
             let p = home.join(format!("projects/-Users-me-app/{id}.jsonl"));
@@ -1281,6 +1297,9 @@ mod tests {
         let h_keep = mk(Harness::Claude, "claude", "h-keep", "Kept working", Status::Working, false, Some(&boss.key));
         let h_keep_child = mk(Harness::Claude, "claude", "h-keep-child", "Kept child", Status::Idle, false, Some(&h_keep.key));
         let h_cursor = mk(Harness::Cursor, "cursor", "h-cur", "Cursor helper", Status::Idle, false, Some(&boss.key));
+        // Live helpers in the app can't be closed by Codealong: Delete must leave both transcripts untouched.
+        let h_live_app = Session { live: true, surface: Surface::App, ..mk(Harness::Claude, "claude", "h-live-app", "Open app helper", Status::Idle, false, Some(&boss.key)) };
+        let h_arch_live_app = Session { live: true, surface: Surface::App, ..mk(Harness::Claude, "claude", "h-arch-live", "Archived open helper", Status::Idle, true, Some(&boss.key)) };
 
         let files = [
             ("boss-1", write_claude("boss-1")),
@@ -1291,17 +1310,19 @@ mod tests {
             ("h-unch-arch", write_claude("h-unch-arch")),
             ("h-keep", write_claude("h-keep")),
             ("h-keep-child", write_claude("h-keep-child")),
+            ("h-live-app", write_claude("h-live-app")),
+            ("h-arch-live", write_claude("h-arch-live")),
         ];
 
         let board = crate::model::Board {
             lanes: vec![crate::fixtures::lane(
                 "/Users/me/app",
-                vec![boss.clone(), h_fin.clone(), h_arch.clone(), h_sub.clone(), h_unchecked_fin.clone(), h_unchecked_arch.clone(), h_keep.clone(), h_keep_child.clone(), h_cursor.clone()],
+                vec![boss.clone(), h_fin.clone(), h_arch.clone(), h_sub.clone(), h_unchecked_fin.clone(), h_unchecked_arch.clone(), h_keep.clone(), h_keep_child.clone(), h_cursor.clone(), h_live_app.clone(), h_arch_live_app.clone()],
             )],
             ..Default::default()
         };
         let engine = Handle::for_tests_extracted(board);
-        let delete_keys = vec![h_fin.key.clone(), h_arch.key.clone(), h_sub.key.clone(), h_cursor.key.clone()];
+        let delete_keys = vec![h_fin.key.clone(), h_arch.key.clone(), h_sub.key.clone(), h_cursor.key.clone(), h_live_app.key.clone(), h_arch_live_app.key.clone()];
         let keep_keys = vec![h_keep.key.clone()];
         let params = Value::Null;
         let call = Call { key: &boss.key, params: &params, from: &From::Here };
@@ -1326,16 +1347,19 @@ mod tests {
             let p = &files.iter().find(|(k, _)| *k == id).unwrap().1;
             assert!(!p.exists(), "{id} should be deleted from disk");
         }
-        // Preserved on disk: unchecked finished, unchecked archived, kept working, kept working's child.
-        for id in ["h-unch-fin", "h-unch-arch", "h-keep", "h-keep-child"] {
+        // Preserved on disk: unchecked finished, unchecked archived, kept working, kept child, and both still-running helpers.
+        for id in ["h-unch-fin", "h-unch-arch", "h-keep", "h-keep-child", "h-live-app", "h-arch-live"] {
             let p = &files.iter().find(|(k, _)| *k == id).unwrap().1;
             assert!(p.exists(), "{id} should stay on disk");
         }
-        // Kept working helper was promoted to own (not archived, helper cleared); its child stays active under it.
+        // Kept working helper and active still-running helper were promoted to own; kept child stays active.
         let (after, archived) = engine.snapshot();
         let (_, kept_s) = after.session(&h_keep.key).expect("kept working stays active");
         assert!(kept_s.helper.is_none(), "kept working helper becomes own session");
         assert!(after.session(&h_keep_child.key).is_some(), "kept helper's child stays active");
+        let (_, live_s) = after.session(&h_live_app.key).expect("still-running active helper stays active");
+        assert!(live_s.helper.is_none(), "still-running active helper becomes own session");
+        assert!(archived.contains(&h_arch_live_app.key), "still-running archived helper stays archived");
         // Unchecked finished helper was archived (not kept active, not deleted).
         assert!(archived.contains(&h_unchecked_fin.key), "unchecked finished is archived");
         // Non-deletable Cursor helper was archived and reported as not deleted.
@@ -1344,5 +1368,7 @@ mod tests {
         assert!(res.message.contains("one is archived"), "{}", res.message);
         assert!(res.message.contains("one unfinished is a session of your own now"), "{}", res.message);
         assert!(res.message.contains("“Cursor helper” is archived, not deleted"), "{}", res.message);
+        assert!(res.message.contains("“Open app helper” is still running, so nothing of it is deleted."), "{}", res.message);
+        assert!(res.message.contains("“Archived open helper” is still running, so nothing of it is deleted."), "{}", res.message);
     }
 }

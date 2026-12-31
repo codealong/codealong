@@ -95,9 +95,8 @@
       var choose = window.menuItem('Delete…');
       check('Delete… is in the right-click menu', !!choose);
       if (choose) choose();
-      return until(function () { return dialog() && boxes().length === 3; }, 5000, 'the delete dialog with 3 deletable helpers');
+      return until(function () { return dialog() && boxes().length === 3 && document.activeElement === button('Cancel'); }, 5000, 'the delete dialog with 3 deletable helpers and Cancel focused');
     })
-    .then(function () { return wait(150); })
     .then(function () {
       var d = dialog();
       var titles = Array.prototype.map.call(d.querySelectorAll('.ca-donehelpers-title'), function (el) { return el.textContent; });
@@ -107,11 +106,8 @@
       check('Cancel keeps initial focus', document.activeElement === button('Cancel'), document.activeElement ? document.activeElement.textContent : 'none');
       check('submit button counts the session plus ticked helpers', !!button('Delete 4 sessions'), d.textContent);
       note('delete dialog with helpers ticked');
-      return wait(150);
-    })
-    .then(function () {
       boxes()[0].click();
-      return wait(100);
+      return until(function () { return !!button('Delete 3 sessions'); }, 3000, 'the count after unticking');
     })
     .then(function () {
       var d = dialog();

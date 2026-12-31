@@ -102,10 +102,12 @@ describe('sessionDelete helpers', () => {
 
   it('formats per-helper summaries and unchecked notes clearly', () => {
     const now = 10_000 + 4 * 60_000;
+    const claudeApp = { ...finished, harness: 'claude' as const, account: 'claude', surface: 'app' as const };
     expect(helperDeleteSummary(working, now, true)).toBe('working for 4m · claude');
     expect(helperDeleteSummary(finished, now, true)).toBe('finished · codex');
     expect(helperDeleteSummary(archived, now, true)).toBe('archived · claude');
     expect(helperDeleteSummary(cursorHelper, now, false)).toBe('finished · cursor · archived only (Cursor can’t delete)');
+    expect(helperDeleteSummary(claudeApp, now, false)).toBe('finished · claude · archived only (the Claude app can’t delete)');
     expect(helperDeleteSummary(nested, now, true, 'Run tests')).toBe('stays with “Run tests” · claude');
 
     const list = [working, finished, archived, nested];
@@ -113,9 +115,13 @@ describe('sessionDelete helpers', () => {
     expect(uncheckedHelpersNote(list, new Set([working.key]), stayedWithKeptParent(list, new Set([working.key])))).toBe(
       'Unchecked unfinished helpers become sessions of your own.',
     );
-    expect(uncheckedHelpersNote(list, new Set([finished.key]), new Map())).toBe('Unchecked helpers aren’t deleted and stay archived.');
+    expect(uncheckedHelpersNote(list, new Set([finished.key]), new Map())).toBe('Unchecked helpers aren’t deleted: they’re archived instead.');
+    expect(uncheckedHelpersNote(list, new Set([archived.key]), new Map())).toBe('Unchecked helpers aren’t deleted and stay archived.');
     expect(uncheckedHelpersNote(list, new Set([working.key, finished.key]), stayedWithKeptParent(list, new Set([working.key, finished.key])))).toBe(
-      'Unchecked helpers aren’t deleted: unfinished ones become sessions of your own, and finished ones stay archived.',
+      'Unchecked helpers aren’t deleted: unfinished ones become sessions of your own, and finished ones are archived.',
+    );
+    expect(uncheckedHelpersNote(list, new Set([working.key, finished.key, archived.key]), stayedWithKeptParent(list, new Set([working.key, finished.key, archived.key])))).toBe(
+      'Unchecked helpers aren’t deleted: unfinished ones become sessions of your own, finished ones are archived, and archived ones stay archived.',
     );
   });
 });

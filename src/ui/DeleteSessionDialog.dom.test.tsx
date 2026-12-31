@@ -170,7 +170,7 @@ describe('DeleteSessionDialog', () => {
     expect(checkboxes().every((c) => !c.checked)).toBe(true);
     expect(button('Select all')).toBeTruthy();
     expect(button('Delete')).toBeTruthy();
-    expect(document.body.textContent).toContain('Unchecked helpers aren’t deleted and stay archived.');
+    expect(document.body.textContent).toContain('Unchecked helpers aren’t deleted: they’re archived instead.');
 
     act(() => button('Delete')?.click());
     await settle();

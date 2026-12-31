@@ -6,8 +6,8 @@
 
 import { useSyncExternalStore } from 'react';
 import type { DeleteHelpers } from './api';
-import { DELETES, HARNESS_WORD } from './harness';
-import { helperStands, unfinished } from './lanes';
+import { DELETES, HARNESS_APP, HARNESS_WORD } from './harness';
+import { standsWords, unfinished } from './lanes';
 import { keptByOrchestrator } from './orchestrators';
 import type { Lane, Session } from './types';
 
@@ -140,39 +140,42 @@ export function deleteHelpersChoice(helpers: readonly Session[], kept: ReadonlyS
   return { delete: del, keep };
 }
 
-function unfinishedStands(h: Pick<Session, 'status' | 'statusSince' | 'lastActivity' | 'background' | 'agents'>, now: number): string {
-  const since = h.statusSince ?? h.lastActivity;
-  if (h.status === 'working' || h.status === 'needs' || h.status === 'error') return helperStands({ status: h.status, since }, now);
-  return h.background != null ? 'left a command running in the background' : 'left agents running in the background';
-}
-
 /** One line under a helper's title in the Delete dialog: where it stands, which account runs it,
  *  and (when it can't be deleted or stays under a kept helper) what becomes of it instead. */
 export function helperDeleteSummary(h: Session, now: number, deletable: boolean, stayedWithParent?: string): string {
   if (stayedWithParent) return `stays with “${stayedWithParent}” · ${h.account}`;
-  const harness = HARNESS_WORD[h.harness];
+  const holder = h.surface === 'app' && DELETES.includes(h.harness) ? `the ${HARNESS_APP[h.harness]}` : HARNESS_WORD[h.harness];
   if (!h.archived && unfinished(h)) {
-    const stands = unfinishedStands(h, now);
-    return deletable ? `${stands} · ${h.account}` : `${stands} · ${h.account} · becomes your own (${harness} can’t delete)`;
+    const stands = standsWords(h, now);
+    return deletable ? `${stands} · ${h.account}` : `${stands} · ${h.account} · becomes your own (${holder} can’t delete)`;
   }
   if (h.archived) {
-    return deletable ? `archived · ${h.account}` : `archived · ${h.account} · stays archived (${harness} can’t delete)`;
+    return deletable ? `archived · ${h.account}` : `archived · ${h.account} · stays archived (${holder} can’t delete)`;
   }
-  return deletable ? `finished · ${h.account}` : `finished · ${h.account} · archived only (${harness} can’t delete)`;
+  return deletable ? `finished · ${h.account}` : `finished · ${h.account} · archived only (${holder} can’t delete)`;
 }
 
 /** Explains what happens to deletable helpers you unchecked in the Delete dialog, or null when
  *  every selectable helper is checked. */
 export function uncheckedHelpersNote(helpers: readonly Session[], kept: ReadonlySet<string>, stayed: ReadonlyMap<string, string>): string | null {
   let hasUnfinished = false;
-  let hasDone = false;
+  let hasFinished = false;
+  let hasArchived = false;
   for (const h of helpers) {
     if (!canDeleteSession(h) || stayed.has(h.key) || !kept.has(h.key)) continue;
-    if (!h.archived && unfinished(h)) hasUnfinished = true;
-    else hasDone = true;
+    if (h.archived) hasArchived = true;
+    else if (unfinished(h)) hasUnfinished = true;
+    else hasFinished = true;
   }
-  if (hasUnfinished && hasDone) return 'Unchecked helpers aren’t deleted: unfinished ones become sessions of your own, and finished ones stay archived.';
-  if (hasUnfinished) return 'Unchecked unfinished helpers become sessions of your own.';
-  if (hasDone) return 'Unchecked helpers aren’t deleted and stay archived.';
-  return null;
+  if (!hasUnfinished && !hasFinished && !hasArchived) return null;
+  if (hasUnfinished && !hasFinished && !hasArchived) return 'Unchecked unfinished helpers become sessions of your own.';
+  if (!hasUnfinished && hasFinished && !hasArchived) return 'Unchecked helpers aren’t deleted: they’re archived instead.';
+  if (!hasUnfinished && !hasFinished && hasArchived) return 'Unchecked helpers aren’t deleted and stay archived.';
+  const parts = [
+    hasUnfinished && 'unfinished ones become sessions of your own',
+    hasFinished && 'finished ones are archived',
+    hasArchived && 'archived ones stay archived',
+  ].filter((p): p is string => !!p);
+  const rest = parts.length > 2 ? `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}` : parts.join(', and ');
+  return `Unchecked helpers aren’t deleted: ${rest}.`;
 }
