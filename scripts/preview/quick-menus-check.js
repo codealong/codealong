@@ -81,10 +81,10 @@
       var row = head && head.parentElement.querySelector('.ca-quick-row');
       if (row) check('the first row has its whole width', row.getBoundingClientRect().right > q('.ca-quick-scope').getBoundingClientRect().right - 1, row.getBoundingClientRect().right + ' / ' + q('.ca-quick-scope').getBoundingClientRect().right);
       q('.ca-quick-scope-all').click();
-      return wait(150);
+      return until(function () { return quickBox.project() === 'All projects'; }, 3000, 'its × going back to all projects');
     })
     .then(function () {
-      check('its × goes back to all projects', quickBox.project() === 'All projects', quickBox.project());
+      check('its × goes back to all projects', !q('.ca-quick-scope-all'), quickBox.project());
     })
     .then(function () {
       type(input(), new Array(20).join('A long prompt, with the steps that show what goes wrong.\n'));

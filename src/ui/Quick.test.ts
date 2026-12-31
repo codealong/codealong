@@ -913,6 +913,10 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await key('Cmd+T');
     press('.ca-picker-foot .ca-linkbtn');
     expect([project(), menu()]).toEqual(['All projects', null]);
+    // It stays by a note that there's no skill of the project's by that name.
+    await open({ project: 'Atlas' });
+    await write('/zebra');
+    expect([rows(), project()]).toEqual([[], 'Atlas']);
   });
 
   it('lists every project’s repos in the repo menu, on General chat too, and goes to the project of the one picked for this open alone', async () => {

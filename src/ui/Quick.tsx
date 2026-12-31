@@ -1132,7 +1132,7 @@ export function Quick() {
                 </>
               ) : (
                 <>
-                  {(sections.length > 0 || nothingWaits) && <ListScope current={current} icons={projectIcons} open={picker === 'project'} onPick={() => togglePicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
+                  {(sections.length > 0 || nothingWaits || typing || mentionEmptyNote) && <ListScope current={current} icons={projectIcons} open={picker === 'project'} onPick={() => togglePicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
                   {nothingWaits && (
                     <p className="ca-quick-note">{`Nothing needs you${current === ALL_PROJECTS ? '' : ` in ${projectLabel(current)}`}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
                   )}
