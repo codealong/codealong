@@ -136,12 +136,24 @@ export async function sessionDone(key: string, stop: boolean, helpers: HelpersCh
   return serverCall('session_done', { key, stop, endHelpers: helpers.end, keepHelpers: helpers.keep, cleanUp });
 }
 
+/** What you chose for a session's helpers as it's deleted (`sessionDelete`): `delete` names
+ *  helpers to delete with it (finished, archived, or unfinished), and `keep` names unfinished
+ *  helpers to make sessions of your own. */
+export interface DeleteHelpers {
+  delete: string[];
+  keep: string[];
+}
+
 /** Deletes a session for good, once you've said so (ui/DeleteSessionDialog.tsx): it ends as
  *  Archive ends it, work under way stopped, and its conversation is deleted where its harness
- *  keeps it. Only a session on this device, of a harness that can (harness.ts `DELETES`). */
-export async function sessionDelete(key: string): Promise<Done> {
+ *  keeps it, along with the helpers named in `helpers.delete`. Only a session on this device, of
+ *  a harness that can (harness.ts `DELETES`). */
+export async function sessionDelete(key: string, helpers?: DeleteHelpers): Promise<Done> {
   if (!inTauri) return { done: true, message: '', at: null };
-  return serverCall('session_delete', { key, stop: true });
+  const args: { key: string; stop: boolean; deleteHelpers?: string[]; keepHelpers?: string[] } = { key, stop: true };
+  if (helpers && helpers.delete.length > 0) args.deleteHelpers = helpers.delete;
+  if (helpers && helpers.keep.length > 0) args.keepHelpers = helpers.keep;
+  return serverCall('session_delete', args);
 }
 
 /** Archives or unarchives a session; Codex threads are archived in Codex itself. Returns the

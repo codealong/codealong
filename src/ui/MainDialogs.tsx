@@ -57,12 +57,16 @@ export interface MainDialogsProps {
 }
 
 /** Delete… on a session (sessionDelete.ts): asked first, and what came of it said in a toast. */
-function SessionDeleteHost({ report }: { report: Report }) {
+function SessionDeleteHost({ board, now, report }: { board: Board | null; now: number; report: Report }) {
   const asked = useSessionDelete();
   if (!asked) return null;
+  const hasArchived = Object.values(board?.archivedCounts ?? {}).some((n) => n > 0);
   return (
     <DeleteSessionDialog
       session={asked}
+      lanes={board?.lanes}
+      hasArchived={hasArchived}
+      now={now}
       onClose={closeSessionDelete}
       onDone={(said) => {
         closeSessionDelete();
@@ -218,7 +222,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {mergingDialog}
       {helpersDialog}
       <BotDialogHost board={board} devices={devices} report={report} />
-      <SessionDeleteHost report={report} />
+      <SessionDeleteHost board={board} now={now} report={report} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
       {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}

@@ -563,6 +563,12 @@ keys?: Array<string>,
  */
 originKeys?: Array<string>, 
 /**
+ * Local session keys whose archived helper descendants (`helper.parent`, transitively)
+ * should be hydrated directly (used by Delete… to show archived helpers that go with a
+ * session).
+ */
+helperParents?: Array<string>, 
+/**
  * Optional lane IDs to restrict non-key queries to (used when forwarding a local project
  * filter to a linked device whose repo slugs map to that project locally).
  */

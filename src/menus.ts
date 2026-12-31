@@ -18,7 +18,8 @@ import { shortOf } from './devices';
 import { addToDraft } from './drafts';
 import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
-import { DELETES, EDITS, MOVES_FOLDERS, renames } from './harness';
+import { EDITS, MOVES_FOLDERS, renames } from './harness';
+import { canDeleteSession } from './sessionDelete';
 import { chromeLabel, openLabel } from './open';
 import { asideable, canBeLoud, closable, endedOnApiError, endedSignedOut, helpsAnAgent, madeQuiet, seenable, stoppable, unreadable, waitsOnYou } from './lanes';
 import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './snooze';
@@ -442,9 +443,7 @@ export function signInTo(account: string): Promise<string> {
  *  (harness.ts `DELETES`), not one in the Claude app, which keeps its own, nor a bot's or an
  *  orchestrator's own session, which goes as its bot or orchestrator does. */
 export function deletable(lane: Pick<Lane, 'device'>, s: Session): boolean {
-  if (lane.device || s.visitor || !DELETES.includes(s.harness)) return false;
-  if (s.harness === 'claude' && s.surface === 'app') return false;
-  return !s.bot?.current && !keptByOrchestrator(s);
+  return !lane.device && canDeleteSession(s);
 }
 
 function forkActions(s: Session, can: SessionCan): Pick<SessionActions, 'fork' | 'forkAt' | 'edit'> {

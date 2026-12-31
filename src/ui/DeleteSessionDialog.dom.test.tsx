@@ -3,18 +3,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import * as fx from '../testing/fixtures';
-import type { Session } from '../types';
+import type { ArchivedPage, ArchivedQuery, Lane, Session } from '../types';
 import { DeleteSessionDialog } from './DeleteSessionDialog';
 
-function open(session: Session, answer: (args: { key: string; stop: boolean }) => unknown) {
+interface OpenOpts {
+  lanes?: Lane[];
+  hasArchived?: boolean;
+  now?: number;
+}
+
+function open(session: Session, answer: (args: { key: string; stop: boolean; deleteHelpers?: string[]; keepHelpers?: string[] }) => unknown, opts: OpenOpts = {}) {
   engine.answer('session_delete', answer);
   const onClose = vi.fn();
   const onDone = vi.fn();
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
-  act(() => root.render(<DeleteSessionDialog session={session} onClose={onClose} onDone={onDone} />));
+  act(() => root.render(<DeleteSessionDialog session={session} lanes={opts.lanes} hasArchived={opts.hasArchived} now={opts.now} onClose={onClose} onDone={onDone} />));
   const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
-  return { root, button, onClose, onDone };
+  const checkboxes = () => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  return { root, button, checkboxes, onClose, onDone };
 }
 
 describe('DeleteSessionDialog', () => {
@@ -57,6 +64,117 @@ describe('DeleteSessionDialog', () => {
     expect(document.body.textContent).toContain('on the machine it runs on');
     expect(onDone).not.toHaveBeenCalled();
     expect(button('Delete')?.disabled).toBe(false);
+    act(() => root.unmount());
+  });
+
+  it('lists active, archived, and non-deletable helpers with deletable ones ticked by default', async () => {
+    const now = 1_000_000;
+    const hBusy = fx.session({
+      key: 'claude:claude:h-busy',
+      harness: 'claude',
+      title: 'Run the test suite',
+      status: 'working',
+      live: true,
+      statusSince: now - 3 * 60_000,
+      lastActivity: now - 3 * 60_000,
+      helper: { parent: session.key, report: true, yours: false },
+    });
+    const hArch = fx.session({
+      key: 'codex:codex:h-arch',
+      harness: 'codex',
+      account: 'codex',
+      title: 'Audit auth flow',
+      status: 'idle',
+      archived: true,
+      lastActivity: now - 20 * 60_000,
+      helper: { parent: session.key, report: false, yours: false },
+    });
+    const hSub = fx.session({
+      key: 'claude:claude:h-sub',
+      harness: 'claude',
+      title: 'Inspect logs',
+      status: 'idle',
+      archived: true,
+      lastActivity: now - 10 * 60_000,
+      helper: { parent: hBusy.key, report: false, yours: false },
+    });
+    const hCursor = fx.session({
+      key: 'cursor:cursor:h-cur',
+      harness: 'cursor',
+      account: 'cursor',
+      title: 'Style check',
+      status: 'idle',
+      lastActivity: now - 5 * 60_000,
+      helper: { parent: session.key, report: false, yours: false },
+    });
+    const lane = fx.lane({ sessions: [session, hBusy, hCursor] });
+
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      expect(args.query?.helperParents).toEqual([session.key, hBusy.key, hCursor.key]);
+      return {
+        items: [
+          { lane: fx.lane(), session: hArch },
+          { lane: fx.lane(), session: hSub },
+        ],
+        total: 2,
+      };
+    });
+
+    const { button, checkboxes, onDone, root } = open(session, () => ({ done: true, message: 'Deleted “Fix the login flake”. Its 3 helpers are deleted too.', at: null }), {
+      lanes: [lane],
+      hasArchived: true,
+      now,
+    });
+    await settle();
+
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Also delete its 3 helpers');
+    expect(text).toContain('Run the test suite');
+    expect(text).toContain('working for 3m · claude');
+    expect(text).toContain('Audit auth flow');
+    expect(text).toContain('archived · codex');
+    expect(text).toContain('Style check');
+    expect(text).toContain('archived only (Cursor can’t delete)');
+    expect(checkboxes()).toHaveLength(3);
+    expect(checkboxes().every((c) => c.checked)).toBe(true);
+    expect(button('Delete 4 sessions')).toBeTruthy();
+
+    // Unchecking the unfinished helper disables its nested child and moves the unfinished helper to keepHelpers.
+    act(() => checkboxes()[0].click());
+    expect(checkboxes()[0].checked).toBe(false);
+    expect(checkboxes()[1].disabled).toBe(true);
+    expect(checkboxes()[1].checked).toBe(false);
+    expect(document.body.textContent).toContain('stays with “Run the test suite”');
+    expect(document.body.textContent).toContain('Unchecked unfinished helpers become sessions of your own.');
+    expect(button('Delete 2 sessions')).toBeTruthy();
+
+    act(() => button('Delete 2 sessions')?.click());
+    await settle();
+    expect(engine.sent('session_delete')).toEqual([
+      { key: session.key, stop: true, deleteHelpers: [hArch.key], keepHelpers: [hBusy.key] },
+    ]);
+    expect(onDone).toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it('toggles Select none / Select all across deletable helpers', async () => {
+    const h1 = fx.session({ key: 'claude:claude:h1', title: 'Helper one', status: 'idle', helper: { parent: session.key, report: false, yours: false } });
+    const h2 = fx.session({ key: 'claude:claude:h2', title: 'Helper two', status: 'idle', helper: { parent: session.key, report: false, yours: false } });
+    const lane = fx.lane({ sessions: [session, h1, h2] });
+
+    const { button, checkboxes, root } = open(session, () => ({ done: true, message: 'Deleted.', at: null }), { lanes: [lane] });
+    expect(button('Select none')).toBeTruthy();
+    expect(button('Delete 3 sessions')).toBeTruthy();
+
+    act(() => button('Select none')?.click());
+    expect(checkboxes().every((c) => !c.checked)).toBe(true);
+    expect(button('Select all')).toBeTruthy();
+    expect(button('Delete')).toBeTruthy();
+    expect(document.body.textContent).toContain('Unchecked helpers aren’t deleted and stay archived.');
+
+    act(() => button('Delete')?.click());
+    await settle();
+    expect(engine.sent('session_delete')).toEqual([{ key: session.key, stop: true }]);
     act(() => root.unmount());
   });
 });

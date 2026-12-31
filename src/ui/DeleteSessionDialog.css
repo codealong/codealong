@@ -1,0 +1,81 @@
+/* Helpers shown inside Delete… (DeleteSessionDialog.tsx): deletable helpers ticked by default
+   with checkboxes, non-deletable ones listed statically with what becomes of them instead. */
+.ca-dialog.ca-sessiondelete.has-helpers {
+  width: min(520px, 100%);
+}
+.ca-sessiondelete-helpers {
+  display: grid;
+  gap: var(--space-2);
+}
+.ca-sessiondelete-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ca-sessiondelete-heading {
+  font: var(--type-meta-strong);
+  color: var(--ink-2);
+}
+.ca-sessiondelete-toggle {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  cursor: pointer;
+}
+.ca-sessiondelete-toggle:hover:not(:disabled) {
+  color: var(--ink);
+}
+.ca-sessiondelete-toggle:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.ca-sessiondelete-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ca-sessiondelete-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.ca-sessiondelete-spacer {
+  flex: none;
+  width: 14px;
+}
+.ca-sessiondelete-row {
+  box-sizing: border-box;
+  min-block-size: 44px;
+  align-items: flex-start;
+}
+.ca-sessiondelete-row .ca-glyph {
+  flex: none;
+  margin-top: 3px;
+}
+.ca-sessiondelete-row.is-kept {
+  cursor: default;
+  opacity: 0.72;
+}
+.ca-sessiondelete-row.is-kept:hover {
+  background: none;
+}
+.ca-sessiondelete-row.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+.ca-sessiondelete-row.is-disabled:hover {
+  background: none;
+}
+.ca-sessiondelete-note {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
