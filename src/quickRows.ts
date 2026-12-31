@@ -5,7 +5,8 @@
 // rules have tests; ui/QuickRows.tsx draws them.
 
 import type { PrRow, ReviewRow, RowGroup, SessionRow, TodoRow } from './quick';
-import type { BotRow } from './quickBots';
+import { standsIn, type BotRow } from './quickBots';
+import type { BoardRow, DashboardRow, QuickType, ScheduleRow, TypeList } from './quickTypes';
 import { suggestions, type BotRouteContext, type Suggestion } from './route';
 import type { SkillRow } from './skills';
 import { waitsOnYou } from './lanes';
@@ -44,7 +45,7 @@ export interface SendToRow {
   bots?: number;
 }
 
-export type Row = SessionRow | BotRow | ReviewRow | TodoRow | PrRow | SuggestRow | MoreRow | SendToRow | SkillRow;
+export type Row = SessionRow | BotRow | ReviewRow | TodoRow | PrRow | SuggestRow | MoreRow | SendToRow | SkillRow | ScheduleRow | DashboardRow | BoardRow;
 
 /** Jev's suggestions as rows. Jev knows this Mac's worktrees, so it suggests starting only while a
  *  session would start here, not on another Mac. `isolated` is either the place's `isolatesIn` (a
@@ -79,7 +80,7 @@ export function suggestedApart(rows: SuggestRow[], prompt: boolean, found: Reado
 /** Whether a row is something a search found: what its ⏎ opens. A session only Jev thinks it means
  *  isn't, as its answer comes late, when ⏎ is already Start's: that one is there to be picked. */
 function isFind(r: Row): boolean {
-  return (r.kind === 'session' && r.group === 'found') || (r.kind === 'bot' && r.group === 'found') || r.kind === 'pr' || (r.kind === 'todo' && r.group === 'todos');
+  return (r.kind === 'session' && r.group === 'found') || (r.kind === 'bot' && standsIn(r)) || r.kind === 'pr' || (r.kind === 'todo' && r.group === 'todos') || r.kind === 'schedule' || r.kind === 'dashboard' || r.kind === 'board';
 }
 
 /** What ⏎ does until you pick a row (its key): it starts a prompt (`prompt`), opens the first thing
@@ -113,6 +114,17 @@ export function deskTitle(r: Row | undefined): string {
   return '';
 }
 
+/** How many there are of a group, of which `listed` are listed, for its heading: more than are, or as
+ *  many. */
+export function headingCount(g: RowGroup, listed: number, has: { typed: TypeList | null; type: QuickType | null; ready: { count: number } | null; recent: { count: number } | null; attention: Partial<Record<RowGroup, number>> | undefined; found: number; sendTo: { count: number } | null }): number {
+  if (has.typed) return has.typed.counts[g] ?? listed;
+  if (g === 'ready') return has.ready?.count ?? listed;
+  if (g === 'recent') return has.recent?.count ?? listed;
+  if (g === 'found') return has.type ? listed : has.found;
+  if (g === 'sendto') return has.sendTo?.count ?? listed;
+  return has.attention?.[g] ?? listed;
+}
+
 /** A run of rows of one group, under its heading. */
 export interface RowSection {
   group: RowGroup;
@@ -127,8 +139,9 @@ export interface RowSection {
  *  go down them as they're drawn. The bots offered by default are listed with who else could take a
  *  prompt. `routed`: a prompt that goes to Jev; `stale`: the groups the last answer's suggestions
  *  stand in while the next is worked out; `searching`: what's typed is a search; `inSendTo`: the box
- *  finds the session a prompt goes to. */
-export function rowSections(rows: Row[], { routed, searching, inSendTo, stale = [] }: { routed: boolean; searching: boolean; inSendTo: boolean; stale?: RowGroup[] }): RowSection[] {
+ *  finds the session a prompt goes to; `foundUnder`: the heading a search has whatever it finds, which
+ *  is Sessions' but in a list of another type. */
+export function rowSections(rows: Row[], { routed, searching, inSendTo, stale = [], foundUnder = 'found' }: { routed: boolean; searching: boolean; inSendTo: boolean; stale?: RowGroup[]; foundUnder?: RowGroup }): RowSection[] {
   const sections: RowSection[] = [];
   for (const r of rows) {
     const group = r.group === 'handoff' ? 'suggested' : r.group;
@@ -151,7 +164,7 @@ export function rowSections(rows: Row[], { routed, searching, inSendTo, stale = 
   }
   // While there's a search, Sessions' heading is there even with no session found: it has the box
   // that lists archived sessions too. So has Send to's, with no session found in it.
-  if (searching && !has('found')) sections.unshift({ group: 'found', rows: [] });
+  if (searching && !has(foundUnder)) sections.unshift({ group: foundUnder, rows: [] });
   if (inSendTo && sections.length === 0) sections.push({ group: 'sendto', rows: [] });
   return sections;
 }

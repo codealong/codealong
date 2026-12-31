@@ -4,7 +4,7 @@
 // waiting for Jev.
 
 import { useMemo, type RefObject } from 'react';
-import { canSendBot, type BotRow } from '../quickBots';
+import { canSendBot, standsIn, type BotRow } from '../quickBots';
 import { blockedMentionRow, botMentionAt, completedBotMention, knownBotsFor, mentionBotRows, mentionedHandOffRow, resolvedBotMention, sendableBotsFor } from '../quickMentions';
 import type { Board, DevicesView, Lane } from '../types';
 
@@ -93,7 +93,7 @@ export function activateBotRow(
     else acts.pickMention(row);
     return;
   }
-  if (row.group === 'found') {
+  if (standsIn(row)) {
     acts.showBot(row.bot);
     return;
   }

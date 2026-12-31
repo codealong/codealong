@@ -57,6 +57,7 @@ function having(did: string[], over: Partial<QuickKeys> = {}): QuickKeys {
     askingDev: false,
     folded: false,
     picker: null,
+    types: { picked: false, all: () => void did.push('everything') },
     inSendTo: false,
     hearingHere: null,
     listen: false,

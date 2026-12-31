@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { QuickOpen } from '../api';
 import { setPlatform, type Platform } from '../platform';
 import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER } from '../quick';
+import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import { withAttachments } from '../todos';
 import { DEVICES_OFF, type Board, type DevicesView, type Skill, type StartOptions } from '../types';
@@ -132,7 +133,7 @@ function unmount(): void {
 afterEach(unmount);
 
 /** What the page reads of the engine by itself, as it comes up and as it lists. */
-const READS = ['get_accounts', 'quick_shortcut', 'desktop_pins', 'start_options', 'quick_ready', 'devices', 'device_start_options', 'observe', 'skills', 'search_text', 'search_devices', 'route_quick', 'archived_sessions'];
+const READS = ['get_accounts', 'quick_shortcut', 'desktop_pins', 'start_options', 'quick_ready', 'devices', 'device_start_options', 'observe', 'skills', 'search_text', 'search_devices', 'route_quick', 'archived_sessions', 'dashboards_list', 'boards_list'];
 /** What it keeps for the routing log of what you did with a prompt (routelog.rs), which isn't the keys' own. */
 const NOTES = ['note_route'];
 let told = 0;
@@ -221,7 +222,7 @@ const menu = () => document.querySelector<HTMLInputElement>('.ca-picker-filter')
 /** Whether the agent menu's ← → step where it runs. */
 const stepsPlace = () => !!document.querySelector('.ca-picker-foot .ca-kbds');
 /** The project the panel lists, as the button at the list's head says it. */
-const project = () => document.querySelector('.ca-quick-scope')?.textContent ?? null;
+const project = () => document.querySelector('.ca-quick-scope .ca-quick-project')?.textContent ?? null;
 const inSendTo = () => box().placeholder === SEND_TO_PLACEHOLDER;
 const folded = () => !!document.querySelector('.ca-quick-root.is-folded');
 
@@ -248,7 +249,7 @@ async function key(chord: string): Promise<[boolean, string[]]> {
   return [taken, did()];
 }
 
-const MENUS = { project: 'Project', device: 'Machine', repo: 'Repo, a worktree by name, or a folder’s path', worktree: 'Worktree or branch', agent: 'Account or model' };
+const MENUS = { type: 'Type', project: 'Project', device: 'Machine', repo: 'Repo, a worktree by name, or a folder’s path', worktree: 'Worktree or branch', agent: 'Account or model' };
 
 describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in it, as %s presses them', (platform) => {
   it('lists what waits on you and a todo ready to start, the first selected and the keyboard in the box', async () => {
@@ -900,7 +901,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     const press = (selector: string) => act(() => document.querySelector<HTMLButtonElement>(selector)!.click());
     const all = '.ca-quick-scope-all';
     expect([project(), document.querySelector(all)]).toEqual(['All projects', null]);
-    press('.ca-quick-scope .ca-quick-chip');
+    press('.ca-quick-scope .ca-quick-project');
     expect(menu()).toBe(MENUS.project);
     act(() => menuOption('Atlas').click());
     expect([project(), menu(), rows()]).toEqual(['Atlas', null, [CEDAR]]);
@@ -922,6 +923,86 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await open({ project: 'Atlas' });
     await write('/zebra');
     expect([rows(), project()]).toEqual([[], 'Atlas']);
+  });
+
+  it('keeps the list to a type of thing picked at its head, for this open alone, what ⏎ does still going by the words', async () => {
+    setPlatform(platform);
+    await panel();
+    const type = () => document.querySelector('.ca-quick-scope .ca-quick-types')?.textContent ?? null;
+    const offered = () => Array.from(document.querySelectorAll('.ca-picker-opt'), (el) => el.textContent);
+    const pick = async (label: string) => {
+      await key('Cmd+S');
+      act(() => menuOption(label).click());
+      await refocused();
+    };
+    expect(type()).toBe('Everything');
+    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-types')!.click());
+    // Only what there's any of.
+    expect([menu(), offered()]).toEqual([MENUS.type, ['Everything', 'Sessions3', 'PRs1', 'Todos1']]);
+    expect([await key('Cmd+S'), menu()]).toEqual([[true, []], null]);
+    await pick('Todos');
+    expect([type(), rows(), selected(), document.activeElement === box()]).toEqual(['Todos', [TODO], TODO, true]);
+    await write('login');
+    expect([rows(), selected()]).toEqual([[TODO], TODO]);
+    // A prompt is still a prompt, and what narrows the list is still there to undo.
+    await write(PROMPT);
+    expect([rows(), selected(), type()]).toEqual([[], COMPOSE, 'Todos']);
+    // Escape goes back to everything before it puts the panel away.
+    expect([await key('Esc'), type(), box().value]).toEqual([[true, []], 'Everything', PROMPT]);
+    await write('');
+    expect(rows()).toEqual(LISTED);
+    await pick('Sessions');
+    expect(rows()).toEqual([KESTREL, WREN, CEDAR]);
+    // The × goes back a step at a time: to everything, then to all projects.
+    await key('Alt+Cmd+1');
+    expect([type(), project(), rows()]).toEqual(['Sessions', 'Northwind', [KESTREL, WREN]]);
+    const wider = () => act(() => document.querySelector<HTMLButtonElement>('.ca-quick-scope-all')!.click());
+    wider();
+    expect([type(), project()]).toEqual(['Everything', 'Northwind']);
+    wider();
+    expect(project()).toBe('All projects');
+    await pick('PRs');
+    expect(rows()).toEqual([REVIEW]);
+    await open();
+    expect([type(), rows()]).toEqual(['Everything', LISTED]);
+    // Send to lists what a prompt can go to, whatever the list kept to.
+    await write(PROMPT);
+    await key('Cmd+F');
+    expect([inSendTo(), type()]).toEqual([true, null]);
+  });
+
+  it('offers a prompt to every bot in a list of bots, ⏎ still starting it', async () => {
+    setPlatform(platform);
+    const bots = [fx.bot({ id: 'b-triage', slug: 'triage', name: 'Triage', project: 'Northwind' }), fx.bot({ id: 'b-notes', slug: 'notes', name: 'Notes', project: 'Atlas' })];
+    await panel({ board: board({ bots }) });
+    await write(PROMPT);
+    expect(rows()).toEqual(['sendto']);
+    await key('Cmd+S');
+    act(() => menuOption('Bots').click());
+    await refocused();
+    expect([rows().sort(), selected()]).toEqual([['bot-handoff:b-notes', 'bot-handoff:b-triage'], COMPOSE]);
+  });
+
+  it('finds and shows a schedule, a dashboard and a board, which a type lists all of', async () => {
+    setPlatform(platform);
+    engine.answer('dashboards_list', [{ id: 'd-1', name: 'Release health', project: 'Atlas', pinned: false, updatedAt: fx.NOW, sections: 1, flagged: 0, stale: 0 }]);
+    engine.answer('boards_list', [{ id: 'b-1', name: 'Release week', project: 'Northwind', rule: null, added: [], removed: [] }]);
+    const schedules = [{ ...blankSchedule(APP), id: 'x-1', name: 'Release notes', whenWords: 'Fridays at 16:00', runs: [], asked: 0, nextAt: fx.NOW + DAY }];
+    const on = board({ schedules, experimental: { boards: true, voice: false, dashboards: true } as Board['experimental'] });
+    const shows = (reveal: object) => [HIDE, `show_main ${JSON.stringify({ reveal })}`];
+    await panel({ board: on });
+    await write('release');
+    expect([rows(), selected()]).toEqual([['schedule:x-1', 'dashboard:d-1', 'board:b-1'], 'schedule:x-1']);
+    expect(await key('Enter')).toEqual([true, shows({ kind: 'schedule', id: 'x-1' })]);
+    await open({}, on);
+    await key('Cmd+S');
+    act(() => menuOption('Dashboards').click());
+    expect(rows()).toEqual(['dashboard:d-1']);
+    expect(await key('Cmd+1')).toEqual([true, shows({ kind: 'dashboard', id: 'd-1', project: 'Atlas' })]);
+    await open({}, on);
+    await key('Cmd+S');
+    act(() => menuOption('Boards').click());
+    expect(await key('Cmd+1')).toEqual([true, shows({ kind: 'board', board: 'b-1', project: 'Northwind', layout: 'canvas' })]);
   });
 
   it('lists every project’s repos in the repo menu, on General chat too, and goes to the project of the one picked for this open alone', async () => {

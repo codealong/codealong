@@ -9,12 +9,15 @@ import { dueWords } from '../due';
 import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
-import { GROUP_WORD, statusTime, type RowGroup, type TodoRow } from '../quick';
+import { statusTime, type RowGroup, type TodoRow } from '../quick';
 import { queueWants } from '../queueView';
-import { botRowWhy, botRunsOn, type BotRow } from '../quickBots';
+import { botRowWhy, botRunsOn, standsIn, type BotRow } from '../quickBots';
 import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
+import { FOUND_UNDER, groupWord, typeOf, typeWord, type BoardRow, type DashboardRow, type QuickType, type ScheduleRow } from '../quickTypes';
 import { sureness, toSessionSuggestion, type Suggestion, type suggestionWords } from '../route';
-import { skillWhere } from '../skills';
+import { runsIn } from '../rowEnds';
+import { nextWords, scheduleMark, scheduleRowLabel } from '../schedules';
+import { skillWhere, type SkillRow } from '../skills';
 import { todoAgent } from '../todos';
 import type { Board, Lane, PrItem, Route } from '../types';
 import { DeviceBadge } from './DeviceBadge';
@@ -173,10 +176,10 @@ function SuggestedStandIn({ last: lastSuggested, describe, now, routing, routePr
 /** A group's heading: its name, how many there are of it when that's more than are listed, and for
  *  sessions the box that lists archived ones too. `working`: the next answer is being worked out while the last one's
  *  suggestions stand in. */
-function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: (() => void) | null }) {
+function GroupLabel({ s, word, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; word: string; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: (() => void) | null }) {
   return (
     <div className={`ca-quick-glabel is-${s.group}`}>
-      {GROUP_WORD[s.group]}
+      {word}
       {/* Jev's are as many as they are; the others can be more than are listed. */}
       {s.group === 'suggested' || s.group === 'likely' || s.group === 'otherwise'
         ? working && (
@@ -212,7 +215,7 @@ function RowKeys({ n, active }: { n: number; active: boolean }) {
  *  typed yet), with what it answers on,
  *  since the box's settings aren't its; an `@`
  *  mention completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a
- *  stand-in bot found by search (`found`). */
+ *  stand-in bot found by search (`found`) or in a list of bots alone (`idle`). */
 function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; active: boolean; n: number; now: number; handlers: Record<string, unknown>; extraClass?: string }) {
   const isMention = r.group === 'mention';
   const isBlocked = !!r.mentionBlocked;
@@ -222,7 +225,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
     ? r.mentionBlocked!
     : waitingPrompt
       ? `Type a message to send to ${r.bot.name}.`
-      : r.group === 'found'
+      : standsIn(r)
         ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one'
         : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
   const titleText = r.mentionBlockedTitle ?? r.bot.name;
@@ -287,6 +290,65 @@ function SendToRowView({ r, active, keyed, handlers, extraClass }: { r: SendToRo
   );
 }
 
+/** A skill whose name is being typed: ⏎ finishes it. It has no menu of its own, and isn't dragged. */
+function SkillRowView({ r, active, n, handlers }: { r: SkillRow; active: boolean; n: number; handlers: { 'data-row': string; onMouseDown: (e: React.MouseEvent) => void; onClick: (e: React.MouseEvent) => void } }) {
+  return (
+    <div
+      role="option"
+      aria-selected={active}
+      className={cx('ca-quick-row', 'is-skill', active && 'is-active')}
+      title={keysIn(`/${r.skill.name}${r.skill.hint ? ` ${r.skill.hint}` : ''}\n${r.skill.description}\n${r.lane ? `In ${r.lane.repo}` : `${r.accounts.join(', ')}’s own`}${r.skill.uses > 0 ? ` · run ${r.skill.uses} ${r.skill.uses === 1 ? 'time' : 'times'}` : ''}\n⏎ or ⇥ finishes the name; ${r.lane ? `a session on it starts in ${r.lane.repo}` : 'a session on it starts where the box is set to'}`)}
+      data-row={r.key}
+      onMouseDown={handlers.onMouseDown}
+      onClick={handlers.onClick}
+    >
+      <span className="ca-quick-plus is-suggest">
+        <Icon name="slash" size={13} stroke={2} />
+      </span>
+      <span className="ca-quick-row-main">
+        <span className="ca-quick-row-title">
+          <Marked text={`/${r.skill.name}`} marks={r.marks} />
+          {r.skill.hint && <span className="ca-quick-row-hint"> {r.skill.hint}</span>}
+        </span>
+        <span className="ca-quick-row-why">{r.skill.description}</span>
+      </span>
+      <span className="ca-quick-row-where">{skillWhere(r)}</span>
+      <RowKeys n={n} active={active} />
+    </div>
+  );
+}
+
+/** What a schedule's, a dashboard's or a board's row says: its name, its project, when it runs or
+ *  was last written, and what its face is where it has one. */
+function keptWords(r: ScheduleRow | DashboardRow | BoardRow, now: number): { name: string; project: string | null; age: string; tip: string } {
+  if (r.kind === 'schedule') return { name: scheduleRowLabel(r.item), project: r.project, age: runsIn(r.item, now), tip: nextWords(r.item, now) };
+  if (r.kind === 'dashboard') return { name: r.dashboard.name, project: r.dashboard.project, age: ago(r.dashboard.updatedAt, now), tip: `Written ${ago(r.dashboard.updatedAt, now)} ago` };
+  return { name: r.board.name, project: r.board.project, age: '', tip: '' };
+}
+
+/** A schedule, a dashboard or a board: ⏎ shows it in the main window. */
+function KeptRowView({ r, active, n, now, handlers, extraClass }: { r: ScheduleRow | DashboardRow | BoardRow; active: boolean; n: number; now: number; handlers: Record<string, unknown>; extraClass?: string }) {
+  const said = keptWords(r, now);
+  const mark = r.kind === 'schedule' ? scheduleMark(r.item) : null;
+  return (
+    <div role="option" aria-selected={active} className={cx('ca-quick-row', r.kind === 'schedule' && 'is-schedule', active && 'is-active', extraClass)} title={keysIn([said.name, r.why, said.tip, '⏎ shows it in the main window'].filter(Boolean).join('\n'))} {...handlers}>
+      <span className="ca-quick-kind">
+        <Icon name={typeOf(`${r.kind}s`).icon} size={15} />
+      </span>
+      <span className="ca-quick-row-main">
+        <span className="ca-quick-row-title">
+          {mark?.kind === 'emblem' && <SessionEmblem emblem={mark.emblem} of={mark.of} />}
+          <Marked text={said.name} marks={r.marks} />
+        </span>
+        <span className="ca-quick-row-why">{r.why}</span>
+      </span>
+      {said.project && <span className="ca-quick-row-where">{said.project}</span>}
+      <span className="ca-quick-row-age">{said.age}</span>
+      <RowKeys n={n} active={active} />
+    </div>
+  );
+}
+
 /** One row of the list, as its kind is drawn. */
 function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
   const { active, numbered, now, route, lastRoute, sendLikely, describe, inWaiting } = list;
@@ -323,32 +385,8 @@ function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
       </div>
     );
   }
-  if (r.kind === 'skill') {
-    return (
-      <div
-        role="option"
-        aria-selected={active === r.key}
-        className={cx('ca-quick-row', 'is-skill', active === r.key && 'is-active')}
-        title={keysIn(`/${r.skill.name}${r.skill.hint ? ` ${r.skill.hint}` : ''}\n${r.skill.description}\n${r.lane ? `In ${r.lane.repo}` : `${r.accounts.join(', ')}’s own`}${r.skill.uses > 0 ? ` · run ${r.skill.uses} ${r.skill.uses === 1 ? 'time' : 'times'}` : ''}\n⏎ or ⇥ finishes the name; ${r.lane ? `a session on it starts in ${r.lane.repo}` : 'a session on it starts where the box is set to'}`)}
-        data-row={r.key}
-        onMouseDown={handlers.onMouseDown}
-        onClick={handlers.onClick}
-      >
-        <span className="ca-quick-plus is-suggest">
-          <Icon name="slash" size={13} stroke={2} />
-        </span>
-        <span className="ca-quick-row-main">
-          <span className="ca-quick-row-title">
-            <Marked text={`/${r.skill.name}`} marks={r.marks} />
-            {r.skill.hint && <span className="ca-quick-row-hint"> {r.skill.hint}</span>}
-          </span>
-          <span className="ca-quick-row-why">{r.skill.description}</span>
-        </span>
-        <span className="ca-quick-row-where">{skillWhere(r)}</span>
-        <RowKeys n={n} active={active === r.key} />
-      </div>
-    );
-  }
+  if (r.kind === 'skill') return <SkillRowView r={r} active={active === r.key} n={n} handlers={handlers} />;
+  if (r.kind === 'schedule' || r.kind === 'dashboard' || r.kind === 'board') return <KeptRowView r={r} active={active === r.key} n={n} now={now} handlers={handlers} extraClass={held.extraClass} />;
   if (r.kind === 'todo') {
     const t = r.item.todo;
     const opens = todoAgent(r.item) ? 'shows its session in the main window' : 'gets a session ready to start for it';
@@ -474,15 +512,18 @@ function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
   );
 }
 
+/** What a search that found nothing says, of everything or of the type the list keeps to. */
+const noneWord = (type: QuickType | null) => (type ? `No ${typeWord(type)} match` : 'Nothing matches');
+
 /** The notes under a group's rows. `sendList`: Send to's sessions, with how many there are in all. */
-function GroupNotes({ s, foundNothing, archivedFound, withArchived, sendList, building }: { s: RowSection; foundNothing: boolean; archivedFound: number; withArchived: boolean; sendList: { rows: unknown[]; count: number } | null; building: boolean }) {
+function GroupNotes({ s, type, foundNothing, archivedFound, withArchived, sendList, building }: { s: RowSection; type: QuickType | null; foundNothing: boolean; archivedFound: number; withArchived: boolean; sendList: { rows: unknown[]; count: number } | null; building: boolean }) {
   return (
     <>
-      {s.group === 'found' && foundNothing && (
+      {s.group === (type ? FOUND_UNDER[type] : 'found') && foundNothing && (
         <p className="ca-quick-note">
           {archivedFound > 0 && !withArchived
-            ? keysIn(`No sessions, todos or PRs match, but ${archivedFound} archived ${archivedFound === 1 ? 'session does' : 'sessions do'}: ⇧⌘A lists ${archivedFound === 1 ? 'it' : 'them'}.`)
-            : 'No sessions, todos or PRs match.'}
+            ? keysIn(`${noneWord(type)}, but ${archivedFound} archived ${archivedFound === 1 ? 'session does' : 'sessions do'}: ⇧⌘A lists ${archivedFound === 1 ? 'it' : 'them'}.`)
+            : `${noneWord(type)}.`}
         </p>
       )}
       {s.group === 'sendto' && s.rows.length === 0 && (
@@ -520,20 +561,23 @@ interface Sections {
   refocus: () => void;
   sendList: { rows: unknown[]; count: number } | null;
   building: boolean;
+  /** The type of thing the list keeps to (quickTypes.ts). */
+  type?: QuickType | null;
 }
 
 /** The list's groups, each under its heading, with what stands in for the suggestions that haven't
  *  come and the notes under it. */
-export function QuickSections({ sections, rows, suggestedGroup, count, stale, routing, asPrompt, routeProblem, foundNothing, archived, refocus, sendList, building }: Sections) {
+export function QuickSections({ sections, rows, suggestedGroup, count, stale, routing, asPrompt, routeProblem, foundNothing, archived, refocus, sendList, building, type = null }: Sections) {
   return sections.map((s) => {
     const last = stale(s.group);
     const suggests = s.group === 'suggested';
     // The bots offered by default are there before Jev answers, so nothing need stand in with them.
     const awaits = !s.rows.some((r) => r.kind === 'suggest' || r.group === 'handoff');
     return (
-      <div key={s.group} ref={suggests ? suggestedGroup : undefined} className="ca-quick-group" role="group" aria-label={GROUP_WORD[s.group]}>
+      <div key={s.group} ref={suggests ? suggestedGroup : undefined} className="ca-quick-group" role="group" aria-label={groupWord(s.group, type)}>
         <GroupLabel
           s={s}
+          word={groupWord(s.group, type)}
           count={count(s.group, s.rows.length)}
           working={routing && (last.length > 0 || (suggests && asPrompt))}
           withArchived={!!archived?.on}
@@ -550,7 +594,7 @@ export function QuickSections({ sections, rows, suggestedGroup, count, stale, ro
         {s.rows.map((r) => (
           <QuickRow key={r.key} r={r} list={rows} />
         ))}
-        <GroupNotes s={s} foundNothing={foundNothing} archivedFound={archived?.found ?? 0} withArchived={!!archived?.on} sendList={sendList} building={building} />
+        <GroupNotes s={s} type={type} foundNothing={foundNothing} archivedFound={archived?.found ?? 0} withArchived={!!archived?.on} sendList={sendList} building={building} />
       </div>
     );
   });

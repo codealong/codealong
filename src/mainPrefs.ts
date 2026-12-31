@@ -98,6 +98,8 @@ const HELPERS_SHOWN_KEY = 'codealong.helpersShown';
 // Sessions, grouped by worktree until you pick otherwise (`sessionGroup`).
 const VIEW_STORED = oneOf(VIEWS.map((v) => v.id));
 const LAYOUT_STORED = oneOf<BoardLayout>(['kanban', 'canvas']);
+/** How the main window last showed a board, for another window that opens one there. */
+export const lastBoardLayout = (): BoardLayout => readStored(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');
 const CANVAS_MODE_STORED = oneOf<CanvasMode>(['board', 'working-set']);
 const AGE_STORED = oneOf(AGES.map((a) => a.id));
 const SORT_STORED = oneOf(SESSION_SORTS.map((o) => o.id));

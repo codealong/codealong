@@ -75,6 +75,7 @@ export interface QuickOpenArgs {
   loadPrompt: (raw: string) => string;
   setSendTo: Dispatch<SetStateAction<string | null>>;
   setRecall: Dispatch<SetStateAction<number | null>>;
+  setType: (type: null) => void;
   setAgent: (v: string | null) => void;
   setEffort: (v: string | null) => void;
   setPlace: (v: StartPlace | null) => void;
@@ -131,6 +132,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
     loadPrompt,
     setSendTo,
     setRecall,
+    setType,
     setAgent,
     setEffort,
     setPlace,
@@ -214,6 +216,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
         loadPromptNow.current(ctx.prompt ?? '');
         setSendTo(null);
         setRecall(null);
+        setType(null);
         setAgent(ctx.account ? agentId(ctx.account, null) : null);
         setEffort(null);
         setPlace(null);
@@ -352,6 +355,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
     loadPromptNow,
     setSendTo,
     setRecall,
+    setType,
     setAgent,
     setEffort,
     setPlace,

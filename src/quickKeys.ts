@@ -3,10 +3,11 @@
 // what the panel has as the key comes: what it reads, and what it can be asked to do. The panel
 // passes the record as its latest render has it. ui/Quick.test.ts presses every key on the page.
 //
-// ⏎ does what's selected (Start for a prompt, else a row) and ⌘⏎ always starts; ⌥⏎ does a row's other thing; ⇥ answers a session
-// or reviews a PR in the waiting window, and finishes a skill's name. ↑ in the empty box walks
-// back through the draft and earlier prompts. ⌘1 to ⌘9 do a row, ⌘P picks the project and ⌥⌘1 to
-// ⌥⌘9 switch to one, ⌘D the machine, ⌘T the repo, ⌘B the worktree, ⌘L the agent and ⌘O where it
+// ⏎ does what's selected (Start for a prompt, else a row) and ⌘⏎ always starts; ⌥⏎ does a row's
+// other thing; ⇥ answers a session or reviews a PR in the waiting window, and finishes a skill's
+// name. ↑ in the empty box walks back through the draft and earlier prompts. ⌘1 to ⌘9 do a row; ⌘S
+// picks the type of thing the list shows, which Escape goes back from, and ⌘P the project, ⌥⌘1 to
+// ⌥⌘9 switching to one; ⌘D the machine, ⌘T the repo, ⌘B the worktree, ⌘L the agent and ⌘O where it
 // runs; ⌘F is Send to and back, ⇧⌘A lists archived sessions in a search, ⇧⌘D takes a calmer
 // machine, and Escape, ⌘Q and ⌘H put the panel away.
 
@@ -27,7 +28,7 @@ import { projectForDigit } from './ui/ProjectSwitcher';
 
 /** The panel's menus, by what each picks. The projects' opens where it's asked for: at the head of the
  *  list, or in the repo menu's place, from its foot (`repo-project`). */
-export type PickerKind = 'project' | 'repo-project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
+export type PickerKind = 'type' | 'project' | 'repo-project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
 
 /** What the box's keys read and do, as the panel has it. */
 export interface QuickBoxKeys {
@@ -184,6 +185,9 @@ export interface QuickKeys {
   folded: boolean;
   /** The menu that's open. */
   picker: PickerKind | null;
+  /** The list can be kept to a type of thing (quickTypes.ts): whether it is, and the way back to
+   *  everything. */
+  types: { picked: boolean; all: () => void } | null;
   inSendTo: boolean;
   hearingHere: object | null;
   listen: boolean;
@@ -241,7 +245,7 @@ export function onMenuKey(k: string, { inSendTo, listen, repoNow, macs, places, 
 
 /** Does what a key pressed anywhere in the panel does. */
 export function onQuickKey(e: KeyboardEvent, panel: QuickKeys): void {
-  const { askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, setPicker, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start } = panel;
+  const { askingDev, folded, picker, types, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, setPicker, togglePicker, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start } = panel;
   // Switch to Codealong Dev? has the keys while it's up, Escape closing it (useEscape), and
   // so does any other dialog (Mark as done's about helpers).
   if (e.defaultPrevented || e.isComposing || askingDev || dialogUp()) return;
@@ -260,6 +264,7 @@ export function onQuickKey(e: KeyboardEvent, panel: QuickKeys): void {
       setPicker(null);
       refocus();
     } else if (inSendTo) closeSendTo();
+    else if (types?.picked) types.all();
     else void hideQuick();
     return;
   }
@@ -303,7 +308,10 @@ export function onQuickKey(e: KeyboardEvent, panel: QuickKeys): void {
     takeCalmer(calmer);
     return;
   }
-  if (onMenuKey(k, panel)) {
+  if (types && k === 's' && !e.shiftKey) {
+    e.preventDefault();
+    togglePicker('type');
+  } else if (onMenuKey(k, panel)) {
     e.preventDefault();
   } else if (k === 'q' || k === 'h') {
     // The menu bar is the other app's while the panel is up, so ⌘Q and ⌘H mean that app,

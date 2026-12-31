@@ -15,6 +15,7 @@ import { repoOnMachine } from '../machineLoad';
 import { keysIn } from '../platform';
 import { ALL_PROJECTS, CHATS, GENERAL_CHAT, folderStart, inProject, projectLabel, repoChoices, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
 import type { PickerKind } from '../quickKeys';
+import { EVERYTHING, typeOf, typeWord, type QuickType } from '../quickTypes';
 import { errorText } from '../report';
 import { REUSE_STATE } from '../reusable';
 import { agentId, autoGroupIn, effortNote, keepPlaceFor, keptAt, newWorktreeDetail, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
@@ -25,7 +26,7 @@ import { IncognitoToggle } from './IncognitoBits';
 import { BoxChip } from './ModelMenu';
 import { ProjectIcon } from './ProjectSaid';
 import { Picker, type PickerSection } from './Picker';
-import { HERE, NEW_WORKTREE, REPO, addsTo, folderMenu, machineMenu, newWorktreeOption, projectMenu, repoMenu, worktreeMenu } from './pickerOptions';
+import { HERE, NEW_WORKTREE, REPO, addsTo, folderMenu, machineMenu, newWorktreeOption, projectMenu, repoMenu, typesMenu, worktreeMenu } from './pickerOptions';
 import { cx, Icon, Kbd } from './primitives';
 import { agentMenuSections, placeIcon } from './StartControls';
 
@@ -163,7 +164,7 @@ function useOneLine(look: FootLook, words: string): RefObject<HTMLDivElement | n
 function ProjectButton({ current, icons, open = false, onPick }: { current: string; icons: ReadonlyMap<string, IconSource>; open?: boolean; onPick: () => void }) {
   const icon = current === ALL_PROJECTS ? <Icon name="stack" size={14} /> : current === CHATS ? <Icon name="message-circle" size={14} /> : <ProjectIcon src={icons.get(current)} size={14} fallback />;
   return (
-    <button type="button" className="ca-quick-chip" data-picker-trigger title={keysIn(`${current === ALL_PROJECTS ? 'Lists what’s in every project' : `Lists only what’s in ${projectLabel(current)}`}\nProject (⌘P)`)} aria-haspopup="dialog" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
+    <button type="button" className="ca-quick-chip ca-quick-project" data-picker-trigger title={keysIn(`${current === ALL_PROJECTS ? 'Lists what’s in every project' : `Lists only what’s in ${projectLabel(current)}`}\nProject (⌘P)`)} aria-haspopup="dialog" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
       {icon}
       <span>{projectLabel(current)}</span>
       <Icon name="chevron-down" size={11} />
@@ -171,18 +172,55 @@ function ProjectButton({ current, icons, open = false, onPick }: { current: stri
   );
 }
 
-/** At the head of the list, whatever it lists: the project it keeps to, and while that's one of
- *  them the way back to all of them, since a list narrowed without a way out in sight left people
- *  looking for it (asked 2026-12-30). */
-export function ListScope({ current, icons, open, onPick, onAll }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void }) {
+/** The type of thing the list keeps to (quickTypes.ts), which another is picked with. */
+interface ListTypes {
+  now: QuickType | null;
+  open: boolean;
+  onPick: () => void;
+  onAll: () => void;
+}
+
+/** At the head of the list, whatever it lists: the type of thing and the project it keeps to, and
+ *  while it's narrowed the way back, since a list narrowed without a way out in sight left people
+ *  looking for it (asked 2026-12-30): to every type first, then to all projects. `types`: none where
+ *  the list has only one kind of thing in it. */
+export function ListScope({ current, icons, open, onPick, onAll, types = null }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void; types?: ListTypes | null }) {
+  const type = types?.now ? typeOf(types.now) : null;
+  const wider = type ? { label: 'Show everything', keys: 'esc', go: types?.onAll } : current !== ALL_PROJECTS ? { label: 'Show all projects', keys: '⌥⌘0', go: onAll } : null;
   return (
     <div className="ca-quick-scope">
+      {types && (
+        <button type="button" className="ca-quick-chip ca-quick-types" data-picker-trigger title={keysIn(`${type ? `Lists only ${typeWord(type.id)}` : 'Lists everything'}\nType (⌘S)`)} aria-haspopup="dialog" aria-expanded={types.open} onMouseDown={(e) => e.preventDefault()} onClick={types.onPick}>
+          {type && <Icon name={type.icon} size={14} />}
+          <span>{type?.label ?? EVERYTHING}</span>
+          <Icon name="chevron-down" size={11} />
+        </button>
+      )}
       <ProjectButton current={current} icons={icons} open={open} onPick={onPick} />
-      {current !== ALL_PROJECTS && (
-        <button type="button" className="ca-quick-tool ca-quick-scope-all" aria-label="Show all projects" title={keysIn('Show all projects (⌥⌘0)')} onMouseDown={(e) => e.preventDefault()} onClick={onAll}>
+      {wider && (
+        <button type="button" className="ca-quick-tool ca-quick-scope-all" aria-label={wider.label} title={keysIn(`${wider.label} (${wider.keys})`)} onMouseDown={(e) => e.preventDefault()} onClick={wider.go}>
           <Icon name="x" size={13} />
         </button>
       )}
+    </div>
+  );
+}
+
+/** The types (⌘S, or their button at the head of the list), under the button, within the list. It's
+ *  short enough to show whole, so its filter isn't drawn: typing goes to the type named so. */
+export function TypesMenu({ howMany, now, onPick, onClose }: { howMany: ReadonlyMap<QuickType, number>; now: QuickType | null; onPick: (type: QuickType | null) => void; onClose: () => void }) {
+  const at = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = at.current?.parentElement;
+    const menu = at.current?.querySelector('.ca-picker');
+    const button = list?.querySelector('.ca-quick-types');
+    if (!list || !menu || !button) return;
+    const room = list.getBoundingClientRect().right - button.getBoundingClientRect().left - menu.getBoundingClientRect().width;
+    at.current?.style.setProperty('--quick-types-right', `${Math.max(0, Math.round(room))}px`);
+  }, [now]);
+  return (
+    <div ref={at} className="ca-quick-typesmenu">
+      <Picker sections={typesMenu(howMany, now)} value={now ?? EVERYTHING} placeholder="Type" trigger=".ca-quick-scope" onPick={(id) => onPick(id === EVERYTHING ? null : (id as QuickType))} onClose={onClose} />
     </div>
   );
 }

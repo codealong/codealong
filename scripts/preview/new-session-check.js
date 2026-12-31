@@ -153,7 +153,7 @@
       return wait(150);
     })
     .then(function () {
-      q('.ca-newsess .ca-quick-scope .ca-quick-chip').click();
+      q('.ca-newsess .ca-quick-scope .ca-quick-project').click();
       return until(function () { return !!q('.ca-newsess .ca-composer-field > .ca-picker'); }, 2000, 'the project menu from the list’s head');
     })
     .then(function () {
