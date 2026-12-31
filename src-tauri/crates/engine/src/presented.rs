@@ -309,11 +309,14 @@ pub fn show_in(items: &mut [Item], key: &str, folder: &str) {
 }
 
 /// What the call at `at` presented: as the first note made once it was written has it, where the
-/// command left some to the shell or the note names the same files, else as the command says.
+/// command left some to the shell or the note's files are called the same, else as the command
+/// says. A call made about then can have presented others called the same (`light/a.png`,
+/// `dark/a.png`), so a note of the very files the command says leaves it at those.
 fn said(found: Found, notes: &[Note], at: i64) -> Option<SentFiles> {
     let names = |files: &[String]| files.iter().map(|f| f.rsplit(['/', '\\']).next().map(String::from)).collect::<Vec<_>>();
-    let mut near = notes.iter().filter(|n| n.at >= at - BEFORE_MS && n.at <= at + AFTER_MS);
-    if let Some(note) = near.find(|n| found.unsaid || names(&n.files) == names(&found.files)) {
+    let near: Vec<&Note> = notes.iter().filter(|n| n.at >= at - BEFORE_MS && n.at <= at + AFTER_MS).collect();
+    let sure = !found.unsaid && near.iter().any(|n| n.files == found.files);
+    if let Some(note) = near.iter().find(|n| !sure && (found.unsaid || names(&n.files) == names(&found.files))) {
         return Some(SentFiles { files: note.files.clone(), caption: note.caption.clone() });
     }
     (!found.files.is_empty()).then_some(SentFiles { files: found.files, caption: found.caption })
@@ -549,6 +552,12 @@ mod tests {
         let of = |command: &str| said(of_command(command, "/w").unwrap(), &notes, 500).unwrap().files;
         assert_eq!(of("pushd out; codealong present a.png"), ["/w/out/a.png"]);
         assert_eq!(of("codealong present b.png"), ["/w/b.png"]);
+        // Two calls at once, their files called the same: each shows its own.
+        let both = [note(1_000, "/w/light/a.png"), note(1_200, "/w/dark/a.png")];
+        for file in ["light/a.png", "dark/a.png"] {
+            let found = of_command(&format!("codealong present {file} --caption {file}"), "/w").unwrap();
+            assert_eq!(said(found, &both, 900), Some(SentFiles { files: vec![format!("/w/{file}")], caption: Some(file.into()) }));
+        }
         for i in 0..MOST as i64 {
             keep_in(&file, "k", note(100_000 + i, "/w/more.png")).unwrap();
         }
