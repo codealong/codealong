@@ -11,23 +11,34 @@
 //!
 //! So a fork needs no looking after here, but a thread stays while a subagent under it has worked
 //! since (`needed`). `thread/list` names neither parent nor fork source; a rollout's first line
-//! and `thread/read` do.
+//! and `thread/read` do. That's a request each for the compressed ones, some 4 ms on a quiet Mac
+//! and thousands of them where a year is kept, so what's learned is kept while the server runs
+//! (`PARENTS`), and asked for apart from the deletes, which have their app-server's seconds to
+//! themselves.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
 use super::appserver::{self, Server};
 use super::Codex;
 use crate::config::AccountCfg;
 use crate::harness::{Asked, Past, Retention, Way};
+use crate::rpc::Failure;
 use crate::util::mtime_ms;
 
 /// The most deleted through one app-server, which has seconds to answer everything.
 const AT_ONCE: usize = 100;
+
+/// Each thread's parent, or None for one that has none, by its id: which it is never changes.
+type Parents = HashMap<String, Option<String>>;
+
+/// The parents learned since the server started.
+static PARENTS: Mutex<Option<Parents>> = Mutex::new(None);
 
 impl Retention for Codex {
     fn past(&self, account: &AccountCfg, before: i64) -> Result<Vec<Past>> {
@@ -55,24 +66,39 @@ impl Retention for Codex {
 impl Asked for Codex {
     fn delete_past(&self, account: &AccountCfg, ids: &[String], before: i64) -> Result<Vec<(String, Option<String>)>> {
         let home = account.home_path();
-        appserver::with_server(&home, |s| delete_through(s, &home, &ids[..ids.len().min(AT_ONCE)], before))
+        let needed = {
+            let mut kept = PARENTS.lock().unwrap_or_else(|e| e.into_inner());
+            needed(&rollouts(&home), before, kept.get_or_insert_default(), |left, parents| appserver::with_server(&home, |s| ask_parents(s, left, parents)))?
+        };
+        appserver::with_server(&home, |s| delete_through(s, &ids[..ids.len().min(AT_ONCE)], &needed))
     }
 }
 
-fn delete_through(s: &Server, home: &Path, ids: &[String], before: i64) -> Result<Vec<(String, Option<String>)>> {
-    let needed = needed(rollouts(home).iter().filter(|r| r.at >= before), |id| {
-        Ok(parent_in(&s.request("thread/read", json!({ "threadId": id, "includeTurns": false }))?["thread"], "parentThreadId"))
-    })?;
-    Ok(ids
-        .iter()
-        .map(|id| {
-            let why = match needed.contains(id) {
-                true => Some("a subagent of it has worked since".to_string()),
-                false => s.request("thread/delete", json!({ "threadId": id })).err().map(|e| format!("{e:#}")),
-            };
-            (id.clone(), why)
-        })
-        .collect())
+/// Asks Codex to delete each of `ids` but the ones `needed`. One it refuses stays, saying why. No
+/// answer (its time is up, or Codex stopped) says nothing of a thread, so the rest are left out,
+/// and it's an error where that was the first asked.
+fn delete_through(s: &Server, ids: &[String], needed: &HashSet<String>) -> Result<Vec<(String, Option<String>)>> {
+    let mut came = Vec::new();
+    for id in ids {
+        let why = if needed.contains(id) {
+            Some("a subagent of it has worked since".to_string())
+        } else {
+            match s.answer("thread/delete", json!({ "threadId": id })) {
+                Ok(_) => None,
+                Err(e) if cant_at_all(&e) => return Err(anyhow!("This version of Codex can't delete conversations. Update it, or set the account to Never.")),
+                Err(e @ Failure::Refused(_)) => Some(format!("{:#}", appserver::said(e))),
+                Err(e) if came.iter().all(|(id, _)| needed.contains(id)) => return Err(appserver::said(e)),
+                Err(_) => break,
+            }
+        };
+        came.push((id.clone(), why));
+    }
+    Ok(came)
+}
+
+/// Whether Codex doesn't know the request at all, which it refuses as it does one thread.
+fn cant_at_all(e: &Failure) -> bool {
+    matches!(e, Failure::Refused(e) if e["message"].as_str().is_some_and(|m| m.contains("unknown variant")))
 }
 
 /// A thread's rollout.
@@ -95,24 +121,50 @@ fn rollouts(home: &Path) -> Vec<Rollout> {
         .collect()
 }
 
-/// The threads over the ones in `active`, however many up: the ones a subagent among them was
-/// started under. `parent_of` asks Codex, for one whose rollout can't be read here.
-fn needed<'a>(active: impl Iterator<Item = &'a Rollout>, parent_of: impl Fn(&str) -> Result<Option<String>>) -> Result<HashSet<String>> {
+/// The threads over the ones written to since `before`, however many up: the ones a subagent among
+/// them was started under. `ask` has Codex say the parents of the ones it's left with, for those
+/// whose rollouts can't be read here.
+fn needed(all: &[Rollout], before: i64, parents: &mut Parents, ask: impl Fn(&mut Vec<String>, &mut Parents) -> Result<()>) -> Result<HashSet<String>> {
+    let paths: HashMap<&str, &Path> = all.iter().map(|r| (r.id.as_str(), r.path.as_path())).collect();
     let mut needed = HashSet::new();
-    for r in active {
-        let mut up = match first_line(&r.path) {
-            Some(meta) => parent_in(&meta["payload"], "parent_thread_id"),
-            None => parent_of(&r.id)?,
-        };
-        while let Some(id) = up {
-            if !needed.insert(id.clone()) {
+    let mut level: Vec<String> = all.iter().filter(|r| r.at >= before).map(|r| r.id.clone()).collect();
+    while !level.is_empty() {
+        let mut left = Vec::new();
+        for id in level.iter().filter(|id| !parents.contains_key(*id)).cloned().collect::<Vec<_>>() {
+            // One that's gone from Codex has nothing over it to keep.
+            let Some(path) = paths.get(id.as_str()) else { continue };
+            match first_line(path) {
+                Some(meta) => _ = parents.insert(id, parent_in(&meta["payload"], "parent_thread_id")),
+                None => left.push(id),
+            }
+        }
+        // As many app-servers as it takes, while each gets somewhere.
+        while !left.is_empty() {
+            let had = left.len();
+            let asked = ask(&mut left, parents);
+            if left.len() == had {
+                asked?;
                 break;
             }
-            // One that's gone from Codex has nothing over it to keep.
-            up = parent_of(&id).unwrap_or_default();
         }
+        level = level.iter().filter_map(|id| parents.get(id).cloned().flatten()).filter(|up| needed.insert(up.clone())).collect();
     }
     Ok(needed)
+}
+
+/// Has Codex say the parents of `left`, taking each off it as it's answered. One it refuses is one
+/// it can't read either, its conversation lost already: it holds nothing back, and is asked for
+/// again at the next look.
+fn ask_parents(s: &Server, left: &mut Vec<String>, parents: &mut Parents) -> Result<()> {
+    while let Some(id) = left.last() {
+        match s.answer("thread/read", json!({ "threadId": id, "includeTurns": false })) {
+            Ok(read) => _ = parents.insert(id.clone(), parent_in(&read["thread"], "parentThreadId")),
+            Err(Failure::Refused(_)) => {}
+            Err(e) => return Err(appserver::said(e)),
+        }
+        left.pop();
+    }
+    Ok(())
 }
 
 fn parent_in(thread: &Value, key: &str) -> Option<String> {
@@ -159,8 +211,7 @@ mod tests {
     fn old_threads_are_found_archived_and_compressed_and_the_apps_own_are_held() {
         let home = scratch("codex-keep-past");
         write(&home, "sessions/2026/11/01", OLD, json!({ "id": OLD }));
-        std::fs::create_dir_all(home.join("archived_sessions")).unwrap();
-        std::fs::write(home.join(format!("archived_sessions/rollout-2026-11-01T10-00-00-{CHILD}.jsonl.zst")), "zst").unwrap();
+        compressed(&home, CHILD);
         write(&home, "sessions/2026/11/02", OVER, json!({ "id": OVER }));
         std::fs::write(home.join(".codex-global-state.json"), json!({ "pinned-thread-ids": [OLD] }).to_string()).unwrap();
         std::fs::create_dir_all(home.join("automations/daily")).unwrap();
@@ -172,31 +223,97 @@ mod tests {
         assert!(Codex.past(&account(&home), 0).unwrap().is_empty(), "active since");
     }
 
+    const FOURTH: &str = "01a00000-0000-7000-8000-000000000004";
+
+    fn compressed(home: &Path, id: &str) {
+        std::fs::create_dir_all(home.join("archived_sessions")).unwrap();
+        std::fs::write(home.join(format!("archived_sessions/rollout-2026-11-01T10-00-00-{id}.jsonl.zst")), "zst").unwrap();
+    }
+
     #[test]
     fn a_thread_is_needed_while_a_subagent_anywhere_under_it_has_worked_since() {
         let home = scratch("codex-keep-needed");
         write(&home, "sessions/2026/11/01", CHILD, json!({ "id": CHILD, "parent_thread_id": OLD }));
-        let active = rollouts(&home);
-        let over = |id: &str| Ok((id == OLD).then(|| OVER.to_string()));
-        assert_eq!(needed(active.iter(), over).unwrap(), HashSet::from([OLD.to_string(), OVER.to_string()]));
-        // A parent Codex no longer has ends the climb, and keeps the rest from going wrong.
-        let gone = |_: &str| anyhow::bail!("thread not found");
-        assert_eq!(needed(active.iter(), gone).unwrap(), HashSet::from([OLD.to_string()]));
+        compressed(&home, OLD);
+        compressed(&home, OVER);
+        let asked = Mutex::new(Vec::new());
+        let ask = |left: &mut Vec<String>, parents: &mut Parents| {
+            for id in left.drain(..) {
+                asked.lock().unwrap().push(id.clone());
+                parents.insert(id.clone(), (id == OLD).then(|| OVER.to_string()));
+            }
+            Ok(())
+        };
+        let mut parents = Parents::new();
+        let is = HashSet::from([OLD.to_string(), OVER.to_string()]);
+        assert_eq!(needed(&rollouts(&home), 0, &mut parents, ask).unwrap(), is);
+        let first = asked.lock().unwrap().len();
+        assert_eq!(first, 2, "the compressed ones, once each");
+        assert_eq!(needed(&rollouts(&home), 0, &mut parents, ask).unwrap(), is);
+        assert_eq!(asked.lock().unwrap().len(), first, "what's known isn't asked again");
+        // A parent Codex no longer has ends the climb, unasked for.
+        std::fs::remove_dir_all(home.join("archived_sessions")).unwrap();
+        assert_eq!(needed(&rollouts(&home), 0, &mut Parents::new(), |_, _| panic!("nothing to ask")).unwrap(), HashSet::from([OLD.to_string()]));
     }
+
+    /// More compressed rollouts than one app-server has time for are asked for through as many as
+    /// it takes, and one Codex can't read doesn't keep the rest from being known.
+    #[test]
+    fn parents_are_learned_over_several_app_servers_and_past_one_that_cant_be_read() {
+        let home = scratch("codex-keep-parents");
+        for id in [OLD, CHILD, OVER] {
+            compressed(&home, id);
+        }
+        let heard = home.join("heard");
+        // Two answers of the three, then Codex stops: the third is the next one's.
+        let answer = format!(
+            r#"n=$((${{n:-0}}+1)); if [ $n -gt 3 ]; then exit; fi; case "$line" in *{OVER}*) printf '{{"id":%s,"error":{{"code":-32603,"message":"Unknown frame descriptor"}}}}\n' "$id";; *{CHILD}*) printf '{{"id":%s,"result":{{"thread":{{"parentThreadId":"{OLD}"}}}}}}\n' "$id";; *) printf '{{"id":%s,"result":{{"thread":{{}}}}}}\n' "$id";; esac"#
+        );
+        let servers = std::cell::Cell::new(0);
+        let ask = |left: &mut Vec<String>, parents: &mut Parents| {
+            servers.set(servers.get() + 1);
+            appserver::serve_for_test(appserver::stand_in(&heard, &answer), |s| ask_parents(s, left, parents))
+        };
+        let mut parents = Parents::new();
+        assert_eq!(needed(&rollouts(&home), 0, &mut parents, ask).unwrap(), HashSet::from([OLD.to_string()]));
+        assert_eq!(servers.get(), 2);
+        assert_eq!((parents.get(CHILD), parents.get(OVER)), (Some(&Some(OLD.to_string())), None), "the unread one is asked for again next time");
+        // One that gets nowhere is an error, so nothing goes for want of knowing.
+        let none = |left: &mut Vec<String>, parents: &mut Parents| appserver::serve_for_test(appserver::stand_in(&heard, STOPS), |s| ask_parents(s, left, parents));
+        assert!(needed(&rollouts(&home), 0, &mut Parents::new(), none).is_err());
+    }
+
+    /// An app-server that answers its handshake and stops at the first request.
+    const STOPS: &str = r#"case "$line" in *initialize*) printf '{"id":%s,"result":{}}\n' "$id";; *) exit;; esac"#;
 
     #[test]
     fn a_thread_codex_wont_delete_stays_saying_why_and_the_others_go() {
         let home = scratch("codex-keep-delete");
-        write(&home, "sessions/2026/11/01", CHILD, json!({ "id": CHILD, "parent_thread_id": OVER }));
         let heard = home.join("heard");
         let answer = format!(r#"case "$line" in *thread/delete*{OLD}*) printf '{{"id":%s,"error":{{"code":-32600,"message":"forked history still references it"}}}}\n' "$id";; *) printf '{{"id":%s,"result":{{"thread":{{}}}}}}\n' "$id";; esac"#);
-        let ids = [OLD, OVER, "01a00000-0000-7000-8000-000000000004"].map(String::from);
-        let came = appserver::serve_for_test(appserver::stand_in(&heard, &answer), |s| delete_through(s, &home, &ids, 0)).unwrap();
+        let ids = [OLD, OVER, FOURTH].map(String::from);
+        let came = appserver::serve_for_test(appserver::stand_in(&heard, &answer), |s| delete_through(s, &ids, &HashSet::from([OVER.to_string()]))).unwrap();
         assert!(came[0].1.as_deref().is_some_and(|why| why.contains("forked history")), "{came:?}");
         assert_eq!(came[1].1.as_deref(), Some("a subagent of it has worked since"));
         assert_eq!(came[2].1, None);
         let wrote = std::fs::read_to_string(&heard).unwrap();
         assert!(!wrote.lines().any(|l| l.contains("thread/delete") && l.contains(OVER)), "never asked for one that's needed: {wrote}");
+    }
+
+    /// Codex stopping, or running out of time, isn't its refusing a thread: that would keep each of
+    /// the rest a day, and say nothing.
+    #[test]
+    fn threads_codex_didnt_get_to_are_left_out_and_none_at_all_is_an_error() {
+        let home = scratch("codex-keep-stopped");
+        let heard = home.join("heard");
+        let ids = [OLD, OVER, FOURTH].map(String::from);
+        let through = |answer: &str| appserver::serve_for_test(appserver::stand_in(&heard, answer), |s| delete_through(s, &ids, &HashSet::new()));
+        let partway = format!(r#"case "$line" in *{OVER}*) exit;; *) printf '{{"id":%s,"result":{{}}}}\n' "$id";; esac"#);
+        assert_eq!(through(&partway).unwrap(), [(OLD.to_string(), None)]);
+        assert!(through(STOPS).unwrap_err().to_string().contains("stopped"));
+        // A Codex too old to know the request says so once, not of every thread.
+        let old = r#"case "$line" in *initialize*) printf '{"id":%s,"result":{}}\n' "$id";; *) printf '{"id":%s,"error":{"code":-32600,"message":"Invalid request: unknown variant `thread/delete`, expected one of"}}\n' "$id";; esac"#;
+        assert!(through(old).unwrap_err().to_string().contains("can't delete conversations"));
     }
 
     /// Against this machine's Codex, in the scratch `CODEX_HOME` that `CODEALONG_SCRATCH_CODEX`

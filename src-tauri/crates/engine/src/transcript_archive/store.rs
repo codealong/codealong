@@ -113,7 +113,11 @@ pub struct Store {
 
 impl Store {
     pub fn default_path() -> PathBuf {
-        config::support_dir().join(FILE_NAME)
+        Self::path_in(&config::support_dir())
+    }
+
+    pub fn path_in(support: &Path) -> PathBuf {
+        support.join(FILE_NAME)
     }
 
     pub fn open_default() -> Result<Self> {

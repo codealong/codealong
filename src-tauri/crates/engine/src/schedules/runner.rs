@@ -821,6 +821,22 @@ pub(crate) fn target_in_index(board: &Board, s: &Schedule, track: Option<&Track>
     (s.run.to != To::Thread || !session.archived).then_some(key)
 }
 
+/// Every session the schedules' runs go to, bots' among them, on the board or off it: the one a
+/// schedule names, the one its record has it keeping going, and where that moved to. Once it's off
+/// the board the next run starts a new one, told to read this one's conversation (`in_place`), so
+/// that stays (retention.rs).
+pub(crate) fn all_sent_to(board: &Board, file: &File, runs: &Runs, origins: &crate::origins::Store) -> HashSet<String> {
+    let moves = origins.move_index();
+    let mut keys = HashSet::new();
+    for s in &file.schedules {
+        let track = runs.of.get(&s.id);
+        keys.extend(Some(s.run.session.trim()).filter(|k| s.run.to == To::Session && !k.is_empty()).map(String::from));
+        keys.extend(track.and_then(|t| t.thread.clone()));
+        keys.extend(target_in_index(board, s, track, &moves));
+    }
+    keys
+}
+
 /// The session `key` went on as `copy`, which takes its place (actions.rs `hand_over`): each
 /// schedule whose runs went to it, as its thread or as the session it sends to, goes to the copy
 /// from now on. Not left to `target`, which follows only a move to another account: a copy in the

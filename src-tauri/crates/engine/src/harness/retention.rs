@@ -51,6 +51,6 @@ pub trait Itself: Sync {
 pub trait Asked: Sync {
     /// Deletes those of `ids` nothing active since `before` still needs, a few seconds' worth at a
     /// time, and says what came of each: why it stayed, or None once it's gone. One it leaves out
-    /// wasn't got to.
+    /// wasn't got to; an error is none of them.
     fn delete_past(&self, account: &AccountCfg, ids: &[String], before: i64) -> Result<Vec<(String, Option<String>)>>;
 }

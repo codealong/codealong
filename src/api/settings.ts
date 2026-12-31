@@ -51,13 +51,21 @@ export async function keepShowStarted(on: boolean): Promise<void> {
  *  (retention.rs), `own` going over it for the accounts it names. Deletes nothing. */
 export async function retentionPlan(days: number, own: Record<string, number>): Promise<AccountPlan[]> {
   if (!inTauri) return [];
-  return serverCall('keep_conversations', { days, daysFor: own, dryRun: true });
+  return (await serverCall('keep_conversations', { days, daysFor: own, ask: { is: 'plan' } })).plan;
 }
 
-/** Keeps conversations that long from now on, once `retentionPlan` has shown what goes. */
-export async function keepConversations(days: number, own: Record<string, number>): Promise<void> {
+/** The accounts whose days in config.toml delete nothing, as you've never been shown what they
+ *  would (retention.rs `unagreed`). */
+export async function daysNotAgreed(days: number, own: Record<string, number>): Promise<string[]> {
+  if (!inTauri) return [];
+  return (await serverCall('keep_conversations', { days, daysFor: own, ask: { is: 'check' } })).toShow;
+}
+
+/** Keeps conversations that long from now on. `shown` is the days of each account whose plan you
+ *  clicked on; answers the accounts that have still to be shown, when nothing was saved. */
+export async function keepConversations(days: number, own: Record<string, number>, shown: Record<string, number> = {}): Promise<string[]> {
   if (!inTauri) throw new Error('Changing how long conversations are kept needs the app.');
-  await serverCall('keep_conversations', { days, daysFor: own, dryRun: false });
+  return (await serverCall('keep_conversations', { days, daysFor: own, ask: { is: 'save', shown } })).toShow;
 }
 
 export async function saveAccounts(accounts: AccountCfg[]): Promise<void> {
