@@ -1,7 +1,7 @@
-// Checks where a start Jev suggests on another agent than the start row's goes in a repo whose
+// Checks where a start Jev suggests on another agent than the box's goes in a repo whose
 // main checkout holds work under way (route.ts `suggestions`, Quick.tsx `isolatedFor`): by that
-// agent's own place, not the start row's. With the start row on a place that moves a session out
-// of the main checkout (a Claude Code account's Background), the start row starts there; Jev's
+// agent's own place, not the box's. With the box on a place that moves a session out
+// of the main checkout (a Claude Code account's Background), the box starts there; Jev's
 // start on an account whose places don't goes where new work goes in the repo, a reusable worktree
 // ready for it, and ⌘1 starts it there.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-suggested-place-check.js
@@ -44,12 +44,11 @@
 
   var input = function () { return q('.ca-quick-input textarea'); };
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
-  var placeNow = function () { var p = q('.ca-quick-agent .ca-quick-chip-place'); return p ? p.textContent.trim() : ''; };
+  var placeNow = quickBox.place;
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
   var filter = function () { return q('.ca-picker-filter'); };
   var group = function (name) { return all('.ca-quick-group').filter(function (g) { return g.getAttribute('aria-label') === name; })[0]; };
   var titleOf = function (r) { var t = q('.ca-quick-row-title', r); return t ? t.textContent : ''; };
-  var compose = function () { return q('.ca-quick-compose'); };
 
   // Picks an account on its own default model in the agent menu, by the section its name heads.
   var pickAccount = function (name) {
@@ -99,12 +98,12 @@
         if (other) found = { account: a.name, isolating: isolating.label, other: other.name, main: main, ready: ready(main).map(function (l) { return l.id; }) };
       });
       if (!found) throw new Error('no repo whose main checkout holds work beside a reusable worktree ready for new work, with an account whose Background isolates there and one of another harness whose places don’t');
-      say('quick suggested place check: ' + found.main.repo + ', start row on ' + found.account + ', Jev’s start on ' + found.other);
+      say('quick suggested place check: ' + found.main.repo + ', the box on ' + found.account + ', Jev’s start on ' + found.other);
       return pickAccount(found.account);
     })
     .then(function () { return pickPlace(found.isolating); })
     .then(function () {
-      // The repo, picked in its menu (⌘T), so the start row starts in it.
+      // The repo, picked in its menu (⌘T), so the box starts in it.
       key(input(), { key: 't', code: 'KeyT', metaKey: true });
       return until(function () { return all('.ca-picker-opt').length > 0; }, 3000, 'the repo menu');
     })
@@ -120,18 +119,18 @@
     })
     .then(function () {
       type(input(), 'Please tidy the release notes before Friday');
-      return until(function () { var g = group('Suggested'); return !!g && all('.ca-quick-row', g).some(function (r) { return /^Start in/.test(titleOf(r)); }); }, 5000, 'Jev’s start');
+      return until(function () { var g = group('Or'); return !!g && all('.ca-quick-row', g).some(function (r) { return /^Start in/.test(titleOf(r)); }); }, 5000, 'Jev’s start');
     })
     .then(function () {
-      var row = all('.ca-quick-row', group('Suggested')).filter(function (r) { return /^Start in/.test(titleOf(r)); })[0];
-      var startRow = titleOf(compose());
-      check('the start row starts in ' + found.main.repo + '’s main checkout, on ' + found.isolating, startRow === 'Start in ' + found.main.callsign + ' (main)', startRow);
+      var row = all('.ca-quick-row', group('Or')).filter(function (r) { return /^Start in/.test(titleOf(r)); })[0];
+      check('Start starts in ' + found.main.repo + '’s main checkout, on ' + found.isolating, quickBox.does().indexOf('Start in ' + found.main.callsign + ' (main) · ') === 0, quickBox.does());
       check('Jev’s start on ' + found.other + ' names a worktree ready for new work, not the main checkout', !/\(main\)/.test(titleOf(row)), titleOf(row));
       var before = sent('start_from_quick').length;
-      key(window, { key: '1', code: 'Digit1', metaKey: true });
+      row.click();
+      row.click();
       return until(function () { return sent('start_from_quick').length > before; }, 3000, 'a start').then(function () {
         var spec = sent('start_from_quick').pop().spec;
-        check('⌘1 starts it there, on ' + found.other, found.ready.indexOf(spec.laneId) >= 0 && spec.account !== found.account, spec.laneId + ' on ' + spec.account);
+        check('picked, it starts there, on ' + found.other, found.ready.indexOf(spec.laneId) >= 0 && spec.account !== found.account, spec.laneId + ' on ' + spec.account);
       });
     })
     .then(done)

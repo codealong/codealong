@@ -16,16 +16,6 @@
   box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
-/* The bar is at the foot of the quick panel, which keeps one height: its menus open above it,
-   over the list, rather than past the card, 6px clear of the bar (whose padding is 8px). */
-.ca-quick-bar .ca-picker {
-  top: auto;
-  bottom: calc(100% + 8px + 6px);
-}
-.ca-quick-agent .ca-picker {
-  right: 0;
-  left: auto;
-}
 /* The filter is the menu's first line, not a field in it: the keyboard is always there. */
 .ca-picker-find {
   display: flex;

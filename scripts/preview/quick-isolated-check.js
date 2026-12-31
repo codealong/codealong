@@ -15,12 +15,12 @@
   var treeChip = chipFor('Worktree (⌘B)');
   var said = function (chip) { var c = chip(); return c ? c.querySelector('span').textContent : null; };
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
-  var placeNow = function () { var p = q('.ca-quick-agent .ca-quick-chip-place'); return p ? p.textContent.trim() : ''; };
+  var placeNow = quickBox.place;
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
   var filter = function () { return q('.ca-picker-filter'); };
   var options = function () { return all('.ca-picker-opt'); };
   var titles = function () { return options().map(function (o) { return o.querySelector('.ca-picker-title').textContent; }); };
-  var startTitle = function () { var r = all('.ca-quick-row-title').filter(function (t) { return /^Start /.test(t.textContent); }); return r.length ? r[r.length - 1].textContent : null; };
+  var startTitle = function () { return quickBox.does().split(' · ')[0]; };
   var press = function (letter) { key(input(), { key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true }); };
   var closed = function () { return until(function () { return !filter(); }, 3000, 'the menu closed'); };
   var found = null;
@@ -91,7 +91,7 @@
     })
     .then(function () {
       check('on ' + found.isolating + ' the repo picked starts in main, work under way there or not', said(repoChip) === found.main.repo && said(treeChip) === 'main', said(repoChip) + ' / ' + said(treeChip));
-      check('and the start row names the checkout', startTitle() === 'Start in ' + found.main.callsign + ' (main)', startTitle());
+      check('and Start names the checkout', startTitle() === 'Start in ' + found.main.callsign + ' (main)', startTitle());
       return pickPlace(found.plain);
     })
     .then(function () {

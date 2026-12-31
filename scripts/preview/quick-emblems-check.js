@@ -44,9 +44,11 @@
     });
   };
 
-  var NOT_SESSIONS = '.is-suggest, .is-skill, .is-todo, .is-pr, .is-more, .ca-quick-compose';
+  var NOT_SESSIONS = '.is-suggest, .is-skill, .is-todo, .is-pr, .is-more';
   var sessionRows = function () { return all('.ca-quick-row').filter(function (r) { return !r.matches(NOT_SESSIONS); }); };
   var suggestions = function () { return all('.ca-quick-row.is-suggest:not(.is-note):not(.is-stale)'); };
+  // A row's tooltip says what picking it does; the row itself just names the session.
+  var sends = function (r) { return /^Send to “/.test(r.title); };
   var shownIn = function (r) {
     var title = q('.ca-quick-row-title', r);
     return { row: r, title: title, emblem: title && title.querySelector(':scope > .ca-emblem'), text: title ? title.textContent : '' };
@@ -90,12 +92,12 @@
     var box = q('.ca-quick-input textarea');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Fix the login page so it remembers the account');
     box.dispatchEvent(new Event('input', { bubbles: true }));
-    await until(function () { return suggestions().some(function (r) { return /^Send to “/.test(shownIn(r).text.replace(/^🦖/, '')); }); }, 10000, 'a send suggestion');
-    var send = suggestions().map(shownIn).filter(function (x) { return /^Send to “/.test(x.text.replace(/^🦖/, '')); })[0];
-    var to = send.text.replace(/^🦖/, '').replace(/^Send to “/, '').replace(/”$/, '');
+    await until(function () { return suggestions().some(sends); }, 10000, 'a send suggestion');
+    var send = suggestions().filter(sends).map(shownIn)[0];
+    var to = send.text.replace(/^🦖/, '');
     note('suggestion: ' + send.text + ' (' + (byTitle[to] ? byTitle[to].name : 'none') + ')');
     check('a suggestion to send to a session shows its emblem, as its row does', titled[to] === 1 && !!send.emblem && same(send.emblem, byTitle[to]) && send.title.firstChild === send.emblem, send.title.innerHTML);
-    var start = suggestions().map(shownIn).filter(function (x) { return !/^(Send to|Open|Answer) “/.test(x.text.replace(/^🦖/, '')); });
+    var start = suggestions().filter(function (r) { return !/^(Send to|Open|Answer) “/.test(r.title); }).map(shownIn);
     check('a suggestion to start shows none', start.every(function (x) { return !x.emblem; }), start.map(function (x) { return x.text; }).join(' | '));
     done();
   };

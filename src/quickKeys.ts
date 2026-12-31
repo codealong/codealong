@@ -3,7 +3,7 @@
 // what the panel has as the key comes: what it reads, and what it can be asked to do. The panel
 // passes the record as its latest render has it. ui/Quick.test.ts presses every key on the page.
 //
-// ⏎ does the selected row and ⌘⏎ always starts; ⌥⏎ does a row's other thing; ⇥ answers a session
+// ⏎ does what's selected (Start for a prompt, else a row) and ⌘⏎ always starts; ⌥⏎ does a row's other thing; ⇥ answers a session
 // or reviews a PR in the waiting window, and finishes a skill's name. ↑ in the empty box walks
 // back through the draft and earlier prompts. ⌘1 to ⌘9 do a row, ⌘P picks the project and ⌥⌘1 to
 // ⌥⌘9 switch to one, ⌘D the machine, ⌘T the repo, ⌘B the worktree, ⌘L the agent and ⌘O where it
@@ -17,7 +17,7 @@ import { CALMER_CHORD, type Calmer } from './machineLoad';
 import { projectChordDigit } from './menus';
 import { bare, chordPressed, cmd, emacsCtrl, held as modsHeld } from './platform';
 import type { BotRow } from './quickBots';
-import type { Row } from './quickRows';
+import { COMPOSE, type Row } from './quickRows';
 import { errorText } from './report';
 import type { SkillRow } from './skills';
 import { withAttachments } from './todos';
@@ -36,10 +36,8 @@ export interface QuickBoxKeys {
   listen: boolean;
   /** The box finds the session a prompt goes to. */
   inSendTo: boolean;
-  /** The rows listed, and every row's key in the order the arrows go through them, the new
-   *  session's last; the one selected. */
+  /** The rows listed, and the one selected, or the box's Start. */
   rows: Row[];
-  keys: string[];
   active: string;
   /** The draft and the prompts before it that ↑ walks back through, where the walk is (null
    *  while it isn't on one), and what's attached to what the box holds. */
@@ -62,9 +60,12 @@ export interface QuickBoxKeys {
   recallAt: (at: number, el: HTMLTextAreaElement) => void;
 }
 
+/** Whether ⏎ is Start's or the first row's: nothing for ↑ to go up to but what you wrote before. */
+const onTop = (rows: Row[], active: string) => [COMPOSE, rows[0]?.key ?? active].includes(active);
+
 /** Does what a key pressed in the panel's box does. */
 export function onQuickBoxKey(e: ReactKeyboardEvent<HTMLTextAreaElement>, box: QuickBoxKeys): void {
-  const { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start, recallAt } = box;
+  const { hearingHere, listen, inSendTo, rows, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start, recallAt } = box;
   if (e.nativeEvent.isComposing) return;
   // While a press is heard into the box, what it shows isn't what it holds yet, so nothing is
   // done with it. ⏎ ends a press begun with the microphone: what was said is typed, to read.
@@ -148,7 +149,7 @@ export function onQuickBoxKey(e: ReactKeyboardEvent<HTMLTextAreaElement>, box: Q
   // to the empty input; once you change what came back, the arrows move through the list.
   const recalled = recall !== null && withAttachments(el.value, attached) === recallable[recall];
   const plainKey = bare(e);
-  const walk = (e.key === 'ArrowUp' && (recalled || (!el.value && attached.length === 0 && keys.indexOf(active) <= 0))) || (e.key === 'ArrowDown' && recalled);
+  const walk = (e.key === 'ArrowUp' && (recalled || (!el.value && attached.length === 0 && onTop(rows, active)))) || (e.key === 'ArrowDown' && recalled);
   if (plainKey && walk) {
     const at = recalled ? recall + (e.key === 'ArrowUp' ? 1 : -1) : 0;
     if (at >= recallable.length) return e.preventDefault();

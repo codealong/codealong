@@ -5,7 +5,7 @@
   var words = 'release notes draft';
   var t = setInterval(function () {
     var box = document.querySelector('.ca-quick-input textarea');
-    if (!box || !document.querySelector('.ca-quick-compose')) return;
+    if (!box || !document.querySelector('.ca-quick-start')) return;
     clearInterval(t);
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, words);
     box.dispatchEvent(new Event('input', { bubbles: true }));

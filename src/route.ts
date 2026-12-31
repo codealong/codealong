@@ -227,8 +227,8 @@ export function todoLaneFor(lane: Lane, lanes: Lane[]): Lane {
  * waits on you for a prompt is opened, never sent to: what's typed would answer the prompt. One
  * whose reply asks you something is sent to: what's typed is its answer.
  *
- * New work starts in a repo: Jev's likeliest, where the start row starts in it (quick.ts
- * `startLaneIn`, with the place's `isolatesIn`), so it's the start row when that's the repo the
+ * New work starts in a repo: Jev's likeliest, where the box starts in it (quick.ts
+ * `startLaneIn`, with the place's `isolatesIn`), so it's the box's own start when that's the repo the
  * panel has. A worktree of its own is the exception (asked 2026-11-17): Jev is sure the work
  * belongs with the work under way in one (reusable.ts `JOIN_AT`, `joinsWork`), and it joins it
  * there. A new worktree only where you often start in one (route.rs `with_habit`), or when the
@@ -310,7 +310,7 @@ function scoreBots(
     }
   }
   // Return probability mass from out-of-scope or unsendable bots back to standalone so filtering a
-  // bot never artificially depresses the standalone start row.
+  // bot never artificially depresses a start on its own.
   const droppedBotQ = (route.bots ?? []).reduce((sum, x) => sum + (keptBotIds.has(bareBotId(x.id)) ? 0 : x.p), 0);
   const standalone = Math.min(1, rawStandalone + droppedBotQ);
   bots.sort((a, b) => b.p - a.p || a.key.localeCompare(b.key));
@@ -466,8 +466,8 @@ export interface StartFacts {
   place: StartPlace | null;
 }
 
-/** Whether two starts start the same: a start Jev suggests that's just what the start row would
- *  do is left out of the suggestions (Quick.tsx), its likelihood shown on the start row. */
+/** Whether two starts start the same: a start Jev suggests that's just what the box would
+ *  do is left out of the suggestions (useQuickRouting.ts). */
 export function sameStart(a: StartFacts, b: StartFacts): boolean {
   return a.laneId === b.laneId && a.newWorktree === b.newWorktree && a.account === b.account && a.model === b.model && a.effort === b.effort && a.place === b.place;
 }
@@ -497,7 +497,7 @@ export function todoTitle(text: string): string {
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
-/** What the start row leads with when Jev thinks a session, yours or a teammate's, may already be doing
+/** What the line under the box says when Jev thinks a session, yours or a teammate's, may already be doing
  *  what's typed. */
 export function alreadyOnWords(duplicate: { lane: Pick<Lane, 'callsign'>; session: Pick<Session, 'title' | 'account'> } | null, teammate?: Pick<TeammatePick, 'person' | 'title' | 'repo'> | null): string {
   const yours = duplicate ? `“${duplicate.session.title}” (${duplicate.session.account} · ${duplicate.lane.callsign}) may already be doing this.` : '';
@@ -581,7 +581,7 @@ export function suggestionWords(sg: Suggestion, c: SuggestionContext): { icon: s
   const who = c.account ? `${c.account}${c.onModel}` : 'a session';
   // Why it starts on that account, when it's for a service only some reach.
   const reaches = sg.needs && c.account && sg.needs.accounts.includes(c.account) ? ` ${c.account} is connected to ${sg.needs.name}.` : '';
-  // Said as the start row below says its own start (start.ts), so the two read alike.
+  // Said as the box's Start says its own (start.ts), so the two read alike.
   const why = startDoes({ lane: sg.lane, who, onModel: c.account ? c.onModel : '', place: c.place, newWorktree: tree, prompted: true, terminal: c.terminal, behind: c.behind });
   const title = startTitleWords(sg.lane, tree);
   const where = startWhereWords(sg.lane);

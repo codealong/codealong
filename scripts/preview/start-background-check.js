@@ -1,23 +1,23 @@
 // Checks Background in the quick panel (Quick.tsx, start.ts `startHappens`): every account that
 // starts in the terminal offers it; for an agent with no background service of its own (Codex,
-// OpenCode, Antigravity) the start row says its terminal opens behind your windows, and for
+// OpenCode, Antigravity) Start says its terminal opens behind your windows, and for
 // Claude Code that it runs in the background, a terminal attached later; either way ⌘⏎ asks for
 // the background place, for that start alone (no `keep_start_place`). With nothing typed ⌘⏎
 // starts nothing: the main window opens a new session for its first prompt (newSession.ts). Picking a model then
 // leaves Background picked. The places are the Runs in row under the agent menu's lines (⌘O opens
 // that menu, AgentMenu.tsx `AgentFoot`, and → steps the place then), each saying what it is on
-// hover, and the agent chip says the place; Make default there keeps the one picked as the
+// hover, and the agent chip says the place (on hover, when it's the account's own); Make default there keeps the one picked as the
 // account's start, and says in the panel when config.toml refuses it.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-background-check.js
 // It needs a Claude Code account and one of another agent in config.toml; a missing one is
 // noted and its steps are skipped.
 (function () {
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
-  var why = function () { var el = q('.ca-quick-compose .ca-quick-row-why'); return el ? el.textContent : ''; };
+  var why = function () { return quickBox.does().split('\n')[1] || ''; };
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
   // What the agent chip says of the place.
   var makeDefault = function () { return all('button', placeRow()).filter(function (x) { return x.textContent.trim() === 'Make default'; })[0]; };
-  var placeNow = function () { var p = q('.ca-quick-agent .ca-quick-chip-place'); return p ? p.textContent.trim() : ''; };
+  var placeNow = quickBox.place;
   var titleOf = function (o) { return o.textContent.trim(); };
   // Opens the agent menu with ⌘O, for its place row's options.
   var placeOptions = function () {
@@ -39,7 +39,7 @@
     });
   };
 
-  // Picks an account, then Background, and checks what the start row says and what ⌘⏎ asks for.
+  // Picks an account, then Background, and checks what Start says and what ⌘⏎ asks for.
   var tryAccount = function (account, words) {
     return pickAccount(account.name)
       .then(placeOptions)
@@ -59,7 +59,7 @@
       })
       .then(function () {
         // Nothing typed: nothing starts. The main window opens a new session for its first prompt.
-        check(account.name + ': with nothing typed, the start row says it waits for its first prompt', /, on the first prompt you send from the new session that opens for it\.$/.test(why()), why());
+        check(account.name + ': with nothing typed, Start says it waits for its first prompt', /, on the first prompt you send from the new session that opens for it\.$/.test(why()), why());
         var starts = calls('start_from_quick').length;
         var shows = calls('show_main').length;
         key(window, { key: 'Enter', metaKey: true });
@@ -76,7 +76,7 @@
         return wait(200);
       })
       .then(function () {
-        check(account.name + ': the start row says ' + words, why().indexOf(words) >= 0, why());
+        check(account.name + ': Start says ' + words, why().indexOf(words) >= 0, why());
         note(account.name + ': ' + why());
         var before = calls('start_from_quick').length;
         return wait(200).then(function () {

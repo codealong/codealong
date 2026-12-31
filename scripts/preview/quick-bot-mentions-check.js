@@ -33,7 +33,7 @@
     })
     .then(function () {
       check('Tab completes @release with trailing space', input().value === '@release ', input().value);
-      check('empty @release prompt shows waiting subtitle and does not send on Enter', rows().length === 1 && /Hand to Release captain/.test(rows()[0].textContent) && /Type a message/.test(rows()[0].textContent), rows()[0] && rows()[0].textContent);
+      check('empty @release prompt shows waiting subtitle and does not send on Enter', rows().length === 1 && /Release captain/.test(rows()[0].textContent) && /Type a message/.test(rows()[0].textContent), rows()[0] && rows()[0].textContent);
       key(input(), { key: 'Enter' });
       return wait(150);
     })
@@ -41,7 +41,7 @@
       check('Enter with empty prompt after @release does not send', sent('send_to_bot').length === 0, JSON.stringify(sent('send_to_bot')));
       // 3. Typing prompt after `@release ` and pressing Enter sends stripped body via `send_to_bot`.
       type(input(), '@release ' + BODY);
-      return until(function () { return rows().length === 1 && /Hand to Release captain/.test(rows()[0].textContent) && !/Type a message/.test(rows()[0].textContent); }, 3000, 'Hand to Release captain ready');
+      return until(function () { return rows().length === 1 && /Release captain/.test(rows()[0].textContent) && !/Type a message/.test(rows()[0].textContent); }, 3000, 'the row ready to send');
     })
     .then(function () {
       key(input(), { key: 'Enter' });

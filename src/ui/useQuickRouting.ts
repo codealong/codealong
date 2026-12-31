@@ -1,5 +1,5 @@
 // Jev quick-panel routing controller: debounces `routeQuick` calls, caches answers per open,
-// filters suggestions matching the start row, tracks duplicate-work notes, and logs routing
+// leaves out a start the box would make anyway, tracks duplicate-work notes, and logs routing
 // outcomes (routelog.rs).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -76,7 +76,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   const routes = useRef(new Map<string, Route>());
 
   // Not while it's being said: the words change until the key comes up. On General chat a prompt
-  // starts a chat, with no worktree for Jev to weigh, so it isn't asked and the start row leads.
+  // starts a chat, with no worktree for Jev to weigh, so it isn't asked.
   const routeFor = board?.decisions?.quick_panel && !todo && !talking && !chatting && worthRouting(routePrompt) ? `${current}\n${routePrompt}` : null;
   const [routed, setRouted] = useState<{ for: string; route: Route } | null>(null);
   const [routeError, setRouteError] = useState<{ for: string; message: string } | null>(null);
@@ -145,19 +145,16 @@ export function useQuickRouting(args: QuickRoutingArgs) {
     const c = choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane);
     return (c ? c.makesWorktree : harnessMakesWorktree) && !sg.lane.startsChats && sg.newWorktree;
   };
-  // A start Jev suggests that would start just what the start row does is left out: the start row
-  // says how likely Jev thinks it is, and ⏎ goes to it when that start led. What a suggested
-  // start starts is what `start` makes of it.
-  const startRowFacts: StartFacts | null = startLane ? { laneId: startLane.id, newWorktree: inNewWorktree, account, model: modelNow, effort: effortNow, place: placeNow } : null;
-  const isStartRow = (sg: Suggestion) => {
-    if (sg.kind !== 'start' || !startRowFacts) return false;
+  // A start Jev suggests that would start just what the box's Start does is left out: that one is
+  // in the box already. What a suggested start starts is what `start` makes of it.
+  const boxStart: StartFacts | null = startLane ? { laneId: startLane.id, newWorktree: inNewWorktree, account, model: modelNow, effort: effortNow, place: placeNow } : null;
+  const isBoxStart = (sg: Suggestion) => {
+    if (sg.kind !== 'start' || !boxStart) return false;
     const c = choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane);
-    return sameStart({ laneId: sg.lane.id, newWorktree: startsTree(sg), account: c ? c.account : account, model: c ? c.modelNow : modelNow, effort: c ? c.effortNow : effortNow, place: c ? c.placeNow : placeNow }, startRowFacts);
+    return sameStart({ laneId: sg.lane.id, newWorktree: startsTree(sg), account: c ? c.account : account, model: c ? c.modelNow : modelNow, effort: c ? c.effortNow : effortNow, place: c ? c.placeNow : placeNow }, boxStart);
   };
-  const startRowSuggested = jevSuggested.find((r) => isStartRow(r.s))?.s ?? null;
-  const startLeads = (!!jevSuggested[0] && isStartRow(jevSuggested[0].s)) || (chatting && !todo && worthRouting(routePrompt));
-  const suggested = jevSuggested.filter((r) => !isStartRow(r.s));
-  const lastSuggested = jevLastSuggested.filter((r) => !isStartRow(r.s));
+  const suggested = jevSuggested.filter((r) => !isBoxStart(r.s));
+  const lastSuggested = jevLastSuggested.filter((r) => !isBoxStart(r.s));
 
   // What Jev said beyond where it goes: a session that may already be on it.
   const duplicate = board ? duplicateOf(route, board, machines) : null;
@@ -181,10 +178,10 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   };
 
   /** A suggestion's start as `start` makes it, in a new worktree or not (`startsTree`), so a
-   *  start from the new session's row compares with it. */
+   *  start from the box compares with it. */
   const logged = (c: RouteChoice, sg: Suggestion): RouteChoice => (sg.kind === 'start' ? { ...c, newWorktree: startsTree(sg) } : c);
 
-  /** What a row did, for the routing log: the new session's row is noted as it starts. Its
+  /** What a row did, for the routing log: a start from the box is noted as it starts. Its
    *  menu's items that take what's typed are noted as they run (`rowMenu`). */
   const noteRow = (row: Row, alt: boolean) => {
     if (row.kind === 'suggest') noteDone(logged(routeDone(row.s, alt), row.s), 'suggested');
@@ -217,8 +214,6 @@ export function useQuickRouting(args: QuickRoutingArgs) {
     routing,
     lastRoute,
     startsTree,
-    startRowSuggested,
-    startLeads,
     suggested,
     lastSuggested,
     alreadyOn,

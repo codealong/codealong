@@ -1,7 +1,7 @@
 /* With glass on (src/glass.ts), surfaces fall into three material tiers:
-   1. Live window glass (the title bar, status bar, sidebar, its rail, and the quick panel's foot
-      bar): macOS's NSGlassEffectView sits right behind them, so real chrome controls (toolbar
-      platters, the bar-placement capsule, the frosted search pill, and quick-panel footer chips)
+   1. Live window glass (the title bar, status bar, sidebar, its rail, and the quick panel round its
+      box): macOS's NSGlassEffectView sits right behind them, so real chrome controls (toolbar
+      platters, the bar-placement capsule, and the frosted search pill)
       draw as thin translucent capsules with a hairline edge and a 0.5px top rim — no gradient
       sheen, no resting drop shadows, and no page-level backdrop-filter (which flickers over native
       glass in WebKit). Hovers and selections stay plain flat translucent tints, and anything that
@@ -12,8 +12,7 @@
       in it. A dashboard has no sheet: its cards lie on the glass, each opaque, and its head is
       drawn on it as the title bar is.
 
-   Popups rendered as DOM descendants of glass bars (the project switcher's menu, the quick panel's
-   pickers) sit on opaque --surface-raised and are kept out of the live-glass control rules. */
+   Popups rendered as DOM descendants of glass bars (the project switcher's menu) sit on opaque --surface-raised and are kept out of the live-glass control rules. */
 
 /* ── 1. Hue-free neutral tokens on live window glass ─────────────────────────────────── */
 .is-glass .ca-win-bar,
@@ -21,7 +20,7 @@
 .is-glass .ca-side,
 .is-glass .ca-rail,
 .is-glass .ca-dash-col > .ca-listbar,
-.is-glass .ca-quick-bar,
+.is-glass .ca-quick > :not(.ca-quick-box, .ca-scrim),
 .is-glass .ca-hud {
   --surface-sunken: var(--glass-well);
   --surface-hover: var(--glass-hover);
@@ -38,7 +37,7 @@
 /* ── 2. Toolbar platters & standalone glass pills on live window glass ─────────────────────────
    Related right-side toolbar buttons share a 28px glass platter (.ca-win-bar-group) matching the
    bar-placement capsule, with borderless buttons inside. Standalone buttons (Meetings while a
-   session is hearing) and quick-panel chips use the same thin fill + rim without drop shadows. */
+   session is hearing) use the same thin fill + rim without drop shadows. */
 .is-glass .ca-win-bar-end > .ca-win-bar-group,
 .is-glass .ca-win-bar-end > .ca-segctl {
   align-items: center;
@@ -74,8 +73,7 @@
   box-shadow: var(--shadow-focus);
 }
 
-.is-glass .ca-win-bar-end > .ca-btn,
-.is-glass .ca-quick-bar .ca-quick-chip {
+.is-glass .ca-win-bar-end > .ca-btn {
   border-color: var(--glass-control-line);
   border-radius: var(--radius-pill);
   background: var(--glass-control);
@@ -84,23 +82,13 @@
 .is-glass .ca-win-bar-end > .ca-btn:not(.is-icon) {
   padding: 0 11px;
 }
-.is-glass .ca-quick-bar .ca-quick-chip {
-  padding: 0 10px;
-}
-.is-glass .ca-win-bar-end > .ca-btn:hover:not(:disabled),
-.is-glass .ca-quick-bar .ca-quick-chip:hover:not(:disabled),
-.is-glass .ca-quick-bar .ca-quick-chip[aria-expanded='true'] {
+.is-glass .ca-win-bar-end > .ca-btn:hover:not(:disabled) {
   background: var(--glass-control-hover);
 }
-.is-glass .ca-win-bar-end > .ca-btn:active:not(:disabled),
-.is-glass .ca-quick-bar .ca-quick-chip:active:not(:disabled) {
+.is-glass .ca-win-bar-end > .ca-btn:active:not(:disabled) {
   background: var(--glass-control-active);
 }
-.is-glass .ca-quick-bar .ca-quick-chip:disabled {
-  opacity: 0.55;
-}
-.is-glass .ca-win-bar-end > .ca-btn:focus-visible,
-.is-glass .ca-quick-bar .ca-quick-chip:focus-visible {
+.is-glass .ca-win-bar-end > .ca-btn:focus-visible {
   box-shadow: var(--shadow-focus);
 }
 
@@ -296,22 +284,8 @@
 .is-glass .ca-win {
   background: var(--glass-sunken);
 }
-/* Quick panel (quick.rs `fit_glass`): the foot bar lets macOS's glass through while every other
-   section keeps the card's raised surface and outer corners. */
+/* Quick panel (quick.rs `fit_glass`): the box is a solid card on the glass. Its list is there to be
+   read, so the ground under it is mostly the page's own, with what's behind it a tint. */
 .is-glass .ca-quick {
-  background: transparent;
-}
-.is-glass .ca-quick > :not(.ca-quick-bar, .ca-scrim) {
-  background: var(--surface-raised);
-}
-.is-glass .ca-quick > :first-child {
-  border-top-left-radius: var(--radius-lg);
-  border-top-right-radius: var(--radius-lg);
-}
-.is-glass .ca-quick > :nth-last-child(1 of :not(.ca-scrim)):not(.ca-quick-bar) {
-  border-bottom-left-radius: var(--radius-lg);
-  border-bottom-right-radius: var(--radius-lg);
-}
-.is-glass .ca-quick-bar {
-  background: var(--glass-sunken);
+  background: color-mix(in srgb, var(--ground) 72%, transparent);
 }

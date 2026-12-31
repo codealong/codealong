@@ -45,7 +45,9 @@ ${decls(themed, 'dark').replace(/^/gm, '  ')}
   }
 }
 
-:root[data-theme="dark"] {
+/* .ca-dark: a part of a light page drawn dark (the quick panel's box, incognito). */
+:root[data-theme="dark"],
+.ca-dark {
   color-scheme: dark;
 ${decls(themed, 'dark')}
 }

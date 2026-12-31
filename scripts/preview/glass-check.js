@@ -4,14 +4,13 @@
 // panel are one opaque sheet on it, their heads with no ground or line of their own; what sits on
 // the glass (the title bar, the usage bar, the sidebar) draws its wells, hovers, selections and
 // lines see-through, so they take the glass's tint (styles/glass.css). Controls on live window glass (title bar buttons, the luminous
-// frosted search pill, segmented controls, sidebar active items, quick panel chips, and usage chips
+// frosted search pill, segmented controls, sidebar active items, and usage chips
 // on hover) draw as translucent glass pills with no opaque white boxes or palette-tinted borders,
 // while a dragged usage chip keeps its opaque ground so chips underneath don't bleed through; and
 // nothing draws a blur of its own (WebKit's, stacked on the glass, flickers as the window moves).
-// A dashboard has no sheet: its cards lie on the glass, each opaque. In the quick panel the card draws no ground of its own, which
-// would cover the glass under it, its parts above the bar draw it, the bar is see-through, its
-// chips are translucent glass pills, and in Send to, which has no bar, the part at the foot has
-// the card's corners. On Linux there's no glass to let through, so neither page is see-through
+// A dashboard has no sheet: its cards lie on the glass, each opaque. In the quick panel the box is a
+// solid card, and the ground under it lets only a little of the glass through, as its list is there
+// to be read. On Linux there's no glass to let through, so neither page is see-through
 // anywhere.
 // @fixture-run: PREVIEW_GLASS=1 scripts/preview.sh sessions '' scripts/preview/glass-check.js
 // @fixture-run: PREVIEW_GLASS=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/glass-check.js
@@ -35,6 +34,9 @@
     var c = String(color).trim();
     var hex = c.match(/^#([0-9a-f]{3,8})$/i);
     if (hex) return hex[1].length === 8 ? parseInt(hex[1].slice(6), 16) / 255 : hex[1].length === 4 ? parseInt(hex[1][3] + hex[1][3], 16) / 255 : 1;
+    // color-mix() comes out as color(srgb … / alpha).
+    var mixed = c.match(/^color\([^)]*\/\s*([\d.]+)\)$/);
+    if (mixed) return Number(mixed[1]);
     var m = c.match(/rgba?\(([^)]+)\)/);
     if (m) {
       var p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
@@ -91,38 +93,19 @@
       return;
     }
     if (quick) {
-      var bar = await until(function () { return q('.ca-quick-bar'); }, 20000, 'the quick panel’s bar');
+      var box = await until(function () { return q('.ca-quick-box'); }, 20000, 'the quick panel’s box');
       var card = q('.ca-quick');
+      check('the box is a solid card', alpha(bg(box)) === 1, bg(box));
       if (linux) {
-        check('the bar keeps its ground', alpha(bg(bar)) === 1, bg(bar));
+        check('the panel keeps its ground', alpha(bg(card)) === 1, bg(card));
         return;
       }
       // It says so once the board comes, after the card is drawn.
       await until(function () { return document.documentElement.classList.contains('is-glass'); }, 20000, 'is-glass on the quick panel’s page');
-      check('the bar lets the glass through', alpha(bg(bar)) < 0.5, bg(bar));
-      check('the card draws no ground under it', alpha(bg(card)) === 0, bg(card));
-      var parts = Array.prototype.filter.call(card.children, function (c) { return c !== bar && !c.classList.contains('ca-scrim'); });
-      var clear = parts.filter(function (c) { return alpha(bg(c)) !== 1; });
-      check('each part above the bar draws the card’s ground', parts.length > 0 && clear.length === 0, clear.map(function (c) { return c.className + ' ' + bg(c); }).join(', '));
-      var qchip = bar.querySelector('.ca-quick-chip');
-      check('a chip on the bar is a translucent glass pill', !!qchip && alpha(bg(qchip)) > 0 && alpha(bg(qchip)) < 1 && parseFloat(getComputedStyle(qchip).borderTopLeftRadius) >= 100, qchip ? bg(qchip) + ' r=' + getComputedStyle(qchip).borderTopLeftRadius : 'none');
-      hovers('.is-glass .ca-quick-bar .ca-quick-chip:hover:not(:disabled)', bar, false, 'a chip on the bar stays translucent glass under the pointer');
-      // Send to (⌘F under a prompt) has no bar: the part at the card's foot has its corners.
-      var box = q('.ca-quick-input textarea');
-      type(box, 'Look at why the build fails on main and fix it');
-      for (var i = 0; i < 20 && q('.ca-quick-bar'); i++) {
-        await wait(250);
-        key(box, { key: 'f', metaKey: true });
-      }
-      await wait(300);
-      if (q('.ca-quick-bar')) {
-        // Nothing here it can send to: the bar is taken out as Send to leaves it out.
-        note('Send to didn’t open, with nothing here to send to: the bar is taken out as it leaves it out');
-        q('.ca-quick-bar').remove();
-      }
-      var foot = Array.prototype.filter.call(card.children, function (c) { return !c.classList.contains('ca-scrim'); }).pop();
-      var corners = getComputedStyle(foot);
-      check('in Send to, the part at the card’s foot has its bottom corners', corners.borderBottomLeftRadius === '12px' && corners.borderBottomRightRadius === '12px', foot.className + ' ' + corners.borderBottomLeftRadius + ' ' + corners.borderBottomRightRadius);
+      check('the ground under the list lets a little of the glass through, and no more, as it’s there to be read', alpha(bg(card)) > 0.6 && alpha(bg(card)) < 0.9, bg(card));
+      var over = all('.ca-quick > *').filter(function (c) { return c !== box && !c.classList.contains('ca-scrim') && alpha(bg(c)) > 0; });
+      check('nothing else on it draws a ground of its own', over.length === 0, over.map(function (c) { return c.className + ' ' + bg(c); }).join(', '));
+      check('the box keeps its solid colours while the list has the glass’s', getComputedStyle(box).getPropertyValue('--line').trim() !== getComputedStyle(q('.ca-quick-list')).getPropertyValue('--line').trim());
       return;
     }
     await until(function () { return q('.ca-statusbar .ca-uchip') && q('.ca-side') && q('.ca-listbar') && q('.ca-bay'); }, 20000, 'the status bar, the sidebar, the strip over the list and a group header');

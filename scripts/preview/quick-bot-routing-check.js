@@ -1,6 +1,7 @@
 // Checks Jev's dedicated `bot` decision question combined with `session` picks in the quick panel
-// (route.ts, QuickRows.tsx, useQuickActions.ts): a stand-in bot with no session leads #1 when Jev
-// picks it over standalone, and pressing Enter sends via `send_to_bot`.
+// (route.ts, QuickRows.tsx, useQuickActions.ts): a stand-in bot with no session is first of who could
+// take the prompt when Jev picks it over standalone, ⏎ staying Start's, and ⌘1 sends via
+// `send_to_bot`.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-bot-routing-check.js
 (function () {
   window.__BOTS__ = {};
@@ -45,17 +46,18 @@
     .then(function () { return wait(200); })
     .then(function () {
       type(input(), PROMPT);
-      return until(function () { return rows().some(function (r) { return /Hand to Release captain/.test(r.textContent); }); }, 8000, 'suggested stand-in bot row');
+      return until(function () { return rows().some(function (r) { return /Release captain/.test(r.textContent); }); }, 8000, 'suggested stand-in bot row');
     })
     .then(function () {
       var first = rows()[0];
-      check('Jev bot suggestion leads at #1 for a stand-in bot with combined probability', first && first.classList.contains('is-active') && /Hand to Release captain/.test(first.textContent) && /bot:release/.test(first.textContent) && /77%/.test(first.textContent), first && first.textContent);
-      key(input(), { key: 'Enter' });
+      check('the bot Jev suggests is listed first, with combined probability', first && /Release captain/.test(first.textContent) && /77%/.test(first.textContent), first && first.textContent);
+      check('and ⏎ is Start’s, however likely', quickBox.lit() && !first.classList.contains('is-active'));
+      key(window, { key: '1', code: 'Digit1', metaKey: true });
       return until(function () { return sent('send_to_bot').length > 0; }, 5000, 'send_to_bot called');
     })
     .then(function () {
       var call = sent('send_to_bot')[0];
-      check('Enter on Jev bot suggestion delivers via send_to_bot', call && call.id === 'b-rel' && call.text === PROMPT, JSON.stringify(call));
+      check('⌘1 delivers via send_to_bot', call && call.id === 'b-rel' && call.text === PROMPT, JSON.stringify(call));
       done();
     })
     .catch(function (e) { check('ran', false, String(e)); done(); });

@@ -40,14 +40,14 @@ export function incognitoFor(picks: Picks, device: DeviceView | null, listen: bo
   return { on, onFlip: () => picks.setIncognito(!on) };
 }
 
-/** Bottom-bar toggle that keeps the session about to start apart from your others: its icon alone
- *  while it's off, since most starts leave it so. */
+/** The toggle in the box's foot that keeps the session about to start apart from your others: its
+ *  icon alone, as on it turns the whole box dark and Start says so. */
 export function IncognitoToggle({ on, onFlip, refocus }: { on: boolean; onFlip: () => void; refocus: () => void }) {
   return (
     <div className="ca-quick-pick">
       <button
         type="button"
-        className="ca-quick-chip ca-quick-incognito"
+        className="ca-quick-tool ca-quick-incognito"
         aria-pressed={on}
         aria-label="Incognito"
         title={`${INCOGNITO_WORDS}\nClick to ${on ? 'start it as any other' : 'start it incognito'}`}
@@ -57,8 +57,7 @@ export function IncognitoToggle({ on, onFlip, refocus }: { on: boolean; onFlip: 
           refocus();
         }}
       >
-        <Icon name="spy" size={14} />
-        {on && <span>Incognito</span>}
+        <Icon name="spy" size={15} />
       </button>
     </div>
   );

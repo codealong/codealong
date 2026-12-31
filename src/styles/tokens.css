@@ -332,7 +332,9 @@
   }
 }
 
-:root[data-theme="dark"] {
+/* .ca-dark: a part of a light page drawn dark (the quick panel's box, incognito). */
+:root[data-theme="dark"],
+.ca-dark {
   color-scheme: dark;
   --ground: #0e1011;
   --surface: #15181a;

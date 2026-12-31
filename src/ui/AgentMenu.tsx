@@ -4,7 +4,7 @@
 // and what it runs on: each member of a routing group and what adds one (SettingsDialog.tsx
 // `RoutingPane`), an automation's agent (AgentPromptBox.tsx), and who answers questions about a PR
 // (PrBox.tsx), the last two with Auto and the routing groups over the accounts (`AutoOffer`). The
-// quick panel's start row opens the same sections and rows in a picker of its own, which its keys
+// quick panel's agent chip opens the same sections and rows in a picker of its own, which its keys
 // drive, and a session's box has its own chip (SessionAgent.tsx) with the same lines and rows,
 // what its menu offers going by what can be done with the session, another account being a move.
 //
@@ -265,7 +265,7 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       value={chosen}
       icon={automatic ? 'sparkles' : value ? undefined : icon}
       label={said?.label ?? label}
-      detail={value && !automatic && !a ? 'Not an account that can start here' : automatic && auto?.says ? auto.says : said?.detail || null}
+      detail={value && !automatic && !a ? 'Not an account that can start here' : automatic && auto?.says ? auto.says : [said?.detail, said?.effort].filter(Boolean).join(' · ') || null}
       title={title}
       disabled={disabled}
       placeholder="Account or model"

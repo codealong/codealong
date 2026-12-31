@@ -37,7 +37,7 @@
   var input = function () { return document.querySelector('.ca-quick-input textarea'); };
   var rows = function () { return all('.ca-quick-row'); };
   var found = function () { return rows().filter(function (r) { return r.textContent.indexOf(WORD) >= 0; })[0]; };
-  var projectShown = function () { var b = q('.ca-quick-project'); return b ? b.textContent : ''; };
+  var projectShown = quickBox.project;
 
   say('quick other project check: waiting for the list');
   if (!away) {

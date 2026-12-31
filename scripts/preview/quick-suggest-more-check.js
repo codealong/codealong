@@ -1,13 +1,12 @@
-// Checks what Suggested lists in the quick panel (Quick.tsx, route.ts `suggestions`): up to five
-// rows, the rows left after the likeliest going to more of the sessions Jev weighed; a start Jev
-// suggests that would start just what the start row does left out, the start row saying how
-// likely Jev thinks it is and ⏎ going to it when that start led; a start the start row wouldn't
-// make (a new worktree) kept; and Send to another session… under the suggestions, with ⌘F, the
-// rows below it keeping ⌘ digits in order.
+// Checks what Jev suggests for a prompt in the quick panel (Quick.tsx, route.ts `suggestions`): up
+// to five rows, the rows left after the likeliest going to more of the sessions Jev weighed, under
+// Or send it to; a start Jev suggests that would start just what the box does left out; one the
+// box wouldn't make (a new worktree) kept, apart, under Or; ⏎ Start's either way; and Another
+// session… last of who could take it, with ⌘F, the rows keeping ⌘ digits in order.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-suggest-more-check.js
 // The board needs a worktree that isn't hidden and five sessions in such worktrees.
 (function () {
-  // This runs before the app's script: one worktree is pinned, so the start row starts there,
+  // This runs before the app's script: one worktree is pinned, so the box starts there,
   // and takes new work; five sessions get titles nothing else has. Jev is on, answering that
   // what's typed is new work in that worktree (in a worktree of its own when the prompt says so),
   // with those five sessions weighed.
@@ -82,12 +81,11 @@
   var input = function () { return document.querySelector('.ca-quick-input textarea'); };
   var group = function (name) { return Array.prototype.filter.call(document.querySelectorAll('.ca-quick-group'), function (g) { return g.getAttribute('aria-label') === name; })[0]; };
   var rowsOf = function (g) { return g ? Array.prototype.slice.call(g.querySelectorAll('.ca-quick-row')) : []; };
-  var compose = function () { return document.querySelector('.ca-quick-compose'); };
   var keyOf = function (r) { var k = r.querySelector('.ca-kbds'); return k ? k.textContent.replace(/\s/g, '') : ''; };
   var ask = function (text) {
     type(input(), '');
     type(input(), text);
-    return until(function () { var g = group('Suggested'); return !!g && rowsOf(g).some(function (r) { return /Jev pick 1/.test(r.textContent); }); }, 5000, 'Jev’s suggestions');
+    return until(function () { var g = group('Or send it to'); return !!g && rowsOf(g).some(function (r) { return /Jev pick 1/.test(r.textContent); }); }, 5000, 'Jev’s suggestions');
   };
 
   say('quick suggest more check: waiting for the list');
@@ -95,17 +93,14 @@
     .then(function () { return wait(300); })
     .then(function () { return ask('Please tidy the release notes before Friday'); })
     .then(function () {
-      var rows = rowsOf(group('Suggested'));
-      var sends = rows.filter(function (r) { return /Send to “Jev pick/.test(r.textContent); });
+      var rows = rowsOf(group('Or send it to'));
+      var sends = rows.filter(function (r) { return /^Jev pick/.test(q('.ca-quick-row-title', r).textContent.trim()); });
       check('more of the sessions Jev weighed are suggested, in its order', sends.length === 4 && sends.every(function (r, i) { return r.textContent.indexOf('Jev pick ' + (i + 1)) >= 0; }), rows.map(function (r) { return r.textContent; }).join(' | '));
-      check('the start the start row makes is left out', !rows.some(function (r) { return /^Start in/.test(r.querySelector('.ca-quick-row-title').textContent); }));
-      check('the start row says how likely Jev thinks it is', /72%/.test(compose().textContent), compose().textContent);
-      check('⏎ goes to the start row, the start that led', compose().classList.contains('is-active'));
+      check('the start the box makes is left out', !group('Or'));
+      check('⏎ is Start’s', quickBox.lit() && !q('.ca-quick-list .is-active'));
       var last = rows[rows.length - 1];
-      check('Send to another session… comes under the suggestions, with ⌘F', /Send to another session/.test(last.textContent) && keyOf(last) === '⌘F', last.textContent);
+      check('Another session… comes under the suggestions, with ⌘F', /Another session…/.test(last.textContent) && keyOf(last) === '⌘F', last.textContent);
       check('the suggestions take ⌘1 to ⌘4', sends.map(keyOf).join(' ') === '⌘1 ⌘2 ⌘3 ⌘4', sends.map(keyOf).join(' '));
-      var heading = group('Suggested').querySelector('.ca-quick-glabel').textContent;
-      check('Suggested counts its suggestions', /4/.test(heading) && !/5/.test(heading), heading);
       var before = sent('start_from_quick').length;
       key(window, { key: '1', code: 'Digit1', metaKey: true });
       return wait(300).then(function () {
@@ -115,10 +110,16 @@
     })
     .then(function () { return ask('Please tidy the release notes in a worktree of its own'); })
     .then(function () {
-      var rows = rowsOf(group('Suggested'));
+      var rows = rowsOf(group('Or'));
       var first = rows[0];
-      check('a start the start row wouldn’t make is kept, and leads', !!first && /^Start in a new worktree/.test(first.querySelector('.ca-quick-row-title').textContent) && first.classList.contains('is-active'), first && first.textContent);
-      check('the start row then says no likelihood of its own', !/%/.test(compose().querySelector('.ca-quick-sure').textContent), compose().textContent);
+      check('a start the box wouldn’t make is kept, apart', rows.length === 1 && /^Start in a new worktree/.test(first.querySelector('.ca-quick-row-title').textContent) && /%/.test(first.textContent), first && first.textContent);
+      check('and ⏎ is still Start’s', quickBox.lit());
+      var before = sent('start_from_quick').length;
+      first.click();
+      first.click();
+      return until(function () { return sent('start_from_quick').length > before; }, 3000, 'the start in a new worktree').then(function () {
+        check('picked, it starts there', sent('start_from_quick').pop().spec.worktree === true, JSON.stringify(sent('start_from_quick').pop()));
+      });
     })
     .catch(function (e) { check('ran', false, String(e)); })
     .then(done);

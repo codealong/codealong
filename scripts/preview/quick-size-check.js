@@ -1,8 +1,8 @@
 // Checks that the quick panel keeps one height whatever it lists (useQuickSize.ts): with nothing
 // typed, with a search that finds a few and one that finds nothing, and with a long prompt, which
 // takes its room from the list; that the input grows to its tallest and goes back to one line when
-// emptied and on the next open; that the open says the same height every time; and that the bar's
-// menus open within the card, over the list.
+// emptied and on the next open; that the open says the same height every time; and that the box's
+// menus open under it, within the card, over the list.
 //
 // @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-size-check.js
 (function () {
@@ -34,7 +34,7 @@
           var grown = height(input());
           // Eight lines and its padding, against one line and its padding.
           check('a long prompt grows the input to its tallest', grown > oneLine * 4, JSON.stringify({ oneLine: oneLine, grown: grown }));
-          check('and takes its room from the list', q('.ca-quick-list').getBoundingClientRect().top >= q('.ca-quick-head').getBoundingClientRect().bottom, '');
+          check('and takes its room from the list', q('.ca-quick-list').getBoundingClientRect().top >= q('.ca-quick-box').getBoundingClientRect().bottom, '');
           type(input(), LONG + 'one more');
           return wait(100).then(function () {
             check('a key at its tallest leaves it there', height(input()) === grown, JSON.stringify({ grown: grown, now: height(input()) }));
@@ -55,7 +55,7 @@
             var menu = q('.ca-quick-bar .ca-picker').getBoundingClientRect();
             var box = card().getBoundingClientRect();
             var bar = q('.ca-quick-bar').getBoundingClientRect();
-            check('the agent menu opens over the list, within the card', menu.top >= box.top && menu.bottom <= bar.top, JSON.stringify({ menu: [menu.top, menu.bottom], card: [box.top, box.bottom], bar: bar.top }));
+            check('the agent menu opens over the list, within the card', menu.top >= bar.bottom && menu.bottom <= box.bottom && menu.left >= box.left && menu.right <= box.right, JSON.stringify({ menu: menu, card: box, bar: bar.bottom }));
           });
         });
     })

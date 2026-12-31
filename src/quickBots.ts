@@ -1,12 +1,12 @@
 // Quick-panel bot targets (bots.ts, quick.ts, route.ts): resolving a project's default
 // coordinator bot across this Mac and connected linked Macs by bare id, building the instant
-// `Hand to <Bot>` row (without waiting for the decision model), listing non-archived bots
+// hand-off row (without waiting for the decision model), listing non-archived bots
 // (including stand-in and linked bots) at the top of Send to, and finding stand-in bots in
 // search. Kept free of React so the rules have tests.
 
 import { deviceLabel, replyUnavailable, shortOf } from './devices';
 import { ALL_PROJECTS, CHATS, hasWords, queryWords, titleMarks, type PrRow, type SessionRow, type TodoRow } from './quick';
-import { COMPOSE, type MoreRow, type Row, type SendToRow, type SuggestRow } from './quickRows';
+import { suggestedApart, type MoreRow, type Row, type SendToRow, type SuggestRow } from './quickRows';
 import type { Board, BotItem, DeviceView, DevicesView, Lane, RoutePick, Session } from './types';
 
 /** A bot row in the quick panel: the project's default hand-off target (`handoff`), an `@` mention
@@ -56,7 +56,7 @@ export function botParentRef(bot: Pick<BotItem, 'id'>): string {
   return short ? `@${short}:bot:${bare}` : `bot:${bare}`;
 }
 
-/** Resolves whether `⌘⏎` can start a reporting helper under `bot` (Cases A–D: local+local, same
+/** Resolves whether Start can start a reporting helper under `bot` (Cases A–D: local+local, same
  *  linked Mac, or either one local; skips incompatible 3-machine hops, general chats, todos,
  *  listening, and external app handoffs). */
 export function startUnderTarget(
@@ -70,7 +70,7 @@ export function startUnderTarget(
   return { bot, device: botDevice(bot, devices) };
 }
 
-/** Note prepended to the start row's subtitle when `⌘⏎` starts a reporting helper under `bot`. */
+/** What Start's tooltip says when it starts a reporting helper under `bot`. */
 export function startUnderNote(bot: Pick<BotItem, 'name'>, device: DeviceView | null): string {
   return `Reports back to ${bot.name}${device ? ` on ${deviceLabel(device.name)}` : ''}. `;
 }
@@ -175,7 +175,7 @@ export function botRowWhy(bot: BotItem, session: Session | null, shots = 0): str
   return parts.join(' · ');
 }
 
-/** Builds the instant `Hand to <Bot>` row for a project's default coordinator bot. */
+/** Builds the instant hand-off row for a project's default coordinator bot. */
 export function handOffRow(bot: BotItem, lanes: readonly Lane[], devices: DevicesView | null | undefined, opts: { p?: number; shots?: number } = {}): BotRow {
   return {
     kind: 'bot',
@@ -342,15 +342,15 @@ export function defaultBotName(id: string | null | undefined, bots: readonly Bot
 }
 
 export interface PromptRowsArgs {
+  /** The project's default bot, where what's typed could be handed to it. */
   defaultBot: BotItem | null;
-  promptLike: boolean;
+  /** What's typed is a prompt, not a search. */
+  prompt: boolean;
   improveShots: number;
   suggested: SuggestRow[];
-  asSearch: boolean;
   allLanes: readonly Lane[];
   devices: DevicesView | null | undefined;
   sendToRow: SendToRow[];
-  sendToIn: 'suggested' | 'found' | null;
   ranked: SessionRow[];
   standInBots: BotRow[];
   showAll: boolean;
@@ -360,61 +360,22 @@ export interface PromptRowsArgs {
   foundPrs: PrRow[];
 }
 
-/** Composes the quick panel's prompt/search rows, inserting the project's default bot hand-off row
- *  without waiting for Jev when `defaultBot` is configured and deduplicating if Jev also suggested
- *  that same bot. Returns the ordered rows plus whether the hand-off row should take `⏎` over the
- *  bottom start row. */
-export function composePromptRows(args: PromptRowsArgs): { rows: Row[]; handOffLeads: boolean; handOffKey: string | null } {
-  const { defaultBot, promptLike, improveShots, suggested, asSearch, allLanes, devices, sendToRow, sendToIn, ranked, standInBots, showAll, foundLimit, moreRow, foundTodos, foundPrs } = args;
-  const found: Row[] = [...(showAll ? ranked : ranked.slice(0, foundLimit)), ...standInBots, ...moreRow];
-  if (!defaultBot || !promptLike) {
-    return {
-      rows: [...suggested, ...(sendToIn === 'suggested' ? sendToRow : []), ...found, ...(sendToIn === 'found' ? sendToRow : []), ...foundTodos, ...foundPrs],
-      handOffLeads: false,
-      handOffKey: null,
-    };
-  }
-  const wantBare = bareBotId(defaultBot.id);
-  const sameBot = (r: SuggestRow) =>
-    (r.s.kind === 'bot' && bareBotId(r.s.bot.id) === wantBare) ||
-    (r.s.kind === 'send' && !!r.s.session.bot?.current && bareBotId(r.s.session.bot.id) === wantBare);
-  const matched = suggested.find(sameBot);
-  const restSuggested = matched ? suggested.filter((r) => !sameBot(r)) : suggested;
-  const handOff = handOffRow(defaultBot, allLanes, devices, { p: matched?.s.p, shots: improveShots });
-  // Decide whether another session or bot leads from the original top suggestion before dedup,
-  // so when Jev ranks the default bot #1 ahead of a runner-up the default bot keeps ⏎.
-  const top = suggested[0];
-  const otherSessionLeads = !asSearch && !!top && !sameBot(top) && (top.s.kind === 'send' || top.s.kind === 'open' || top.s.kind === 'bot');
-  const topRows: Row[] = otherSessionLeads
-    ? [...restSuggested, ...(sendToIn === 'suggested' ? sendToRow : []), handOff]
-    : [handOff, ...restSuggested, ...(sendToIn === 'suggested' ? sendToRow : [])];
-  return {
-    rows: [...topRows, ...found, ...(sendToIn === 'found' ? sendToRow : []), ...foundTodos, ...foundPrs],
-    handOffLeads: !asSearch && !otherSessionLeads,
-    handOffKey: handOff.key,
-  };
-}
-
-/** Resolves the active row key in the quick panel: explicit keyboard/pointer selection first,
- *  then an explicit Runs-in app start (`appLeads`) or leading native start row (`COMPOSE`), then
- *  the first search match (never falling back to `handOffKey` on an empty search), else `keys[0]`. */
-export function quickActiveKey(args: {
-  activeKey: string | null;
-  keys: readonly string[];
-  asSearch: boolean;
-  inSendTo: boolean;
-  handOffKey: string | null;
-  handOffLeads: boolean;
-  startLeads: boolean;
-  appLeads: boolean;
-}): string {
-  const { activeKey, keys, asSearch, inSendTo, handOffKey, handOffLeads, startLeads, appLeads } = args;
-  if (activeKey && keys.includes(activeKey)) return activeKey;
-  if (!inSendTo && (appLeads || (!handOffLeads && startLeads))) return COMPOSE;
-  if (asSearch && !inSendTo) {
-    return keys.find((k) => k !== 'sendto' && k !== COMPOSE && k !== handOffKey) ?? keys.find((k) => k !== handOffKey) ?? keys[0];
-  }
-  return keys[0];
+/** The rows under what's typed. A prompt's are who else it could go to, then what the search found
+ *  for its words, then what else could be done with it; a search's are what it found, then the
+ *  rest. The project's default bot is there without waiting for Jev, first unless Jev likes another
+ *  bot or session better, and once however Jev suggests it. */
+export function composePromptRows(args: PromptRowsArgs): Row[] {
+  const { defaultBot, prompt, improveShots, suggested, allLanes, devices, sendToRow, ranked, standInBots, showAll, foundLimit, moreRow, foundTodos, foundPrs } = args;
+  const listed = showAll ? ranked : ranked.slice(0, foundLimit);
+  const { likely, sends, otherwise } = suggestedApart(suggested, prompt, new Set(listed.map((r) => r.session.key)));
+  const wantBare = defaultBot && bareBotId(defaultBot.id);
+  const itsBot = (r: SuggestRow) => (r.s.kind === 'bot' && bareBotId(r.s.bot.id) === wantBare) || (r.s.kind === 'send' && !!r.s.session.bot?.current && bareBotId(r.s.session.bot.id) === wantBare);
+  const handOff = defaultBot ? [handOffRow(defaultBot, allLanes, devices, { p: sends.find(itsBot)?.s.p, shots: improveShots })] : [];
+  const others = defaultBot ? sends.filter((r) => !itsBot(r)) : sends;
+  const other = !!sends[0] && !itsBot(sends[0]);
+  const alternatives: Row[] = [...(other ? [...others, ...handOff] : [...handOff, ...others]), ...sendToRow];
+  const found: Row[] = [...listed, ...standInBots, ...moreRow, ...foundTodos, ...foundPrs];
+  return prompt ? [...alternatives, ...found, ...otherwise] : [...found, ...likely, ...alternatives, ...otherwise];
 }
 
 /** Filters out sessions that belong to bots already listed in Send to's top Bots group so the same
@@ -425,5 +386,3 @@ export function withoutListedBotSessions(list: { rows: SessionRow[]; count: numb
   const rows = list.rows.filter((r) => !(r.session.bot?.current && shown.has(bareBotId(r.session.bot.id))));
   return { rows, count: Math.max(rows.length, list.count - (list.rows.length - rows.length)) };
 }
-
-

@@ -1,5 +1,5 @@
-// The quick panel ready to start a todo whose primary session is running: the start row leads
-// with that session, and the todo's strip names it, as a flag that shows it.
+// The quick panel ready to start a todo whose primary session is running: the line under the
+// box leads with that session, and the todo's strip names it, as a flag that shows it.
 //
 // @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh quick '' scripts/preview/quick-todo-primary-check.js
 //
@@ -20,9 +20,8 @@ until(function () {
     if (!primary || !primary.live || primary.archived) return stopped('the sample todo’s primary session isn’t running on this board');
     window.__quickOpen({ todo: 't-sample1' }, board);
     return wait(300).then(function () {
-      var why = q('.ca-quick-compose .ca-quick-row-why');
-      var text = why ? why.textContent : '';
-      check('the start row leads with the running primary session', text.indexOf('“' + primary.title + '” (' + primary.account) === 0, text.slice(0, 120));
+      var text = quickBox.said();
+      check('the line under the box leads with the running primary session', text.indexOf('“' + primary.title + '” (' + primary.account) === 0, text.slice(0, 120));
       check('it says the new session works alongside it', text.indexOf('primary session and is running: this one would work alongside it.') > 0, text.slice(0, 160));
       var flag = q('.ca-quick-todo-primary');
       check('the todo’s strip names it', !!flag && flag.textContent.indexOf(primary.title) >= 0, flag ? flag.textContent : 'no flag');

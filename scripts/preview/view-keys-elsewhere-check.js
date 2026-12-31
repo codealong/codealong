@@ -30,7 +30,7 @@
 
   if (window.__CODEALONG_QUICK__) {
     var input = function () { return q('.ca-quick-input textarea'); };
-    var picker = function () { return !!q('[data-picker-trigger][aria-expanded="true"]'); };
+    var picker = function () { return !!q('.ca-picker'); };
     say('view keys elsewhere: waiting for the quick panel');
     until(function () { return calls('quick_ready').length > 0 && !!input(); }, 30000, 'the quick panel')
       .then(function () {

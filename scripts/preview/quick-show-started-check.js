@@ -12,7 +12,7 @@
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
   var switchRow = function () { return q('.ca-quick-agent .ca-picker-foot-show'); };
-  var placeNow = function () { var p = q('.ca-quick-agent .ca-quick-chip-place'); return p ? p.textContent.trim() : ''; };
+  var placeNow = quickBox.place;
   var box = function () { return q('.ca-quick-input textarea'); };
   var filter = function () { return q('.ca-quick-agent .ca-picker-filter'); };
 

@@ -49,8 +49,7 @@ default. The choice is saved as `icon` in the project's `[[projects]]` table and
 as soon as the file is saved.
 
 By default, a project whose repos belong to one GitHub organization shows that
-organization's avatar in the switcher button and dropdown, the quick panel's project button and
-menu, and the All projects badges (fetched through `gh api users/<owner>`, cached locally for a
+organization's avatar in the switcher button and dropdown, the quick panel's repo chip and project menu, and the All projects badges (fetched through `gh api users/<owner>`, cached locally for a
 day under `org-avatars/` in Codealong's cache folder and fetched again with ⌘R; personal accounts,
 multi-org projects and Elsewhere keep the folder icon in menus and Codealong's logo in the switcher
 button, as All projects does). Under All projects the avatar also takes the folder's or book's place
@@ -3875,11 +3874,10 @@ nothing of the wallpaper is behind what you read there. What
 sits on the glass (a field, a button's well, a selected or hovered row in the sidebar, a keycap, a
 line) is a shade of whatever is behind it rather than a gray of its own, as macOS's own sidebars
 draw it, so it suits whatever color the wallpaper gives the glass. The title bar's buttons, the
-bar-placement capsule, the search pill and the quick panel's footer chips sit on thin glass
-platters, as macOS 26's toolbars have them; the usage bar's chips
+bar-placement capsule and the search pill sit on thin glass platters, as macOS 26's toolbars have them; the usage bar's chips
 and buttons stay flat, with a see-through tint on hover; and secondary text and usage meters are a see-through black or white rather
-than a gray, so they keep their contrast over any wallpaper. The quick panel's bar, along its foot, shows the glass too,
-while the rest of the panel keeps its ground. The floating bar sits on macOS's glass too,
+than a gray, so they keep their contrast over any wallpaper. The quick panel's box is a solid card, and
+the ground its list is on lets only a little of what's behind it through, as a tint. The floating bar sits on macOS's glass too,
 under a light tint. Docked in the notch, the bar stays black, so it still reads as part of the
 screen, and the other windows that float are as they were.
 A window in full screen has no glass, as there's nothing behind it to show but black: it looks as it
@@ -4183,8 +4181,27 @@ before it's done stops the sign-in there, and one left waiting stops after 15 mi
 of the title bar (which says the panel's shortcut) or its +, the inspector, or a worktree's or
 session's right-click menu in Codealong*
 
-One input, and below it what you can do next: it finds and starts, and answering is the waiting
-window's (below). With nothing typed it lists what waits on you in `[queue] order` (Settings ›
+A box to write in, which is a new session's, and under it what else you can do: the panel finds and
+starts, and answering is the waiting window's (below). At the foot of the box is where the session
+starts (the repo, the worktree, and with other machines linked the machine), then what runs it (the
+agent, and whether it's [incognito](#incognito-sessions)), and **Start**; each opens its menu over the list. It's one line
+whatever it says: with long names the effort is left out first, then the model, both in the chip's
+tooltip, and last the names are cut. What needs saying of the start goes on a line under the box: why it can't start, a
+session that may be on it already, the skill it runs. The rest is Start's tooltip.
+
+What ⏎ does goes by what you've typed, and by nothing else: suggestions that come in never change it.
+**Start** is filled while ⏎ is its own, and says ⌘⏎, which always starts, while a row has ⏎.
+
+- **A prompt**, four words or more, or something attached: ⏎ starts it. Under the box, *Or send it
+  to* lists who else could take it: the project's default bot, the sessions the decision model
+  suggests, and *Another bot or session…* (⌘F), each done with its key or a click.
+- **A prompt in a project with a default bot** (`default_bot`, Settings › Projects) starts under the
+  bot: Start says *Start under* with the bot's face, and the session reports back to it when its turn
+  ends. The caret beside it has *On its own*, for that one start.
+- **A search**, three words or fewer: ⏎ opens the first thing found, or starts it when nothing is.
+- **Nothing typed**: ⏎ does the first row.
+
+With nothing typed it lists what waits on you in `[queue] order` (Settings ›
 Queue): under Ahead of the rest, any session moved to the top, that paged you, on urgent work or Loud
 (*What goes ahead of the rest*), then by default the sessions that need you, the PRs
 waiting on your review under Review requested, your own PRs ready to merge under Ready to merge
@@ -4214,8 +4231,8 @@ shows its session the same way, or, when it has none, gets a session ready to st
 prompt, its worktree, linked to it); on a PR it shows the PR in Codealong, and ⌥⏎ opens it on
 GitHub; the PR's right-click menu copies its link. ⏎ or ⇥ on a PR under Review requested or Ready to
 merge opens it in the waiting window, and ⇥ on a session answers it there; the panel puts itself
-away. The last row starts a new session with what you typed as its prompt. ⏎ does the selected row,
-⌘⏎ always starts (⌥⌘⏎ shows it as it starts, or doesn't, the other way from [Show it as it
+away. ↓ goes from Start to
+the rows and ↑ back, and ⏎ does the row they're on; ⌘⏎ always starts (⌥⌘⏎ shows it as it starts, or doesn't, the other way from [Show it as it
 starts](#showing-it-as-it-starts)), ⌥⏎ shows a todo or a PR under Review requested or Ready to merge in Codealong,
 ⌘1 to ⌘9 do a row, Escape closes. Each
 open starts empty, so ⏎ goes to what needs you; ↑ brings back what you'd typed before closing, with
@@ -4229,16 +4246,16 @@ panel's shortcut, opens the panel again as you left it, the caret where it was; 
 or the chip's × puts it away, and ↑ brings it back later as any draft. An open that brings a prompt
 of its own (a todo's, one Codealong writes for you) takes the box, what you'd written going to ↑;
 ⌘N and New session open it again as it was. The panel keeps one size whatever it lists (smaller only on a screen too short
-for it): the list scrolls within it, the row that starts a new session stays above the bar, and the
-bar's menus open over the list. A click does a row
+for it): the list scrolls within it, and the box's menus open over the list. A click does a row
 only when you moved the pointer onto it: one the list moved under a pointer that stayed put (as
-suggestions and what was said come in) is selected by the click, and a second click does it. A
-project picker (⌘P) narrows everything to one project, or to General chat (*Chats*), but for a
+suggestions and what was said come in) is selected by the click, and a second click does it. The
+project menu (⌘P, or from the foot of the repo menu) narrows everything to one project, which the
+list's first heading then says (*in Northwind*; a click there changes it), or to General chat (*Chats*), but for a
 search: the sessions it finds in other projects come after the project's own, as if they were eight times older, each saying its
 project before its worktree. A search finds the sessions on your other machines too (Settings ›
 Devices), as the main window lists them, by what was said in them as well (each machine searching
 its own), each row with its machine's badge: they come after the same match on the machine the
-panel would start a session on (the machine picker at the bottom), as if four times older. One
+panel would start a session on (the box's machine), as if four times older. One
 opens where it lives only on its own machine, so ⏎ and ⌥⏎ both show it in Codealong, and ⇥ answers
 it in the waiting window while that lists the machine's sessions (connected, with `[devices]
 in_bar` on), else shows it in Codealong too. Send to lists this machine's sessions only.
@@ -4246,14 +4263,12 @@ in_bar` on), else shows it in Codealong too. Send to lists this machine's sessio
 panel on General chat (below), so what you type starts a chat of its own, in a folder of its own
 among Codealong's chats, rather than in a worktree; it finds sessions as ⌥⌘/ does, and the picker
 (⌘T) still goes to a repo. It's on General chat for that open alone: the next opens on the project
-you were on. Pressed with the panel up on a project, it goes to General chat, its project picker
-closed if it was open, and pressed there it puts the panel away. With voice on, ⌥⌘= (`[shortcuts] listen`) opens it set
+you were on. Pressed with the panel up on a project, it goes to General chat, its project menu closed if it was open, and pressed there it puts the panel away. With voice on, ⌥⌘= (`[shortcuts] listen`) opens it set
 to listen to a meeting instead (*Voice*, Listen now). The shortcuts are yours to change in
 Settings › General; Settings names shortcuts macOS and common launchers already use.
 
-A prompt (a few words, not a word or two of a search) can go to any session, not only one Jev
-suggests: Send to another session…, the row under Jev's suggestions (at the end of Sessions with
-suggestions off), or ⌘F, empties the box to find the session it goes to, and what you wrote waits under it, as written. With nothing typed there
+A prompt (a few words, not a word or two of a search) can go to any bot or session, not only one Jev
+suggests: Another bot or session…, last under *Or send it to*, or ⌘F, empties the box to find the session it goes to, and what you wrote waits under it, as written. With nothing typed there
 it lists every session in the project, the ones Jev weighed first, in its order and with how likely
 each is, then the rest, the one you last prompted first, so the list holds still while agents work;
 words typed there find sessions as a search does, by what was said in them too, Jev's first.
@@ -4264,8 +4279,8 @@ shown in Codealong to answer there instead, and one that isn't running goes on w
 row's tooltip says. ⌥⏎ shows the session in Codealong instead, keeping your prompt (one waiting on
 you opens where it lives), ⇥ answers it in the waiting window, and its right-click menu sends the
 prompt too. Escape, ⌫ in the empty box, ⌘F again or a click on the
-prompt puts the prompt back in the box. The new session's row and the bar under it, which only set
-up a new session, are put away meanwhile.
+prompt puts the prompt back in the box. The box's foot, which only sets up a new session, is put away
+meanwhile.
 
 Some buttons have an agent do something for Codealong: Get the iPhone app and Sync projects in
 Settings › Devices, Install a command line that isn't on this machine in Settings › Accounts, and
@@ -4281,28 +4296,26 @@ dialog.
 
 Once you pause typing, the project's decision model (TypeSafe's Jev unless you chose another: see
 *Decision models*; All projects is `[decisions] default`'s) reads what you wrote against the project's sessions and
-worktrees and the panel leads with up to five suggestions, each with how likely it is: send it to a
-session that's already going, start new work in a repo (a new worktree when it's a change of its own)
-or, for a question that needs none of your repos, in a chat of its own, open a session, or keep it
-as a todo. What you typed goes to the model as two copies at once and the first answer is taken, so a slow
-one isn't waited for; both count in Settings › Decisions' usage, and what has images in it goes once. New work in a repo starts where the start row at the foot would start it with that repo
-picked, so for the repo the panel already has, it is the start row. It starts in another worktree
+worktrees and the panel lists up to five suggestions, each with how likely it is. Under *Or send it
+to* are the bots and sessions that could take it, with one that waits on your answer; under *Or*, after them,
+what else could be done with it: start it somewhere the box isn't set to (another repo, a new
+worktree when it's a change of its own, or, for a question that needs none of your repos, a chat of its
+own), or keep it as a todo. They're there to pick, with ⌘ and a number or a click: ⏎ starts what's in the
+box however likely one is. What you typed goes to the model as two copies at once and the first answer is taken, so a slow
+one isn't waited for; both count in Settings › Decisions' usage, and what has images in it goes once. New work in a repo starts where the box would start it with that repo
+picked, so for the repo the box already has, it's what Start does, and isn't listed. It starts in another worktree
 only when Jev is sure (75% or more) the work belongs with the work under way there: a PR that's
 open, or changes not yet landed, in a worktree other than the main checkout. The rest of the repo is
 then the next row, when it's likely too. A todo is linked to that worktree, else to the repo's main
 checkout (Codealong's chats for a question that needs no repo), whether Jev suggests it or you save
-one from a start's menu. A session's title, or a few words of it, typed to find it is a search, and opens it. A
-few words that could be a search for a session or a message to it get both rows, the likelier
-first, so Open is one ↓ from Send to, and the other way round. For a search, Send to another
-session sits under the sessions found, and a search that fits none of the sessions Jev weighed (a
-PR's number, an older session) suggests nothing, so ⏎ opens what the search found. The rows the likeliest leave go to more of
-the sessions it weighed, in its order, while each is at least 5% likely to be the one meant. ⏎
-does the first. A start that would start just
-what the new session's row at the foot does (the same worktree, account, model, effort and place)
-isn't listed again: that row says how likely Jev thinks it is, and ⏎ starts it when it's the
-likeliest. Jev never changes the bar's menus; they stay as you set them. The same call says whether
-a running session may already be doing it (start rows say so, and sending to it is offered) or a
-teammate's may, by its title, repo and branch, as far as they share it (start rows say so, and
+one from a start's menu. For a search, the sessions Jev takes it to mean that the words didn't find are
+listed under Suggested, below what they did, and who could take it as a prompt below those; a search
+that fits none of the sessions Jev weighed (a PR's number, an older session) suggests nothing. The rows the likeliest leave go to more of
+the sessions it weighed, in its order, while each is at least 5% likely to be the one meant. A start that would start just
+what the box's does (the same worktree, account, model, effort and place) isn't listed. Jev never
+changes the box's settings; they stay as you set them. The same call says whether
+a running session may already be doing it (the line under the box says so, and sending to it is offered) or a
+teammate's may, by its title, repo and branch, as far as they share it (that line says so, and
 looking at it is offered; *Check for overlapping work*), and
 puts the sessions it thinks you mean first among the search results and in Send to, which lists
 every one it weighed (up to 20), not only the ones it suggests. A session that's running leads one that isn't when Jev finds them close (a
@@ -4319,9 +4332,9 @@ your linked devices act on its sessions (Settings › Devices there), and otherw
 Codealong, as it does one waiting on you. New work Jev suggests still starts on this machine. They're read from what
 each machine last sent, so asking waits on none of them, and they add about a thousand tokens to a
 request at most. Your phone's panel weighs the sessions of the machine it asks.
-Suggested is there from the moment what you type goes to Jev (a few words, not a word or two of a
-search), saying it's working until Jev answers. At the next key the last answer's suggestions stay
-where they were, dimmed and without keys, doing nothing until Jev answers again, and the group only
+*Or send it to* is there from the moment a prompt goes to Jev, saying it's working out who could take
+it until Jev answers. At the next key the last answer's suggestions stay
+where they were, dimmed and without keys, doing nothing until Jev answers again, and *Or send it to* only
 grows while you type, so the rows under it hold still. With `[routing] prompt` (Settings › Routing,
 Routing instructions) or a project's own (Routing instructions in its Edit form in Settings ›
 Projects, `routing_prompt`: added after Routing's, and first where both apply, for new work in that
@@ -4477,7 +4490,7 @@ app thread.
 
 ### New session
 
-**New session**, the panel's last row: pick the repo (⌘T) and the worktree in it (⌘B). It starts
+At the foot of the panel's box, pick the repo (⌘T) and the worktree in it (⌘B). A session starts
 at whatever's selected in Codealong: a worktree, a session's, a PR's, or for a PR with none here
 its repo's main checkout; with nothing selected, the repo of a pinned worktree, else the latest.
 Picking another project (⌘P) moves it to that project's first repo, as its repo menu lists them,
@@ -4497,8 +4510,8 @@ makes one, below), the reusable ones ready for new work and the ones you pinned;
 work under way and the rest, each kept for the one piece of work it was made for, fold away
 under *N more*, which opens on a click or ⏎ and while what you type matches one of them. Then
 pick the account and model in one menu (⌘L; *The agent menu*, below), and where it runs, a row under
-the effort (⌘O opens the same menu where there's more than one place to run; the chip says the place
-after the account and model, and each place says what it is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
+the effort (⌘O opens the same menu where there's more than one place to run; the chip says the
+place after the account and model when it isn't the account's own, its tooltip whichever it is, and each place says what it is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
 › Accounts, *New sessions start in*; with none set, In Codealong for Claude Code, Codex, OpenCode
 and Antigravity, or the next place where the account's adapter isn't installed, and a terminal for
 Cursor), which the quick
@@ -4659,7 +4672,7 @@ main window comes forward on Sessions instead, its panel saying the new session 
 above, and the session takes its place once the board lists it, selected, with the cursor in its
 box. Picking another row meanwhile leaves the session in the list, so it never takes the panel from
 what you went on to. A start that fails says why there, with what you wrote in the box to send
-again. ⌥⌘⏎, or ⌥⏎ on the start row, does the other for one start. It's `[sessions] show_started` in
+again. ⌥⌘⏎, or Start clicked with ⌥ held, does the other for one start. It's `[sessions] show_started` in
 config.toml, off until you turn it on.
 
 #### Environment variables
@@ -4955,8 +4968,9 @@ no server it reads the files and asks the provider itself.
 
 #### Incognito sessions
 
-A session you want kept to itself starts incognito: the hat and glasses at the bottom of the quick
-panel, on for that one start, or `codealong start --incognito`. It and your other sessions are
+A session you want kept to itself starts incognito: the hat and glasses in the quick
+panel's box, on for that one start (the box turns dark, Start says so, and what you type is
+suggested to nobody), or `codealong start --incognito`. It and your other sessions are
 kept from each other, both ways:
 
 - **Its helpers are in it with it.** What an incognito session starts (`codealong start`, with
@@ -5042,7 +5056,7 @@ making a folder of a name only half typed. The folder itself is offered as a pro
 named after it (or the project of that name), and in the project the panel is on. Picking one
 makes the folder when it isn't there (the one it goes in must be), adds it to that project's
 `folders` in config.toml, and picks it once the board has it, which takes a moment: the chip says
-it's being added, and the start row waits for it. A folder a worktree is or is in picks that
+it's being added, and Start waits for it. A folder a worktree is or is in picks that
 worktree, and one a project lists already stays in it. A repo whose folder a project lists is that
 project's, whatever its remote matches, so a new project's repo stays in it once it has a remote.
 Nothing is listed as you type in Documents, Desktop, Downloads or Library, which macOS asks about
@@ -5134,7 +5148,7 @@ panel that lists the skills of the project's repos (their `.claude/skills`, `.cl
 the name. A repo's skill picks where the session starts, its repo, in a worktree chosen as new
 work's is, with the rest of the line as its prompt, and the skill is written for the agent. A skill several
 repos have is a row for each. Only accounts whose agent reads that skill's folder are offered, and
-the start row says which are left out. An account's own skill is one row, which names the accounts
+the line under the box says which are left out. An account's own skill is one row, which names the accounts
 that have it; the session starts where the panel is set to, on one of them. In a session's reply box
 the list has Codealong's own commands, then the skills of the session's worktree and of its
 account: ↑ ↓ choose, ⇥ finishes the name, Escape puts the list away. There a `/` after a space
@@ -5171,7 +5185,7 @@ reusable only when marked. Its heading in
 Sessions grouped by worktree says Free while it holds no work:
 nothing uncommitted or unlanded, and no agent at work; Landed once its PR merged, and Reusable
 while its work is under way or in review. New work in a repo starts in its reusable worktrees, from
-the quick panel's start row and Jev's suggestions alike: the main worktree when it holds no work,
+the quick panel's box and Jev's suggestions alike: the main worktree when it holds no work,
 else the repo's free or landed ones, else the main worktree. Jev's suggestions join the work under
 way in a worktree only when Jev is sure the work belongs there (see *Suggestions in the quick
 panel*). A new worktree is suggested only in a repo where you often start in one from the quick
@@ -7511,9 +7525,9 @@ does. How long until a limit resets follows its percentage, with a clock once it
 accounts in Settings › Accounts, and turn off one you'd rather not see here.
 
 Click a signed-in account to open the quick panel with that account and its default model
-selected. It opens in the same project and worktree as **Search or prompt…**, with an empty
+selected. It opens in the same project and worktree as the panel's shortcut does, with an empty
 box. If you left a draft folded up, ↑ brings it back. If the account can't start sessions on
-this machine, the start row says why. The choice lasts for this open only.
+this machine, the line under the box says why. The choice lasts for this open only.
 
 The chips are in the order config.toml lists the accounts. Drag one sideways to put it in another
 place: the others make way as it goes, Escape puts it back, and letting go moves its

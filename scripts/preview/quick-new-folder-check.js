@@ -5,7 +5,7 @@
 // one going on from it; a new folder is offered as a project of its own and in the project the
 // panel is on, an existing one to add, one whose parent isn't there is refused, and a worktree's
 // own folder is that worktree. ⏎ adds the first (add_folder, a project of its own), and until the
-// board has it the chip says it's being added and the start row starts nothing; a worktree picked
+// board has it the chip says it's being added and Start starts nothing; a worktree picked
 // before an add's answer comes stays picked, and starts there, and another project picked then
 // drops the add. The disk is fake-tauri.js's:
 // ~/projects with atlas and atlas-web in it.
@@ -105,7 +105,7 @@
     })
     .then(function () {
       var info = q('.ca-quick-error.is-info');
-      check('the start row waits for it', calls('start_from_quick').length === 0, calls('start_from_quick').length + ' starts');
+      check('Start waits for it', calls('start_from_quick').length === 0, calls('start_from_quick').length + ' starts');
       check('and says why', !!info && /Still adding kestrel/.test(info.textContent), info && info.textContent);
       // Another folder added slowly, and a worktree picked before its answer comes.
       window.__ADD_FOLDER_DELAY__ = 1500;
@@ -148,7 +148,7 @@
       return until(function () { return /Adding osprey/.test(chip().title); }, 3000, 'osprey being added');
     })
     .then(function () {
-      q('.ca-quick-project').click();
+      key(window, { key: 'p', code: 'KeyP', metaKey: true });
       return until(function () { return !!named('All projects'); }, 3000, 'the project menu');
     })
     .then(function () {

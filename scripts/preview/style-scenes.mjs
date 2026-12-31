@@ -200,7 +200,7 @@ export function scenes(board) {
     { name: 'quick-route', view: 'quick', route: S + 'route-sample.json', steps: [`await sd.waitFor(() => window.__calls.some((c) => c[0] === 'quick_ready')); await sd.type('.ca-quick-input textarea, .ca-quick textarea', 'fix the retry in send');`] },
     { name: 'quick-start', view: 'quick', route: S + 'route-start-sample.json', todos: all.todos, steps: [`await sd.waitFor(() => window.__calls.some((c) => c[0] === 'quick_ready')); await sd.type('.ca-quick-input textarea, .ca-quick textarea', 'start on the release notes');`] },
     { name: 'quick-agents', view: 'quick', usage: all.usage, steps: [`await sd.waitFor(() => window.__calls.some((c) => c[0] === 'quick_ready') && document.querySelector('.ca-quick-agent .ca-quick-chip:not(:disabled)')); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true, cancelable: true }));`] },
-    { name: 'quick-project', view: 'quick', steps: [`await sd.waitFor(() => window.__calls.some((c) => c[0] === 'quick_ready')); await sd.click('.ca-quick-project');`] },
+    { name: 'quick-project', view: 'quick', steps: [`await sd.waitFor(() => window.__calls.some((c) => c[0] === 'quick_ready')); await sd.click('.ca-quick-pick.is-named .ca-quick-chip'); await sd.click('.ca-picker-foot .ca-linkbtn');`] },
     { name: 'quick-reply', view: 'quick', setup: sampled, steps: [`await sd.waitFor(() => window.__calls.some((c) => c[0] === 'quick_ready')); await sd.waitFor('.ca-quick-row'); const t = document.querySelector('.ca-quick textarea'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));`] },
     { name: 'quick-samples', view: 'quick', ...all },
     { name: 'bar', view: 'bar' },

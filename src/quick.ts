@@ -24,7 +24,7 @@ export { heldSaid, LINUX_TAKEN, shortcutFromKey, shortcutKeys, shortcutLabel, TA
 
 export const ALL_PROJECTS = 'All projects';
 /** What the panel's empty box says, and the box in the main window's title bar that opens it. */
-export const QUICK_PLACEHOLDER = 'Search or prompt…';
+export const QUICK_PLACEHOLDER = 'Start something, or search';
 /** What the box says in Send to, while it finds the session what's typed goes to. */
 export const SEND_TO_PLACEHOLDER = 'Find the session to send this to…';
 /** Codealong's chats, for a question that belongs to none of your repos: the repo menu's pick
@@ -55,10 +55,10 @@ export function projectShownIn(project: string): string {
   return project === CHATS ? 'Elsewhere' : project;
 }
 
-export type RowGroup = 'handoff' | 'suggested' | 'skills' | 'mention' | 'bots' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent';
+export type RowGroup = 'handoff' | 'suggested' | 'likely' | 'otherwise' | 'skills' | 'mention' | 'bots' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent';
 
 /** What the panel's list calls each group of rows, over them. */
-export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Default bot', suggested: 'Suggested', skills: 'Skills', mention: 'Bots', bots: 'Bots', top: 'Ahead of the rest', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
+export const GROUP_WORD: Record<RowGroup, string> = { handoff: 'Or send it to', suggested: 'Or send it to', likely: 'Suggested', otherwise: 'Or', skills: 'Skills', mention: 'Bots', bots: 'Bots', top: 'Ahead of the rest', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
 
 /** Where a session goes in the empty panel's list by its status, as on the floating bar: errors
  *  wait on you like questions do. A helper or a headless run waits there only while it needs
@@ -861,6 +861,17 @@ export function holdsPrompt(text: string, attachments: number): boolean {
   return attachments > 0 || text.trim().split(/\s+/).filter(Boolean).length >= 3;
 }
 
+/** The most words a search is, as people type them here: in two months of what was typed in the panel
+ *  and what was done with it (routelog.rs), nothing this short started a session. */
+const SEARCH_WORDS = 3;
+
+/** Whether what's typed reads as a prompt, which ⏎ starts, rather than a search, whose ⏎ opens
+ *  what's found: more words than a search has, or something attached. It goes by what you typed
+ *  alone, never by Jev's answer, so what ⏎ does doesn't change under your finger as one comes. */
+export function readsAsPrompt(text: string, attachments: number): boolean {
+  return attachments > 0 || text.trim().split(/\s+/).filter(Boolean).length > SEARCH_WORDS;
+}
+
 /** What the folded panel's chip says of the prompt it holds (Quick.tsx `QuickFold`): its first
  *  line, or what's attached when nothing's written. */
 export function foldedWords(text: string, attachments: number): string {
@@ -869,7 +880,7 @@ export function foldedWords(text: string, attachments: number): string {
   return attachments === 1 ? 'An attachment' : `${attachments} attachments`;
 }
 
-/** The start row's title: where it starts, as Jev's start suggestions say theirs (start.ts
+/** The title of Start's tooltip: where it starts, as Jev's start suggestions say theirs (start.ts
  *  `startTitleWords`, null before there's a worktree), and the todos it's for. */
 export function startTitle(todos: number, where: string | null): string {
   const title = where ?? 'Start a new session';
@@ -877,7 +888,7 @@ export function startTitle(todos: number, where: string | null): string {
   return todos === 1 ? `${title} for this todo` : title;
 }
 
-/** What the start row says first when a todo it's for has a primary session that's running
+/** What the line under the box says when a todo it's for has a primary session that's running
  *  (todos.ts `primaryHolds`): the new session would work alongside it, not in its place. */
 export function primaryRunningWords(held: { todo: Pick<Todo, 'title'>; at: { lane: Pick<Lane, 'callsign'>; session: Pick<Session, 'title' | 'account'> } }[], todos: number): string {
   const [first] = held;
@@ -888,12 +899,12 @@ export function primaryRunningWords(held: { todo: Pick<Todo, 'title'>; at: { lan
   return `${who} is ${whose} primary session and is running: this one would work alongside it. `;
 }
 
-/** What the start row adds about the files attached to the prompt. */
+/** What Start's tooltip adds about the files attached to the prompt. */
 export function attachmentsNote(count: number): string {
   return ` ${count === 1 ? 'The attachment goes' : 'Attachments go'} as ${count === 1 ? 'a file path' : 'file paths'} the agent opens.`;
 }
 
-/** What the start row adds when a session for todos starts on another Mac: the todos are this
+/** What the line under the box adds when a session for todos starts on another Mac: the todos are this
  *  Mac's, so the session isn't linked to them. */
 export function todosStayNote(count: number): string {
   return ` Todos are this machine’s, so ${count > 1 ? 'they aren’t' : 'it isn’t'} linked to the session.`;

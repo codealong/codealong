@@ -104,12 +104,12 @@ function doSuggestion(sg: Suggestion, alt: boolean, acts: SuggestionActs) {
   else acts.saveTodo(sg.lane);
 }
 
-/** Helper fields added to `StartSpec` when the bottom start row starts under a coordinator bot. */
+/** Helper fields added to `StartSpec` when the box's Start starts under a coordinator bot. */
 function startUnderFields(over: unknown, startUnder: BotItem | null): Partial<StartSpec> {
   return !over && startUnder ? { from: botParentRef(startUnder), helper: true, report: true } : {};
 }
 
-/** Whether the bottom start row opted into a user-confirmed bot boundary override. */
+/** Whether the box's Start opted into a user-confirmed bot boundary override. */
 function underBoundaryAllowed(over: unknown, startUnder: BotItem | null, allowUnderBoundary: boolean | undefined): boolean {
   return !over && !!startUnder && !!allowUnderBoundary;
 }

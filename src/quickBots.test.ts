@@ -11,7 +11,6 @@ import {
   defaultBotProfiles,
   findStandInBots,
   projectDefaultBot,
-  quickActiveKey,
   sendBotTargets,
   startUnderNote,
   startUnderTarget,
@@ -143,78 +142,30 @@ describe('quickBots', () => {
     expect(botRowWhy(bot(), null)).toContain('Starts a session out of sight');
   });
 
-  it('leads with Hand to <Bot> immediately, deduplicates Jev picking the same bot, and yields to another matched session or search', () => {
+  it('offers the default bot at once, first and only once however Jev suggests it, unless Jev likes another better', () => {
     const coord = bot({ id: 'b-coord', slug: 'coord', name: 'Coordinator', session: 'claude:a:bot' });
     const botSess = session({ key: 'claude:a:bot', bot: { id: 'b-coord', slug: 'coord', name: 'Coordinator', n: 1, current: true } as Session['bot'] });
     const otherSess = session({ key: 'claude:a:other', title: 'Lock screen notifications' });
     const l = lane({ sessions: [botSess, otherSess] });
-    const base = {
-      defaultBot: coord,
-      promptLike: true,
-      improveShots: 0,
-      asSearch: false,
-      allLanes: [l],
-      devices: null,
-      sendToRow: [],
-      sendToIn: null as 'suggested' | 'found' | null,
-      ranked: [],
-      standInBots: [],
-      showAll: false,
-      foundLimit: 6,
-      moreRow: [],
-      foundTodos: [],
-      foundPrs: [],
-    };
+    const foundRow = { kind: 'session' as const, key: 'claude:a:found', group: 'found' as const, lane: l, session: session({ key: 'claude:a:found' }), marks: [] };
+    const base = { defaultBot: coord, prompt: true, improveShots: 0, allLanes: [l], devices: null, sendToRow: [], ranked: [foundRow], standInBots: [], showAll: false, foundLimit: 6, moreRow: [], foundTodos: [], foundPrs: [] };
+    const suggest = (sess: Session, p: number): SuggestRow => ({ kind: 'suggest', key: `send:${sess.key}`, group: 'suggested', s: { kind: 'send', key: `send:${sess.key}`, lane: l, session: sess, p } });
+    const keys = (over: Partial<Parameters<typeof composePromptRows>[0]>) => composePromptRows({ ...base, suggested: [], ...over }).map((r) => r.key);
 
-    // Before Jev answers: Hand to Coordinator leads for Enter.
-    const immediate = composePromptRows({ ...base, suggested: [] });
-    expect(immediate.handOffLeads).toBe(true);
-    expect(immediate.rows[0].kind).toBe('bot');
+    // Before Jev answers, over what the prompt's words found.
+    expect(keys({})).toEqual(['bot-handoff:b-coord', 'claude:a:found']);
 
-    // Jev picks the same bot at #1 with a runner-up session behind it: Hand to still leads with
-    // Jev's probability, keeping the runner-up second rather than letting it hijack Enter.
-    const sameBotSuggest: SuggestRow = { kind: 'suggest', key: 'send:claude:a:bot', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:bot', lane: l, session: botSess, p: 0.91 } };
-    const otherSuggest: SuggestRow = { kind: 'suggest', key: 'send:claude:a:other', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:other', lane: l, session: otherSess, p: 0.09 } };
-    const dedup = composePromptRows({ ...base, suggested: [sameBotSuggest, otherSuggest] });
-    expect(dedup.handOffLeads).toBe(true);
-    expect(dedup.rows[0].key).toBe('bot-handoff:b-coord');
-    expect(dedup.rows[0].kind === 'bot' && dedup.rows[0].p).toBe(0.91);
-    expect(dedup.rows[1].key).toBe('send:claude:a:other');
+    // Jev picks the same bot, a runner-up session behind it: one row, with Jev's probability.
+    const dedup = composePromptRows({ ...base, suggested: [suggest(botSess, 0.91), suggest(otherSess, 0.09)] });
+    expect(dedup.map((r) => r.key)).toEqual(['bot-handoff:b-coord', 'send:claude:a:other', 'claude:a:found']);
+    expect(dedup[0].kind === 'bot' && dedup[0].p).toBe(0.91);
 
-    // Jev explicitly matches another session at #1: that session leads, Hand to sits after Suggested.
-    const otherFirst: SuggestRow = { kind: 'suggest', key: 'send:claude:a:other', group: 'suggested', s: { kind: 'send', key: 'send:claude:a:other', lane: l, session: otherSess, p: 0.9 } };
-    const yielded = composePromptRows({ ...base, suggested: [otherFirst] });
-    expect(yielded.handOffLeads).toBe(false);
-    expect(yielded.rows[0].key).toBe('send:claude:a:other');
-    expect(yielded.rows[1].key).toBe('bot-handoff:b-coord');
+    // Jev likes another session better: that one is first.
+    expect(keys({ suggested: [suggest(otherSess, 0.9)] })).toEqual(['send:claude:a:other', 'bot-handoff:b-coord', 'claude:a:found']);
 
-    // Jev says search: Hand to does not hijack Enter, even when search found no rows.
-    const search = composePromptRows({ ...base, suggested: [], asSearch: true });
-    expect(search.handOffLeads).toBe(false);
-    expect(
-      quickActiveKey({
-        activeKey: null,
-        keys: [search.handOffKey!, 'sendto', 'compose'],
-        asSearch: true,
-        inSendTo: false,
-        handOffKey: search.handOffKey,
-        handOffLeads: search.handOffLeads,
-        startLeads: false,
-        appLeads: false,
-      }),
-    ).toBe('sendto');
-    expect(
-      quickActiveKey({
-        activeKey: null,
-        keys: [search.handOffKey!, 'compose'],
-        asSearch: true,
-        inSendTo: false,
-        handOffKey: search.handOffKey,
-        handOffLeads: search.handOffLeads,
-        startLeads: false,
-        appLeads: false,
-      }),
-    ).toBe('compose');
+    // A search's own finds come first, and who else could take it after them.
+    expect(keys({ prompt: false, suggested: [suggest(otherSess, 0.9)] })).toEqual(['claude:a:found', 'send:claude:a:other', 'bot-handoff:b-coord']);
+    expect(keys({ defaultBot: null })).toEqual(['claude:a:found']);
   });
 
   it('lists stand-in and linked bots at the top of Send to and deduplicates their sessions below', () => {
@@ -262,14 +213,12 @@ describe('quickBots', () => {
     const suggestRow: SuggestRow = { kind: 'suggest', key: 'suggest-bot:b-rel', group: 'suggested', s: { kind: 'bot', key: 'suggest-bot:b-rel', bot: standIn, session: null, device: null, p: 0.8 } };
     const composed = composePromptRows({
       defaultBot: null,
-      promptLike: true,
+      prompt: true,
       improveShots: 0,
       suggested: [suggestRow],
-      asSearch: false,
       allLanes: [l],
       devices: null,
       sendToRow: [],
-      sendToIn: null,
       ranked: [],
       standInBots: foundRows,
       showAll: false,
@@ -278,8 +227,7 @@ describe('quickBots', () => {
       foundTodos: [],
       foundPrs: [],
     });
-    expect(composed.rows.map((r) => r.key)).toEqual(['suggest-bot:b-rel', 'bot:b-rel']);
-    expect(new Set(composed.rows.map((r) => r.key)).size).toBe(composed.rows.length);
+    expect(composed.map((r) => r.key)).toEqual(['suggest-bot:b-rel', 'bot:b-rel']);
   });
 
   it('builds Default bot picker options storing bare ids and preserving offline ids', () => {

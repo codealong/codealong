@@ -1,5 +1,6 @@
-// Top header of the quick panel: project picker, auto-growing search/prompt textarea,
-// shortcut hotkey hint, voice dictation button, Send-to prompt banner, and attachment strip.
+// The words of the quick panel's box: the text, which grows as you write, the shortcut's hint while
+// it's empty, the prompt Send to sends, and what's attached. QuickMic, which talks into it, is in
+// the box's foot (QuickBar.tsx).
 
 import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 import { talkTo } from '../api';
@@ -7,28 +8,16 @@ import { filesToAttach, keepFiles } from '../attachInput';
 import { IMPROVE_PLACEHOLDER } from '../improve';
 import { nowPlaceholder, type ListenKept } from '../listening';
 import { keysIn } from '../platform';
-import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER, projectLabel, type QuickDraft } from '../quick';
-import type { PickerKind } from '../quickKeys';
+import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER, type QuickDraft } from '../quick';
 import { errorText } from '../report';
-import type { Attachment, LogoStatus, ProjectIcon as IconSource, Talk } from '../types';
+import type { Attachment, Talk } from '../types';
 import { AttachmentStrip } from './DescriptionEditor';
-import { Picker, type PickerSection } from './Picker';
-import { cx, Icon, Kbd, Mark } from './primitives';
-import { ProjectIcon } from './ProjectSaid';
+import { cx, Icon, Kbd } from './primitives';
 import { Level } from './Said';
 import type { Heard } from './useQuickDictation';
 
 export interface QuickInputProps {
   input: RefObject<HTMLTextAreaElement | null>;
-  picker: PickerKind | null;
-  setPicker: Dispatch<SetStateAction<PickerKind | null>>;
-  togglePicker: (k: PickerKind) => void;
-  refocus: () => void;
-  current: string;
-  projectIcons: ReadonlyMap<string, IconSource>;
-  logoStatus: LogoStatus;
-  projectSections: PickerSection[];
-  pickProject: (name: string, keep?: boolean) => void;
   inSendTo: boolean;
   sendTo: string | null;
   setSendTo: (v: string | null) => void;
@@ -40,9 +29,6 @@ export interface QuickInputProps {
   setActiveKey: (v: string | null) => void;
   hearingHere: Heard | null;
   talking: boolean;
-  talk: Talk | null;
-  talkKeys: string | null;
-  voiceOn: boolean;
   listen: boolean;
   listenHow: ListenKept;
   improve: { shots: Attachment[] } | null;
@@ -62,15 +48,6 @@ export interface QuickInputProps {
 export function QuickInput(props: QuickInputProps) {
   const {
     input,
-    picker,
-    setPicker,
-    togglePicker,
-    refocus,
-    current,
-    projectIcons,
-    logoStatus,
-    projectSections,
-    pickProject,
     inSendTo,
     sendTo,
     setSendTo,
@@ -82,9 +59,6 @@ export function QuickInput(props: QuickInputProps) {
     setActiveKey,
     hearingHere,
     talking,
-    talk,
-    talkKeys,
-    voiceOn,
     listen,
     listenHow,
     improve,
@@ -104,25 +78,6 @@ export function QuickInput(props: QuickInputProps) {
   return (
     <div className="ca-quick-head">
       <div className="ca-quick-input">
-        <div className="ca-quick-pick">
-          <button type="button" data-picker-trigger className="ca-quick-project" title={keysIn('Project (⌘P)')} aria-haspopup="dialog" aria-expanded={picker === 'project'} onClick={() => togglePicker('project')}>
-            <ProjectIcon src={projectIcons.get(current)} size={16} fallback={<Mark size={16} status={logoStatus} />} />
-            <span>{projectLabel(current)}</span>
-            <Icon name="chevron-down" size={12} />
-          </button>
-          {picker === 'project' && (
-            <Picker
-              sections={projectSections}
-              value={current}
-              placeholder="Project"
-              onPick={pickProject}
-              onClose={() => {
-                setPicker(null);
-                refocus();
-              }}
-            />
-          )}
-        </div>
         <textarea
           ref={input}
           value={inSendTo ? (sendTo ?? '') : boxText}
@@ -133,7 +88,7 @@ export function QuickInput(props: QuickInputProps) {
           rows={1}
           spellCheck={!inSendTo}
           aria-label={inSendTo ? SEND_TO_PLACEHOLDER : listen ? 'What the meeting is' : 'Search or prompt'}
-          placeholder={inSendTo ? SEND_TO_PLACEHOLDER : talking ? 'Listening…' : listen ? nowPlaceholder(listenHow.role) : improve ? IMPROVE_PLACEHOLDER : draft ? `${QUICK_PLACEHOLDER} ↑ brings back your draft` : historyCount ? `${QUICK_PLACEHOLDER} ↑ for earlier prompts` : QUICK_PLACEHOLDER}
+          placeholder={inSendTo ? SEND_TO_PLACEHOLDER : talking ? 'Listening…' : listen ? nowPlaceholder(listenHow.role) : improve ? IMPROVE_PLACEHOLDER : draft ? `${QUICK_PLACEHOLDER} · ↑ brings back your draft` : historyCount ? `${QUICK_PLACEHOLDER} · ↑ for earlier prompts` : QUICK_PLACEHOLDER}
           onChange={(e) => {
             setActiveKey(null);
             if (inSendTo) {
@@ -160,26 +115,6 @@ export function QuickInput(props: QuickInputProps) {
             {shortcut}
           </span>
         )}
-        {/* Talking into the box (dictation.rs), while voice is on: a click begins it and another
-            ends it, as the key held to talk going down and coming up. */}
-        {voiceOn && !inSendTo && (
-          <button
-            type="button"
-            className={cx('ca-quick-mic', talking && 'is-on')}
-            aria-pressed={talking}
-            aria-label={talking ? 'Stop listening' : 'Dictate'}
-            title={keysIn(
-              talking
-                ? 'Listening: click, or let go of the key, and what you said is typed here. With Shift held as you do, it starts a session with it at once.'
-                : `Dictate, and what you say is typed here: click, and click again when you’re done${talkKeys ? `, or hold ${talkKeys} from any app` : ''}. With Shift held as you stop, it starts a session with it at once.`,
-            )}
-            // The keyboard stays in the box, where the words go.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void talkTo(!talking).catch((e: unknown) => setError(errorText(e)))}
-          >
-            {talking && talk ? <Level level={talk.level} /> : <Icon name="microphone" size={15} />}
-          </button>
-        )}
       </div>
       {inSendTo && (
         // The prompt Send to sends, as written; a click puts it back in the box, as Escape does.
@@ -198,5 +133,28 @@ export function QuickInput(props: QuickInputProps) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Talks into the box (dictation.rs), while voice is on: a click begins it and another ends it, as
+ *  the key held to talk going down and coming up. */
+export function QuickMic({ talking, talk, talkKeys, setError }: { talking: boolean; talk: Talk | null; talkKeys: string | null; setError: (e: string | null) => void }) {
+  return (
+    <button
+      type="button"
+      className={cx('ca-quick-tool', 'ca-quick-mic', talking && 'is-on')}
+      aria-pressed={talking}
+      aria-label={talking ? 'Stop listening' : 'Dictate'}
+      title={keysIn(
+        talking
+          ? 'Listening: click, or let go of the key, and what you said is typed here. With Shift held as you do, it starts a session with it at once.'
+          : `Dictate, and what you say is typed here: click, and click again when you’re done${talkKeys ? `, or hold ${talkKeys} from any app` : ''}. With Shift held as you stop, it starts a session with it at once.`,
+      )}
+      // The keyboard stays in the box, where the words go.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => void talkTo(!talking).catch((e: unknown) => setError(errorText(e)))}
+    >
+      {talking && talk ? <Level level={talk.level} /> : <Icon name="microphone" size={15} />}
+    </button>
   );
 }

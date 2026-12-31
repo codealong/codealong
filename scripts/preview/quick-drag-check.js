@@ -43,12 +43,12 @@
       });
     })
     .then(function () {
-      var compose = document.querySelector('.ca-quick-compose');
+      var compose = quickBox.start();
       var p = at(compose);
       pointer(compose, 'pointerdown', p.x, p.y);
       pointer(window, 'pointermove', p.x + 40, p.y - 40);
       pointer(window, 'pointerup', p.x + 40, p.y - 40);
-      check('the row that starts a session is not dragged', calls('drag_to_desktop').length === 1 && !ghost());
+      check('Start is not dragged', calls('drag_to_desktop').length === 1 && !ghost());
       var row = rows()[0];
       var q = at(row);
       pointAt(row);

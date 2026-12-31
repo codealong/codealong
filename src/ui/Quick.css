@@ -1,7 +1,7 @@
 /* The quick panel: its own window (quick.rs), transparent. The card fills it but for 20px on
    each side for its shadow (--shadow-quick, drawn to fit), and keeps one height (useQuickSize.ts): what it lists scrolls, and its
-   menus open within it. The input, the lists of sessions and todos, the compose row, the agent and
-   place bars. */
+   menus open within it. The box, raised on the card, is the new session: what's written, and at its
+   foot where it starts, what runs it and Start. Under it, on the card's ground, what else you can do. */
 
 html.is-quick,
 html.is-quick body {
@@ -16,50 +16,53 @@ html.is-quick body {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--surface-raised);
+  background: var(--ground);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-quick);
   color: var(--ink);
 }
-.ca-quick-head {
+/* The box: a card of its own on the panel's, as a session's reply box is (SessionReply.css). */
+.ca-quick-box {
+  position: relative;
   flex: none;
-  border-bottom: 1px solid var(--line);
+  margin: var(--space-3) var(--space-3) 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+}
+/* Incognito, the whole box is dark (`.ca-dark`, tokens.css), so a start that's kept apart is plain
+   before it's made; on a dark theme, whose boxes are dark already, black with an edge. */
+.ca-quick-box.is-incognito {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-theme='dark'] .ca-quick-box.is-incognito {
+  background: var(--notch);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .ca-quick-box.is-incognito {
+    background: var(--notch);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
 }
 .ca-quick-input {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 14px 10px 10px;
+  padding: 10px var(--space-4) var(--space-1);
 }
-.ca-quick-project {
-  display: inline-flex;
+/* What's said of the start, under the box: why it can't, who may be on it already. */
+.ca-quick-said {
   flex: none;
-  align-items: center;
-  gap: 6px;
-  max-width: 190px;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--neutral-tint);
-  color: var(--ink);
-  font: var(--type-heading-sm);
-  white-space: nowrap;
-  cursor: pointer;
+  margin: 0;
+  padding: var(--space-2) var(--space-5) 0;
+  font: var(--type-meta);
+  color: var(--ink-2);
 }
-.ca-quick-project > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ca-quick-project > .ca-icon {
-  color: var(--ink-3);
-}
-.ca-quick-project:hover,
-.ca-quick-project[aria-expanded='true'] {
-  background: var(--surface-selected);
-}
-.ca-quick-project:focus-visible,
-.ca-quick-chip:focus-visible {
+.ca-quick-chip:focus-visible,
+.ca-quick-start:focus-visible,
+.ca-quick-startmore:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -88,15 +91,14 @@ html.is-quick body {
   letter-spacing: 0.04em;
   color: var(--ink-3);
 }
-/* The microphone, while voice is on: talks into the box (dictation.rs). While it hears, its
-   bars are how loud. */
-.ca-quick-mic {
+/* A tool in the box's foot, its icon alone: incognito, and the microphone while voice is on, which
+   talks into the box (dictation.rs), its bars how loud while it hears. */
+.ca-quick-tool {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-top: 2px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -104,19 +106,24 @@ html.is-quick body {
   color: var(--ink-3);
   cursor: pointer;
 }
-.ca-quick-mic:hover {
+.ca-quick-tool:hover {
   background: var(--neutral-tint);
   color: var(--ink);
 }
-.ca-quick-mic:focus-visible {
+.ca-quick-tool:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+.ca-quick-incognito[aria-pressed='true'],
+.ca-quick-incognito[aria-pressed='true']:hover {
+  background: var(--seg-selected);
+  color: var(--ink);
 }
 .ca-quick-mic.is-on {
   background: var(--alert-tint);
 }
 .ca-quick-attached {
-  padding: 0 14px 10px 14px;
+  padding: 0 var(--space-4) var(--space-2);
 }
 /* Folded (quick.rs `put_aside`): the card goes and a chip holds the prompt, centered where the
    card's top was; the window shrinks round it, keeping the room for its shadow. */
@@ -172,8 +179,8 @@ html.is-quick body {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: calc(100% - 28px);
-  margin: 0 14px 10px;
+  width: calc(100% - 24px);
+  margin: 0 var(--space-3) 10px;
   padding: var(--space-1) var(--space-2);
   box-sizing: border-box;
   border: 0;
@@ -198,8 +205,7 @@ html.is-quick body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The list takes what the card's height leaves. What was found scrolls in it, and the last row, a
-   new session, stays at its foot, in the same place whatever is listed. */
+/* The list takes what the card's height leaves, and scrolls. */
 .ca-quick-list {
   display: flex;
   flex: 1 1 0;
@@ -213,7 +219,7 @@ html.is-quick body {
 .ca-quick-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 2px 6px 5px;
+  padding: 0 var(--space-3) var(--space-2);
   overflow-y: auto;
   overflow-anchor: none;
 }
@@ -225,40 +231,52 @@ html.is-quick body {
 .ca-quick-listen {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-3) 10px var(--space-2);
+  padding: var(--space-3) var(--space-2) var(--space-2);
 }
 /* On which account its session starts, beside the worktree it starts in. */
 .ca-quick-listen-on {
   min-width: 0;
+  margin: 0 auto 0 var(--space-1);
   color: var(--ink-3);
   font: var(--type-caption);
 }
 .ca-quick-note {
   margin: 0;
-  padding: 10px 10px 2px;
+  padding: 10px var(--space-2) 2px;
   font: var(--type-meta);
   color: var(--ink-3);
 }
 /* A tip under Reading sessions… (Tip.tsx), lined up with it. */
 .ca-quick-scroll .ca-tip {
-  margin: var(--space-3) 10px var(--space-2);
+  margin: var(--space-3) var(--space-2);
 }
 .ca-quick-glabel {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 10px 4px;
-  font: var(--type-label);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  padding: var(--space-3) var(--space-2) var(--space-1);
+  font: var(--type-caption-strong);
   color: var(--ink-3);
-}
-.ca-quick-glabel.is-needs {
-  color: var(--attn);
 }
 .ca-quick-glabel > span {
   font: var(--type-code-sm);
-  letter-spacing: 0;
+}
+/* The project the list keeps to, at the end of its first heading: said only while it's narrowed. */
+.ca-quick-scope {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: var(--type-caption-strong);
+  cursor: pointer;
+}
+.ca-quick-scope:hover {
+  color: var(--ink);
+}
+.ca-quick-scope:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 /* Whether searches list archived sessions, at the end of Sessions' heading: a box of the usual
    kind, in the heading's quieter type. */
@@ -266,9 +284,10 @@ html.is-quick body {
   gap: 5px;
   margin-left: auto;
   font: var(--type-caption-strong);
-  letter-spacing: 0;
-  text-transform: none;
   color: var(--ink-3);
+}
+.ca-quick-glabel .ca-quick-scope + .ca-quick-archived {
+  margin-left: var(--space-3);
 }
 .ca-quick-glabel .ca-quick-archived:hover {
   color: var(--ink-2);
@@ -280,27 +299,35 @@ html.is-quick body {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 42px;
-  padding: 4px 10px;
+  min-height: 32px;
+  padding: 4px var(--space-2);
   box-sizing: border-box;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-/* A PR's icon is drawn larger than the status glyphs; it keeps to their column so titles line up. */
-.ca-quick-row.is-pr .ca-lane-pricon {
+/* What a row leads with, whatever its size (a status glyph, a PR's icon, a bot's face), is in one
+   column, so titles line up. */
+.ca-quick-row > :first-child {
   flex: none;
+  box-sizing: border-box;
+  width: 20px;
+}
+.ca-quick-row > :first-child:not(.ca-quick-plus, .ca-quick-botface) {
   display: flex;
   justify-content: center;
-  width: 12px;
 }
 .ca-quick-row.is-active {
   background: var(--surface-selected);
 }
+/* A row is one line: what it is, then why it's there, which gives way: a name is cut only where it
+   fills the line by itself. */
 .ca-quick-row-main {
   display: flex;
   flex: 1;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 9px;
   min-width: 0;
+  overflow: hidden;
 }
 .ca-quick-row-title,
 .ca-quick-row-why {
@@ -309,6 +336,8 @@ html.is-quick body {
   white-space: nowrap;
 }
 .ca-quick-row-title {
+  flex: none;
+  max-width: 100%;
   font: var(--type-body-strong);
   color: var(--ink);
 }
@@ -328,11 +357,15 @@ html.is-quick body {
   text-underline-offset: 3px;
 }
 .ca-quick-row-why {
+  flex: 0 1 auto;
+  min-width: 0;
   font: var(--type-meta);
   color: var(--ink-3);
 }
-/* The row under a search's first sessions that lists the rest. */
+/* The row under a search's first sessions that lists the rest, and the one that finds another
+   session for a prompt. */
 .ca-quick-row.is-more .ca-quick-row-title {
+  font: var(--type-body);
   color: var(--ink-2);
 }
 .ca-quick-row.is-more .ca-quick-plus {
@@ -341,12 +374,12 @@ html.is-quick body {
 }
 .ca-quick-row-where {
   flex: none;
-  max-width: 210px;
+  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--type-code-sm);
-  color: var(--ink-2);
+  font: var(--type-meta);
+  color: var(--ink-3);
 }
 /* A worktree or repo after its project (`RowPlace`): the project gives way first, then the name. */
 .ca-quick-row-where.is-place {
@@ -367,10 +400,10 @@ html.is-quick body {
   text-align: right;
   color: var(--ink-3);
 }
-/* The keys column is a little wider than ⌘⏎, so the start row's columns line up with those of
-   the ⌘1…⌘9 rows above it, whose keys are narrower. */
+/* The keys' column is as wide as ⌘ and a number, so what's beside it holds still as ⏎ takes their
+   place. */
 .ca-quick-row .ca-kbds {
-  min-width: 46px;
+  min-width: 38px;
   justify-content: flex-end;
   opacity: 0.55;
 }
@@ -384,15 +417,17 @@ html.is-quick body {
   font: var(--type-caption-strong);
   white-space: nowrap;
 }
-/* The last row: a new session. A line sets it apart from the sessions above. */
+/* Listen now's row, under what a listening asks: a line sets it apart. */
 .ca-quick-compose {
   flex: none;
-  margin: 1px calc(6px + var(--quick-gutter, 0px)) 6px 6px;
-  box-shadow: 0 -7px 0 -6px var(--line);
+  min-height: 42px;
+  margin: 1px calc(var(--space-3) + var(--quick-gutter, 0px)) var(--space-2) var(--space-3);
+  box-shadow: 0 -5px 0 -4px var(--line);
 }
-.ca-quick-scroll:empty + .ca-quick-compose {
-  margin-top: 0;
-  box-shadow: none;
+.ca-quick-compose .ca-quick-row-main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
 }
 .ca-quick-compose .ca-quick-row-why {
   white-space: normal;
@@ -402,10 +437,6 @@ html.is-quick body {
 }
 .ca-quick-compose.is-disabled {
   cursor: default;
-}
-/* Leave room for where to install a missing command line. */
-.ca-quick-compose.is-disabled .ca-quick-row-why {
-  -webkit-line-clamp: 3;
 }
 .ca-quick-compose.is-disabled .ca-quick-plus {
   opacity: 0.45;
@@ -420,7 +451,7 @@ html.is-quick body {
   background: var(--brand);
   color: var(--on-brand);
 }
-/* Jev's suggestions: a quieter mark than the new-session row's, and how likely each is. */
+/* Jev's suggestions: a mark for what each does, and how likely it is. */
 .ca-quick-plus.is-suggest {
   background: var(--fill-strong);
   color: var(--on-fill-strong);
@@ -431,12 +462,6 @@ html.is-quick body {
   place-items: center;
   width: 20px;
   height: 20px;
-}
-.ca-quick-under {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--ink-2);
 }
 .ca-quick-sure {
   flex: none;
@@ -490,8 +515,7 @@ html.is-quick body {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 8px 14px;
-  border-top: 1px solid var(--line);
+  padding: 0 var(--space-4) var(--space-2);
   font: var(--type-meta);
   color: var(--ink-2);
 }
@@ -590,32 +614,29 @@ html.is-quick body {
 .ca-quick > .ca-scrim > .ca-dialog {
   max-height: 100%;
 }
+/* The box's foot, one line whatever it says (QuickBar.tsx `useOneLine`, which says in `data-tight`
+   what to leave out): where the session starts, then at the right what runs it, and Start. */
 .ca-quick-bar {
   display: flex;
-  flex: none;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  background: var(--surface-sunken);
+  gap: 2px;
+  padding: 0 var(--space-2) var(--space-2) 10px;
 }
 .ca-quick-pick {
   position: relative;
-  min-width: 0;
+  flex: none;
 }
 .ca-quick-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 280px;
-  height: 28px;
-  padding: 0 8px;
+  gap: 5px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 6px;
   box-sizing: border-box;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: transparent;
   color: var(--ink);
   font: var(--type-meta-strong);
   white-space: nowrap;
@@ -629,11 +650,24 @@ html.is-quick body {
   flex: none;
   color: var(--ink-3);
 }
+.ca-quick-chip.is-quiet,
 .ca-quick-chip-detail {
   font: var(--type-meta);
   color: var(--ink-3);
 }
-/* Where it runs, after the account, model and effort: a row of the same menu (⌘O). */
+.ca-quick-chip:hover,
+.ca-quick-chip[aria-expanded='true'] {
+  background: var(--neutral-tint);
+}
+.ca-quick-chip:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+/* A name too long for the longest line is cut only where it leaves no room for the rest. */
+.ca-quick-pick.is-named .ca-quick-chip > span {
+  max-width: 260px;
+}
+/* Where it runs, after the account and model, when that isn't the account's own place. */
 .ca-quick-chip-place {
   display: inline-flex;
   align-items: center;
@@ -641,35 +675,109 @@ html.is-quick body {
   font: var(--type-meta);
   color: var(--ink-3);
 }
-/* Laid over the chip's white, which a see-through surface-hover (on the glass's bar, styles/glass.css)
-   would otherwise show through. */
-.ca-quick-chip:hover,
-.ca-quick-chip[aria-expanded='true'] {
-  background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--surface);
-}
-.ca-quick-chip:disabled {
-  color: var(--ink-3);
-  cursor: default;
-}
-.ca-quick-under-chip {
-  max-width: 190px;
-}
-.ca-quick-under-chip.is-standalone {
-  color: var(--ink-3);
-}
-/* Incognito, on: the bar's one dark chip, so a start that's kept apart is plain before it's made. */
-.ca-quick-incognito[aria-pressed='true'],
-.ca-quick-incognito[aria-pressed='true']:hover {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--surface);
-}
-.ca-quick-incognito[aria-pressed='true'] > .ca-icon {
-  color: inherit;
-}
-/* The agent, with where it runs, at the right of the bar. */
 .ca-quick-agent {
   margin-left: auto;
+}
+.ca-quick-bar:is([data-tight='1'], [data-tight='2'], [data-tight='3']) .ca-quick-chip-detail.is-effort,
+.ca-quick-bar:is([data-tight='2'], [data-tight='3']) .ca-quick-chip-detail {
+  display: none;
+}
+.ca-quick-bar[data-tight='3'] .is-named {
+  flex: 0 1 auto;
+  min-width: 72px;
+}
+/* The menus open under the foot, over the list, no taller than the card has room for. */
+.ca-quick-box .ca-picker {
+  top: calc(100% + var(--space-3));
+  max-height: min(360px, calc(var(--quick-menu-room, 400px) - var(--space-4)));
+  margin-left: var(--quick-menu-shift, 0px);
+}
+.ca-quick-box .ca-picker.is-agents {
+  max-height: min(460px, calc(var(--quick-menu-room, 500px) - var(--space-4)));
+}
+/* The projects', which is the panel's rather than a chip's, and the agent's, the widest, are the
+   box's own width in from its edges. */
+.ca-quick-box > .ca-picker,
+.ca-quick-agent > .ca-picker {
+  top: calc(100% + var(--space-1));
+  left: var(--space-2);
+}
+.ca-quick-agent {
+  position: static;
+}
+.ca-quick-agent > .ca-picker {
+  right: var(--space-2);
+  left: auto;
+}
+/* Start: filled while ⏎ is its own, quiet while a row has it. */
+.ca-quick-go {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 27px;
+  margin-left: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--neutral-tint);
+  color: var(--ink-2);
+}
+.ca-quick-go.is-active {
+  background: var(--fill-strong);
+  color: var(--on-fill-strong);
+}
+.ca-quick-go.is-disabled {
+  opacity: 0.5;
+}
+.ca-quick-start,
+.ca-quick-startmore {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  font: var(--type-meta-strong);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ca-quick-start {
+  gap: 7px;
+}
+.ca-quick-go:hover > .ca-quick-start {
+  opacity: 0.9;
+}
+:root[data-keys] .ca-quick-start {
+  padding-right: 6px;
+}
+.ca-quick-startmore {
+  margin-left: -5px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+}
+/* Its key, in Start's own ink, as wide with ⏎ as with ⌘⏎: what's beside it stays put as a row takes
+   ⏎ and gives it back. */
+.ca-quick-start .ca-kbds {
+  gap: 0;
+  justify-content: center;
+  min-width: 32px;
+  box-sizing: border-box;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.ca-quick-start .ca-kbd {
+  min-width: 0;
+  padding: 0 1px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.ca-quick-startmenu.ca-menu {
+  top: calc(100% + var(--space-3));
+  right: 0;
+  left: auto;
+  min-width: 268px;
 }
 .ca-quick-counts {
   display: inline-flex;
