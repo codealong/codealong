@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountInfo, AccountPlan, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -45,6 +45,19 @@ export async function keepStartPlace(accounts: string[], place: StartPlace): Pro
 export async function keepShowStarted(on: boolean): Promise<void> {
   if (!inTauri) return;
   await serverCall('keep_show_started', { on });
+}
+
+/** What keeping conversations `days` after they were last active would delete now, by account
+ *  (retention.rs), `own` going over it for the accounts it names. Deletes nothing. */
+export async function retentionPlan(days: number, own: Record<string, number>): Promise<AccountPlan[]> {
+  if (!inTauri) return [];
+  return serverCall('keep_conversations', { days, daysFor: own, dryRun: true });
+}
+
+/** Keeps conversations that long from now on, once `retentionPlan` has shown what goes. */
+export async function keepConversations(days: number, own: Record<string, number>): Promise<void> {
+  if (!inTauri) throw new Error('Changing how long conversations are kept needs the app.');
+  await serverCall('keep_conversations', { days, daysFor: own, dryRun: false });
 }
 
 export async function saveAccounts(accounts: AccountCfg[]): Promise<void> {

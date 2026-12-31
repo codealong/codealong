@@ -123,6 +123,24 @@ signInNote: string | null,
  */
 missingCli?: string | null, };
 
+export type AccountPlan = { account: string, 
+/**
+ * The days asked about; None leaves it to its harness.
+ */
+days: number | null, how: How, 
+/**
+ * The conversations that would go, and what they take on disk.
+ */
+goes: number, bytes: number, 
+/**
+ * The ones as old that would stay: pinned, snoozed, in use.
+ */
+stays: number, 
+/**
+ * Why they couldn't be counted.
+ */
+problem: string | null, };
+
 export type AccountSkill = { name: string, harness: Harness, 
 /**
  * The skill's folder for this account; None when the harness has none Codealong knows.
@@ -4210,6 +4228,8 @@ score?: number, };
 
 export type HostedReceipt = { key: string, id?: string | null, openable: boolean, };
 
+export type How = "itself" | "asked" | "never";
+
 export type Idle = { key: string, title: string, account: string, harness: Harness, ends: IdleEnds, 
 /**
  * The process whose terminal closes.
@@ -8136,6 +8156,17 @@ hibernate_after: number,
  * job's record stays as long once it has finished and its session is done (job_sweep.rs).
  */
 keep_done_worktrees: number, 
+/**
+ * Days a session's conversation is kept after it was last active, on this machine, before it's
+ * deleted from its harness for good (retention.rs). 0, the default, leaves it to each harness;
+ * otherwise at least `MIN_KEEP_CONVERSATIONS`, as far back as the board goes.
+ */
+keep_conversations: number, 
+/**
+ * The same for one account, by its name, over `keep_conversations`; 0 leaves that account to
+ * its harness.
+ */
+keep_conversations_for?: { [key in string]: number }, 
 /**
  * A session the quick panel starts where nothing of its own opens (in the background, in
  * Codealong) is shown in the main window as it starts (src/newSession.ts). Off until turned on.

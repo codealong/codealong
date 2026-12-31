@@ -2,7 +2,7 @@
 //! `save_config_text`, `add_folder`): where transcripts go, which projects are archived and what
 //! those take in. An agent, or a caller that can't be told, changes the rest of the settings.
 
-use super::{user_only, words, Ctx};
+use super::{user_only, Ctx};
 use crate::config;
 
 /// Captures every project's archive enrollment and scope (`repos` / `folders`) so changing a
@@ -46,9 +46,4 @@ pub(super) fn check_archive_add_folder(c: &Ctx, cfg: &config::Config, typed: &st
         }
     }
     Ok(())
-}
-
-pub(super) fn check_archive_policy_text_change(c: &Ctx, current: &config::Config, text: &str) -> Result<(), String> {
-    let next = config::from_text(text).map_err(words)?;
-    check_archive_policy_change(c, current, &next)
 }

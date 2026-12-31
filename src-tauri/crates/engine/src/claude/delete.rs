@@ -50,6 +50,10 @@ fn remove(path: &Path) -> Result<bool> {
 }
 
 impl crate::harness::Archiving for ClaudeCode {
+    fn retention(&self) -> Option<&dyn crate::harness::Retention> {
+        Some(self)
+    }
+
     fn deletes(&self) -> bool {
         true
     }

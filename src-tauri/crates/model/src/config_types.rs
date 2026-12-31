@@ -963,6 +963,15 @@ pub struct SessionsCfg {
     /// job's record stays as long once it has finished and its session is done (job_sweep.rs).
     #[serde(default = "keep_done_worktrees")]
     pub keep_done_worktrees: u32,
+    /// Days a session's conversation is kept after it was last active, on this machine, before it's
+    /// deleted from its harness for good (retention.rs). 0, the default, leaves it to each harness;
+    /// otherwise at least `MIN_KEEP_CONVERSATIONS`, as far back as the board goes.
+    #[serde(default)]
+    pub keep_conversations: u32,
+    /// The same for one account, by its name, over `keep_conversations`; 0 leaves that account to
+    /// its harness.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keep_conversations_for: BTreeMap<String, u32>,
     /// A session the quick panel starts where nothing of its own opens (in the background, in
     /// Codealong) is shown in the main window as it starts (src/newSession.ts). Off until turned on.
     #[serde(default)]
@@ -1003,6 +1012,12 @@ impl AgentMove {
 }
 
 impl SessionsCfg {
+    /// The days `account`'s conversations are kept, or None where its harness is left to it.
+    pub fn keeps_for(&self, account: &str) -> Option<u32> {
+        let days = self.keep_conversations_for.get(account).copied().unwrap_or(self.keep_conversations);
+        (days > 0).then_some(days)
+    }
+
     pub fn blocks(&self, session: &codealong_peer_types::model::Session) -> bool {
         self.block_flagged_sessions && session.flagged
     }
@@ -1010,9 +1025,16 @@ impl SessionsCfg {
 
 impl Default for SessionsCfg {
     fn default() -> Self {
-        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), show_started: false, agent_move: AgentMove::default(), env: BTreeMap::new() }
+        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), keep_conversations: 0, keep_conversations_for: BTreeMap::new(), show_started: false, agent_move: AgentMove::default(), env: BTreeMap::new() }
     }
 }
+
+/// The fewest days `[sessions] keep_conversations` may say: the board lists sessions active in the
+/// last 14 days, and none it lists is deleted from under it.
+pub const MIN_KEEP_CONVERSATIONS: u32 = 14;
+
+/// The most: ten years, which is as good as for ever.
+pub const MAX_KEEP_CONVERSATIONS: u32 = 3650;
 
 /// How many days a worktree stays after its session is done, by default.
 fn keep_done_worktrees() -> u32 {

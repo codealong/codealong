@@ -372,6 +372,8 @@ mod resuming;
 pub use resuming::Resuming;
 mod schedules;
 pub use schedules::Schedules;
+mod retention;
+pub use retention::{Asked, Itself, Past, Retention, Way};
 mod search;
 pub use search::Search;
 mod sending;

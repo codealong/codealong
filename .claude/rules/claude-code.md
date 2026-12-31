@@ -12,6 +12,7 @@ paths:
   - "src-tauri/crates/engine/src/claude/seed.rs"
   - "src-tauri/crates/engine/src/claude/training.rs"
   - "src-tauri/crates/engine/src/claude/privacy.rs"
+  - "src-tauri/crates/engine/src/claude/retention.rs"
   - "src-tauri/crates/engine/src/claude/app.rs"
   - "src-tauri/crates/engine/src/claude/applog.rs"
 ---
@@ -182,7 +183,7 @@ over all seven. Before changing one of them, read the file that names it below; 
   `CLAUDE_JOB_DIR/tmp`), stays for weeks after it ends: one Mac's four accounts held about 1,100
   of them, 73 GB in all, most of which had never held a worktree. None there was older than 29
   days, though its service had run jobs for four months, so Claude Code may remove them itself as
-  it does transcripts, after `cleanupPeriodDays` (not looked into). `state` is `working`, `done`, `stopped`, `failed` or
+  it does transcripts, after `cleanupPeriodDays` (`claude/retention.rs`). `state` is `working`, `done`, `stopped`, `failed` or
   `blocked`, and a `done` job can have its process still, in the registry and the roster's
   `workers`, waiting for its next message. `claude rm <job>` stops such a one too, deletes the
   whole folder before it returns (20,000 small files in `tmp/` with the rest in 2.7 s) and prints

@@ -19,6 +19,12 @@ pub trait Archiving: Base {
         Ok(None)
     }
 
+    /// How its old conversations go once `[sessions] keep_conversations` says to (retention.rs);
+    /// None for one that can't be told to delete them.
+    fn retention(&self) -> Option<&dyn super::Retention> {
+        None
+    }
+
     /// Whether Delete can remove a session of this harness for good (`delete`): its menu offers it
     /// only where this says so (harness/caps.rs `HarnessCaps::deletes`).
     fn deletes(&self) -> bool {

@@ -60,6 +60,7 @@
 @import '../ui/AccountDevices.css';
 @import '../ui/SignInElsewhere.css';
 @import '../ui/SettingsDialog.css';
+@import '../ui/settings/KeepConversations.css';
 @import '../ui/SettingsFind.css';
 @import '../ui/JevUsage.css';
 @import '../ui/AgentsSection.css';

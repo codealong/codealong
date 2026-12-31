@@ -7918,6 +7918,41 @@ again half an hour later; `server.log` (*Codealong's server*) says what it hiber
 it left the rest. `codealong --snapshot --hibernate [wait]` lists what would
 hibernate now and why the rest stay, closing nothing.
 
+### Delete old conversations
+
+*Settings › Automation › Delete old conversations* (`[sessions] keep_conversations`, in days; off
+until you pick one)
+
+One rule for how long conversations stay on this machine: once a session has been inactive that
+long, counted from the last thing you or its agent wrote in it, its conversation is deleted for
+good. Any message starts the count again, so a session you keep using never goes. **Set by
+account…** gives an account days of its own (`keep_conversations_for = { claude-work = 14 }`), or
+Never. Never, the default, leaves it to each agent. Two weeks is the least, as far back as
+Codealong's lists go, so nothing goes while it's still listed there; ten years is the most.
+
+| Agent | Left to itself | With days set |
+| --- | --- | --- |
+| Claude Code | deletes after 30 days | Codealong sets `cleanupPeriodDays` in the account's `settings.json`, and Claude Code deletes by it. Turned off, what the account had before is put back. Changed by hand meanwhile, it's left as you have it. |
+| Codex | keeps everything | Codealong has Codex delete each thread, archived ones and its subagents' too |
+| The Claude app | keeps everything, or by its own `desktopSessionCleanupPeriodDays` | not deleted |
+| Cursor, OpenCode, Antigravity, Aside | as each does | not deleted |
+
+Picking fewer days than now shows what would go, by account, and deletes nothing until you say
+Delete old conversations. Only you can: an agent can't change it through Codealong, and days in
+config.toml shorter than you've agreed to, by hand or by an agent, delete nothing and say so in a
+notice until you choose them in Settings (`retention.json` keeps what you agreed to). It starts
+within the hour, and goes on up to 500 an hour for each account.
+
+A conversation Codealong would delete stays while its session is running or in your lists and not
+archived, while it's pinned (in Codealong or the Codex app) or snoozed, while it's a bot's or a
+schedule's current one or a Codex automation writes to it, while a copy of it failed to reach your
+transcript archive, and while a subagent of it has worked since. Codex itself keeps one that a fork
+still reads its history from; it's asked again a day later. Claude Code goes by age alone: what
+you've pinned there goes too.
+
+What was already copied to a transcript archive isn't touched, nor is Codealong's own record of
+usage. `codealong --snapshot --retention [days]` says what would go now, deleting none.
+
 ### Close stale terminals
 
 *File › Close stale terminals…*
@@ -9888,7 +9923,8 @@ takes with it in `files/handoffs/`, for 30 days; what every
 model call used, and Claude's extra usage as it was read, in `ledger.sqlite` (the Analytics window's,
 which with `[experimental] analytics` on also keeps who began each turn and how the sessions you
 marked done stood); what transcript archiving has uploaded, each session's revision and cached
-starting git delta, in `archive.sqlite`.
+starting git delta, in `archive.sqlite`; the days you agreed to keep each account's conversations,
+and what Claude Code's own setting was before, in `retention.json`.
 Todos and labels are in `todos.json`, which is watched, so an agent or an editor can add to it.
 The listenings (*Voice*) are in `listenings.json`, and each one's transcript and notes in a folder
 of its own in `listenings/`; ears lent to sessions on another Mac or your phone in

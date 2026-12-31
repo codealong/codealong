@@ -61,6 +61,14 @@ pub fn kept(account: &AccountCfg, sessions: &[&Session]) -> Vec<Kept> {
     out
 }
 
+/// The threads the account's heartbeats send to, paused ones too: one turned on again needs its
+/// thread. An automation that doesn't read names none.
+pub fn threads_sent_to(home: &Path) -> std::collections::HashSet<String> {
+    let dirs = std::fs::read_dir(home.join("automations")).into_iter().flatten().flatten();
+    let read = dirs.filter_map(|d| std::fs::read_to_string(d.path().join("automation.toml")).ok()?.parse::<toml::Table>().ok());
+    read.filter(|t| t.get("status").and_then(toml::Value::as_str) != Some("DELETED")).filter_map(|t| Some(t.get("target_thread_id")?.as_str()?.trim().to_string())).filter(|id| !id.is_empty()).collect()
+}
+
 /// One automation as its toml says it; none for one the app wouldn't run (deleted, or a heartbeat
 /// with no thread). `has_thread` says whether Codex still has a thread, for a heartbeat's.
 fn of(text: &str, account: &AccountCfg, sessions: &[&Session], next: &std::collections::HashMap<String, i64>, has_thread: &dyn Fn(&str) -> bool) -> Option<Kept> {

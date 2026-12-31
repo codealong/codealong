@@ -12,6 +12,7 @@ import type { AgentMove, Lane, LimitsCfg, NudgeAbout, OwnReviewsCfg, Profile, Pu
 import { AgentPromptBox } from '../AgentPromptBox';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
+import { KeepConversationsField } from './KeepConversations';
 import { AGENT_MOVE, hibernateOptions, keepDoneWorktreesOptions, WHEN_LIMITED, type PaneProps } from './shared';
 
 /** `[limits] when_hit` and `continue_when_lifted`: what's done about a session its account's
@@ -41,6 +42,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
     live_replies: false,
     hibernate_after: 0,
     keep_done_worktrees: 3,
+    keep_conversations: 0,
     show_started: false,
     agent_move: 'ask',
     ...rawSessions,
@@ -224,7 +226,10 @@ export function AutomationPane({ cfg, disabled, onSave, onReload, defaultPrompt,
       {repo ? (
         <p className="ca-settings-lede">Usage limits and lost connections go the same in every repo: pick Everywhere to change them.</p>
       ) : (
-        <LimitsField cfg={cfg} disabled={disabled} onSave={onSave} />
+        <>
+          <LimitsField cfg={cfg} disabled={disabled} onSave={onSave} />
+          <KeepConversationsField cfg={cfg} disabled={disabled} onReload={onReload} />
+        </>
       )}
     </>
   );

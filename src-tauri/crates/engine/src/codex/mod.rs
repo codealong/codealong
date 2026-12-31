@@ -26,6 +26,7 @@ mod privacy;
 mod queue;
 mod reader;
 mod resets;
+mod retention;
 mod rollout;
 mod screen;
 pub mod session;
@@ -556,6 +557,10 @@ impl crate::harness::Archiving for Codex {
 
     fn has_own_archive(&self) -> bool {
         true
+    }
+
+    fn retention(&self) -> Option<&dyn crate::harness::Retention> {
+        Some(self)
     }
 
     fn deletes(&self) -> bool {
