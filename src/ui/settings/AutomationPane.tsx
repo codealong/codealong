@@ -13,11 +13,12 @@ import { AgentPromptBox } from '../AgentPromptBox';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
 import { KeepConversationsField } from './KeepConversations';
-import { AGENT_MOVE, hibernateOptions, keepDoneWorktreesOptions, WHEN_LIMITED, type PaneProps } from './shared';
+import { AGENT_MOVE, hibernateOptions, keepDoneWorktreesOptions, WHEN_BOT_SIGNED_OUT, WHEN_LIMITED, type PaneProps } from './shared';
 
 /** `[limits] when_hit` and `continue_when_lifted`: what's done about a session its account's
  *  usage limit stopped; `use_expiring_resets`, about a limit reset that's about to be lost; `[sessions] continue_after_network_error`, about one a lost connection
- *  stopped; `continue_after_sign_in`, about one its account's sign-in stopped;
+ *  stopped; `continue_after_sign_in`, about one its account's sign-in stopped, and
+ *  `when_bot_signed_out`, about a bot's;
  *  `[sessions] continue_after_restart`, about one Codealong runs that its quitting cut
  *  off; `[sessions] resume_for_any_session` and `resume_for_sessions_it_started`, about one
  *  that stopped before another session sent it a message; `resume_for_pr_news`, about a PR's
@@ -57,6 +58,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
   const hibernateAfter = sessions.hibernate_after ?? 0;
   const keepDone = sessions.keep_done_worktrees ?? 3;
   const agentMove: AgentMove = sessions.agent_move ?? 'ask';
+  const botSignedOut = sessions.when_bot_signed_out ?? 'move';
   const saveSessions = (change: Partial<SessionsCfg>) => void onSave({ ...cfg, sessions: { ...sessions, ...change } });
   return (
     <fieldset className="ca-settings-fields" disabled={disabled}>
@@ -70,6 +72,13 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
         <Seg className="ca-settings-theme" label="When a session hits its usage limit" options={WHEN_LIMITED} value={value} onPick={(id) => id !== value && void onSave({ ...cfg, limits: { ...limits, when_hit: id } })} />
         <small>
           {WHEN_LIMITED.find((w) => w.id === value)?.says} It goes to another account of its agent ({agents}) that has room by its meters and by what its own sessions last heard. The first reply there reads the whole conversation again, since a prompt cache is an account’s own.
+        </small>
+      </div>
+      <div className="ca-field">
+        <span>When a bot’s account is signed out</span>
+        <Seg className="ca-settings-theme" label="When a bot’s account is signed out" options={WHEN_BOT_SIGNED_OUT} value={botSignedOut} onPick={(id) => id !== botSignedOut && saveSessions({ when_bot_signed_out: id })} />
+        <small>
+          {WHEN_BOT_SIGNED_OUT.find((w) => w.id === botSignedOut)?.says} It waits a few minutes, in case the sign-in comes back by itself. A bot with no other account to go to carries on once you’ve signed in.
         </small>
       </div>
       <div className="ca-field">

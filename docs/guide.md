@@ -4003,9 +4003,9 @@ emblem rule (see *Boundaries*); Routing has Auto's rule, routing groups
 the agent that reviews the pull requests that wait on your review (the account, model and effort it
 runs on, picked in the agent menu at the foot of a box like a session's that holds what it's told,
 and where its review goes), nudging a pull request's
-primary session, moving a session that hits its usage limit, what happens when an agent asks to
-move its own session (*Move to another account or agent*), and telling one a lost connection or
-a sign-in stopped to carry on, everywhere or for one repo with its team's settings (see *Settings for one
+primary session, moving a session that hits its usage limit, what a bot does when its account is
+signed out (*Bots*), what happens when an agent asks to move its own session (*Move to another
+account or agent*), and telling one a lost connection or a sign-in stopped to carry on, everywhere or for one repo with its team's settings (see *Settings for one
 repo, and its team's*); Agents installs the `codealong` command on your PATH, the plugin for Claude
 Code and the skill for other agents; Devices links your other machines, turns remote control,
 personal todo sync (`sync_todos`) and dashboard sync (`sync_dashboards`) on or off, says where this
@@ -9751,8 +9751,8 @@ question lapses once the account is signed in: a move to another harness or to a
 permission prompts, one of a session kept out of automatic moves, or one back to an account the bot
 left within the last hour because that one was signed out. With nowhere in its group to go (a bot
 on one account, say), it stays, and carries on once you've signed in. `[sessions]
-when_bot_signed_out = "ask"` asks you every time. Its next session passes over an account that's
-signed out too, wherever its group or Auto has another.
+when_bot_signed_out = "ask"` (Settings › Automation) asks you every time. Its next session passes
+over an account that's signed out too, wherever its group or Auto has another.
 
 A bot's next session that would start on an account outside a boundary waits for you when
 the session it takes over from ran inside it (or the one that set its status line, or asked

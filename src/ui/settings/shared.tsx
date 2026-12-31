@@ -5,7 +5,7 @@ import { onQuickShortcut, openAtLogin, pauseQuickShortcut, quickShortcut, setOpe
 import { bare, platform, type Platform } from '../../platform';
 import { heldSaid, shortcutFromKey, shortcutLabel, takenFor } from '../../quick';
 import { errorText } from '../../report';
-import type { AgentMove, AtLogin, Config, NewTerminal, Profile, ShortcutStatus, TmuxUse, WhenLimited } from '../../types';
+import type { AgentMove, AtLogin, Config, NewTerminal, Profile, ShortcutStatus, TmuxUse, WhenBotSignedOut, WhenLimited } from '../../types';
 import { Button, CheckBox, cx, Icon } from '../primitives';
 
 export interface PaneProps {
@@ -95,6 +95,11 @@ export function keepDoneWorktreesOptions(current: number): { id: number; label: 
 export const WHEN_LIMITED: { id: WhenLimited; label: string; says: string }[] = [
   { id: 'suggest', label: 'Suggest a move', says: 'The session says which account has room, with a button that moves it there to carry on.' },
   { id: 'move', label: 'Move it', says: 'Codealong moves it to the account with room as soon as it stops, and it carries on there: in a new terminal, or as a background job if it was one.' },
+];
+
+export const WHEN_BOT_SIGNED_OUT: { id: WhenBotSignedOut; label: string; says: string }[] = [
+  { id: 'move', label: 'Move it', says: 'The bot moves itself to another account in its routing group that has room, and carries on there. It asks you first where the only move is to another agent, or to an account that skips permission prompts where it doesn’t.' },
+  { id: 'ask', label: 'Ask me first', says: 'Codealong asks you before moving the bot to another account in its routing group that has room.' },
 ];
 
 export const AGENT_MOVE: { id: AgentMove; label: string; says: string }[] = [
