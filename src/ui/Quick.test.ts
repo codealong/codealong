@@ -754,9 +754,15 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await open({ keep: true }, last(SITE));
     expect([box().value, chipSays('Repo')]).toEqual([PROMPT, 'app']);
     expect((await key('Enter'))[1]).toEqual([HIDE, start(PROMPT)]);
-    // The next open starts where work is by then.
+    // The next open starts where work is by then, with a prompt of its own too.
     await open({}, last(SITE));
     expect(chipSays('Repo')).toBe('site');
+    await open({ prompt: PROMPT }, last(APP));
+    expect([box().value, chipSays('Repo')]).toEqual([PROMPT, 'app']);
+    // With only a picture in the box, it's still what was left there.
+    await open({ prompt: withAttachments('', [{ kind: 'image', path: 'images/0123456789abcdef.png', name: 'window' }]) }, last(APP));
+    await open({ keep: true }, last(SITE));
+    expect([box().value, chipSays('Repo')]).toEqual(['', 'app']);
   });
 
   it('opens what a search of a word or two finds with ⏎, and starts it when nothing is found', async () => {

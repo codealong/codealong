@@ -17,6 +17,7 @@ import { asText, flag, readStored } from '../stored';
 import { primaryHolds, todoItem, todosPrompt } from '../todos';
 import type { Attachment, Board, DevicesView, MeetingAhead, Route, StartOptions, StartPlace } from '../types';
 import { OPTIONS_FOR_MS } from '../useRemoteOptions';
+import type { HeldRepo } from '../useStartChoice';
 import { NO_DEV_KEY } from './useQuickImprove';
 import { MARGIN } from './useQuickSize';
 
@@ -45,6 +46,7 @@ export interface QuickOpenArgs {
   foldChip: RefObject<HTMLDivElement | null>;
   caretKept: RefObject<boolean>;
   openedToHear: RefObject<boolean>;
+  heldRepo: RefObject<HeldRepo>;
   setOpens: Dispatch<SetStateAction<number>>;
   setRoom: Dispatch<SetStateAction<number | null>>;
   setOpener: Dispatch<SetStateAction<string | null>>;
@@ -101,6 +103,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
     foldChip,
     caretKept,
     openedToHear,
+    heldRepo,
     setOpens,
     setRoom,
     setOpener,
@@ -176,6 +179,8 @@ export function useQuickOpen(args: QuickOpenArgs): void {
       setRoom(ctx.room ?? null);
       if (!ctx.keep) {
         routes.current.clear();
+        // It starts where work is by now, whatever it opens with.
+        heldRepo.current = null;
         setOpener(ctx.opener ?? null);
         setError(null);
         // A folder still being added is no longer what's picked.
@@ -321,6 +326,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
     foldChip,
     caretKept,
     openedToHear,
+    heldRepo,
     setOpens,
     setRoom,
     setOpener,
