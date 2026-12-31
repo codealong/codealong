@@ -1263,14 +1263,15 @@ static SETTLED: AtomicBool = AtomicBool::new(false);
 /// the board or else archived since; and for a session its bot has gone on from
 /// (`bots::takes_instead_of`), the one the bot keeps now, or while it keeps none the bot itself
 /// (`bots::stand_in_key`), whose next session starts on it. None while a copy it moved to hasn't
-/// shown yet, which it waits for.
+/// shown yet, which it waits for: one whose key is known, or one that names itself only once it
+/// has started (`origins::Store::moving_out`).
 pub(crate) fn goes_to(origins: &crate::origins::Store, board: &crate::model::Board, archived: &crate::archived::ArchivedIndex, key: &str, now: i64) -> Option<String> {
     let there = |k: &str| board.session(k).is_some();
     let mut at = origins.follow_move(key, there);
     if !there(&at) {
         at = origins.follow_move(&at, |k| archived.contains(k));
     }
-    if crate::helpers::pending_handover_head(origins, board, &at, now).is_some_and(|copy| !archived.contains(&copy)) {
+    if origins.moving_out(&at, now).is_some() || crate::helpers::pending_handover_head(origins, board, &at, now).is_some_and(|copy| !archived.contains(&copy)) {
         return None;
     }
     Some(match crate::bots::takes_instead_of(board, archived, &at) {
@@ -2293,6 +2294,14 @@ mod tests {
         let back = |status: Status| board_of_bot(vec![Session { live: true, status, ..open(old) }, open(new)], old, Some(new));
         assert_eq!(to(&stayed, &back(Status::Working), old).as_deref(), Some(old), "into the turn it takes");
         assert_eq!(to(&stayed, &back(Status::Idle), old).as_deref(), Some(new));
+        // Shown working on your command alone, it has no turn for what that prints to go into:
+        // still live on the board, or in the archive as its bot goes on without it.
+        for archived in [false, true] {
+            let running = Some(RunningIn { terminal: "Ghostty".into(), command: "npm test".into(), yours: true });
+            let shown = Session { live: true, archived, status: Status::Working, running, ..open(old) };
+            assert!(crate::automate::in_turn(&shown));
+            assert_eq!(to(&stayed, &board_of_bot(vec![shown, open(new)], old, Some(new)), old).as_deref(), Some(new), "archived: {archived}");
+        }
 
         // Moved to another account: the copy, waited for until it shows, and not once it's been
         // marked done; one of a bot's that moved and was then replaced, the bot's now.
@@ -2312,6 +2321,18 @@ mod tests {
         assert_eq!(to(&moved_at(NOW - 3_600_000), &plain(vec![done(pre)]), pre).as_deref(), Some(pre), "it never did");
         assert_eq!(to(&just, &plain(vec![done(pre), done(old)]), pre).as_deref(), Some(old), "marked done since");
         assert_eq!(to(&just, &board_of_bot(vec![done(pre), done(old), open(new)], old, Some(new)), pre).as_deref(), Some(new));
+
+        // A copy that names itself only once it has started leaves its session on the board till
+        // then: waited for too, but not one kept beside it, nor one whose start ended.
+        let starting = |keep: bool| {
+            let start = crate::origins::Pending { from: pre.into(), how: crate::model::OriginHow::Fork, lane: "/p/app".into(), account: "codex".into(), at: NOW - 1_000, helper: false, report: false, opens: Some("# Handoff".into()), terminal: true, incognito: false };
+            let handover = crate::origins::PendingHandover { keep, was_pinned: false, seen_through: None };
+            crate::origins::Store { pending: vec![start], handovers: [(NOW - 1_000, handover)].into(), ..Default::default() }
+        };
+        let source = plain(vec![open(pre)]);
+        assert_eq!(to(&starting(false), &source, pre), None, "its copy hasn't started");
+        assert_eq!(to(&starting(true), &source, pre).as_deref(), Some(pre), "a copy kept beside it");
+        assert_eq!(to(&crate::origins::Store { ended: [NOW - 1_000].into(), ..starting(false) }, &source, pre).as_deref(), Some(pre), "its start ended");
     }
 
     /// A bot's session replaced while your command runs for it: the one that took over shows the
