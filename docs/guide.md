@@ -4662,11 +4662,15 @@ again and picks the session up, a few seconds later than it would.
 a worktree's or session's right-click menu, Start session on a todo*
 
 **New session** opens in Sessions' panel, in place of the selected row's: a session's panel before
-there's a session, with the cursor in its box, which is at the foot, where the reply box will be. The
-box is the quick panel's, with the same menus and keys while the cursor is in it (⌘T, ⌘B, ⌘D, ⌘L, ⌘O
-and ⌘P): it starts in the worktree selected, or the one you asked for, on the account you clicked, or
-for the todo, and you change any of it there. In a narrow panel this machine is its icon alone, and
-what runs it goes under where it starts.
+there's a session, with the cursor in its box. The box is the reply box the session will have, in its
+place, so sending moves nothing: the account, model and effort, the microphone and ↑ are at the right
+of its foot, as a session's are, and at the left, where a session has its mode and its place, is where
+it starts (the repo, the worktree and the machine), then incognito. Its menus are the quick panel's,
+with the same keys while the cursor is in it (⌘T, ⌘B, ⌘D, ⌘L, ⌘O and ⌘P): it starts in the worktree
+selected, or the one you asked for, on the account you clicked, or for the todo, and you change any of
+it there. Where it runs is in the account's menu, and said beside the account when that isn't its own
+place. In a narrow panel what runs it goes under where it starts, and in a narrower one this machine
+is its icon alone.
 
 Over the box, with nothing typed, are the bots you write to most (*Or write to*), each a click from
 its conversation, and the first todos ready to start, one of which gets the box ready for it. With a
@@ -4675,7 +4679,7 @@ lists skills or bots, as there): your bots, the sessions the
 decision model suggests, and *Another bot or session…*. A click sends it, or ↑ and ⏎, and shows who
 to; ⌥ only shows them. The project they're of is at their head, as in the quick panel.
 
-⏎ starts it (⇧⏎ starts a new line). What you wrote is then the first of its conversation, with the
+⏎ or ↑ starts it (⇧⏎ starts a new line). What you wrote is then the first of its conversation, with the
 panel saying it's starting until the board lists the session, which takes its place, selected, with
 the cursor in its box; one that starts in a terminal or an app opens there too. A start that fails
 says why, with what you wrote back in the box and the box set as it was; one that fails once you've

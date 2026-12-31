@@ -96,7 +96,7 @@ const menuIn = (card: HTMLElement | null | undefined) => card?.querySelector<HTM
 
 /** Moves a menu back to its box's edge where its button is too far along for its width
  *  (`--quick-menu-shift`, Quick.css). */
-export function keepMenuIn(menu: HTMLElement, box: HTMLElement): void {
+function keepMenuIn(menu: HTMLElement, box: HTMLElement): void {
   box.style.setProperty('--quick-menu-shift', '0px');
   const past = menu.getBoundingClientRect().right - box.getBoundingClientRect().right;
   if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
@@ -129,7 +129,7 @@ function contentHeight(card: HTMLElement, scroller: HTMLElement): number {
 /** The box's words grow with what's written (`boxText`), to a height past which they scroll. At its
  *  tallest with more than it shows there's nothing to measure: setting it to auto to measure laid a
  *  long prompt out again at every key. `again`: anything else that has it measured afresh. */
-export function useInputHeight(input: RefObject<HTMLTextAreaElement | null>, boxText: string, again: unknown): void {
+function useInputHeight(input: RefObject<HTMLTextAreaElement | null>, boxText: string, again: unknown): void {
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;

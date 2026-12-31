@@ -99,7 +99,7 @@ export function useViewKeys(away?: () => void): void {
 
 /** Whether the keyboard is in the box at the foot of Sessions' panel: a session's reply box, or New
  *  session's (NewSession.tsx). */
-const inPanelBox = () => !!document.activeElement?.closest('.ca-sessinsp .ca-composer, .ca-newsess .ca-quick-box');
+const inPanelBox = () => !!document.activeElement?.closest('.ca-sessinsp .ca-composer');
 
 /** Whether the keyboard is in a text field (other than search, which has keys of its own). */
 function inField(el: Element | null, search: HTMLInputElement | null): boolean {

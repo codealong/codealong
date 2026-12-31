@@ -41,7 +41,7 @@ const DEVICES: DevicesView = fx.devicesView({
   lanes: [fx.lane({ id: `@${MINI}:${APP}`, project: 'Northwind', repo: 'app', repoSlug: 'northwind/app', origin: 'main' })],
 });
 const OPTIONS: StartOptions = {
-  accounts: [fx.startAccount({ name: 'northwind', places: [{ place: 'codealong', label: 'Codealong' }], chosen: 'codealong' })],
+  accounts: [fx.startAccount({ name: 'northwind', places: [{ place: 'codealong', label: 'Codealong' }, { place: 'terminal', label: 'Ghostty' }], chosen: 'codealong', models: [{ id: 'opus', label: 'Opus' }], efforts: [{ id: 'high', label: 'High' }] })],
   codexProjects: [],
   claudeModels: [],
 };
@@ -75,10 +75,10 @@ function Window() {
 }
 
 const q = <E extends Element = HTMLElement>(s: string) => document.querySelector<E>(s);
-const box = () => q<HTMLTextAreaElement>('.ca-newsess .ca-quick-input textarea')!;
+const box = () => q<HTMLTextAreaElement>('.ca-newsess .ca-composer-field textarea')!;
 const rows = () => Array.from(document.querySelectorAll('.ca-newsess-list .ca-quick-row-title'), (el) => el.textContent);
 const lit = () => q('.ca-newsess-list .ca-quick-row.is-active .ca-quick-row-title')?.textContent ?? null;
-const chipSays = (key: string) => Array.from(document.querySelectorAll<HTMLElement>('.ca-newsess .ca-quick-chip')).find((c) => c.title.includes(key))?.querySelector('span')?.textContent ?? null;
+const chipSays = (key: string) => Array.from(document.querySelectorAll<HTMLElement>('.ca-newsess .ca-composer-footrow [data-picker-trigger]')).find((c) => c.title.includes(key))?.querySelector('span')?.textContent ?? null;
 const note = () => q('.ca-newsess > .ca-quick-said')?.textContent ?? null;
 const starts = () => engine.sent('start_from_quick').map((a) => (a.spec as StartSpec).prompt);
 const click = (el: Element | null | undefined) => act(() => (el as HTMLElement).click());
@@ -141,7 +141,7 @@ describe('⏎ in New session’s box', () => {
     await settle();
     expect(box().value).toBe('@triage ');
     await write('@triage look at the login page');
-    expect([lit(), !!q('.ca-quick-bar.is-aside')]).toEqual(['Triage', true]);
+    expect([lit(), !!q('.ca-composer-footrow.is-aside')]).toEqual(['Triage', true]);
     press('Enter');
     await settle();
     expect([starts(), engine.sent('send_to_bot').map((a) => a.text), revealed]).toEqual([[], ['look at the login page'], [{ kind: 'bot', id: 'b-triage' }]]);
@@ -188,6 +188,21 @@ describe('⏎ in New session’s box', () => {
   });
 });
 
+describe('New session’s box as a reply box', () => {
+  it('says what runs it as a session does, where a session does, and where it starts at the left', async () => {
+    await show({ agent: 'northwind|opus', effort: 'high', place: 'codealong' });
+    const foot = q('.ca-newsess .ca-composer > .ca-composer-field > .ca-composer-footrow')!;
+    const said = (s: string) => Array.from(foot.querySelectorAll(`${s} [data-picker-trigger]`), (c) => c.textContent);
+    expect([said('.ca-composer-who'), said('.ca-composer-buttons')]).toEqual([['app', 'main', 'This machine'], ['northwindOpus · high']]);
+    const send = foot.querySelector<HTMLButtonElement>('.ca-composer-buttons > .ca-composer-send:last-child')!;
+    expect([send.getAttribute('aria-label'), send.disabled]).toEqual(['Start', true]);
+    await write(PROMPT);
+    expect(send.disabled).toBe(false);
+    click(send);
+    expect(engine.sent('start_from_quick')).toMatchObject([{ spec: { prompt: PROMPT, account: 'northwind', model: 'opus', effort: 'high' } }]);
+  });
+});
+
 describe('New session’s box, put away and back', () => {
   it('is as it was after another view, on the machine picked too', async () => {
     await show();
@@ -209,6 +224,8 @@ describe('New session’s box, put away and back', () => {
     click(Array.from(document.querySelectorAll('.ca-picker-opt')).find((o) => o.textContent?.includes('Mac mini')));
     await settle();
     await write(PROMPT);
+    // A menu closed gives the box the keyboard back at the next frame.
+    act(() => box().focus());
     press('Enter');
     await settle();
     expect([chipSays('⌘D'), box().value, note()]).toEqual(['Mac mini', PROMPT, 'That account is signed out.']);
@@ -287,6 +304,6 @@ describe('New session’s project menu', () => {
     await show({ prompt: 'Ship the login', todos: ['t1'] });
     expect(rows()).toEqual([]);
     press('Cmd+P');
-    expect(q<HTMLInputElement>('.ca-newsess .ca-quick-box .ca-picker-filter')?.placeholder).toBe('Project');
+    expect(q<HTMLInputElement>('.ca-newsess .ca-composer-field .ca-picker-filter')?.placeholder).toBe('Project');
   });
 });

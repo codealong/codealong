@@ -336,7 +336,7 @@
   // folder, and whom it starts, and the way out of it.
   window.newSession = {
     panel: function () { return q('.ca-newsess'); },
-    chip: function (key) { return all('.ca-newsess .ca-quick-bar .ca-quick-chip').filter(function (c) { return c.title.indexOf(key) >= 0; })[0]; },
+    chip: function (key) { return all('.ca-newsess .ca-composer-footrow [data-picker-trigger]').filter(function (c) { return c.title.indexOf(key) >= 0; })[0]; },
     startsIn: function (path) { var c = window.newSession.chip('Worktree (⌘B)'); return !!c && c.title.split('\n')[0] === path.replace(/^\/Users\/[^/]+/, '~'); },
     agent: function () { var c = window.newSession.chip('(⌘L)'); return c ? q('span', c).textContent : ''; },
     close: function () { q('.ca-newsess [aria-label="Close"]').click(); },

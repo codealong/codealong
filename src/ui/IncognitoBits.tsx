@@ -42,7 +42,7 @@ export function incognitoFor(picks: Picks, device: DeviceView | null, listen: bo
 
 /** The toggle in the box's foot that keeps the session about to start apart from your others: its
  *  icon alone, as on it turns the whole box dark and Start says so. */
-export function IncognitoToggle({ on, onFlip, refocus }: { on: boolean; onFlip: () => void; refocus: () => void }) {
+export function IncognitoToggle({ on, onFlip, refocus, size }: { on: boolean; onFlip: () => void; refocus: () => void; size: number }) {
   return (
     <div className="ca-quick-pick">
       <button
@@ -57,7 +57,7 @@ export function IncognitoToggle({ on, onFlip, refocus }: { on: boolean; onFlip: 
           refocus();
         }}
       >
-        <Icon name="spy" size={15} />
+        <Icon name="spy" size={size} />
       </button>
     </div>
   );

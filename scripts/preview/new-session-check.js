@@ -1,7 +1,7 @@
 // Checks New session in the main window (newSession.ts, useNewSession.ts, NewSession.tsx): + opens it
-// in Sessions' panel in place of the selected row's, with the cursor in its box, whose foot is the
-// quick panel's (what it starts on, changed from there), and over it the bots you write to and the
-// todos ready to start. An account at the window's foot opens it on that account. What's written is
+// in Sessions' panel in place of the selected row's, with the cursor in its box, which is the reply
+// box its session will have, where that will be, its foot saying what it starts on (changed from
+// there), and over it the bots you write to and the todos ready to start. An account at the window's foot opens it on that account. What's written is
 // kept: a row picked puts the panel away, and ⌘N brings it back. With a prompt who else could take it
 // is over the box, ↑ going up to them, and ⏎ there sends it and shows who to. A start that fails says
 // why, with what was written back in the box; one that goes shows it as the first of its
@@ -50,9 +50,10 @@
   };
 
   var panel = newSession.panel;
-  var box = function () { return q('.ca-newsess .ca-quick-input textarea'); };
-  var start = function () { return q('.ca-newsess .ca-quick-start'); };
-  var ready = function () { return !!q('.ca-newsess .ca-quick-go:not(.is-disabled)'); };
+  var field = function () { return q('.ca-sessinsp .ca-composer > .ca-composer-field'); };
+  var box = function () { return q('.ca-newsess:not(.is-starting) .ca-composer-field textarea'); };
+  var start = function () { return q('.ca-newsess .ca-composer-send:not(.ca-composer-mic)'); };
+  var ready = function () { return !start().disabled; };
   var said = function () { var n = q('.ca-newsess > .ca-quick-said'); return n ? n.textContent : ''; };
   var title = function () { var t = q('.ca-sessinsp .ca-sessinsp-title'); return t ? t.textContent : null; };
   var chip = newSession.chip;
@@ -60,11 +61,21 @@
   var heads = function () { return all('.ca-newsess .ca-quick-glabel').map(function (h) { return h.textContent; }); };
   var over = function () { return all('.ca-newsess-list .ca-quick-row-title').map(function (t) { return t.textContent; }); };
   var row = function (words) { return all('.ca-newsess-list .ca-quick-row').filter(function (r) { return q('.ca-quick-row-title', r).textContent === words; })[0]; };
-  var aside = function () { return !!q('.ca-newsess .ca-quick-bar.is-aside'); };
+  var aside = function () { return !!q('.ca-newsess .ca-composer-footrow.is-aside'); };
+  // What of a box shows where it is and how it's drawn: the panel's, a session's or New session's,
+  // empty or with a line in it.
+  var drawn = function () {
+    var f = field();
+    var at = f.getBoundingClientRect();
+    var send = all('.ca-composer-buttons > *', f).pop().getBoundingClientRect();
+    var agent = q('.ca-composer-buttons :is(.ca-modelmenu-chip, .ca-modelmenu-said)', f);
+    var text = getComputedStyle(q('textarea', f));
+    return JSON.stringify([at.left, at.top, at.right, at.bottom, send.right, send.bottom].map(Math.round).concat([text.font, text.padding, getComputedStyle(agent).font, agent.offsetHeight]));
+  };
   // How far inside the box's sides, and above it, the open menu is, and how far from the window's top.
   var edges = function () {
     var menu = q('.ca-newsess .ca-picker').getBoundingClientRect();
-    var at = q('.ca-newsess .ca-quick-box').getBoundingClientRect();
+    var at = field().getBoundingClientRect();
     return [at.top - menu.bottom, menu.left - at.left, at.right - menu.right, menu.top];
   };
   var within = function () { return edges().every(function (e) { return e >= -0.5; }); };
@@ -83,6 +94,8 @@
     return opened();
   };
 
+  var starting = null;
+  var session = null;
   say('new session check: waiting for Sessions');
   until(function () { return rows().length > 1; }, 20000, 'Sessions lists fewer than two rows')
     .then(function () { return showView('prs'); })
@@ -99,7 +112,7 @@
       check('Start is off while the box is empty', !ready());
       check('over it are the bots you write to and the todos ready to start', heads().join().indexOf('Or write to') === 0 && over()[0] === 'Security obligations' && over()[1] === 'Release captain' && heads().join().indexOf('Ready todos') > 0, heads().join(' | ') + ': ' + over().join(' | '));
       var last = all('.ca-newsess-list .ca-quick-row').pop().getBoundingClientRect();
-      var at = q('.ca-newsess .ca-quick-box').getBoundingClientRect();
+      var at = field().getBoundingClientRect();
       check('right over it, and it’s at the panel’s foot', at.top >= last.bottom && at.top - last.bottom < 24 && panel().getBoundingClientRect().bottom - at.bottom < 24, JSON.stringify([at.top - last.bottom, panel().getBoundingClientRect().bottom - at.bottom]));
       newSession.close();
       return until(function () { return !panel() && !!q('.ca-prrow'); }, 3000, 'closing it to go back to the PRs');
@@ -114,7 +127,7 @@
     .then(function () {
       check('an account at the window’s foot opens it on that account', true);
       key(box(), { key: 't', code: 'KeyT', metaKey: true });
-      return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker'); }, 2000, 'the repo menu on ⌘T');
+      return until(function () { return !!q('.ca-newsess .ca-composer-field .ca-picker'); }, 2000, 'the repo menu on ⌘T');
     })
     .then(function () {
       check('its menus open up over the rows, within the box', within(), measured());
@@ -125,17 +138,23 @@
     })
     .then(function () {
       key(box(), { key: 'l', code: 'KeyL', metaKey: true });
-      return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker.is-agents'); }, 2000, 'the agent menu on ⌘L');
+      return until(function () { return !!q('.ca-newsess .ca-composer-field .ca-picker.is-agents'); }, 2000, 'the agent menu on ⌘L');
     })
     .then(function () {
       check('the widest too, in a narrow panel', panel().getBoundingClientRect().width < 360 && within(), panel().getBoundingClientRect().width + ' ' + measured());
-      q('.ca-win-body').style.removeProperty('--panel-w');
       key(document.activeElement, { key: 'Escape' });
       return wait(150);
     })
     .then(function () {
+      var foot = q('.ca-newsess .ca-composer-footrow');
+      var agent = chip('(⌘L)').getBoundingClientRect();
+      check('where the agent has a line of its own, as in a reply box, and nothing is past the box', agent.top >= chip('Repo (⌘T)').getBoundingClientRect().bottom && foot.scrollWidth <= foot.clientWidth, foot.scrollWidth + ' in ' + foot.clientWidth);
+      q('.ca-win-body').style.removeProperty('--panel-w');
+      return wait(150);
+    })
+    .then(function () {
       q('.ca-newsess .ca-quick-scope .ca-quick-chip').click();
-      return until(function () { return !!q('.ca-newsess .ca-quick-box > .ca-picker'); }, 2000, 'the project menu from the list’s head');
+      return until(function () { return !!q('.ca-newsess .ca-composer-field > .ca-picker'); }, 2000, 'the project menu from the list’s head');
     })
     .then(function () {
       check('and the projects’', within(), measured());
@@ -144,7 +163,7 @@
     })
     .then(function () {
       key(box(), { key: 't', code: 'KeyT', metaKey: true });
-      return until(function () { return !!q('.ca-newsess .ca-quick-box .ca-picker'); }, 2000, 'the repo menu again');
+      return until(function () { return !!q('.ca-newsess .ca-composer-field .ca-picker'); }, 2000, 'the repo menu again');
     })
     .then(function () {
       var api = all('.ca-newsess .ca-picker-opt').filter(function (o) { return q('.ca-picker-title', o).textContent === 'northwind-api'; })[0];
@@ -155,7 +174,7 @@
     .then(function () { return showView('prs').then(function () { return showView('sessions'); }).then(opened); })
     .then(function () {
       check('another view and back leaves it as it was', box().value === PROMPT && chipSays('Repo (⌘T)') === 'northwind-api' && chipSays('(⌘L)') === 'codex', [box().value, chipSays('Repo (⌘T)'), chipSays('(⌘L)')].join(' | '));
-      check('what it says is what ⏎ starts', ready() && !aside() && /^Start/.test(start().textContent), start().textContent);
+      check('what it says is what ⏎ starts', ready() && !aside() && start().getAttribute('aria-label') === 'Start' && /⏎ or ⌘⏎ starts it/.test(start().title), start().title);
       // Another row takes the panel's place, and what was written and picked waits for the next.
       rows()[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
       return until(function () { return !panel(); }, 3000, 'the panel giving way to the row picked');
@@ -181,6 +200,7 @@
     .then(function () {
       var spec = sent('start_from_quick')[1].spec;
       check('⏎ starts it on what the box is set to, for nobody', spec.prompt === PROMPT && !!spec.laneId && !!spec.account && !spec.from, JSON.stringify(spec));
+      starting = drawn();
       check('and shows it as the first of its conversation, starting', !box() && panel().textContent.indexOf(PROMPT) >= 0 && /Starting /.test(panel().textContent), panel().textContent.slice(0, 200));
       return showView('prs').then(function () { return showView('sessions'); });
     })
@@ -201,9 +221,11 @@
     .then(function () { return until(function () { return document.activeElement && !!document.activeElement.closest('.ca-sessinsp .ca-composer'); }, 3000, 'the cursor in its box'); })
     .then(function () {
       check('the session takes its place once the board lists it, with the cursor in its box', true);
+      session = drawn();
       return openByKey();
     })
     .then(function () {
+      check('New session’s box is a session’s, in its place, and stays put as it starts', drawn() === session && starting === session, [drawn(), starting, session].join(' | '));
       check('and the next one opens empty', box().value === '', box().value);
       return write(PROMPT);
     })
