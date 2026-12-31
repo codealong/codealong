@@ -320,9 +320,9 @@ pub enum ChromeRule<'a> {
     /// Nothing names a profile: all of them.
     Any,
     /// These alone, which are boundary `of`'s, or `[browser] chrome_profiles`' with none.
-    Only { names: &'a [String], of: Option<&'a str> },
+    Only { names: &'a [String], of: Option<&'a BoundaryCfg> },
     /// These, which are boundary `of`'s, and every one no other boundary has.
-    OwnAndRest { names: &'a [String], of: &'a str },
+    OwnAndRest { names: &'a [String], of: &'a BoundaryCfg },
     /// All but the ones boundaries have.
     Rest,
 }
@@ -342,17 +342,17 @@ pub fn chrome_rule<'a>(cfg: &'a Config, reader: Option<&Reader>) -> ChromeRule<'
     }
     let own = reader.and_then(|r| group_of(cfg, &r.account).filter(|b| in_boundary(b, &r.account, r.qualifies)));
     match own.filter(|b| b.other_chrome_profiles || !b.chrome_profiles.is_empty()) {
-        Some(b) if b.other_chrome_profiles => ChromeRule::OwnAndRest { names: &b.chrome_profiles, of: b.name.trim() },
-        Some(b) => ChromeRule::Only { names: &b.chrome_profiles, of: Some(b.name.trim()) },
+        Some(b) if b.other_chrome_profiles => ChromeRule::OwnAndRest { names: &b.chrome_profiles, of: b },
+        Some(b) => ChromeRule::Only { names: &b.chrome_profiles, of: Some(b) },
         None if !cfg.browser.chrome_profiles.is_empty() => ChromeRule::Only { names: &cfg.browser.chrome_profiles, of: None },
         None => ChromeRule::Rest,
     }
 }
 
-/// The profiles boundaries have, each with the name of the boundary that has it, but for
-/// boundary `but`'s.
-pub fn chrome_kept<'a>(cfg: &'a Config, but: Option<&str>) -> Vec<(&'a str, &'a str)> {
-    let others = cfg.boundaries.iter().filter(|b| Some(b.name.trim()) != but);
+/// The profiles boundaries have, each with the name of the boundary that has it, but for `but`'s,
+/// one of `cfg`'s: told by which it is, as a config edited by hand can have two of one name.
+pub fn chrome_kept<'a>(cfg: &'a Config, but: Option<&BoundaryCfg>) -> Vec<(&'a str, &'a str)> {
+    let others = cfg.boundaries.iter().filter(|b| !but.is_some_and(|but| std::ptr::eq(*b, but)));
     others.flat_map(|b| b.chrome_profiles.iter().map(|p| (p.trim(), b.name.trim()))).collect()
 }
 
@@ -802,12 +802,12 @@ mod tests {
         let mut c = cfg();
         assert_eq!(chrome_rule(&c, None), ChromeRule::Any, "nothing names a profile");
         c.boundaries[0].chrome_profiles = vec!["Work".into()];
-        assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::Only { names: &["Work".to_string()], of: Some("authorized") });
+        assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::Only { names: &["Work".to_string()], of: Some(&c.boundaries[0]) });
         for outside in [Some(reader("claude-work", false)), Some(reader("claude", true)), None] {
             assert_eq!(chrome_rule(&c, outside.as_ref()), ChromeRule::Rest, "{outside:?}");
         }
         assert_eq!(chrome_kept(&c, None), [("Work", "authorized")]);
-        assert_eq!(chrome_kept(&c, Some("authorized")), []);
+        assert_eq!(chrome_kept(&c, Some(&c.boundaries[0])), []);
         // Everyone else's list holds a member of a boundary with no profile of its own too.
         c.browser.chrome_profiles = vec!["Personal".into()];
         c.boundaries.push(BoundaryCfg { name: "home".into(), accounts: vec!["claude".into()], require_commercial: false, ..BoundaryCfg::default() });
@@ -823,11 +823,14 @@ mod tests {
         assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::Any, "nothing names a profile");
         c.boundaries[0].chrome_profiles = vec!["Work".into()];
         c.browser.chrome_profiles = vec!["Personal".into()];
-        assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::OwnAndRest { names: &["Work".to_string()], of: "authorized" });
+        assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::OwnAndRest { names: &["Work".to_string()], of: &c.boundaries[0] });
         // It gives the sessions outside nothing.
         for outside in [Some(reader("claude-work", false)), Some(reader("claude", true)), None] {
             assert_eq!(chrome_rule(&c, outside.as_ref()), ChromeRule::Only { names: &["Personal".to_string()], of: None }, "{outside:?}");
         }
+        // Another boundary's stay its own, though a hand edit gave it the same name.
+        c.boundaries.push(BoundaryCfg { chrome_profiles: vec!["Atlas".into()], accounts: vec!["claude".into()], ..c.boundaries[0].clone() });
+        assert_eq!(chrome_kept(&c, Some(&c.boundaries[0])), [("Atlas", "authorized")]);
     }
 
     #[test]

@@ -6807,7 +6807,8 @@ chrome_profiles = ["Personal"]    # optional: the only ones every other session 
 - Profiles are named as Chrome's profile picker shows them, or by the account signed in or the
   folder. A name Chrome doesn't have (you renamed the profile, say) closes: while a boundary names
   one, sessions outside it reach no profile at all (another boundary's reach only that boundary's
-  own), and `codealong config check` warns of it.
+  own), and `codealong config check` warns of it. A boundary whose own names are all like that
+  leaves its sessions none either, with `other_chrome_profiles` too.
 
 A profile that isn't a session's is left out whole: its tabs aren't listed, can't be picked, read,
 clicked or closed, and its cookies can't be asked for. An incognito window is hidden from every
