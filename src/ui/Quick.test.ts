@@ -203,6 +203,14 @@ async function open(context: QuickOpen = {}, on: Board = board()): Promise<void>
   told = engine.calls.length;
 }
 
+let rev = 0;
+/** The board changing while the panel's up, as the engine tells it. */
+async function push(on: Board): Promise<void> {
+  rev += 1;
+  act(() => engine.emit('board', { rev, full: { ...on, rev } }));
+  await settle();
+}
+
 const box = () => document.querySelector<HTMLTextAreaElement>('.ca-quick-input textarea')!;
 /** The rows listed, by their keys. */
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>('.ca-quick-list [data-row]'), (el) => el.dataset.row);
@@ -732,6 +740,23 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([rows(), selected()]).toEqual([['sendto'], COMPOSE]);
     expect(await key('Shift+Enter')).toEqual([false, []]);
     expect(await key('Enter')).toEqual([true, [HIDE, start(PROMPT)]]);
+  });
+
+  it('starts in the repo it opened on, wherever agents go to work while you write', async () => {
+    setPlatform(platform);
+    // The board with work last done in the app, or in the site.
+    const last = (id: string) => board({ lanes: board().lanes.map((l) => ({ ...l, lastActivity: l.id === id ? fx.NOW : fx.NOW - DAY })) });
+    await panel({ board: last(APP) });
+    await write(PROMPT);
+    await push(last(SITE));
+    expect(chipSays('Repo')).toBe('app');
+    // Nor does opening it again on what's written, as unfolding it does, move that.
+    await open({ keep: true }, last(SITE));
+    expect([box().value, chipSays('Repo')]).toEqual([PROMPT, 'app']);
+    expect((await key('Enter'))[1]).toEqual([HIDE, start(PROMPT)]);
+    // The next open starts where work is by then.
+    await open({}, last(SITE));
+    expect(chipSays('Repo')).toBe('site');
   });
 
   it('opens what a search of a word or two finds with ⏎, and starts it when nothing is found', async () => {

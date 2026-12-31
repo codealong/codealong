@@ -116,7 +116,7 @@ import { useShowStarted } from './useShowStarted';
 import { asText, flag, readStored, strings, useStored, writeStored } from '../stored';
 import { useLatest } from '../latest';
 import { useViewKeys } from '../mainKeys';
-import { useStartChoice, useStartPicks } from '../useStartChoice';
+import { useDefaultRepo, useStartChoice, useStartPicks } from '../useStartChoice';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
 import { useQuickArchived } from '../useArchivedSessions';
@@ -308,6 +308,7 @@ export function Quick() {
   }, [board?.lanes, devices?.lanes, deviceNow, current, laneId]);
   const pinnedWorktrees = board?.pinnedWorktrees;
   const repoList = useMemo(() => repoChoices(lanes, pinnedWorktrees ?? []), [lanes, pinnedWorktrees]);
+  const defaultRepo = useDefaultRepo(repoList, `${deviceNow} ${current}`, opens, !!text);
 
   // Listen-now state is read before skills & routing, which need `listen`; the worktree it
   // starts in is worked out after them, so `listenRowAt` and `listenToIt` are handed `lane`.
@@ -360,7 +361,7 @@ export function Quick() {
   const laneWith = (isolates: string[]) =>
     lanes.find((l) => l.id === laneId) ??
     (chatLane && (chatLane.id === laneId || ((asChat || (chatting && !improve)) && !laneId)) ? chatLane : null) ??
-    (improve && !repoPicked ? null : startLaneIn((repoPicked ?? repoList[0])?.lanes ?? [], false, isolates));
+    (improve && !repoPicked ? null : startLaneIn((repoPicked ?? defaultRepo)?.lanes ?? [], false, isolates));
 
   const {
     accounts,
