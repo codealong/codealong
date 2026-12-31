@@ -486,6 +486,8 @@ export function onBarNote(cb: (note: BarNote) => void): () => void {
 export interface QuickOpen {
   /** The worktree a new session starts in. */
   laneId?: string | null;
+  /** The usage bar opens on this account's default model for this open alone. */
+  account?: string;
   /** The project to show; the panel's own choice when left out. */
   project?: string | null;
   /** The todo a new session is for, and the prompt it starts as. Without the prompt, the
@@ -493,6 +495,7 @@ export interface QuickOpen {
   todo?: string | null;
   /** Several todos for one new session, in place of `todo`; the prompt has each of them. */
   todos?: string[];
+  /** An explicit empty prompt starts fresh even when the panel is folded (quick.rs). */
   prompt?: string;
   /** The board window that asked, which hears how a start went. */
   opener?: string | null;

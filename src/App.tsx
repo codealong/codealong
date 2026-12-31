@@ -155,7 +155,7 @@ export function App() {
   const boardRead = !!board && !board.loading;
 
   const chrome = useMainWindowChrome(board, toasts);
-  const { settings, openSettings, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, setDeleting, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, fixAccountPrivacy, resetLimits, letExpire, updateCommandLine, openWindow } = chrome;
+  const { settings, openSettings, usageOpen, setUsageOpen, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, setDeleting, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, fixAccountPrivacy, resetLimits, letExpire, updateCommandLine, openWindow } = chrome;
   // Merge and done…'s dialog (ui/MergeDone.tsx), over whatever the window shows, so one GitHub
   // refused comes back in front of you.
   const mergingDone = useMergeDone(true);
@@ -312,11 +312,10 @@ export function App() {
     },
     [lists.sessionParts, lists.groupedSecs, unfoldSection, groupPrefs],
   );
-  // New session opens the quick panel (ui/Quick.tsx) at a worktree, maybe for a todo, in the
-  // project this window shows. The panel tells this window how the start goes.
+  // Open the quick panel in this window's project. The panel tells this window how the start goes.
   const projectNow = useLatest(current);
   const newSession = useCallback(
-    (at: { laneId: string | null; todo?: string | null; todos?: string[]; prompt?: string; project?: string }) => {
+    (at: { laneId: string | null; account?: string; todo?: string | null; todos?: string[]; prompt?: string; project?: string }) => {
       // The quick panel starts sessions on this device; one on another device's worktree starts without one.
       const laneId = at.laneId && shortOf(at.laneId) ? null : at.laneId;
       void showQuick({ project: projectNow.current, ...at, laneId, opener: windowLabel() });
@@ -758,7 +757,7 @@ export function App() {
   useMainKeys({
     view,
     views,
-    settings: settings ?? usageOf,
+    settings: !!settings || usageOpen,
     previewFor,
     renaming,
     panelMax: prefs.panelMax,
@@ -954,13 +953,13 @@ export function App() {
           machines={{ devices, load: board?.load }}
           needs={sidebar.sideStatuses.find((x) => x.id === 'needs')?.count ?? 0}
           onSettings={() => openSettings()}
-          onAnalytics={() => setUsageOf({ account: null })}
+          onAnalytics={() => setUsageOpen(true)}
           onGitHub={openRepo}
           loading={loading}
           foot={
             <div className="ca-side-foot">
               <Button variant="ghost" size="sm" icon="settings" className="ca-side-config" aria-label="Settings" title={keysIn('Settings (⌘,)')} onClick={() => openSettings()} />
-              <Button variant="ghost" size="sm" icon="chart-bar" className="ca-side-analytics" aria-label="Analytics" title={analyticsTitle()} onClick={() => setUsageOf({ account: null })} />
+              <Button variant="ghost" size="sm" icon="chart-bar" className="ca-side-analytics" aria-label="Analytics" title={analyticsTitle()} onClick={() => setUsageOpen(true)} />
               <Button variant="ghost" size="sm" icon="brand-github" className="ca-side-github" aria-label="Codealong on GitHub" title="Codealong on GitHub" onClick={openRepo} />
               <ThemeSwitch theme={theme} onPick={pickTheme} />
             </div>
@@ -1142,7 +1141,8 @@ export function App() {
         usage={board?.usage ?? []}
         loading={loading}
         now={now}
-        onUsage={(account) => setUsageOf({ account: account ?? null })}
+        onQuick={(account) => newSession({ laneId: startLaneId, account, prompt: '' })}
+        onAnalytics={() => setUsageOpen(true)}
         onSignIn={startSignIn}
         training={board?.training}
         load={board?.load}

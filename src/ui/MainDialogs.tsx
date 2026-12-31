@@ -157,7 +157,7 @@ export function BotDialogHost({ board, devices, report }: { board: Board | null;
 export function MainDialogs(p: MainDialogsProps) {
   const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, report } = p;
   const saidBy = (message: string, wrong = false) => reportHow(report, message, wrong);
-  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, cleanUpList, setCleanUpList, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, deleting, setDeleting, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
+  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, cleanUpList, setCleanUpList, setup, setSetup, usageOpen, setUsageOpen, previewFor, setPreviewFor, cleaning, setCleaning, deleting, setDeleting, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
   const { boardEdit, setBoardEdit, saveBoard, columnEdit, setColumnEdit, saveColumn, ruleChoices } = boardEdits;
   const { scheduleEdit, setScheduleEdit, setScheduleId } = schedView;
   // The worktree the preview URL sheet is for, as the latest board has it.
@@ -191,22 +191,21 @@ export function MainDialogs(p: MainDialogsProps) {
       {closeStale && <CloseStaleDialog onClose={() => setCloseStale(false)} onDone={report.info} />}
       {cleanUpList && <CleanUpListDialog lanes={board?.lanes ?? NO_LANES} now={now} onClose={() => setCleanUpList(false)} onDone={saidBy} />}
       {setup && <SetupDialog onClose={() => setSetup(false)} onDone={saidBy} onSettings={(section) => openSettings(section)} now={now} />}
-      {usageOf && board && (
+      {usageOpen && board && (
         <UsageDialog
           board={board}
           devices={devices}
           deviceLanes={deviceLanes}
-          account={usageOf.account}
           now={now}
-          onClose={() => setUsageOf(null)}
+          onClose={() => setUsageOpen(false)}
           onShowSession={(key) => {
             const lane = homeOf([...board.lanes, ...deviceLanes], key)?.lane;
             if (!lane) return;
-            setUsageOf(null);
+            setUsageOpen(false);
             reveal.current({ kind: 'session', laneId: lane.id, key });
           }}
           onAccounts={(account) => {
-            setUsageOf(null);
+            setUsageOpen(false);
             openSettings('accounts', account ?? null);
           }}
         />

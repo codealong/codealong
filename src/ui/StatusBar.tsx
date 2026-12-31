@@ -234,7 +234,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
       type="button"
       className={cx('ca-uchip', fit === 'tight' && 'is-tight', stale && 'is-stale', training && 'is-training', sort?.className)}
       style={sort?.style}
-      title={measure || peeks ? undefined : `${about}. Show what it used and cost`}
+      title={measure || peeks ? undefined : `${about}. Open the quick panel with this account’s default model`}
       aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${flagSummary(training)}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}${usedReset ? `. ${USED_TITLE}` : ''}${updates ? `. ${runs}` : ''}`}
       onClick={onOpen}
       onPointerDown={sort?.onPointerDown}
@@ -450,9 +450,9 @@ export function listsInOrder(usage: Usage[], order: string[]): boolean {
 interface StatusBarProps {
   usage: Usage[];
   now: number;
-  /** Opens the Analytics window (UsageDialog.tsx), at one account when given: what sessions used and
-   *  cost. */
-  onUsage: (account?: string) => void;
+  /** An account opens the quick panel. The heartbeat opens Analytics. */
+  onQuick: (account: string) => void;
+  onAnalytics: () => void;
   onSignIn: (account: string) => void;
   /** Whether each account's provider may train on it, for the flags (training.ts). */
   training?: Training[];
@@ -486,7 +486,7 @@ interface StatusBarProps {
   machines?: readonly DeviceView[];
 }
 
-export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onFixPrivacy, resets, onUseReset, onLetExpire, cliVersions, onUpdateCli, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
+export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, training, onFixPrivacy, resets, onUseReset, onLetExpire, cliVersions, onUpdateCli, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
   // The order a drag left the chips in, until the board lists them so.
   const [order, setOrder] = useState<string[] | null>(null);
   const usage = order ? inOrder(board, order) : board;
@@ -615,7 +615,7 @@ export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onFi
                 resets={held(resets, u)}
                 marksResets={!!offered(resets, u, now)} usedReset={!!usedLately(resets, u, now)}
                 version={cliVersionOf(cliVersions, u.account)}
-                onOpen={() => onUsage(u.account)}
+                onOpen={() => onQuick(u.account)}
                 onSignIn={() => onSignIn(u.account)}
                 onPeek={(el) => {
                   if (!sort.sorting) show(u.account, el);
@@ -676,7 +676,7 @@ export function StatusBar({ usage: board, now, onUsage, onSignIn, training, onFi
       )}
       <div className="ca-statusbar-end">
         {notices}
-        <Pulse order={board.map((u) => u.account)} onOpen={() => onUsage()} load={load} machines={machines} />
+        <Pulse order={board.map((u) => u.account)} onOpen={onAnalytics} load={load} machines={machines} />
       </div>
     </div>
   );

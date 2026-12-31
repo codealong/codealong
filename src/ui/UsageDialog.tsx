@@ -1,4 +1,4 @@
-// View › Analytics… (⇧⌘U), and a click on the usage bar: what sessions used and cost over the last
+// View › Analytics… (⇧⌘U), the sidebar and the heartbeat show what sessions used and cost over the last
 // days, from the token ledger (ledger.rs). It leads with what the work would have cost at API
 // prices against what was paid (plans a day's share at a time, Claude's extra usage, accounts that
 // pay by the token), then two charts over the same days, the running totals and each day's cost
@@ -43,8 +43,6 @@ interface Props {
   board: Board;
   devices: DevicesView | null;
   deviceLanes: Lane[];
-  /** The account to show at first, from a click on its chip; null shows them all. */
-  account: string | null;
   now: number;
   onClose: () => void;
   /** Shows a session on its own computer’s lane. */
@@ -53,9 +51,9 @@ interface Props {
   onAccounts: (account?: string) => void;
 }
 
-export function UsageDialog({ board, devices, deviceLanes, account: first, now, onClose, onShowSession, onAccounts }: Props) {
+export function UsageDialog({ board, devices, deviceLanes, now, onClose, onShowSession, onAccounts }: Props) {
   const [days, setDays] = useState(30);
-  const [account, setAccount] = useState<string | null>(first);
+  const [account, setAccount] = useState<string | null>(null);
   const [by, setBy] = useState<By>('account');
   const [picked, setPicked] = useState('');
   // Your part / Sessions (`analytics`) and Experiments (`experiments`): each adds its tab(s).

@@ -12,7 +12,7 @@ import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { ALL_PROJECTS, CHATS, nextDraft, type QuickDraft } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { errorText } from '../report';
-import { START_OPTIONS_NOTICE, startOptionsFailed } from '../start';
+import { agentId, START_OPTIONS_NOTICE, startOptionsFailed } from '../start';
 import { asText, flag, readStored } from '../stored';
 import { primaryHolds, todoItem, todosPrompt } from '../todos';
 import type { Attachment, Board, DevicesView, MeetingAhead, Route, StartOptions, StartPlace } from '../types';
@@ -211,7 +211,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
         loadPromptNow.current(ctx.prompt ?? '');
         setSendTo(null);
         setRecall(null);
-        setAgent(null);
+        setAgent(ctx.account ? agentId(ctx.account, null) : null);
         setEffort(null);
         setPlace(null);
         setDevice(at ? shortOf(at) : null);

@@ -233,6 +233,26 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect([rows(), selected(), document.activeElement === box(), project()]).toEqual([LISTED, KESTREL, true, 'All projects']);
   });
 
+  it('opens from the usage bar on that account’s default model for this open alone', async () => {
+    setPlatform(platform);
+    const atlas = { ...OPTIONS.accounts[0], name: 'atlas', defaultModel: 'sonnet', models: [{ id: 'sonnet', label: 'Sonnet' }] };
+    const agent = () => document.querySelector('.ca-quick-agent .ca-quick-chip > span')?.textContent;
+    await panel({ options: { ...OPTIONS, accounts: [...OPTIONS.accounts, atlas] } });
+    expect(agent()).toBe('Auto');
+    await write(PROMPT);
+    act(() => void window.__quickFold?.());
+    expect(folded()).toBe(true);
+    await open({ account: 'atlas', laneId: SITE, prompt: '' });
+    expect([agent(), document.querySelector('.ca-quick-agent .ca-quick-chip-detail')?.textContent]).toEqual(['atlas', 'Sonnet']);
+    expect([box().value, document.activeElement === box()]).toEqual(['', true]);
+    await key('Up');
+    expect(box().value).toBe(PROMPT);
+    await key('Cmd+Enter');
+    expect(engine.sent('start_from_quick').at(-1)).toMatchObject({ spec: { laneId: SITE, account: 'atlas', model: null, effort: null } });
+    await open();
+    expect(agent()).toBe('Auto');
+  });
+
   it('lists a session begun in the last day after what waits, by the tests’ clock, and none begun before', async () => {
     setPlatform(platform);
     // Rowan and Alder are idle in Atlas's site: Rowan began an hour ago, Alder a day and an hour.

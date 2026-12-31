@@ -1,7 +1,7 @@
 // Checks the Analytics window (ui/UsageDialog.tsx) on the report fake-tauri.js makes up from the
 // board: View › Analytics… opens it on every account for 30 days; its tiles say what the work would
-// have cost, what was paid and the leverage; the days and the account ask the ledger again; a
-// chip on the usage bar opens it on that account; a session's row shows the session; and Plan
+// have cost, what was paid and the leverage; the days and the account ask the ledger again; an
+// account row filters to that account; a session's row shows the session; and Plan
 // prices… goes to Settings › Accounts.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/usage-check.js
 (function () {
@@ -52,20 +52,21 @@
       var link = q('.ca-usage-table tbody .ca-linkbtn');
       if (!link) {
         note('no session of the board in the report to show');
-        return;
+        seg('.ca-dialog-foot', 'Done').click();
+        return until(function () { return !dialog(); }, 5000, 'the window to close');
       }
       link.click();
       return until(function () { return !dialog(); }, 5000, 'the window to close').then(function () {
         check('a session’s row closes the window to show it', !dialog());
       });
     })
+    .then(open)
     .then(function () {
-      var chip = q('.ca-statusbar-accts .ca-uchip:not(.is-attn)');
-      if (!chip) throw new Error('no account chip on the usage bar');
-      var name = chip.querySelector('.ca-uchip-name').textContent;
-      chip.click();
-      return until(function () { return dialog() && last('token_report').account === name; }, 5000, 'the window on that account').then(function () {
-        check('a chip on the usage bar opens it on its account', q('.ca-usage-account select').value === name, q('.ca-usage-account select').value);
+      var account = q('.ca-usage-table .ca-linkbtn');
+      var name = account.textContent;
+      account.click();
+      return until(function () { return last('token_report').account === name; }, 5000, 'the report for that account').then(function () {
+        check('an account row filters Analytics to that account', q('.ca-usage-account select').value === name, q('.ca-usage-account select').value);
       });
     })
     .then(function () {

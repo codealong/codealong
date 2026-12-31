@@ -41,7 +41,8 @@ function mountBar(usage: Usage[], training?: Training[], versions: { list?: CliV
         onFixPrivacy={versions.onFixPrivacy}
         cliVersions={versions.list}
         onUpdateCli={versions.onUpdate}
-        onUsage={() => {}}
+        onQuick={() => {}}
+        onAnalytics={() => {}}
         onSignIn={() => {}}
       />,
     );
@@ -108,6 +109,7 @@ describe('StatusBar account email', () => {
     const host = mountBar([codex]);
     const chip = host.querySelector<HTMLButtonElement>('.ca-statusbar-accts .ca-uchip')!;
     expect(chip.title).toContain('sam@work.example');
+    expect(chip.title).toContain('Open the quick panel with this account’s default model');
     expect(chip.getAttribute('aria-label')).toContain('codex, Pro, sam@work.example.');
   });
 });
@@ -178,7 +180,7 @@ describe('StatusBar resets about to expire', () => {
       act(() => root.unmount());
       host.remove();
     };
-    const show = (list: Resets[]) => act(() => root.render(<StatusBar usage={[fx.usage({ account: 'claude' }), codex]} now={NOW} resets={list} onUseReset={on.use} onLetExpire={on.letGo} onUsage={() => {}} onSignIn={() => {}} />));
+    const show = (list: Resets[]) => act(() => root.render(<StatusBar usage={[fx.usage({ account: 'claude' }), codex]} now={NOW} resets={list} onUseReset={on.use} onLetExpire={on.letGo} onQuick={() => {}} onAnalytics={() => {}} onSignIn={() => {}} />));
     show(resets);
     return show;
   }
