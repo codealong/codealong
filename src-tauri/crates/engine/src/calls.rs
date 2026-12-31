@@ -285,7 +285,7 @@ calls! {
     /// schedules, open detail), Quick cross-project ranking, and keyset pagination across this
     /// machine and linked devices.
     fn archived_sessions(c, query: archived::ArchivedQuery) -> Result<archived::ArchivedPage, String> {
-        if query.active_pid == Some(true) || query.match_key.as_deref().is_some_and(|k| !k.trim().is_empty()) {
+        if query.is_local_only() {
             return Ok(c.engine.archived().query(&query));
         }
         let local = archived::local_query(&query).map(|lq| c.engine.archived().query(&lq));
@@ -341,12 +341,11 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop, end_helpers, keep_helpers, clean_up, ..Default::default() })?)
     }
 
-    /// Deletes a session for good (`actions::delete`): it ends as Archive ends it, and its
-    /// conversation is deleted where its harness keeps it. `stop` ends work under way too, as the
-    /// window that asked has said. Returns what happened, as `session_done` does.
-    fn session_delete(c, key: String, stop: bool) -> Result<DoneOutcome, String> {
+    /// Deletes a session for good (`actions::delete`), with any chosen helpers (`delete_helpers`)
+    /// and unfinished ones to make your own (`keep_helpers`). Returns what happened, as `session_done` does.
+    fn session_delete(c, key: String, stop: bool, delete_helpers: Option<Vec<String>>, keep_helpers: Option<Vec<String>>) -> Result<DoneOutcome, String> {
         user_only(c, "Deleting a session is its user's to do, in Codealong's windows: it can't be undone.")?;
-        actions::typed(actions::run(&c.engine, &c.peers, actions::DELETE, &key, actions::params::Done { stop, ..Default::default() })?)
+        actions::typed(actions::run(&c.engine, &c.peers, actions::DELETE, &key, actions::params::Delete { stop, delete_helpers: delete_helpers.unwrap_or_default(), keep_helpers: keep_helpers.unwrap_or_default() })?)
     }
 
     /// Marks sessions seen, each on the device it's on: its status changes there, and so on every

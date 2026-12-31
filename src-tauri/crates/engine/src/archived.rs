@@ -95,6 +95,12 @@ pub struct ArchivedQuery {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub origin_keys: Option<Vec<String>>,
+    /// Local session keys whose archived helper descendants (`helper.parent`, transitively)
+    /// should be hydrated directly (used by Delete… to show archived helpers that go with a
+    /// session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub helper_parents: Option<Vec<String>>,
     /// Optional lane IDs to restrict non-key queries to (used when forwarding a local project
     /// filter to a linked device whose repo slugs map to that project locally).
     #[serde(default)]
@@ -160,6 +166,16 @@ pub struct ArchivedQuery {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub limit: Option<usize>,
+}
+
+impl ArchivedQuery {
+    /// Whether this query is served strictly from this machine's local `ArchivedIndex` without
+    /// fanning out to linked devices.
+    pub fn is_local_only(&self) -> bool {
+        self.active_pid == Some(true)
+            || self.match_key.as_deref().is_some_and(|k| !k.trim().is_empty())
+            || self.helper_parents.as_ref().is_some_and(|k| !k.is_empty())
+    }
 }
 
 /// One page of archived sessions returned by `archived_sessions`.
@@ -390,6 +406,26 @@ impl ArchivedIndex {
         Some(ArchivedEntry { lane, session })
     }
 
+    /// Hydrates every archived helper descending from `roots` (`helper.parent`, transitively,
+    /// skipping cycles) in newest-first index order.
+    fn helpers_of_parents(&self, roots: &[String], cfg: Option<&crate::config::Config>, reader: Option<&crate::boundary::Reader>) -> ArchivedPage {
+        let mut seen: HashSet<&str> = roots.iter().map(String::as_str).collect();
+        let mut parents: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let mut items = Vec::new();
+        while let Some(parent) = parents.pop() {
+            for e in &self.entries {
+                if e.session.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(parent) && seen.insert(e.session.key.as_str()) {
+                    parents.push(e.session.key.as_str());
+                    if let Some(entry) = self.materialize_for(e, cfg, reader) {
+                        items.push(entry);
+                    }
+                }
+            }
+        }
+        let total = items.len();
+        ArchivedPage { items, total, next_cursor: None }
+    }
+
     /// Queries archived sessions with optional project, text/transcript search, Quick ranking,
     /// facet filters, active-PID filter, explicit key/origin-family hydration, lane ID restriction,
     /// and keyset cursor pagination.
@@ -459,6 +495,10 @@ impl ArchivedIndex {
                 .collect();
             let total = items.len();
             return ArchivedPage { items, total, next_cursor: None };
+        }
+
+        if let Some(roots) = q.helper_parents.as_deref().filter(|k| !k.is_empty()) {
+            return self.helpers_of_parents(roots, cfg, reader);
         }
 
         let tokens: Vec<String> = q.query.as_deref().unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
@@ -1562,5 +1602,34 @@ mod tests {
         }
         let sec_k = by_key.items.iter().find(|e| e.session.key == "claude:work:secret").unwrap();
         assert_eq!(sec_k.session.running.as_ref().map(|r| r.command.as_str()), Some(""));
+    }
+
+    #[test]
+    fn helper_parents_hydrates_direct_and_nested_archived_helpers_without_cycling() {
+        use crate::model::Helper;
+        let helper = |key: &str, parent: &str, at: i64| Session {
+            helper: Some(Helper { parent: Some(parent.into()), ..Default::default() }),
+            ..archived_session(key, key, "claude", at)
+        };
+        let direct = helper("claude:a:h1", "claude:a:boss", 9_000);
+        let nested = helper("claude:a:h2", "claude:a:h1", 8_000);
+        let cyc_a = helper("claude:a:ca", "claude:a:cb", 7_000);
+        let cyc_b = helper("claude:a:cb", "claude:a:ca", 6_000);
+        let pr_only = Session {
+            helper: Some(Helper { parent: None, pr: Some("acme/app#1".into()), ..Default::default() }),
+            ..archived_session("claude:a:pr", "PR review", "claude", 5_000)
+        };
+        let other = archived_session("claude:a:other", "Other", "claude", 4_000);
+        let mut b = Board { lanes: vec![lane("/p/a", vec![direct, nested, cyc_a, cyc_b, pr_only, other])], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        let page = idx.query(&ArchivedQuery { helper_parents: Some(vec!["claude:a:boss".into()]), ..Default::default() });
+        let keys: Vec<&str> = page.items.iter().map(|e| e.session.key.as_str()).collect();
+        assert_eq!(keys, vec!["claude:a:h1", "claude:a:h2"]);
+        assert_eq!(page.total, 2);
+
+        // Cycles terminate without repeating the root.
+        let cyc = idx.query(&ArchivedQuery { helper_parents: Some(vec!["claude:a:ca".into()]), ..Default::default() });
+        assert_eq!(cyc.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["claude:a:cb"]);
     }
 }

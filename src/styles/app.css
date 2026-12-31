@@ -133,6 +133,7 @@
 @import '../ui/HelpersCard.css';
 @import '../ui/SessionPrs.css';
 @import '../ui/DoneHelpers.css';
+@import '../ui/DeleteSessionDialog.css';
 @import '../ui/SessionPanel.css';
 @import '../ui/PanelHead.css';
 @import '../ui/SessionThread.css';

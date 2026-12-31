@@ -2325,6 +2325,25 @@ window.__TAURI_INTERNALS__ = {
         var list = entries.slice().sort(function (a, b) {
           return (b.session.lastActivity - a.session.lastActivity) || a.session.key.localeCompare(b.session.key);
         });
+        var hasHelperParents = q.helperParents && q.helperParents.length > 0;
+        if (hasHelperParents) {
+          var seenH = {};
+          var parentsH = q.helperParents.slice();
+          parentsH.forEach(function (k) { seenH[k] = true; });
+          var gotH = [];
+          while (parentsH.length > 0) {
+            var par = parentsH.pop();
+            list.forEach(function (e) {
+              var s = e.session;
+              if (s.helper && s.helper.parent === par && !seenH[s.key]) {
+                seenH[s.key] = true;
+                gotH.push(e);
+                parentsH.push(s.key);
+              }
+            });
+          }
+          return { items: gotH, total: gotH.length, nextCursor: null };
+        }
         var hasKeys = q.keys && q.keys.length > 0;
         var hasOrigins = q.originKeys && q.originKeys.length > 0;
         if (hasKeys || hasOrigins) {
@@ -2522,6 +2541,7 @@ window.__TAURI_INTERNALS__ = {
     // Mark as done does what it would to a session in a terminal of its own; the board never shows
     // it archived, so it comes back once its change has waited long enough (ahead.ts).
     if (cmd === 'session_done') return Promise.resolve({ done: true, message: 'Done with it: its terminal is closed and it’s archived.', at: null });
+    if (cmd === 'session_delete') return Promise.resolve({ done: true, message: 'Deleted (in the preview nothing is deleted anywhere).', at: null });
     if (cmd === 'set_session_done_after') return Promise.resolve((args || {}).armed ? 'Marks done once this turn finishes without follow-up.' : 'Won’t mark done automatically.');
     // The waiting window (preview.sh waiting) opens on PREVIEW_TRANSCRIPT's session when there is
     // one, else on the first that waits on you; asking for it again only brings it up.

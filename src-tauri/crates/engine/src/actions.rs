@@ -185,6 +185,20 @@ pub mod params {
         }
     }
 
+    /// `session-delete`: stops work under way (`stop`) and deletes the session for good, along
+    /// with the helpers named in `delete_helpers` (finished, already archived, or unfinished).
+    /// Unfinished helpers in `keep_helpers` (and any not named) become sessions of your own;
+    /// finished ones not in `delete_helpers` are archived; already-archived ones stay archived.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default, rename_all = "camelCase")]
+    pub struct Delete {
+        pub stop: bool,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub delete_helpers: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub keep_helpers: Vec<String>,
+    }
+
     /// `worktree-preview`: what changes in its preview, and what stays.
     pub use crate::previews::Change as Preview;
 

@@ -324,6 +324,10 @@ worktree made for it unless something in it would be lost), and deletes its conv
 harness keeps it: Claude Code's transcript, its subagents' logs and saved tool output, and what it
 keeps for `/rewind` and its shell, by the session's id; a Codex thread, through Codex, so the Codex
 app no longer lists it either. Nothing of it is left to list, search or resume, and there's no Undo.
+When the session has helpers (active or already archived), the dialog lists them with every
+deletable helper ticked to delete with it (and lets you untick any you'd rather spare: unticked
+unfinished helpers become sessions of your own, finished ones are archived, and already-archived
+ones stay archived; helpers on a harness that can't delete fall back to the same).
 A session that doesn't end (a terminal that won't close) has nothing deleted, and the dialog says
 why; one whose harness won't let go of its conversation (a Codex thread the Codex app has open) is
 archived and says its conversation stays.

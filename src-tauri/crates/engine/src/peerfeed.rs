@@ -1056,6 +1056,7 @@ pub fn remote_archived_query(q: &crate::archived::ArchivedQuery, short: &str, re
         labels: q.labels.clone(),
         keys: None,
         origin_keys: None,
+        helper_parents: None,
         lane_ids,
         devices: None,
         rank_project: ranked.then(|| "All projects".to_string()),

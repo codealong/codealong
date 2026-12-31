@@ -76,26 +76,33 @@ impl Leave {
         if self != Leave::Delete {
             return Deleted { said_as: self, ..Deleted::default() };
         }
-        match harness::adapter(s.harness).delete(&harness::Ctx::of(account), s) {
-            Ok(said) => {
-                engine.deleted(s.harness);
-                if let Err(e) = crate::origins::forget(&s.key) {
-                    eprintln!("Deleted {}, but couldn't forget where it came from: {e:#}", s.key);
-                }
-                Deleted { said_as: self, words: Some(said), stayed: false }
-            }
-            Err(e) => Deleted { said_as: Leave::Archive, words: Some(format!("Its conversation isn't deleted: {}", words(e))), stayed: true },
+        match delete_session_record(engine, account, s) {
+            Ok(said) => Deleted { said_as: self, words: Some(said), stayed: false },
+            Err(why) => Deleted { said_as: Leave::Archive, words: Some(format!("Its conversation isn't deleted: {why}")), stayed: true },
         }
     }
 }
 
+/// Deletes `s`'s conversation where its harness keeps it, asks its reader to refresh its archive,
+/// and forgets its origin record so a moved copy isn't re-attributed to it. Shared by deleting a
+/// session (`Leave::delete_conversation`) and deleting its helpers (`delete_helpers_of`).
+fn delete_session_record(engine: &Handle, account: &config::AccountCfg, s: &crate::model::Session) -> Result<String, String> {
+    let said = harness::adapter(s.harness).delete(&harness::Ctx::of(account), s).map_err(words)?;
+    engine.deleted(s.harness);
+    if let Err(e) = crate::origins::forget(&s.key) {
+        eprintln!("Deleted {}, but couldn't forget where it came from: {e:#}", s.key);
+    }
+    Ok(said)
+}
+
 /// Delete, from its menu in a window here once you've said so: it ends as Archive ends it, the
-/// worktree made for it removed where nothing in it would be lost, and then its conversation is
-/// deleted where its harness keeps it (`Leave::Delete`). Work under way is stopped, as you were
-/// told. Says what happened, as `done` does.
+/// worktree made for it removed where nothing in it would be lost, its chosen helpers deleted with
+/// it (`delete_helpers_of`), and then its conversation is deleted where its harness keeps it
+/// (`Leave::Delete`). Work under way is stopped, as you were told. Says what happened, as `done`
+/// does.
 pub(super) fn delete(engine: &Handle, c: &Call) -> Result<Value, String> {
-    let p: params::Done = c.read()?;
-    finish(engine, c, c.session()?, Leave::Delete, p.stop, Helpers::Sort(Chosen { end: &p.end_helpers, keep: &p.keep_helpers }), None)
+    let p: params::Delete = c.read()?;
+    finish(engine, c, c.session()?, Leave::Delete, p.stop, Helpers::Delete(DeleteChosen { delete: &p.delete_helpers, keep: &p.keep_helpers }), None)
 }
 
 /// Done with it, from its menu, its key or the strip: it ends as far as Codealong can end it
@@ -199,16 +206,20 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
 
 /// Ends `key` as far as `idle::ending` says, marks it seen and archives it (`done`), the worktree
 /// made for it kept or removed as `leave` says, and handles its helpers as `helpers` says
-/// (`Helpers::Sort` runs `finish_helpers`, which `leave` goes for too, while `Helpers::Leave`
-/// keeps them untouched for a bot handoff). `by` names the session that asked for it from the
-/// command, which the message says.
+/// (`Helpers::Sort` runs `finish_helpers`, `Helpers::Delete` runs `delete_helpers_of`, while
+/// `Helpers::Leave` keeps them untouched for a bot handoff). `by` names the session that asked
+/// for it from the command, which the message says.
 pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: bool, helpers: Helpers, by: Option<&str>) -> Result<Value, String> {
     let cfg = cfg()?;
+    finish_with_cfg(engine, &cfg, c, key, leave, stop, helpers, by)
+}
+
+pub(super) fn finish_with_cfg(engine: &Handle, cfg: &config::Config, c: &Call, key: &str, leave: Leave, stop: bool, helpers: Helpers, by: Option<&str>) -> Result<Value, String> {
     let (board, archived_idx) = engine.snapshot();
-    let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
+    let (s, account) = harness::find_with(&board, &archived_idx, cfg, key).map_err(words)?;
     // The worktree made for it stays a few days (worktree_sweep.rs), unless it's archived or
     // config.toml says to remove it as it's done.
-    let leaves = leave.keeps(&cfg);
+    let leaves = leave.keeps(cfg);
     // Where helpers you chose to keep (or a bot handoff) may work in its worktree, though one
     // finished its turn as you chose, it's left to them.
     let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
@@ -242,7 +253,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     // work is done either way.
     if exits && crate::idle::exit_noted(key) {
         engine.set_done_after(key, None);
-        let helped = helpers.apply(engine, &cfg, key, leave, &who);
+        let helped = helpers.apply(engine, cfg, key, leave, &who);
         let message = [note, helped.said].into_iter().flatten().collect::<Vec<_>>().join(" ");
         return to_value(api::Done { done: false, message, noted: true });
     }
@@ -258,8 +269,20 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
         l.note();
         l.hint()
     });
-    // Archived and ended, nothing of it runs to write its record again as it goes.
-    let deleted = leave.delete_conversation(engine, &account, s);
+    // For Delete, helpers go before the parent's conversation and worktree: parent origins stay
+    // intact while walking helpers, child conversations go before the parent's, and helpers in
+    // the parent's worktree leave it before cleanup checks occupancy.
+    let (deleted, worktree, helped) = if leave == Leave::Delete {
+        let helped = helpers.apply(engine, cfg, key, leave, &who);
+        let deleted = leave.delete_conversation(engine, &account, s);
+        let worktree = worktree_after(engine, cfg, s, left_worktree, leaves);
+        (deleted, worktree, helped)
+    } else {
+        let deleted = leave.delete_conversation(engine, &account, s);
+        let worktree = worktree_after(engine, cfg, s, left_worktree, leaves);
+        let helped = helpers.apply(engine, cfg, key, leave, &who);
+        (deleted, worktree, helped)
+    };
     let mut message = finished_words(deleted.said_as, &title, ended.as_deref(), by);
     if let Some(note) = &note {
         message = format!("{message} {note}");
@@ -268,13 +291,9 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
     if let Some(kept) = &archived.kept {
         message = format!("{message} {kept}");
     }
-    // Only once it's archived: a repo's own teardown can take a minute, and the session would
-    // come back to the lists meanwhile. Or it's noted to go in a few days.
-    let worktree = worktree_after(engine, &cfg, s, left_worktree, leaves);
     if let Some((words, _)) = &worktree {
         message = format!("{message} {words}");
     }
-    let helped = helpers.apply(engine, &cfg, key, leave, &who);
     let at = helped.at.or(marked).or(archived.at);
     if let Some(words) = &helped.said {
         message = format!("{message} {words}");
@@ -343,6 +362,9 @@ pub(super) enum Helpers<'a> {
     /// Sort helpers as Mark as done does: end finished ones, make unfinished ones yours (with
     /// `end`/`keep` overrides from the UI).
     Sort(Chosen<'a>),
+    /// Delete the helpers you chose in the Delete dialog (`delete_helpers_of`), archiving or
+    /// making yours the rest.
+    Delete(DeleteChosen<'a>),
     /// Leave helpers untouched: a bot's session is handing over to a successor, so its helpers
     /// stay attached to the bot and re-parent onto the new session (`schedules::successor`).
     Leave,
@@ -358,6 +380,7 @@ impl Helpers<'_> {
     fn keeps_any(self) -> bool {
         match self {
             Self::Sort(c) => !c.keep.is_empty(),
+            Self::Delete(c) => !c.keep.is_empty(),
             Self::Leave => true,
         }
     }
@@ -365,8 +388,51 @@ impl Helpers<'_> {
     fn apply(self, engine: &Handle, cfg: &config::Config, key: &str, leave: Leave, who: &str) -> Helped {
         match self {
             Self::Sort(chosen) => finish_helpers(engine, cfg, key, leave, chosen, who),
+            Self::Delete(chosen) => delete_helpers_of(engine, cfg, key, chosen, who),
             Self::Leave => Helped::default(),
         }
+    }
+}
+
+/// What you chose for a session's helpers as it's deleted, by their keys
+/// (`params::Delete::delete_helpers`, `keep_helpers`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct DeleteChosen<'a> {
+    pub(super) delete: &'a [String],
+    pub(super) keep: &'a [String],
+}
+
+/// What Delete does to a helper `h` of the session being deleted (`plan_delete_helper`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DeleteHelper {
+    /// Stop/end (if live), archive (if not already), delete its conversation, remove its worktree.
+    Delete,
+    /// Make it a session of your own (`make_own`), leaving its own helpers attached to it.
+    MakeOwn,
+    /// End and archive it (keeping its conversation), remove its worktree as Archive does.
+    Archive,
+    /// Already archived and not chosen to delete: leave untouched.
+    LeaveArchived,
+}
+
+/// Decides what Delete does to helper `h`: helpers explicitly in `keep` stay yours (or archived
+/// if already archived); helpers explicitly in `delete` (what the dialog showed and you left
+/// checked) are deleted for good; any helper not named by the dialog takes the safe default
+/// (unfinished becomes yours, finished is archived, archived stays archived) so nothing unseen is
+/// wiped without your say-so.
+pub(super) fn plan_delete_helper(h: &crate::model::Session, chosen: DeleteChosen) -> DeleteHelper {
+    if chosen.keep.contains(&h.key) {
+        return if h.archived { DeleteHelper::LeaveArchived } else { DeleteHelper::MakeOwn };
+    }
+    if chosen.delete.contains(&h.key) {
+        return DeleteHelper::Delete;
+    }
+    if h.archived {
+        DeleteHelper::LeaveArchived
+    } else if h.unfinished() {
+        DeleteHelper::MakeOwn
+    } else {
+        DeleteHelper::Archive
     }
 }
 
@@ -475,6 +541,291 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, l
     let noted = made_own > 0 || !still_listed.is_empty() || !worktrees_kept.is_empty();
     let said = [helpers_done_words(done, made_own - why_kept.len(), left)].into_iter().flatten().chain(why_kept).chain(still_listed).chain(worktrees_kept).collect::<Vec<_>>().join(" ");
     Helped { said: (!said.is_empty()).then_some(said), at, noted }
+}
+
+/// One helper ended and archived (or already archived) waiting for its conversation and worktree
+/// to be deleted once its own descendants have been deleted (`delete_helpers_of`).
+struct PendingHelperDelete {
+    account: config::AccountCfg,
+    session: crate::model::Session,
+    left_worktree: bool,
+    was_archived: bool,
+    kept_in_harness: Option<String>,
+}
+
+#[derive(Default)]
+struct DeleteHelpersState {
+    deleted: usize,
+    archived: usize,
+    left: usize,
+    at: Option<i64>,
+    kept: Vec<String>,
+    why_kept: Vec<String>,
+    not_deleted: Vec<String>,
+    still_listed: Vec<String>,
+    worktrees_kept: Vec<String>,
+    to_delete: Vec<PendingHelperDelete>,
+}
+
+/// Direct local helpers of `parent`, active (`board.lanes`) and archived (`archived_idx`),
+/// skipping visitors and duplicates.
+fn direct_helpers_all(board: &crate::model::Board, archived: &crate::archived::ArchivedIndex, parent: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |s: &crate::model::Session| {
+        if s.visitor.is_none() && s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(parent) && seen.insert(s.key.clone()) {
+            out.push(s.key.clone());
+        }
+    };
+    for lane in &board.lanes {
+        for s in &lane.sessions {
+            push(s);
+        }
+    }
+    for (_, s) in archived.iter() {
+        push(s);
+    }
+    out
+}
+
+/// Looks up helper `key` in `board` or `archived` while it is still parented to `parent`.
+fn find_helper<'a>(board: &'a crate::model::Board, archived: &'a crate::archived::ArchivedIndex, key: &str, parent: &str) -> Option<&'a crate::model::Session> {
+    board
+        .session(key)
+        .or_else(|| archived.get(key))
+        .map(|(_, s)| s)
+        .filter(|s| s.visitor.is_none() && s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(parent))
+}
+
+/// Ends and archives an unarchived helper that was not chosen to delete (`DeleteHelper::Archive`).
+/// Returns true when traversal should descend into its own helpers.
+fn archive_helper_only(
+    engine: &Handle,
+    cfg: &config::Config,
+    board: &crate::model::Board,
+    archived_idx: &crate::archived::ArchivedIndex,
+    h: &crate::model::Session,
+    who: &str,
+    state: &mut DeleteHelpersState,
+) -> bool {
+    let Some(account) = harness::account_of(cfg, h) else { return false };
+    let Ok(ends) = crate::idle::ending_in(board, archived_idx, h, false) else {
+        state.left += 1;
+        return false;
+    };
+    let exits = matches!(ends, crate::idle::Ending::Exit(_));
+    let Ended { what: ended, left_worktree, .. } = end(engine, h, &account, ends, who, Some(Leave::Archive), None);
+    let left_worktree = left_after(left_worktree, false, ended.is_some());
+    if exits && crate::idle::exit_noted(&h.key) {
+        state.left += 1;
+        return false;
+    }
+    match engine.archive(&h.key, true) {
+        Ok(shown) => {
+            engine.mark_seen(vec![h.key.clone()]);
+            state.archived += 1;
+            state.at = shown.at.or(state.at);
+            if let Some(kept) = shown.kept {
+                state.still_listed.push(format!("“{}” is archived in Codealong only. {kept}", h.title));
+            }
+            if let Some((words, true)) = own_worktree_after(engine, cfg, h, left_worktree) {
+                state.worktrees_kept.push(format!("“{}”: {words}", h.title));
+            }
+            true
+        }
+        Err(e) => {
+            state.why_kept.push(format!("“{}” couldn't be archived ({}), so it's a session of your own now.", h.title, words(e).trim_end_matches('.')));
+            state.kept.push(h.key.clone());
+            false
+        }
+    }
+}
+
+/// Ends and (when active) archives a helper chosen for deletion (`DeleteHelper::Delete`), queueing
+/// it in `state.to_delete` so conversations are removed leaves-first. Returns true when traversal
+/// should descend into its own helpers.
+fn prepare_helper_delete(
+    engine: &Handle,
+    cfg: &config::Config,
+    board: &crate::model::Board,
+    archived_idx: &crate::archived::ArchivedIndex,
+    h: &crate::model::Session,
+    who: &str,
+    state: &mut DeleteHelpersState,
+) -> bool {
+    let Some(account) = harness::account_of(cfg, h) else {
+        state.not_deleted.push(format!("“{}” isn't deleted: its account isn't in config.toml.", h.title));
+        if !h.archived {
+            state.kept.push(h.key.clone());
+        }
+        return false;
+    };
+    if h.archived {
+        let left_worktree = if h.live {
+            let ends = match crate::idle::ending_in(board, archived_idx, h, true) {
+                Ok(ends) => hang_up_instead(ends, true),
+                Err(why) => {
+                    state.not_deleted.push(format!("“{}” isn't deleted: {why}", h.title));
+                    return false;
+                }
+            };
+            let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && h.runs() == crate::model::Runs::Hosted;
+            let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(Leave::Delete), None);
+            if let Some(why) = Leave::Delete.still_running(h, ended.as_deref(), note.as_deref(), idle) {
+                state.not_deleted.push(why);
+                return false;
+            }
+            left_after(left_worktree, true, ended.is_some())
+        } else {
+            h.own_worktree.as_deref().is_some_and(|w| crate::worktree::is_tracked(w) || h.done.is_some())
+        };
+        state.to_delete.push(PendingHelperDelete { account: account.into_owned(), session: h.clone(), left_worktree, was_archived: true, kept_in_harness: None });
+        return true;
+    }
+
+    let unfinished = h.unfinished();
+    let ends = match crate::idle::ending_in(board, archived_idx, h, true) {
+        Ok(ends) => hang_up_instead(ends, true),
+        Err(why) => {
+            state.why_kept.push(format!("“{}” couldn't be ended ({}), so it's a session of your own now.", h.title, why.trim_end_matches('.')));
+            state.kept.push(h.key.clone());
+            return false;
+        }
+    };
+    let idle = matches!(ends, crate::idle::Ending::Nothing(None)) && h.runs() == crate::model::Runs::Hosted;
+    let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, Some(Leave::Delete), None);
+    let goes_on = h.running.as_ref().filter(|r| r.yours && r.terminal != crate::terminal::OWN).map(|r| format!("`{}` goes on in {}", r.command, r.terminal));
+    if let Some(why) = goes_on.filter(|_| unfinished) {
+        state.why_kept.push(format!("“{}” couldn't be ended ({}), so it's a session of your own now.", h.title, why.trim_end_matches('.')));
+        state.kept.push(h.key.clone());
+        return false;
+    }
+    if let Some(why) = Leave::Delete.still_running(h, ended.as_deref(), note.as_deref(), idle) {
+        state.why_kept.push(format!("{why} It's a session of your own now."));
+        state.kept.push(h.key.clone());
+        return false;
+    }
+    match engine.archive(&h.key, true) {
+        Ok(shown) => {
+            engine.mark_seen(vec![h.key.clone()]);
+            state.at = shown.at.or(state.at);
+            state.to_delete.push(PendingHelperDelete {
+                account: account.into_owned(),
+                session: h.clone(),
+                left_worktree: left_after(left_worktree, true, ended.is_some()),
+                was_archived: false,
+                kept_in_harness: shown.kept,
+            });
+            true
+        }
+        Err(e) => {
+            state.why_kept.push(format!("“{}” couldn't be archived ({}), so it's a session of your own now.", h.title, words(e).trim_end_matches('.')));
+            state.kept.push(h.key.clone());
+            false
+        }
+    }
+}
+
+/// Deletes a session's helpers as you chose in the Delete dialog (`DeleteChosen`): active and
+/// archived helpers in `delete` are ended, archived, and deleted from their harness (deepest
+/// descendants first, before their parents), with their worktrees removed unless something would
+/// be lost; helpers in `keep` (and any unseen unfinished helpers) become sessions of your own;
+/// remaining finished helpers are archived without deleting their conversations.
+pub(super) fn delete_helpers_of(engine: &Handle, cfg: &config::Config, key: &str, chosen: DeleteChosen, who: &str) -> Helped {
+    let mut state = DeleteHelpersState::default();
+    let mut seen = std::collections::HashSet::from([key.to_string()]);
+    let mut parents = std::collections::VecDeque::from([key.to_string()]);
+    while let Some(parent) = parents.pop_front() {
+        let (board, archived_idx) = engine.snapshot();
+        for helper in direct_helpers_all(&board, &archived_idx, &parent) {
+            if !seen.insert(helper.clone()) {
+                continue;
+            }
+            let (board, archived_idx) = engine.snapshot();
+            let Some(h) = find_helper(&board, &archived_idx, &helper, &parent) else { continue };
+            match plan_delete_helper(h, chosen) {
+                DeleteHelper::MakeOwn => state.kept.push(helper),
+                DeleteHelper::LeaveArchived => parents.push_back(helper),
+                DeleteHelper::Archive => {
+                    if archive_helper_only(engine, cfg, &board, &archived_idx, h, who, &mut state) {
+                        parents.push_back(helper);
+                    }
+                }
+                DeleteHelper::Delete => {
+                    if prepare_helper_delete(engine, cfg, &board, &archived_idx, h, who, &mut state) {
+                        parents.push_back(helper);
+                    }
+                }
+            }
+        }
+    }
+    // Delete conversations deepest-first so a child never outlives or blocks its parent.
+    while let Some(item) = state.to_delete.pop() {
+        match delete_session_record(engine, &item.account, &item.session) {
+            Ok(_) => state.deleted += 1,
+            Err(why) => {
+                let verb = if item.was_archived { "isn't deleted" } else { "is archived, not deleted" };
+                state.not_deleted.push(format!("“{}” {verb}: {why}", item.session.title));
+                if let Some(kept) = item.kept_in_harness {
+                    state.still_listed.push(format!("“{}” is archived in Codealong only. {kept}", item.session.title));
+                }
+            }
+        }
+        if let Some((words, true)) = own_worktree_after(engine, cfg, &item.session, item.left_worktree) {
+            state.worktrees_kept.push(format!("“{}”: {words}", item.session.title));
+        }
+    }
+    let made_own = state.kept.len();
+    if made_own > 0 {
+        state.at = engine.make_own(state.kept).or(state.at);
+    }
+    let noted = made_own > 0 || !state.not_deleted.is_empty() || !state.still_listed.is_empty() || !state.worktrees_kept.is_empty();
+    let said = [helpers_deleted_words(state.deleted, state.archived, made_own.saturating_sub(state.why_kept.len()), state.left)]
+        .into_iter()
+        .flatten()
+        .chain(state.why_kept)
+        .chain(state.not_deleted)
+        .chain(state.still_listed)
+        .chain(state.worktrees_kept)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Helped { said: (!said.is_empty()).then_some(said), at: state.at, noted }
+}
+
+/// What Delete says of a session's helpers: the ones deleted with it, the ones archived instead,
+/// the unfinished ones made your own, and any left to finish.
+pub(super) fn helpers_deleted_words(deleted: usize, archived: usize, made_own: usize, left: usize) -> Option<String> {
+    let mut said: Vec<String> = Vec::new();
+    match deleted {
+        0 => {}
+        1 => said.push("Its helper is deleted too".into()),
+        n => said.push(format!("Its {n} helpers are deleted too")),
+    }
+    let first = said.is_empty();
+    match (archived, first) {
+        (0, _) => {}
+        (1, true) => said.push("Its helper is archived".into()),
+        (n, true) => said.push(format!("Its {n} helpers are archived")),
+        (1, false) => said.push("one is archived".into()),
+        (n, false) => said.push(format!("{n} are archived")),
+    }
+    let first = said.is_empty();
+    match (made_own, first) {
+        (0, _) => {}
+        (1, true) => said.push("Its unfinished helper is a session of your own now".into()),
+        (n, true) => said.push(format!("Its {n} unfinished helpers are sessions of your own now")),
+        (1, false) => said.push("one unfinished is a session of your own now".into()),
+        (n, false) => said.push(format!("{n} unfinished are sessions of your own now")),
+    }
+    let first = said.is_empty();
+    match (left, first) {
+        (0, _) => {}
+        (1, true) => said.push("Its helper is left to finish".into()),
+        (n, true) => said.push(format!("Its {n} helpers are left to finish")),
+        (1, false) => said.push("one is left to finish".into()),
+        (n, false) => said.push(format!("{n} are left to finish")),
+    }
+    (!said.is_empty()).then(|| format!("{}.", said.join("; ")))
 }
 
 /// What Mark as done says of a session's helpers: the ones marked done with it, the ones whose
@@ -851,5 +1202,147 @@ mod tests {
         assert_eq!(finished_words(Leave::Archive, "Fix", Some("its terminal is closed"), None), "Archived “Fix”: its terminal is closed.");
         assert_eq!(finished_words(Leave::Archive, "Fix", None, None), "Archived “Fix”.");
         assert_eq!(finished_words(Leave::Delete, "Fix", Some("its terminal is closed"), None), "Deleted “Fix”: its terminal is closed.");
+    }
+
+    #[test]
+    fn delete_helper_plan_respects_choices_and_protects_unseen_helpers() {
+        let mk = |id: &str, status: crate::model::Status, archived: bool| crate::model::Session { status, archived, ..crate::fixtures::session(id) };
+        let fin = mk("fin", crate::model::Status::Idle, false);
+        let arch = mk("arch", crate::model::Status::Idle, true);
+        let busy = mk("busy", crate::model::Status::Working, false);
+
+        // Explicit delete deletes finished, archived, and unfinished helpers alike.
+        let all = vec![fin.key.clone(), arch.key.clone(), busy.key.clone()];
+        let del = DeleteChosen { delete: &all, keep: &[] };
+        assert_eq!(plan_delete_helper(&fin, del), DeleteHelper::Delete);
+        assert_eq!(plan_delete_helper(&arch, del), DeleteHelper::Delete);
+        assert_eq!(plan_delete_helper(&busy, del), DeleteHelper::Delete);
+
+        // Explicit keep wins even if a helper finished after the dialog opened.
+        let keep = vec![fin.key.clone(), busy.key.clone(), arch.key.clone()];
+        let kept = DeleteChosen { delete: &all, keep: &keep };
+        assert_eq!(plan_delete_helper(&fin, kept), DeleteHelper::MakeOwn);
+        assert_eq!(plan_delete_helper(&busy, kept), DeleteHelper::MakeOwn);
+        assert_eq!(plan_delete_helper(&arch, kept), DeleteHelper::LeaveArchived);
+
+        // Unseen helpers (not named in delete or keep) are never silently wiped.
+        let none = DeleteChosen::default();
+        assert_eq!(plan_delete_helper(&fin, none), DeleteHelper::Archive);
+        assert_eq!(plan_delete_helper(&arch, none), DeleteHelper::LeaveArchived);
+        assert_eq!(plan_delete_helper(&busy, none), DeleteHelper::MakeOwn);
+    }
+
+    #[test]
+    fn helpers_deleted_words_covers_all_outcomes() {
+        assert_eq!(helpers_deleted_words(0, 0, 0, 0), None);
+        assert_eq!(helpers_deleted_words(1, 0, 0, 0).as_deref(), Some("Its helper is deleted too."));
+        assert_eq!(helpers_deleted_words(2, 0, 0, 0).as_deref(), Some("Its 2 helpers are deleted too."));
+        assert_eq!(helpers_deleted_words(1, 1, 1, 0).as_deref(), Some("Its helper is deleted too; one is archived; one unfinished is a session of your own now."));
+        assert_eq!(helpers_deleted_words(0, 2, 0, 0).as_deref(), Some("Its 2 helpers are archived."));
+        assert_eq!(helpers_deleted_words(0, 0, 1, 0).as_deref(), Some("Its unfinished helper is a session of your own now."));
+    }
+
+    #[test]
+    fn delete_removes_chosen_active_archived_and_nested_helpers_while_preserving_kept_and_unchecked() {
+        use crate::model::{Harness, Helper, Session, Status};
+        let home = crate::fixtures::scratch("delete-with-helpers");
+        let write_claude = |id: &str| {
+            let p = home.join(format!("projects/-Users-me-app/{id}.jsonl"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "{}").unwrap();
+            p
+        };
+        let cfg: config::Config = toml::from_str(&format!(
+            "[[accounts]]\nname = \"claude\"\nharness = \"claude\"\nhome = {:?}\n[[accounts]]\nname = \"cursor\"\nharness = \"cursor\"\nhome = {:?}\n",
+            home.to_string_lossy(),
+            home.to_string_lossy(),
+        ))
+        .unwrap();
+
+        let mk = |harness: Harness, acct: &str, id: &str, title: &str, status: Status, archived: bool, parent: Option<&str>| Session {
+            id: id.into(),
+            key: Session::key_for(harness, acct, id),
+            harness,
+            account: acct.into(),
+            title: title.into(),
+            status,
+            archived,
+            live: false,
+            helper: parent.map(|p| Helper { parent: Some(p.into()), ..Default::default() }),
+            ..crate::fixtures::session(id)
+        };
+
+        let boss = mk(Harness::Claude, "claude", "boss-1", "Ship feature", Status::Idle, false, None);
+        let h_fin = mk(Harness::Claude, "claude", "h-fin", "Finished helper", Status::Idle, false, Some(&boss.key));
+        let h_arch = mk(Harness::Claude, "claude", "h-arch", "Archived helper", Status::Idle, true, Some(&boss.key));
+        let h_sub = mk(Harness::Claude, "claude", "h-sub", "Nested helper", Status::Idle, true, Some(&h_arch.key));
+        let h_unchecked_fin = mk(Harness::Claude, "claude", "h-unch-fin", "Unchecked finished", Status::Idle, false, Some(&boss.key));
+        let h_unchecked_arch = mk(Harness::Claude, "claude", "h-unch-arch", "Unchecked archived", Status::Idle, true, Some(&boss.key));
+        let h_keep = mk(Harness::Claude, "claude", "h-keep", "Kept working", Status::Working, false, Some(&boss.key));
+        let h_keep_child = mk(Harness::Claude, "claude", "h-keep-child", "Kept child", Status::Idle, false, Some(&h_keep.key));
+        let h_cursor = mk(Harness::Cursor, "cursor", "h-cur", "Cursor helper", Status::Idle, false, Some(&boss.key));
+
+        let files = [
+            ("boss-1", write_claude("boss-1")),
+            ("h-fin", write_claude("h-fin")),
+            ("h-arch", write_claude("h-arch")),
+            ("h-sub", write_claude("h-sub")),
+            ("h-unch-fin", write_claude("h-unch-fin")),
+            ("h-unch-arch", write_claude("h-unch-arch")),
+            ("h-keep", write_claude("h-keep")),
+            ("h-keep-child", write_claude("h-keep-child")),
+        ];
+
+        let board = crate::model::Board {
+            lanes: vec![crate::fixtures::lane(
+                "/Users/me/app",
+                vec![boss.clone(), h_fin.clone(), h_arch.clone(), h_sub.clone(), h_unchecked_fin.clone(), h_unchecked_arch.clone(), h_keep.clone(), h_keep_child.clone(), h_cursor.clone()],
+            )],
+            ..Default::default()
+        };
+        let engine = Handle::for_tests_extracted(board);
+        let delete_keys = vec![h_fin.key.clone(), h_arch.key.clone(), h_sub.key.clone(), h_cursor.key.clone()];
+        let keep_keys = vec![h_keep.key.clone()];
+        let params = Value::Null;
+        let call = Call { key: &boss.key, params: &params, from: &From::Here };
+        let res: api::Done = serde_json::from_value(
+            finish_with_cfg(
+                &engine,
+                &cfg,
+                &call,
+                &boss.key,
+                Leave::Delete,
+                true,
+                Helpers::Delete(DeleteChosen { delete: &delete_keys, keep: &keep_keys }),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        assert!(res.done, "{:?}", res);
+        // Deleted from disk: boss, finished helper, archived helper, nested helper.
+        for id in ["boss-1", "h-fin", "h-arch", "h-sub"] {
+            let p = &files.iter().find(|(k, _)| *k == id).unwrap().1;
+            assert!(!p.exists(), "{id} should be deleted from disk");
+        }
+        // Preserved on disk: unchecked finished, unchecked archived, kept working, kept working's child.
+        for id in ["h-unch-fin", "h-unch-arch", "h-keep", "h-keep-child"] {
+            let p = &files.iter().find(|(k, _)| *k == id).unwrap().1;
+            assert!(p.exists(), "{id} should stay on disk");
+        }
+        // Kept working helper was promoted to own (not archived, helper cleared); its child stays active under it.
+        let (after, archived) = engine.snapshot();
+        let (_, kept_s) = after.session(&h_keep.key).expect("kept working stays active");
+        assert!(kept_s.helper.is_none(), "kept working helper becomes own session");
+        assert!(after.session(&h_keep_child.key).is_some(), "kept helper's child stays active");
+        // Unchecked finished helper was archived (not kept active, not deleted).
+        assert!(archived.contains(&h_unchecked_fin.key), "unchecked finished is archived");
+        // Non-deletable Cursor helper was archived and reported as not deleted.
+        assert!(archived.contains(&h_cursor.key), "cursor helper falls back to archived");
+        assert!(res.message.contains("Its 3 helpers are deleted too"), "{}", res.message);
+        assert!(res.message.contains("one is archived"), "{}", res.message);
+        assert!(res.message.contains("one unfinished is a session of your own now"), "{}", res.message);
+        assert!(res.message.contains("“Cursor helper” is archived, not deleted"), "{}", res.message);
     }
 }
