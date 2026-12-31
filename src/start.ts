@@ -451,10 +451,10 @@ export function startChoice(
   };
 }
 
-// What the quick panel's start row, its label while it starts and the agent menu say. Each is
+// What the quick panel's Start, its label while it starts and the agent menu say. Each is
 // the words for one choice of account, model, effort and place, worked out from the choice.
 
-/** What a session starts on, for the start row and the label while it starts:
+/** What a session starts on, for Start's words and the label while it starts:
  *  " on Opus at high effort", " on GPT-6.3 Astra in persistent mode", or nothing for the account's own. */
 export function onModelWords(startsOn: string | null, effortWord: string | null, models: ModelOption[]): string {
   const effort = !effortWord ? '' : effortWord.toLowerCase() === 'persistent' ? ' in persistent mode' : ` at ${effortWord.toLowerCase()} effort`;
@@ -477,7 +477,7 @@ export function modelWords(takesAModel: boolean, place: StartPlace | null, harne
   return defaultModel ? modelName(defaultModel, models) : 'default model';
 }
 
-/** A start as the start row describes it. */
+/** A start as Start's tooltip describes it. */
 export interface StartPlan {
   /** The worktree it starts in, when there's one. */
   lane: Pick<Lane, 'repo' | 'callsign' | 'startsChats'> | null;
@@ -503,7 +503,7 @@ export interface StartPlan {
   behind: boolean;
 }
 
-/** The start row's line: what starting does, and where. */
+/** Start's line: what starting does, and where. */
 export function startHappens(p: StartPlan): string {
   const mac = p.mac?.name ?? 'That machine';
   const there = startHappensThere(p, mac);
@@ -529,7 +529,7 @@ function startHappensThere({ lane, account, unavailable, place, mac: on, reading
   if (!account || !place) return on?.error ? `${mac} didn’t say where its accounts can start: ${on.error}` : (unavailable ?? '');
   const does = startDoes({ lane, who: `${account}${onModel}`, onModel, place, newWorktree, prompted, terminal, behind });
   if (startsOnFirstSend(place, prompted)) return `${does.slice(0, -1)}, on the first prompt you send from the new session that opens for it.`;
-  // What the start row has room to add after the words it shares with Jev's suggestions.
+  // What Start's tooltip has room to add after the words it shares with Jev's suggestions.
   const more =
     place === 'background' && !behind
       ? ' Attach a terminal any time.'
@@ -543,8 +543,8 @@ function startHappensThere({ lane, account, unavailable, place, mac: on, reading
   return `${does}${more}`;
 }
 
-// A start's title, where and line are said the same by the start row and Jev's start
-// suggestions above it, so the start ⌘⏎ makes reads against theirs at a glance.
+// A start's title, where and line are said the same by Start and Jev's start
+// suggestions under the box, so the start ⌘⏎ makes reads against theirs at a glance.
 
 /** A start's title: where it starts. */
 export function startTitleWords(lane: Pick<Lane, 'repo' | 'callsign' | 'startsChats' | 'origin'>, newWorktree: boolean): string {
@@ -600,13 +600,13 @@ export function startingLabel(place: StartPlace, account: string, onModel: strin
 }
 
 /** What the agent chip says: Auto, the routing group, or the account, and after it the account
- *  Auto or the group picked, the model and the effort. With no accounts, why: another Mac's may
- *  not have come yet. */
-export function agentChipWords(c: { auto: boolean; group?: string | null; account: string | null; accounts: number; remote: { read: boolean; error: string | null } | null; model: string | null; effortWord: string | null }): { label: string; detail: string } {
+ *  Auto or the group picked and the model, and then the effort, which goes first where there's no
+ *  room. With no accounts, why: another Mac's may not have come yet. */
+export function agentChipWords(c: { auto: boolean; group?: string | null; account: string | null; accounts: number; remote: { read: boolean; error: string | null } | null; model: string | null; effortWord: string | null }): { label: string; detail: string; effort: string } {
   const none = c.remote && !c.remote.read ? (c.remote.error ? 'Couldn’t read its accounts' : 'Reading accounts…') : 'No accounts';
   const label = c.accounts === 0 ? none : c.group ? c.group : c.auto ? 'Auto' : (c.account ?? 'No account');
-  const detail = [c.auto || c.group ? c.account : null, c.model, c.effortWord ? effortPhrase(c.effortWord) : null].filter(Boolean).join(' · ');
-  return { label, detail };
+  const detail = [c.auto || c.group ? c.account : null, c.model].filter(Boolean).join(' · ');
+  return { label, detail, effort: c.effortWord ? effortPhrase(c.effortWord) : '' };
 }
 
 /** Why Auto starts the account and model it does. `fallback`: it isn't one of the preferred

@@ -6,7 +6,7 @@
 // repo's worktrees, its main checkout first, then New worktree, the ones ready for new work and
 // the pinned ones, and the rest behind one row that says how many, which opens them under Work
 // under way and Other worktrees; New worktree, where the account makes one, and main each say so
-// on the chip and on the start row, and a start with New worktree goes from the main checkout.
+// on the chip and on Start's tooltip, and a start with New worktree goes from the main checkout.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-repo-check.js
 // The board needs a repo with its main checkout and a worktree that isn't reusable.
 (function () {
@@ -22,7 +22,7 @@
   var named = function (title) { return options().filter(function (o) { return o.querySelector('.ca-picker-title').textContent === title; })[0]; };
   var more = function () { return options().filter(function (o) { return !!o.querySelector('.ca-picker-more'); })[0]; };
   var heads = function () { return all('.ca-picker-head').map(function (h) { return h.textContent; }); };
-  var startTitle = function () { var r = all('.ca-quick-row-title').filter(function (t) { return /^Start /.test(t.textContent); }); return r.length ? r[r.length - 1].textContent : null; };
+  var startTitle = function () { return quickBox.does().split(' · ')[0]; };
   var press = function (letter) { key(input(), { key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true }); };
   var closed = function () { return until(function () { return !filter(); }, 3000, 'the menu closed'); };
   var opened = function () { return until(function () { return options().length > 0; }, 3000, 'a menu'); };
@@ -109,7 +109,7 @@
         tree.click();
         return closed().then(function () {
           check('New worktree says so on the chip', said(treeChip) === 'New worktree', said(treeChip));
-          check('and on the start row', startTitle() === 'Start in a new worktree of ' + repo.repo, startTitle());
+          check('and Start says so', startTitle() === 'Start in a new worktree of ' + repo.repo, startTitle());
           type(input(), 'Tidy the release notes');
           key(input(), { key: 'Enter', metaKey: true });
           return until(function () { return sent('start_from_quick').length > 0; }, 5000, 'the start');
@@ -129,7 +129,7 @@
     .then(function () {
       var callsign = repo.lanes.filter(function (l) { return l.origin === 'main'; })[0].callsign;
       check('main says so on the chip', said(treeChip) === 'main', said(treeChip));
-      check('and the start row names the checkout', startTitle() === 'Start in ' + callsign + ' (main)', startTitle());
+      check('and Start names the checkout', startTitle() === 'Start in ' + callsign + ' (main)', startTitle());
       done();
     })
     .catch(stopped);

@@ -287,7 +287,6 @@ function box(over: Partial<QuickBoxKeys> = {}, { text = '', caret = text.length 
     listen: false,
     inSendTo: false,
     rows,
-    keys: [...rows.map((r) => r.key), COMPOSE],
     active: rows[0]?.key ?? COMPOSE,
     recallable: [],
     recall: null,
@@ -361,8 +360,9 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     setPlatform(platform);
     const earlier = { recallable: ['the second prompt', 'the first prompt'] };
     expect(inBox('Up', earlier)).toEqual(['bring back prompt 0']);
-    // With nothing listed over the new session's row, that's the first.
+    // And with nothing listed, or Start lit over the rows.
     expect(inBox('Up', { ...earlier, rows: [] })).toEqual(['bring back prompt 0']);
+    expect(inBox('Up', { ...earlier, active: COMPOSE })).toEqual(['bring back prompt 0']);
     expect(inBox('Up', { ...earlier, active: WREN })).toEqual(['move -1']);
     expect(inBox('Up', earlier, { text: 'kestrel' })).toEqual(['move -1']);
     expect(inBox('Up', { ...earlier, attached: [{ kind: 'image', path: 'images/window.png', name: 'window.png' }] })).toEqual(['move -1']);

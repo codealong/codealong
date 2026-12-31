@@ -1,23 +1,25 @@
 // Checks going from one of the quick panel's menus to another (Quick.tsx, Picker.tsx): a press on
 // another menu's button closes the open one and opens that one, with the keyboard in its filter,
 // even when the click comes before the next frame, when the closed menu hands focus back to the
-// prompt; and a press on its own button closes it.
+// prompt; and a press on its own button closes it. The repo menu's foot goes on to the project
+// menu, and a project picked there is said over the list, a press on which brings the menu back;
+// and every menu of the box is within the card, the widest too, under a prompt at its tallest.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-menus-check.js
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };
-  var project = function () { return q('.ca-quick-project'); };
   var worktree = function () { return all('.ca-quick-chip').filter(function (b) { return /Repo \(⌘T\)/.test(b.title); })[0]; };
   var press = function (el) {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
   };
   var filter = function () { return q('.ca-picker-filter'); };
+  var picked;
 
   say('quick menus check: waiting for the panel');
-  until(function () { return !!input() && !!project() && !!worktree() && !worktree().disabled; }, 20000, 'the menus')
+  until(function () { return !!input() && !!worktree() && !worktree().disabled; }, 20000, 'the menus')
     .then(function () {
-      project().click();
+      key(window, { key: 'p', code: 'KeyP', metaKey: true });
       return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu');
     })
     .then(function () {
@@ -42,6 +44,56 @@
     })
     .then(function () {
       check('a press on its own button closes it', all('.ca-picker').length === 0, all('.ca-picker').length + ' open');
+      check('nothing says a project while all of them are listed', !q('.ca-quick-scope'));
+      worktree().click();
+      return until(function () { return !!q('.ca-picker-foot .ca-linkbtn'); }, 3000, 'the project at the repo menu’s foot');
+    })
+    .then(function () {
+      var foot = q('.ca-picker-foot .ca-linkbtn');
+      check('the repo menu’s foot says the project', foot.textContent === 'All projects', foot.textContent);
+      press(foot);
+      foot.click();
+      return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the repo menu');
+    })
+    .then(function () {
+      picked = all('.ca-picker-opt')[0];
+      var name = q('.ca-picker-title', picked).textContent;
+      picked.click();
+      return until(function () { return quickBox.project() === name; }, 3000, 'the list saying it’s in ' + name);
+    })
+    .then(function () {
+      var scope = q('.ca-quick-scope');
+      if (!scope) { note('nothing listed in that project to say it over'); return null; }
+      press(scope);
+      scope.click();
+      return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the list').then(function () {
+        key(window, { key: 'Escape' });
+        return wait(100);
+      });
+    })
+    .then(function () {
+      type(input(), new Array(20).join('A long prompt, with the steps that show what goes wrong.\n'));
+      return wait(200);
+    })
+    .then(function () {
+      var card = q('.ca-quick').getBoundingClientRect();
+      var out = [];
+      var each = ['p', 't', 'b', 'd', 'l'].map(function (letter) {
+        return function () {
+          key(window, { key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true });
+          return wait(150).then(function () {
+            var menu = q('.ca-picker');
+            if (!menu) return null;
+            var at = menu.getBoundingClientRect();
+            if (at.left < card.left || at.right > card.right || at.bottom > card.bottom || at.height < 120) out.push('⌘' + letter.toUpperCase() + ' ' + [at.left, at.right, at.bottom, at.height].map(Math.round).join(' '));
+            key(window, { key: 'Escape' });
+            return wait(100);
+          });
+        };
+      });
+      return each.reduce(function (p, f) { return p.then(f); }, Promise.resolve()).then(function () {
+        check('under a prompt at its tallest each menu is within the card', out.length === 0, out.join(' | ') + ' in ' + [card.left, card.right, card.bottom].map(Math.round).join(' '));
+      });
     })
     .then(done)
     .catch(stopped);

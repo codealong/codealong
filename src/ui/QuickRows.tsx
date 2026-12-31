@@ -1,13 +1,15 @@
-// The quick panel's list as it's drawn: a row of each kind, the heading each group of rows is
-// under, and the notes under a group. Quick.tsx has the panel, what it lists and what a row does;
+// The quick panel's list as it's drawn: a row of each kind, one line each (what it is, then why
+// it's there, which gives way first), the heading each group of rows is under, and the notes under a
+// group. Quick.tsx has the panel, what it lists and what a row does;
 // quickRows.ts the rows that are the panel's own.
 
+import type { RefObject } from 'react';
 import { ago } from '../format';
 import { dueWords } from '../due';
 import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
-import { GROUP_WORD, statusTime, type TodoRow } from '../quick';
+import { GROUP_WORD, projectLabel, statusTime, type RowGroup, type TodoRow } from '../quick';
 import { queueWants } from '../queueView';
 import { botRowWhy, type BotRow } from '../quickBots';
 import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
@@ -41,8 +43,6 @@ export interface RowsShown {
   /** Jev's answer for what's typed, and the one before it, which stands while the next is worked out. */
   route: Route | null;
   lastRoute: Route | null;
-  /** Jev's suggestions as listed: with one that names a session, Send to's row says another. */
-  suggested: SuggestRow[];
   /** Send to's rows keep a column for how likely Jev thinks each is. */
   sendLikely: boolean;
   describe: Describe;
@@ -90,10 +90,19 @@ function RowPlace({ lead, project, place }: { lead?: string; project: string; pl
   );
 }
 
+/** A suggestion's row in words. Who a prompt could go to is under Or send it to, so a session or bot
+ *  is just named, with how it stands; what sending does is in the row's tooltip. */
+function faceWords(sg: Suggestion, said: ReturnType<Describe>): { title: string; why: string; where: string } {
+  if (sg.kind === 'bot') return { title: sg.bot.name, why: said.why, where: '' };
+  if (sg.kind === 'send') return { title: sg.session.title, why: `${said.where} · ${sg.session.live ? STATUS_WORD[sg.session.status].toLowerCase() : 'not running'}`, where: '' };
+  return said;
+}
+
 /** What a suggestion's row shows, but its keys. A session or bot on another machine says which, as
  *  a found one does. */
-export function SuggestionFace({ sg, describe, now }: { sg: Suggestion; describe: Describe; now: number }) {
-  const said = describe(sg);
+function SuggestionFace({ sg, describe, now }: { sg: Suggestion; describe: Describe; now: number }) {
+  const { icon } = describe(sg);
+  const said = faceWords(sg, describe(sg));
   const there = sg.kind === 'bot' ? sg.device : (sg.kind === 'send' || sg.kind === 'open') && sg.lane.device;
   const botFace = sg.kind === 'bot' && (sg.bot.face?.picture || sg.bot.face?.emoji) ? { emblem: sg.bot.face, of: sg.session?.session.key ?? sg.bot.id } : null;
   return (
@@ -104,7 +113,7 @@ export function SuggestionFace({ sg, describe, now }: { sg: Suggestion; describe
         </span>
       ) : (
         <span className="ca-quick-plus is-suggest">
-          <Icon name={said.icon} size={13} stroke={2} />
+          <Icon name={icon} size={12} stroke={2} />
         </span>
       )}
       <span className="ca-quick-row-main">
@@ -116,13 +125,13 @@ export function SuggestionFace({ sg, describe, now }: { sg: Suggestion; describe
         <span className="ca-quick-row-why">{said.why}</span>
       </span>
       {there && <DeviceBadge device={there} now={now} />}
-      <span className="ca-quick-row-where">{said.where}</span>
+      {said.where && <span className="ca-quick-row-where">{said.where}</span>}
       <span className={`ca-quick-sure is-${sureness(sg.p)}`}>{Math.round(sg.p * 100)}%</span>
     </>
   );
 }
 
-/** What stands in for Jev's suggestions, and how the list stands while it does. */
+/** What stands in for a group of Jev's suggestions. */
 interface StandIn {
   /** The last answer's suggestions, while the next is worked out. */
   last: SuggestRow[];
@@ -130,56 +139,62 @@ interface StandIn {
   now: number;
   routing: boolean;
   routeProblem: string | null;
-  /** Jev suggests just what the new session's row starts. */
-  startRowSuggested: boolean;
-  /** Jev takes what's typed for a search. */
-  asSearch: boolean;
-  /** ⏎ goes to the new session's row. */
-  startLeads: boolean;
 }
 
-/** What Suggested shows while it has no suggestion for what's typed: the last answer's, dimmed
- *  and doing nothing, while Jev works out the next; else a line in a suggestion's shape, so the
- *  rows under it don't move when suggestions come. */
-export function SuggestedStandIn({ last: lastSuggested, describe, now, routing, routeProblem, startRowSuggested, asSearch, startLeads }: StandIn) {
-  return lastSuggested.length > 0 ? (
-    lastSuggested.map((r) => (
+/** What a group of Jev's suggestions shows while it has none for what's typed: the last answer's,
+ *  dimmed and doing nothing, while Jev works out the next; a line in a suggestion's shape before
+ *  the first, so the rows under it don't move when suggestions come; and why, when Jev couldn't
+ *  answer. Nothing when it has nobody to suggest. */
+function SuggestedStandIn({ last: lastSuggested, describe, now, routing, routeProblem }: StandIn) {
+  if (lastSuggested.length > 0) {
+    return lastSuggested.map((r) => (
       <div key={r.key} role="option" aria-selected={false} aria-disabled="true" data-row={r.key} className="ca-quick-row is-suggest is-stale" onMouseDown={(e) => e.preventDefault()}>
         <SuggestionFace sg={r.s} describe={describe} now={now} />
         {/* No key while it does nothing; the column stays, so nothing beside it moves. */}
         <span className="ca-kbds" aria-hidden="true" />
       </div>
-    ))
-  ) : (
+    ));
+  }
+  if (!routing && !routeProblem) return null;
+  return (
     <div className={cx('ca-quick-row', 'is-suggest', 'is-note', routing && 'is-routing')}>
       <span className="ca-quick-plus is-suggest">
-        <Icon name={routeProblem ? 'alert' : 'sparkles'} size={13} stroke={2} />
+        <Icon name={routing ? 'sparkles' : 'alert'} size={12} stroke={2} />
       </span>
       <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">{routing ? 'Working out where this goes…' : routeProblem ? 'Couldn’t suggest where this goes' : startRowSuggested ? 'This looks like new work' : asSearch ? 'This looks like a search' : 'No suggestion for this'}</span>
-        <span className="ca-quick-row-why">{routing ? 'Reading what you’ve typed.' : (routeProblem ?? (startRowSuggested ? (startLeads ? keysIn('⏎ starts it below.') : 'Start it below.') : asSearch ? 'No session fits it. What the search finds is below.' : 'Start it below, or keep typing.'))}</span>
+        <span className="ca-quick-row-title">{routing ? 'Working out who could take it…' : 'Couldn’t suggest who could take it'}</span>
+        {!routing && <span className="ca-quick-row-why">{routeProblem}</span>}
       </span>
     </div>
   );
 }
 
-/** A group's heading: its name, how many there are of it, and for sessions the box that lists
+/** The project the list is narrowed to, and the way to another (⌘P). */
+export interface Scope {
+  project: string;
+  onPick: () => void;
+}
+
+/** A group's heading: its name, how many there are of it when that's more than are listed, the
+ *  project the list keeps to on the first one (`scope`), and for sessions the box that lists
  *  archived ones too. `working`: the next answer is being worked out while the last one's
  *  suggestions stand in. */
-export function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: () => void }) {
+function GroupLabel({ s, count, working, scope, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; scope: Scope | null; withArchived: boolean; archivedFound: number; onArchived: () => void }) {
   return (
     <div className={`ca-quick-glabel is-${s.group}`}>
       {GROUP_WORD[s.group]}
-      {s.group !== 'suggested' ? (
-        <span>{count}</span>
-      ) : s.rows.some((r) => r.kind === 'suggest') ? (
-        <span>{s.rows.filter((r) => r.kind === 'suggest').length}</span>
-      ) : (
-        working && (
-          <span className="ca-quick-glabel-routing" title="Working out where this goes…">
-            <Icon name="sparkles" size={11} />
-          </span>
-        )
+      {/* Jev's are as many as they are; the others can be more than are listed. */}
+      {s.group === 'suggested' || s.group === 'likely' || s.group === 'otherwise'
+        ? working && (
+            <span className="ca-quick-glabel-routing" title="Working out who could take it…">
+              <Icon name="sparkles" size={11} />
+            </span>
+          )
+        : count > s.rows.length && <span>{count}</span>}
+      {scope && (
+        <button type="button" data-picker-trigger className="ca-quick-scope" title={keysIn(`Lists only what’s in ${projectLabel(scope.project)}\nProject (⌘P)`)} onMouseDown={(e) => e.preventDefault()} onClick={scope.onPick}>
+          in {projectLabel(scope.project)}
+        </button>
       )}
       {(s.group === 'found' || s.group === 'sendto') && (
         <label
@@ -197,6 +212,12 @@ export function GroupLabel({ s, count, working, withArchived, archivedFound, onA
   );
 }
 
+/** The key that does a row: ⏎ while it's the one ⏎ does, else ⌘ and its number, down to the ninth. */
+function RowKeys({ n, active }: { n: number; active: boolean }) {
+  if (active) return <Kbd keys={['⏎']} />;
+  return n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : <span className="ca-kbds" aria-hidden="true" />;
+}
+
 /** One bot row in the quick panel: the project's default hand-off target (`handoff`), an `@`
  *  mention completion candidate (`mention`), a target in Send to's Bots group (`bots`), or a
  *  stand-in bot found by search (`found`). */
@@ -212,7 +233,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
       : r.group === 'found'
         ? r.bot.takes?.trim() || r.bot.status?.line.trim() || 'No session · writing to it starts one'
         : botRowWhy(r.bot, r.session?.session ?? null, r.shots ?? 0);
-  const titleText = r.mentionBlockedTitle ?? (r.group === 'handoff' ? `Hand to ${r.bot.name}` : r.bot.name);
+  const titleText = r.mentionBlockedTitle ?? r.bot.name;
   const handle = r.mentionHandle ?? r.bot.slug;
   const where = isMention ? `@${handle}` : `bot:${r.bot.slug}`;
   const tip = keysIn(
@@ -221,7 +242,7 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
       : isMention
         ? `${r.bot.name}\n${why}\n@${handle}${r.device ? ` · on ${r.device.name}` : ''}\n⇥ or ⏎ finishes @${handle} · ⌥⏎ shows the bot in the main window`
         : isSend
-          ? `${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
+          ? `Hand it to ${titleText}\n${why}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ sends it · ⌥⏎ shows the bot in the main window`
           : `${r.bot.name}\nbot:${r.bot.slug}${r.device ? ` · on ${r.device.name}` : ''}\n⏎ shows the bot in the main window`,
   );
   return (
@@ -236,26 +257,24 @@ function BotRowView({ r, active, n, now, handlers, extraClass }: { r: BotRow; ac
         </span>
       )}
       <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">{r.group === 'handoff' || isBlocked ? titleText : <Marked text={r.bot.name} marks={r.marks} />}</span>
+        <span className="ca-quick-row-title">{isBlocked ? titleText : <Marked text={r.bot.name} marks={r.marks} />}</span>
         <span className="ca-quick-row-why">{why}</span>
       </span>
       {r.device && <DeviceBadge device={r.device} now={now} />}
-      {!r.mentionBlockedTitle && <span className="ca-quick-row-where">{where}</span>}
+      {!r.mentionBlockedTitle && r.group !== 'handoff' && <span className="ca-quick-row-where">{where}</span>}
       {r.p != null && <span className={`ca-quick-sure is-${sureness(r.p)}`}>{Math.round(r.p * 100)}%</span>}
       {active && isMention && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⇥ Complete')}</span>}
-      {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">{keysIn('⏎ Send')}</span>}
-      {r.group === 'handoff' && active && !waitingPrompt && !isBlocked ? <Kbd keys={['⏎']} /> : !isMention && !isBlocked && n <= 9 ? <Kbd keys={['⌘', String(n)]} /> : null}
+      {active && isSend && r.group === 'bots' && <span className="ca-quick-row-tab ca-keyhint">Send</span>}
+      {!isMention && !isBlocked && <RowKeys n={n} active={active && !waitingPrompt} />}
     </div>
   );
 }
 
-/** Row opening Send to (`⌘F`), showing bot and session counts when bots are available. */
-function SendToRowView({ r, active, suggested, handlers, extraClass }: { r: SendToRow; active: boolean; suggested: SuggestRow[]; handlers: Record<string, unknown>; extraClass?: string }) {
-  const another = suggested.some((x) => x.s.kind === 'send' || x.s.kind === 'open');
+/** Row opening Send to (`⌘F`), last of who else a prompt could go to. */
+function SendToRowView({ r, active, handlers, extraClass }: { r: SendToRow; active: boolean; handlers: Record<string, unknown>; extraClass?: string }) {
   const bots = r.bots ?? 0;
   const sessions = r.count - bots;
-  const label = bots > 0 ? (another ? 'Send to another bot or session…' : 'Send to a bot or session…') : `Send to ${another ? 'another' : 'a'} session…`;
-  const where = bots > 0 ? `${bots} ${bots === 1 ? 'bot' : 'bots'} · ${sessions} ${sessions === 1 ? 'session' : 'sessions'}` : `${r.count} ${r.count === 1 ? 'session' : 'sessions'}`;
+  const said = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
   return (
     <div
       role="option"
@@ -265,21 +284,20 @@ function SendToRowView({ r, active, suggested, handlers, extraClass }: { r: Send
       {...handlers}
     >
       <span className="ca-quick-plus">
-        <Icon name="send" size={13} stroke={2} />
+        <Icon name="search" size={14} />
       </span>
       <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">{label}</span>
-        <span className="ca-quick-row-why">Find it by its title, its worktree or what was said in it.</span>
+        <span className="ca-quick-row-title">{bots > 0 ? 'Another bot or session…' : 'Another session…'}</span>
+        <span className="ca-quick-row-why">{[bots > 0 && said(bots, 'bot'), said(sessions, 'session')].filter(Boolean).join(' · ')}</span>
       </span>
-      <span className="ca-quick-row-where">{where}</span>
-      <Kbd keys={['⌘', 'F']} />
+      <Kbd keys={active ? ['⏎'] : ['⌘', 'F']} />
     </div>
   );
 }
 
 /** One row of the list, as its kind is drawn. */
-export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
-  const { active, numbered, now, route, lastRoute, suggested, sendLikely, describe, inWaiting } = list;
+function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
+  const { active, numbered, now, route, lastRoute, sendLikely, describe, inWaiting } = list;
   const n = numbered.indexOf(r) + 1;
   // What every row does with the pointer: hovering selects (the list's pointerAt, by the row's
   // data-row), a click does it, a right-click has the rest, and dragging it out of the panel pins
@@ -309,7 +327,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         {...handlers}
       >
         <SuggestionFace sg={r.s} describe={describe} now={now} />
-        {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
+        <RowKeys n={n} active={active === r.key} />
       </div>
     );
   }
@@ -319,7 +337,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         role="option"
         aria-selected={active === r.key}
         className={cx('ca-quick-row', 'is-skill', active === r.key && 'is-active')}
-        title={keysIn(`/${r.skill.name}${r.skill.hint ? ` ${r.skill.hint}` : ''}\n${r.skill.description}\n${r.lane ? `In ${r.lane.repo}` : `${r.accounts.join(', ')}’s own`}${r.skill.uses > 0 ? ` · run ${r.skill.uses} ${r.skill.uses === 1 ? 'time' : 'times'}` : ''}\n⏎ or ⇥ finishes the name; ${r.lane ? `a session on it starts in ${r.lane.repo}` : 'a session on it starts where it’s set to below'}`)}
+        title={keysIn(`/${r.skill.name}${r.skill.hint ? ` ${r.skill.hint}` : ''}\n${r.skill.description}\n${r.lane ? `In ${r.lane.repo}` : `${r.accounts.join(', ')}’s own`}${r.skill.uses > 0 ? ` · run ${r.skill.uses} ${r.skill.uses === 1 ? 'time' : 'times'}` : ''}\n⏎ or ⇥ finishes the name; ${r.lane ? `a session on it starts in ${r.lane.repo}` : 'a session on it starts where the box is set to'}`)}
         data-row={r.key}
         onMouseDown={handlers.onMouseDown}
         onClick={handlers.onClick}
@@ -335,7 +353,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
           <span className="ca-quick-row-why">{r.skill.description}</span>
         </span>
         <span className="ca-quick-row-where">{skillWhere(r)}</span>
-        {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
+        <RowKeys n={n} active={active === r.key} />
       </div>
     );
   }
@@ -359,7 +377,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         </span>
         {r.item.lane ? <RowPlace project={r.item.lane.project} place={r.item.lane.callsign} /> : <span className="ca-quick-row-where">{t.project || 'No worktree'}</span>}
         <span className="ca-quick-row-age">{ago(r.item.lastActivity, now)}</span>
-        {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
+        <RowKeys n={n} active={active === r.key} />
       </div>
     );
   }
@@ -379,12 +397,12 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
             {r.count} more {r.count === 1 ? 'session' : 'sessions'}
           </span>
         </span>
-        {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
+        <RowKeys n={n} active={active === r.key} />
       </div>
     );
   }
   if (r.kind === 'sendto') {
-    return <SendToRowView r={r} active={active === r.key} suggested={suggested} handlers={handlers} extraClass={held.extraClass} />;
+    return <SendToRowView r={r} active={active === r.key} handlers={handlers} extraClass={held.extraClass} />;
   }
   if (r.kind === 'pr' || r.kind === 'review') {
     const pr = r.pr;
@@ -405,7 +423,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
         </span>
         <RowPlace project={pr.project} place={pr.repo} />
         <span className="ca-quick-row-age">{ago(pr.updatedAt, now)}</span>
-        {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
+        <RowKeys n={n} active={active === r.key} />
       </div>
     );
   }
@@ -418,7 +436,7 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
   // while that lists it (Quick.tsx `answerSession`).
   const there = r.lane.device;
   const answers = inWaiting(r.lane);
-  const tab = sendsTo ? (sendsTo.kind === 'send' ? '⏎ Send' : '⏎ Answer') : answers ? '⇥ Reply' : null;
+  const tab = sendsTo ? (sendsTo.kind === 'send' ? 'Send' : 'Answer') : answers ? '⇥ Reply' : null;
   return (
     <div
       role="option"
@@ -459,22 +477,20 @@ export function QuickRow({ r, list }: { r: Row; list: RowsShown }) {
       {sendLikely && sendsTo && <span className={cx('ca-quick-sure', r.p != null && `is-${sureness(r.p)}`)}>{r.p != null ? `${Math.round(r.p * 100)}%` : ''}</span>}
       <span className="ca-quick-row-age">{ago(statusTime(s2), now)}</span>
       {active === r.key && tab && <span className="ca-quick-row-tab ca-keyhint">{keysIn(tab)}</span>}
-      {n <= 9 && <Kbd keys={['⌘', String(n)]} />}
+      <RowKeys n={n} active={active === r.key} />
     </div>
   );
 }
 
 /** The notes under a group's rows. `sendList`: Send to's sessions, with how many there are in all. */
-export function GroupNotes({ s, foundNothing, sendToIn, archivedFound, withArchived, sendList, building }: { s: RowSection; foundNothing: boolean; sendToIn: 'suggested' | 'found' | null; archivedFound: number; withArchived: boolean; sendList: { rows: unknown[]; count: number } | null; building: boolean }) {
+function GroupNotes({ s, foundNothing, archivedFound, withArchived, sendList, building }: { s: RowSection; foundNothing: boolean; archivedFound: number; withArchived: boolean; sendList: { rows: unknown[]; count: number } | null; building: boolean }) {
   return (
     <>
-      {/* Under Sessions' heading rather than over the list, so they don't move Suggested as they
-          come and go. */}
-      {s.group === 'found' && foundNothing && (sendToIn !== 'found' || (archivedFound > 0 && !withArchived)) && (
+      {s.group === 'found' && foundNothing && (
         <p className="ca-quick-note">
           {archivedFound > 0 && !withArchived
-            ? keysIn(`No sessions, todos or PRs match, but ${archivedFound} archived ${archivedFound === 1 ? 'session does' : 'sessions do'}: ⇧⌘A lists ${archivedFound === 1 ? 'it' : 'them'}. Or start a session with this prompt below.`)
-            : 'No sessions, todos or PRs match. Start a session with this prompt below.'}
+            ? keysIn(`No sessions, todos or PRs match, but ${archivedFound} archived ${archivedFound === 1 ? 'session does' : 'sessions do'}: ⇧⌘A lists ${archivedFound === 1 ? 'it' : 'them'}.`)
+            : 'No sessions, todos or PRs match.'}
         </p>
       )}
       {s.group === 'sendto' && s.rows.length === 0 && (
@@ -490,4 +506,59 @@ export function GroupNotes({ s, foundNothing, sendToIn, archivedFound, withArchi
       {(s.group === 'found' || s.group === 'sendto') && building && <p className="ca-quick-note">Still reading what recent sessions said, so more may match in a moment.</p>}
     </>
   );
+}
+
+/** What the list's groups are drawn from, beside their rows. */
+interface Sections {
+  sections: RowSection[];
+  rows: RowsShown;
+  /** The project it lists, when that isn't all of them. */
+  scope: Scope | null;
+  /** Who else a prompt could go to only grows while it goes to Jev (useTallest.ts). */
+  suggestedGroup: RefObject<HTMLDivElement | null>;
+  /** How many there are of a group, of which so many are listed. */
+  count: (group: RowGroup, listed: number) => number;
+  /** The last answer's suggestions in a group, while the next is worked out. */
+  stale: (group: RowGroup) => SuggestRow[];
+  routing: boolean;
+  /** What's typed is a prompt, not a search. */
+  asPrompt: boolean;
+  routeProblem: string | null;
+  foundNothing: boolean;
+  archived: { on: boolean; found: number; flip: () => void };
+  refocus: () => void;
+  sendList: { rows: unknown[]; count: number } | null;
+  building: boolean;
+}
+
+/** The list's groups, each under its heading, with what stands in for the suggestions that haven't
+ *  come and the notes under it. */
+export function QuickSections({ sections, rows, scope, suggestedGroup, count, stale, routing, asPrompt, routeProblem, foundNothing, archived, refocus, sendList, building }: Sections) {
+  return sections.map((s, i) => {
+    const last = stale(s.group);
+    const suggests = s.group === 'suggested';
+    // The project's default bot is there before Jev answers, so nothing need stand in with it.
+    const awaits = !s.rows.some((r) => r.kind === 'suggest' || r.group === 'handoff');
+    return (
+      <div key={s.group} ref={suggests ? suggestedGroup : undefined} className="ca-quick-group" role="group" aria-label={GROUP_WORD[s.group]}>
+        <GroupLabel
+          s={s}
+          count={count(s.group, s.rows.length)}
+          scope={i === 0 ? scope : null}
+          working={routing && (last.length > 0 || (suggests && asPrompt))}
+          withArchived={archived.on}
+          archivedFound={archived.found}
+          onArchived={() => {
+            archived.flip();
+            refocus();
+          }}
+        />
+        {awaits && <SuggestedStandIn last={last} describe={rows.describe} now={rows.now} routing={suggests && routing && asPrompt} routeProblem={suggests ? routeProblem : null} />}
+        {s.rows.map((r) => (
+          <QuickRow key={r.key} r={r} list={rows} />
+        ))}
+        <GroupNotes s={s} foundNothing={foundNothing} archivedFound={archived.found} withArchived={archived.on} sendList={sendList} building={building} />
+      </div>
+    );
+  });
 }

@@ -1,7 +1,7 @@
 // @fixture-run: PREVIEW_INIT=scripts/preview/team-overlap-init.js PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/team-overlap-check.js
 // @fixture-run: PREVIEW_INIT=scripts/preview/team-overlap-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/team-overlap-check.js
-// A teammate on the same work as you (Sam, team-overlap-init.js). In the quick panel: the start's
-// row leads with who may be on it, ⏎ still starts, and a row looks at Sam's session in the main
+// A teammate on the same work as you (Sam, team-overlap-init.js). In the quick panel: the
+// line under the box says who may be on it, ⏎ still starts, and a row looks at Sam's session in the main
 // window with what you typed kept. In the main window: a bot's post shows Sam's session as a chip
 // beside yours; Message starts a direct message to Sam that names both, linked and not sent; the
 // chip shows the session in Sessions; and Sharing lists what bots start by title only once ticked.
@@ -20,18 +20,18 @@
       return lookRow();
     }, 30000, 'the row for Sam’s session');
     check('a row looks at the teammate’s session', /Look at Sam Reyes’s “Back off between failed charges”/.test(look.textContent) && /app · charge-backoff/.test(look.textContent), look.textContent);
-    var start = q('.ca-quick-compose');
-    check('the start says who may be on it', /Sam Reyes’s “Back off between failed charges” \(app\) may already be doing this/.test(start.textContent), start.textContent);
-    check('⏎ still starts', start.classList.contains('is-active'));
-    check('it’s the first suggestion', /⌘\s*1/.test(look.textContent), look.textContent);
-    key(window, { key: '1', code: 'Digit1', metaKey: true });
+    check('the box says who may be on it', /Sam Reyes’s “Back off between failed charges” \(app\) may already be doing this/.test(quickBox.said()), quickBox.said());
+    check('⏎ still starts', quickBox.lit());
+    var n = /⌘\s*(\d)/.exec(look.textContent);
+    check('looking has a key', !!n, look.textContent);
+    key(window, { key: n[1], code: 'Digit' + n[1], metaKey: true });
     await waitFor(function () { return calls('show_main').length > 0; });
     var shown = calls('show_main').pop()[1].reveal;
     check('it’s shown in the main window', shown.kind === 'teammate' && shown.key === window.teamOverlap.key && shown.project === 'Northwind' && shown.message === undefined, JSON.stringify(shown));
     check('what you typed is kept, and nothing started', box.value.indexOf('Add backoff') === 0 && calls('start_from_quick').length === 0);
     type(box, 'Tidy the release notes before Friday');
     await waitFor(function () { return !lookRow(); });
-    check('other work names nobody', !/may already be/.test(q('.ca-quick-compose').textContent));
+    check('other work names nobody', !/may already be/.test(quickBox.said()));
     return done();
   }
 

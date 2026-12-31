@@ -1,6 +1,6 @@
-// Checks Send to in the quick panel (Quick.tsx): under a prompt, a row under Jev's suggestions
-// (and ⌘F) lists every session the prompt could go to, Jev's pick first with how likely it is,
-// while the prompt waits under the box, as written, and the new session's row and bar are put away. What's
+// Checks Send to in the quick panel (Quick.tsx): under a prompt, the last row of who else
+// could take it (and ⌘F) lists every session the prompt could go to, Jev's pick first with how likely it is,
+// while the prompt waits under the box, as written, and the box's foot, with Start, is put away. What's
 // typed in the box then finds a session; ⏎ sends the prompt to it and puts the panel away; ⌫ in
 // the empty box or Escape bring the prompt back to the box; and with nothing found, ⏎ neither
 // sends nor starts anything.
@@ -68,16 +68,16 @@
   var input = function () { return document.querySelector('.ca-quick-input textarea'); };
   var rows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-quick-scroll .ca-quick-row')); };
   var row = function (text) { return rows().filter(function (r) { return r.textContent.indexOf(text) >= 0; })[0]; };
-  var entry = function () { return row('Send to another session'); };
+  var entry = function () { return row('Another session…'); };
   var strip = function () { return document.querySelector('.ca-quick-sending'); };
   var heading = function () { var h = document.querySelector('.ca-quick-glabel'); return h ? h.textContent : ''; };
-  var compose = function () { return document.querySelector('.ca-quick-compose'); };
+  var compose = quickBox.start;
   var bar = function () { return document.querySelector('.ca-quick-bar'); };
   var cmdF = function () { key(input(), { key: 'f', code: 'KeyF', metaKey: true }); };
   var prompt = function () {
     type(input(), '');
     type(input(), PROMPT);
-    return until(function () { return !!entry() && !!row('Send to “' + PICKED); }, 5000, 'Jev’s suggestion and the row for Send to');
+    return until(function () { return !!entry() && !!row(PICKED); }, 5000, 'Jev’s suggestion and the row for Send to');
   };
 
   say('quick send to check: waiting for the list');
@@ -86,7 +86,7 @@
     .then(prompt)
     .then(function () {
       var e = entry();
-      check('the row is under Jev’s suggestions', /^Suggested/i.test(e.closest('.ca-quick-group').textContent), e.closest('.ca-quick-group').textContent);
+      check('the row is under Jev’s suggestions', new RegExp('^Or send it to.*' + PICKED + '.*Another session').test(e.closest('.ca-quick-group').textContent), e.closest('.ca-quick-group').textContent);
       check('it says how many sessions there are and its key', /\d+ sessions/.test(e.textContent) && !!e.querySelector('.ca-kbds') && /⌘\s*F/.test(e.querySelector('.ca-kbds').textContent), e.textContent);
       cmdF();
       return until(function () { return !!strip() && /^Send to/i.test(heading()); }, 3000, 'Send to');
@@ -94,11 +94,14 @@
     .then(function () {
       check('the box is empty for finding a session', input().value === '' && /send this to/.test(input().placeholder), input().value);
       check('the prompt waits under the box, as written', strip().textContent.indexOf(PROMPT) >= 0 && strip().getBoundingClientRect().top >= input().getBoundingClientRect().bottom, strip().textContent);
-      check('the new session’s row and bar are put away', !compose() && !bar());
+      check('the box’s foot is put away, with Start', !compose() && !bar());
       var first = rows()[0];
       check('Jev’s pick leads, with how likely it is', !!first && first.textContent.indexOf(PICKED) >= 0 && /80%/.test(first.textContent), first && first.textContent);
       check('the one you prompted last comes next', !!rows()[1] && rows()[1].textContent.indexOf(OTHER) >= 0, rows()[1] && rows()[1].textContent);
-      check('the selected row says ⏎ sends', /⏎ Send/.test(first.textContent) && /⏎ sends it/.test(first.title), first.title);
+      check('the selected row says ⏎ sends', /^Send$/.test((q('.ca-quick-row-tab', first) || {}).textContent) && /⏎/.test(q('.ca-kbds', first).textContent) && /⏎ sends it/.test(first.title), first.title);
+      // A name keeps its line, and what's said after it is what's cut.
+      var cut = rows().filter(function (r) { var t = q('.ca-quick-row-title', r); var why = q('.ca-quick-row-why', r); return t.scrollWidth > t.clientWidth + 1 && why && why.clientWidth > 0; });
+      check('no name is cut while what follows it shows', rows().length > 5 && cut.length === 0, cut.map(function (r) { return r.textContent; }).join(' | '));
       type(input(), 'okapi');
       return until(function () { return rows().length === 1 && !!row(OTHER); }, 3000, 'the box finding the other session');
     })
@@ -109,7 +112,7 @@
     })
     .then(function () {
       check('Escape brings the prompt back to the box', input().value === PROMPT, input().value);
-      check('and the new session’s row and bar', !!compose() && !!bar());
+      check('and the box’s foot, with Start', !!compose() && !!bar());
       cmdF();
       return until(function () { return !!strip(); }, 3000, 'Send to again');
     })

@@ -10,7 +10,6 @@
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };
   var repoChip = function () { return all('.ca-quick-chip').filter(function (b) { return b.title.indexOf('Repo (⌘T)') >= 0; })[0]; };
-  var projectChip = function () { return q('.ca-quick-project'); };
   var said = function (el) { return el ? el.textContent.trim() : null; };
   var repoSaid = function () { var c = repoChip(); return c ? said(c.querySelector('span')) : null; };
   var filter = function () { return q('.ca-picker-filter'); };
@@ -76,7 +75,7 @@
       return pickProject(to);
     })
     .then(function () {
-      check('the project chip says ' + to, said(projectChip()).indexOf(to) >= 0, said(projectChip()));
+      check('the list says it’s in ' + to, quickBox.project() === to, quickBox.project());
       check('picking ' + to + ' moves the start to a repo of it', reposOf[to].indexOf(repoSaid()) >= 0, repoSaid() + ' (' + to + ': ' + reposOf[to].join(', ') + ')');
       press('t');
       return opened();

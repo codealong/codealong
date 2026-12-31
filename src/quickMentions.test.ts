@@ -103,7 +103,7 @@ describe('quickMentions', () => {
     const emptyPrompt = resolvedBotMention('@security ', [sec, ops], lanes, devs);
     expect(emptyPrompt?.bot.id).toBe('b-sec');
     expect(emptyPrompt?.prompt).toBe('');
-    expect(mentionedHandOffRow(emptyPrompt!, lanes, devs).mentionPrompt).toBe('');
+    expect(mentionedHandOffRow(emptyPrompt!, lanes, devs)).toMatchObject({ mentionPrompt: '', group: 'bots' });
 
     expect(resolvedBotMention('@unknown hello', [sec, ops], lanes, devs)).toBeNull();
     expect(resolvedBotMention('@security', [sec, ops], lanes, devs)).toBeNull();

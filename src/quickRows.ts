@@ -8,17 +8,19 @@ import type { PrRow, ReviewRow, RowGroup, SessionRow, TodoRow } from './quick';
 import type { BotRow } from './quickBots';
 import { suggestions, type BotRouteContext, type Suggestion } from './route';
 import type { SkillRow } from './skills';
+import { waitsOnYou } from './lanes';
 import { sessionPin } from './menus/shared';
 import type { Board, DesktopPinned, Lane, Route, Session } from './types';
 
-/** The new session's row, under the list: its key among the rows the arrows move through. */
+/** The new session's Start, in the box: its key among what the arrows move through, before the rows. */
 export const COMPOSE = 'compose';
 
-/** A suggestion from Jev, as a row. */
+/** A suggestion from Jev, as a row: who else what's typed could go to (`suggested`), a session a
+ *  search may mean (`likely`), or something else to do with it (`otherwise`: `suggestedApart`). */
 export interface SuggestRow {
   kind: 'suggest';
   key: string;
-  group: 'suggested';
+  group: 'suggested' | 'likely' | 'otherwise';
   s: Suggestion;
 }
 
@@ -30,13 +32,12 @@ export interface MoreRow {
   count: number;
 }
 
-/** Under Jev's suggestions for a prompt (under the sessions found for a search, and with routing off), the way to
- *  send it to any session, not only one Jev suggests: the box then finds the session while the
- *  prompt waits under it (`sendTo`). */
+/** Last of who else a prompt could go to, the way to send it to any session, not only one Jev
+ *  suggests: the box then finds the session while the prompt waits under it (`sendTo`). */
 export interface SendToRow {
   kind: 'sendto';
   key: string;
-  group: 'suggested' | 'found';
+  group: 'suggested';
   /** How many sessions (and bots) it could go to. */
   count: number;
   /** How many bots among them, for copy. */
@@ -59,7 +60,35 @@ export function suggestRows(route: Route | null, board: Board | null, elsewhere:
     .map((sg) => ({ kind: 'suggest', key: sg.key, group: 'suggested', s: sg }));
 }
 
-/** A title with the typed words underlined. */
+/** Jev's suggestions in the groups they're listed in. For a prompt (`prompt`), who else could take
+ *  it, a session that waits on your answer among them, and apart from those what else could be done
+ *  with it: a start somewhere the box isn't set to, a todo, a look at a teammate's session. For a
+ *  search, the sessions it may mean that aren't among those found (`found`, by key) come first. */
+export function suggestedApart(rows: SuggestRow[], prompt: boolean, found: ReadonlySet<string> = new Set()): { likely: SuggestRow[]; sends: SuggestRow[]; otherwise: SuggestRow[] } {
+  const out = { likely: [] as SuggestRow[], sends: [] as SuggestRow[], otherwise: [] as SuggestRow[] };
+  for (const r of rows) {
+    const { s } = r;
+    if (s.kind === 'open' && !prompt) {
+      if (!found.has(s.session.key)) out.likely.push({ ...r, group: 'likely' });
+    } else if (s.kind === 'send' || s.kind === 'bot' || (s.kind === 'open' && waitsOnYou(s.session))) out.sends.push({ ...r, group: 'suggested' });
+    else out.otherwise.push({ ...r, group: 'otherwise' });
+  }
+  return out;
+}
+
+/** Whether a row is something a search found, or a session Jev thinks it means: what its ⏎ opens. */
+function isFind(r: Row): boolean {
+  return (r.kind === 'suggest' && r.group === 'likely') || (r.kind === 'session' && r.group === 'found') || (r.kind === 'bot' && r.group === 'found') || r.kind === 'pr' || (r.kind === 'todo' && r.group === 'todos');
+}
+
+/** What ⏎ does until you pick a row (its key): it starts a prompt (`prompt`), opens the first thing
+ *  a search found (`searching`), and with nothing typed does the first row, as it does the first
+ *  skill or bot whose name you're typing. With nothing to do instead, it starts. */
+export function leadingKey(rows: Row[], { prompt, searching }: { prompt: boolean; searching: boolean }): string {
+  if (prompt) return COMPOSE;
+  return (searching ? rows.find(isFind) : rows[0])?.key ?? COMPOSE;
+}
+
 /** What a result pins to the desktop when it's dragged out of the panel: its session, todo or
  *  PR. Null for what has no card: a session on another device or archived, a start, more results. */
 export function deskPin(r: Row | undefined): DesktopPinned | null {
@@ -94,25 +123,34 @@ export interface RowSection {
  *  come apart join the first of them: a group is its heading's key (Quick.tsx), and two headings
  *  for one group left copies of old rows behind on the page, which the selection then scrolled
  *  to. The panel lists its rows in this order, so the arrows and ⌘1 to ⌘9
- *  go down them as they're drawn. `routed`: what's typed goes to Jev; `searching`: it's looked
- *  for; `inSendTo`: the box finds the session a prompt goes to. */
-export function rowSections(rows: Row[], { routed, searching, inSendTo, hasHandOff = false }: { routed: boolean; searching: boolean; inSendTo: boolean; hasHandOff?: boolean }): RowSection[] {
+ *  go down them as they're drawn. A project's default bot is listed with who else could take a
+ *  prompt. `routed`: a prompt that goes to Jev; `stale`: the groups the last answer's suggestions
+ *  stand in while the next is worked out; `searching`: what's typed is a search; `inSendTo`: the box
+ *  finds the session a prompt goes to. */
+export function rowSections(rows: Row[], { routed, searching, inSendTo, stale = [] }: { routed: boolean; searching: boolean; inSendTo: boolean; stale?: RowGroup[] }): RowSection[] {
   const sections: RowSection[] = [];
   for (const r of rows) {
-    const its = sections.find((s) => s.group === r.group);
+    const group = r.group === 'handoff' ? 'suggested' : r.group;
+    const its = sections.find((s) => s.group === group);
     if (its) its.rows.push(r);
-    else sections.push({ group: r.group, rows: [r] });
+    else sections.push({ group, rows: [r] });
   }
-  // While what's typed goes to Jev, Suggested is there before Jev answers and when it has nothing
-  // to suggest, so the rows under it don't move as answers come (ui/QuickRows.tsx `SuggestedStandIn`).
-  // When a project's default bot hand-off row already leads, skip the empty Suggested stand-in box.
-  if (routed && !inSendTo && !hasHandOff && !sections.some((x) => x.group === 'suggested')) sections.unshift({ group: 'suggested', rows: [] });
+  const has = (g: RowGroup) => sections.some((x) => x.group === g);
+  // While a prompt goes to Jev, who else could take it is there before Jev answers and when it has
+  // nobody to suggest, so the rows under it don't move as answers come (ui/QuickRows.tsx
+  // `SuggestedStandIn`).
+  if (routed && !inSendTo && !has('suggested')) sections.unshift({ group: 'suggested', rows: [] });
+  if (!inSendTo) {
+    for (const g of stale) {
+      if (has(g)) continue;
+      // Where its rows were: the sessions a search may mean come before who else could take it.
+      const before = g === 'likely' ? sections.findIndex((x) => x.group === 'suggested') : -1;
+      sections.splice(before < 0 ? sections.length : before, 0, { group: g, rows: [] });
+    }
+  }
   // While there's a search, Sessions' heading is there even with no session found: it has the box
   // that lists archived sessions too. So has Send to's, with no session found in it.
-  if (searching && !sections.some((x) => x.group === 'found')) {
-    const after = sections.findIndex((x) => x.group !== 'handoff' && x.group !== 'suggested');
-    sections.splice(after < 0 ? sections.length : after, 0, { group: 'found', rows: [] });
-  }
+  if (searching && !has('found')) sections.unshift({ group: 'found', rows: [] });
   if (inSendTo && sections.length === 0) sections.push({ group: 'sendto', rows: [] });
   return sections;
 }

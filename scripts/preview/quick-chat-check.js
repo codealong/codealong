@@ -1,6 +1,6 @@
 // Checks starting a general chat from the quick panel (Quick.tsx): the repo picker offers
 // General chat ahead of the repos, picking it says so on the chip, leaves no worktree to pick and
-// words the start row for a chat, and ⌘⏎ starts in Codealong's chats lane with no
+// words Start for a chat, and ⌘⏎ starts in Codealong's chats lane with no
 // worktree. Opened as the chat shortcut opens it, the panel is on General chat, its project too,
 // also when it opened before the first scan finished and the board came after, and its hint names
 // that shortcut; an ordinary open after is on a worktree and the project picked before again. The
@@ -16,7 +16,6 @@
   var chip = function () { return all('.ca-quick-chip').filter(function (b) { return /Repo \(⌘T\)/.test(b.title); })[0]; };
   var options = function () { return all('.ca-picker-opt'); };
   var generalChat = function () { return options().filter(function (o) { return o.textContent.indexOf('General chat') >= 0; })[0]; };
-  var projectChip = function () { return q('.ca-quick-project'); };
   var board;
 
   say('quick chat check: waiting for the panel');
@@ -39,12 +38,8 @@
       check('the chip says General chat', /General chat/.test(chip().textContent), chip().textContent);
       var tree = all('.ca-quick-chip').filter(function (b) { return /Worktree \(⌘B\)/.test(b.title); })[0];
       check('a chat has no worktree to pick', !tree && !q('.ca-quick-newtree'));
-      var title = q('.ca-quick-compose .ca-quick-row-title');
-      var why = q('.ca-quick-compose .ca-quick-row-why');
-      var where = q('.ca-quick-compose .ca-quick-row-where');
-      check('the start row says it’s a chat', !!title && title.textContent === 'Start a general chat', title && title.textContent);
-      check('in a folder of its own', !!why && /a folder of its own/.test(why.textContent), why && why.textContent);
-      check('a general chat', !!where && where.textContent === 'General chat', where && where.textContent);
+      check('Start says it’s a general chat', /^Start a general chat · General chat\n/.test(quickBox.does()), quickBox.does());
+      check('in a folder of its own', /a folder of its own/.test(quickBox.does()), quickBox.does());
       key(input(), { key: 'Enter', metaKey: true });
       return until(function () { return sent('start_from_quick').length > 0; }, 5000, 'the start');
     })
@@ -69,7 +64,7 @@
     .then(function () {
       var hint = q('.ca-quick-hotkey');
       check('the hint names the chat shortcut', !!hint && hint.textContent === '⌥⌘\'', hint && hint.textContent);
-      check('and the project chip says General chat', /General chat/.test(projectChip().textContent), projectChip().textContent);
+      check('and the list is General chat’s', /General chat/.test(quickBox.project()), quickBox.project());
       type(input(), 'How do I read a core dump?');
       var starts = sent('start_from_quick').length;
       key(input(), { key: 'Enter', metaKey: true });
@@ -83,10 +78,10 @@
     })
     .then(function () {
       check('an ordinary open after is on a worktree', !/General chat/.test(chip().textContent), chip().textContent);
-      check('on the project picked before', /All projects/.test(projectChip().textContent), projectChip().textContent);
+      check('on the project picked before', /All projects/.test(quickBox.project()), quickBox.project());
       // The chat shortcut, pressed with the panel up on a project.
       window.__emit('quick-chat', null);
-      return until(function () { return /General chat/.test(projectChip().textContent); }, 5000, 'the chat shortcut going to General chat');
+      return until(function () { return /General chat/.test(quickBox.project()); }, 5000, 'the chat shortcut going to General chat');
     })
     .then(function () {
       check('the chat shortcut in the panel goes to General chat', /General chat/.test(chip().textContent), chip().textContent);
@@ -100,8 +95,8 @@
       return wait(300);
     })
     .then(function () {
-      check('and the next open is on the project picked before', /All projects/.test(projectChip().textContent), projectChip().textContent);
-      projectChip().click();
+      check('and the next open is on the project picked before', /All projects/.test(quickBox.project()), quickBox.project());
+      key(window, { key: 'p', code: 'KeyP', metaKey: true });
       return until(function () { return options().length > 0; }, 5000, 'the project menu');
     })
     .then(function () {
@@ -117,12 +112,12 @@
       return wait(300);
     })
     .then(function () {
-      check('the project chip says General chat', /General chat/.test(projectChip().textContent), projectChip().textContent);
+      check('the list is General chat’s', /General chat/.test(quickBox.project()), quickBox.project());
       check('the repo chip does too', /General chat/.test(chip().textContent), chip().textContent);
       // Every session listed is in a folder chats are kept in.
       var chats = {};
       board.lanes.forEach(function (l) { if (l.chats) l.sessions.forEach(function (s) { chats[s.key] = true; }); });
-      var listed = all('.ca-quick-list [data-row]').map(function (r) { return r.getAttribute('data-row'); }).filter(function (k) { return k !== 'compose'; });
+      var listed = all('.ca-quick-list [data-row]').map(function (r) { return r.getAttribute('data-row'); });
       var strays = listed.filter(function (k) { return board.lanes.some(function (l) { return l.sessions.some(function (s) { return s.key === k; }); }) && !chats[k]; });
       check('it lists only the chats', strays.length === 0, strays.join(', ') || listed.length + ' rows');
       type(input(), 'Why does my shell take three seconds to start?');
@@ -141,8 +136,8 @@
       return wait(300);
     })
     .then(function () {
-      check('it opens on General chat again', /General chat/.test(projectChip().textContent), projectChip().textContent);
-      projectChip().click();
+      check('it opens on General chat again', /General chat/.test(quickBox.project()), quickBox.project());
+      key(window, { key: 'p', code: 'KeyP', metaKey: true });
       return until(function () { return options().length > 0; }, 5000, 'the project menu');
     })
     .then(function () {

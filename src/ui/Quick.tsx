@@ -1,8 +1,10 @@
-// The quick panel's page (quick.rs has its window): one input, and below it what you can do
-// next. With nothing typed it lists the sessions that need you, then the ones whose turn ended,
-// then a few todos ready to start, then the other sessions started in the last day; typed words find sessions, todos and PRs; the last row starts a
-// new session with what you typed as its prompt, in the repo and the worktree in it, on the agent
-// and in the app chosen at the bottom.
+// The quick panel's page (quick.rs has its window): a box to write in, which is a new session's, and
+// under it what else you can do. The box holds the prompt, and at its foot where the session starts,
+// what runs it, and Start (QuickBar.tsx, QuickStart.tsx), so what the settings set is what they're
+// in (asked 2026-12-30: a bar under the list read as the list's). With nothing typed the list has
+// the sessions that need you, then the ones whose turn ended, then a few todos ready to start, then
+// the other sessions started in the last day; a few words find sessions, todos and PRs; a prompt has
+// who else it could go to: the project's default bot, the sessions Jev suggests, any other.
 //
 // A slash and the start of a name that start the text list the skills of the project's repos
 // and of the accounts instead (skills.ts); one later on is words. ⏎ or ⇥ finishes the name,
@@ -11,7 +13,9 @@
 // repo, in a worktree chosen as new work's is. The prompt goes with the skill's name written as
 // that agent takes it.
 //
-// ⏎ does the selected row and ⌘⏎ always starts. ⏎ on a session or a PR shows it in Codealong,
+// ⏎ starts a prompt, opens the first thing a search found, and with nothing typed does the first
+// row (quick.ts `readsAsPrompt`, quickRows.ts `leadingKey`), or does the row you pick; ⌘⏎ always
+// starts. What Jev suggests never changes which. ⏎ on a session or a PR shows it in Codealong,
 // with its conversation or its details, and ⌥⏎ opens it where it lives (a PR on GitHub); ⌥⏎ on a
 // todo shows it in Codealong. ⌘1 to ⌘9 do a row, ⌘P picks the project and ⌥⌘1 to ⌥⌘9 switch
 // to one (⌥⌘0 to all of them), ⌘D picks the Mac (with others linked), ⌘T the repo, ⌘B the
@@ -46,7 +50,6 @@ import { calmerMachine, type Calmer } from '../machineLoad';
 import { useDeviceLanes, useObserve } from '../useDevices';
 import { usePerf } from '../perf';
 import { tildePath } from '../format';
-import { useLogo } from '../logo';
 import { useRowDrag } from './useRowDrag';
 import {
   ALL_PROJECTS,
@@ -56,7 +59,6 @@ import {
   draftCodec,
   findPrs,
   foldedWords,
-  GROUP_WORD,
   holdsPrompt as holdsAPrompt,
   findSessions,
   findTodos,
@@ -66,8 +68,10 @@ import {
   nextDraft,
   primaryRunningWords,
   projectCounts,
+  projectLabel,
   projectShownIn,
   queryWords,
+  readsAsPrompt,
   readyTodos,
   recallList,
   pickInProject,
@@ -95,15 +99,13 @@ import {
   ownModels,
   startChoice,
   startTitleWords,
-  startWhereWords,
 } from '../start';
 import { rankedBy, suggestedChoice, toSessionSuggestion, worthRouting } from '../route';
 import { sessionHomes } from '../lanes';
 import { blockedBy, mergeAttachments, splitAttachments, todoItem, withAttachments } from '../todos';
 import type { Attachment, Board, DevicesView, Lane, StartOptions } from '../types';
 import { DevSetupDialog } from './DevSetupDialog';
-import type { PickerSection } from './Picker';
-import { projectMenu, REPO } from './pickerOptions';
+import { REPO } from './pickerOptions';
 import { cx } from './primitives';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
 import { useTheme } from './ThemeSwitch';
@@ -122,17 +124,16 @@ import { cardHeight, HEIGHT, LISTEN_HEIGHT, useQuickSize } from './useQuickSize'
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
 import { useRemoteOptions } from '../useRemoteOptions';
-import { ListenAsked, ListenRow, QuickFold, QuickNotes, StartRow, startRowWords, TodoStrip } from './QuickBits';
-import { startUnderNote } from '../quickBots';
-import { GroupLabel, GroupNotes, QuickRow, SuggestedStandIn, type RowsShown } from './QuickRows';
-import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, rowSections } from '../quickRows';
+import { ListenAsked, ListenRow, noSkillWords, QuickFold, QuickNotes, TodoStrip } from './QuickBits';
+import { StartButton, startSaid } from './QuickStart';
+import { QuickSections, type RowsShown } from './QuickRows';
+import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, leadingKey, rowSections, suggestedApart } from '../quickRows';
 import { incognitoFor } from './IncognitoBits';
-import { QuickBar } from './QuickBar';
-import { QuickInput } from './QuickInput';
+import { ProjectMenu, QuickBar } from './QuickBar';
+import { QuickInput, QuickMic } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
 import { useQuickBots } from './useQuickBots';
 import { activateBotRow, useQuickMentions } from './useQuickMentions';
-import { quickActiveKey } from '../quickBots';
 import { useQuickDictation } from './useQuickDictation';
 import { useQuickImprove } from './useQuickImprove';
 import { useQuickListen } from './useQuickListen';
@@ -282,7 +283,6 @@ export function Quick() {
   useTheme(theme);
   useGlass(!!board?.glass);
   useKeysShown(board?.showKeys);
-  const logoStatus = useLogo(board?.logoStatus);
 
   /* ---- Where ---- */
 
@@ -544,7 +544,8 @@ export function Quick() {
   const behind = places.find((p) => p.place === 'background')?.behind ?? false;
 
   // A local app starts in the selected worktree. An alternate start suggestion can't hand off there.
-  const routePrompt = query && !startPicks.appName ? withShots(withAttachments(query, attached)) : '';
+  // Nor does an incognito prompt go anywhere else, so nothing is asked about it.
+  const routePrompt = query && !startPicks.appName && !incognito ? withShots(withAttachments(query, attached)) : '';
   const {
     routes,
     routeFor,
@@ -553,8 +554,6 @@ export function Quick() {
     routing,
     lastRoute,
     startsTree,
-    startRowSuggested,
-    startLeads,
     suggested,
     lastSuggested,
     alreadyOn,
@@ -643,29 +642,33 @@ export function Quick() {
   });
 
   const tall = listen ? LISTEN_HEIGHT : HEIGHT;
-  useQuickSize({ list, scroller, input, asking: askingDevNow, opens, room, tall, opening, reported, caretKept });
+  useQuickSize({ list, scroller, input, asking: askingDevNow, menu: picker, opens, room, tall, opening, reported, caretKept });
 
   const ranked = rankedBy(foundSessions, route ?? lastRoute);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
-  const asSearch = !mentionActive && (route ?? lastRoute)?.action === 'find';
-  const { startUnder, startUnderBoundary, resetUnderBoundary, underBotOption, foundStandInBots, sendable, sendToIn, sendBots, sendList, hasPromptInput, promptList } = useQuickBots({
+  // Whether ⏎ starts what's typed: a prompt, or a word or two that can only be one (a skill, words
+  // for Improve Codealong, for the app picked to take them).
+  const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
+  const { startUnder, startUnderBoundary, resetUnderBoundary, underBotOption, foundStandInBots, sendable, sendBots, sendList, hasPromptInput, promptRows } = useQuickBots({
     board,
     searchBoard,
     devicesOn,
     deviceLanes: quickArchived.deviceLanes,
     start: { incognito, standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current, account, opens },
-    prompt: { query, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
+    prompt: { query, asPrompt, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
-    list: { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs },
+    list: { suggested, ranked, showAll, moreRow, foundTodos, foundPrs },
   });
-  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : mentionActive ? mentionRows : hasPromptInput ? promptList.rows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
-  const sections = rowSections(listed, { routed: !!routeFor, searching, inSendTo, hasHandOff: !!promptList.handOffKey && hasPromptInput });
+  const listed: Row[] = inSendTo ? [...sendBots, ...(sendList?.rows ?? [])] : slash ? skillsListed : mentionActive ? mentionRows : hasPromptInput ? promptRows : [...(attention?.rows ?? []), ...(readyList?.rows ?? []), ...(recent?.rows ?? [])];
+  const waiting = suggestedApart(lastSuggested, asPrompt, new Set(ranked.map((x) => x.session.key)));
+  const stale = { suggested: waiting.sends, likely: waiting.likely, otherwise: waiting.otherwise };
+  const sections = rowSections(listed, { routed: !!routeFor && asPrompt, searching: searching && !asPrompt, inSendTo, stale: (['likely', 'suggested', 'otherwise'] as const).filter((g) => stale[g].length > 0) });
   const rows: Row[] = sections.flatMap((s) => s.rows);
   const toggleArchived = () => {
     if (!withArchived) setAllFor(query);
     setWithArchived(!withArchived);
   };
-  const keys = [...rows.map((r) => r.key), ...(inSendTo || listen ? [] : [COMPOSE])];
+  const keys = [...(inSendTo || listen ? [] : [COMPOSE]), ...rows.map((r) => r.key)];
   const numbered: Row[] = rows.filter((r) => r.kind !== 'sendto');
   const rowsAt = useRef('');
   useLayoutEffect(() => {
@@ -683,7 +686,7 @@ export function Quick() {
   useEffect(() => {
     writeStored(DRAFT_KEY, draftCodec, listen ? draft : nextDraft(fullPrompt, todoIds, draft, improve?.shots));
   }, [fullPrompt, todoIds, draft, improve, listen]);
-  const active = quickActiveKey({ activeKey, keys, asSearch, inSendTo, handOffKey: promptList.handOffKey, handOffLeads: promptList.handOffLeads, startLeads: !mentionActive && startLeads, appLeads: !!(query && startPicks.appName) });
+  const active = activeKey && keys.includes(activeKey) ? activeKey : inSendTo ? keys[0] : leadingKey(rows, { prompt: asPrompt, searching });
 
   // A scroll of yours stands until the list starts afresh or the keys pick a row (`move`): a row the
   // pointer picked leaving the list as it changed took the list back up to the row that leads.
@@ -766,19 +769,38 @@ export function Quick() {
   }, opensNow, startPicks);
   startRef.current = start;
 
-  const { ready, happens, newToCodex } = startRowWords({
-    lane,
-    account,
-    unavailable: accountInfo?.unavailable,
-    place: placeNow,
-    mac: deviceNow ? { name: deviceInfo?.name ?? null, error: remote?.error ?? null } : null,
-    reading: !board || board.loading,
-    newWorktree: inNewWorktree,
-    onModel,
-    prompted,
-    terminal: terminalName,
-    behind,
-  }, startOptionsNow?.codexProjects, barActions.appStart);
+  const files = attached.length + shots.length;
+  const startWords = startSaid(
+    {
+      lane,
+      account,
+      unavailable: accountInfo?.unavailable,
+      place: placeNow,
+      mac: deviceNow ? { name: deviceInfo?.name ?? null, error: remote?.error ?? null } : null,
+      reading: !board || board.loading,
+      newWorktree: inNewWorktree,
+      onModel,
+      prompted,
+      terminal: terminalName,
+      behind,
+    },
+    {
+      codexProjects: startOptionsNow?.codexProjects,
+      app: barActions.appStart,
+      title: startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null),
+      under: underBotOption,
+      incognito,
+      prompt: asPrompt,
+      notes: [
+        alreadyOn,
+        primaryRunningWords(held, forTodos.length),
+        skillNow && (skillNow.lane ? `Runs /${skillNow.skill.name} from ${skillNow.lane.repo}.` : `Runs /${skillNow.skill.name}.`),
+        skillLeftOut,
+        !!deviceNow && forTodos.length > 0 && todosStayNote(forTodos.length),
+      ],
+      also: files > 0 && attachmentsNote(files),
+    },
+  );
 
   const listenToIt = () =>
     listenState.listenToIt({
@@ -900,6 +922,10 @@ export function Quick() {
 
   /* ---- Keys ---- */
 
+  const closePicker = () => {
+    setPicker(null);
+    refocus();
+  };
   const togglePicker = (k: PickerKind) => {
     if (picker === k) refocus();
     setPicker((p) => (p === k ? null : k));
@@ -958,15 +984,15 @@ export function Quick() {
   };
 
   const onInputKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) =>
-    onQuickBoxKey(e, { hearingHere, listen, inSendTo, rows, keys, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start: (flip) => start(undefined, flip), recallAt });
+    onQuickBoxKey(e, { hearingHere, listen, inSendTo, rows, active, recallable, recall, attached, setError, listenToIt, activate, closeSendTo, move, pickSkill, pickMention, answerSession, answerIn, start: (flip) => start(undefined, flip), recallAt });
   useQuickKeys({ askingDev, folded, picker, inSendTo, hearingHere, listen, projects, numbered, active, query, sendable, calmer, repoNow, macs, places: barActions.destinations, stepsPlace, setPicker, togglePicker, setStepsPlace, refocus, openSendTo, closeSendTo, pickProject, activate, toggleArchived, takeCalmer, listenToIt, start });
 
   /* ---- Render ---- */
 
-  const projectSections: PickerSection[] = projectMenu(projects, counts, board?.chatShortcut);
-  const foundNothing = searching && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
+  const foundNothing = searching && !asPrompt && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
   const sendLikely = !!sendList?.rows.some((r) => r.p != null);
-  const rowsShown: RowsShown = { active, numbered, now, bots: board?.bots, route, lastRoute, suggested, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
+  const scope = current === ALL_PROJECTS ? null : { project: current, onPick: () => togglePicker('project') };
+  const rowsShown: RowsShown = { active, numbered, now, bots: board?.bots, route, lastRoute, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
   const nothingWaits = listing && !!attention && attention.counts.top + attention.counts.firstReviews + attention.counts.needs + attention.counts.reviews + attention.counts.merges + attention.counts.unread === 0;
   const groupCount = (g: RowGroup, shownCount: number): number => {
     if (g === 'ready') return readyList?.count ?? shownCount;
@@ -993,51 +1019,120 @@ export function Quick() {
       {drag.ghost}
       {folded && <QuickFold chip={foldChip} words={foldedWords(text, attached.length)} shortcut={shortcut} />}
       <div className="ca-quick" role="dialog" aria-label="Codealong" style={{ height: cardHeight(room, tall) }}>
-        <QuickInput
-          input={input}
-          picker={picker}
-          setPicker={setPicker}
-          togglePicker={togglePicker}
-          refocus={refocus}
-          current={current}
-          projectIcons={projectIcons}
-          logoStatus={logoStatus}
-          projectSections={projectSections}
-          pickProject={pickProject}
-          inSendTo={inSendTo}
-          sendTo={sendTo}
-          setSendTo={setSendTo}
-          boxText={boxText}
-          text={text}
-          setText={setText}
-          setCaret={setCaret}
-          setRecall={setRecall}
-          setActiveKey={setActiveKey}
-          hearingHere={hearingHere}
-          talking={talking}
-          talk={talk}
-          talkKeys={talkKeys}
-          voiceOn={!!board?.experimental?.voice}
-          listen={listen}
-          listenHow={listenHow}
-          improve={improve}
-          setImprove={setImprove}
-          draft={draft}
-          historyCount={history.length}
-          shortcut={shortcut}
-          attached={attached}
-          setAttached={setAttached}
-          shots={shots}
-          addAttachments={addAttachments}
-          setError={setError}
-          onInputKey={onInputKey}
-          closeSendTo={closeSendTo}
-        />
+        <div className={cx('ca-quick-box', incognito && 'is-incognito ca-dark')}>
+          <QuickInput
+            input={input}
+            inSendTo={inSendTo}
+            sendTo={sendTo}
+            setSendTo={setSendTo}
+            boxText={boxText}
+            text={text}
+            setText={setText}
+            setCaret={setCaret}
+            setRecall={setRecall}
+            setActiveKey={setActiveKey}
+            hearingHere={hearingHere}
+            talking={talking}
+            listen={listen}
+            listenHow={listenHow}
+            improve={improve}
+            setImprove={setImprove}
+            draft={draft}
+            historyCount={history.length}
+            shortcut={shortcut}
+            attached={attached}
+            setAttached={setAttached}
+            shots={shots}
+            addAttachments={addAttachments}
+            setError={setError}
+            onInputKey={onInputKey}
+            closeSendTo={closeSendTo}
+          />
+          {todo && <TodoStrip todo={todo} forTodos={forTodos} blocked={blocked} waitsOn={waitsOn} held={held} marked={marked} showSession={showSession} unlink={() => setTodoIds([])} />}
+          {!inSendTo && (
+            <QuickBar
+              board={board}
+              devices={devices}
+              macs={macs}
+              deviceNow={deviceNow}
+              deviceInfo={deviceInfo}
+              current={current}
+              projects={projects}
+              listen={listen}
+              picker={picker}
+              setPicker={setPicker}
+              togglePicker={togglePicker}
+              closePicker={closePicker}
+              stepsPlace={stepsPlace}
+              setStepsPlace={setStepsPlace}
+              refocus={refocus}
+              lanes={lanes}
+              allLanes={allLanes}
+              chatLane={chatLane}
+              lane={lane}
+              laneId={laneId}
+              laneIdNow={laneIdNow}
+              setLaneId={setLaneId}
+              repoList={repoList}
+              repoNow={repoNow}
+              pinnedWorktrees={pinnedWorktrees}
+              adding={adding}
+              addingNow={addingNow}
+              setAdding={setAdding}
+              addTurn={addTurn}
+              dropAdding={dropAdding}
+              setNewWorktree={setNewWorktree}
+              inNewWorktree={inNewWorktree}
+              harnessMakesWorktree={harnessMakesWorktree}
+              codealongMakesWorktree={codealongMakesWorktree}
+              isolatesIn={isolatesIn}
+              accounts={accounts}
+              routingGroups={routingGroups}
+              models={models}
+              efforts={efforts}
+              pick={pick}
+              agents={agents}
+              agentNow={agentNow}
+              autoFor={autoFor}
+              accountInfo={accountInfo}
+              harness={harness}
+              places={places}
+              placeNow={placeNow}
+              effortModel={effortModel}
+              effortShown={effortShown}
+              choice={choice}
+              optionsForStart={optionsForStart}
+              usage={usage}
+              now={now}
+              showOn={showOn}
+              flipShow={flipShow}
+              agentChip={agentChip}
+              pickAgentLine={pickAgentLine}
+              pickPlace={pickPlace}
+              stepEffort={stepEffort}
+              pickEffort={pickEffort}
+              {...barActions}
+              toDevice={toDevice}
+              setError={setError}
+                incognito={incognitoFor(startPicks, deviceInfo, listen)}
+              projectIcons={projectIcons}
+              endWords={[!!board?.experimental?.voice, incognito, startUnder?.bot.id, !!underBotOption, active === COMPOSE, board?.showKeys, opens].join()}
+              end={
+                <>
+                  {board?.experimental?.voice && <QuickMic talking={talking} talk={talk} talkKeys={talkKeys} setError={setError} />}
+                  {!listen && <StartButton active={active === COMPOSE} ready={startWords.ready} tip={startWords.tip} under={underBotOption} incognito={incognito} onStart={(e) => activate(COMPOSE, e.altKey)} refocus={refocus} />}
+                </>
+              }
+            />
+          )}
+          {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
+        </div>
+        {startWords.note && !inSendTo && !listen && <p className="ca-quick-said">{startWords.note}</p>}
         <div
           ref={list}
           className="ca-quick-list"
           role="listbox"
-          aria-label="What to do next"
+          aria-label="What else to do"
           onMouseMove={pointerAt}
           onWheel={() => {
             aim.current = aimedByScroll(aim.current);
@@ -1045,6 +1140,8 @@ export function Quick() {
           }}
           onMouseLeave={() => {
             aim.current = aimedAtNothing(aim.current);
+            // The pointer picked a row in passing: a prompt's ⏎ goes back to Start as it leaves.
+            if (asPrompt) setActiveKey(null);
           }}
         >
           <div
@@ -1064,120 +1161,32 @@ export function Quick() {
             ) : (
               <>
                 {nothingWaits && (
-                  <p className="ca-quick-note">
-                    Nothing needs you{attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.
-                  </p>
+                  <p className="ca-quick-note">{`Nothing needs you${scope ? ` in ${projectLabel(current)}` : ''}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
                 )}
-                {typing && rows.length === 0 && <p className="ca-quick-note">{listedSkills ? (repos.length === 0 ? 'No skill of your accounts starts like that, and no repo here to read others from.' : `No skill of ${current === ALL_PROJECTS || chatting ? 'these repos' : `${current}’s repos`} or your accounts starts like that.`) : 'Reading skills…'}</p>}
+                {typing && rows.length === 0 && <p className="ca-quick-note">{noSkillWords({ read: !!listedSkills, repos: repos.length, project: current === ALL_PROJECTS || chatting ? null : current })}</p>}
                 {mentionEmptyNote && <p className="ca-quick-note">{mentionEmptyNote}</p>}
-                {sections.map((s) => (
-                  <div key={s.group} ref={s.group === 'suggested' ? suggestedGroup : undefined} className="ca-quick-group" role="group" aria-label={GROUP_WORD[s.group]}>
-                    <GroupLabel
-                      s={s}
-                      count={groupCount(s.group, s.rows.length)}
-                      working={routing && lastSuggested.length > 0}
-                      withArchived={withArchived}
-                      archivedFound={archivedFound}
-                      onArchived={() => {
-                        toggleArchived();
-                        refocus();
-                      }}
-                    />
-                    {s.group === 'suggested' && !s.rows.some((r) => r.kind === 'suggest') && <SuggestedStandIn last={lastSuggested} describe={describe} now={now} routing={routing} routeProblem={routeProblem} startRowSuggested={!!startRowSuggested} asSearch={asSearch} startLeads={startLeads} />}
-                    {s.rows.map((r) => (
-                      <QuickRow key={r.key} r={r} list={rowsShown} />
-                    ))}
-                    <GroupNotes s={s} foundNothing={foundNothing} sendToIn={sendToIn} archivedFound={archivedFound} withArchived={withArchived} sendList={sendList} building={!!textFound?.building} />
-                  </div>
-                ))}
+                <QuickSections
+                  sections={sections}
+                  rows={rowsShown}
+                  scope={scope}
+                  suggestedGroup={suggestedGroup}
+                  count={groupCount}
+                  stale={(g) => (g in stale ? stale[g as keyof typeof stale] : [])}
+                  routing={routing}
+                  asPrompt={asPrompt}
+                  routeProblem={routeProblem}
+                  foundNothing={foundNothing}
+                  archived={{ on: withArchived, found: archivedFound, flip: toggleArchived }}
+                  refocus={refocus}
+                  sendList={sendList}
+                  building={!!textFound?.building}
+                />
               </>
             )}
           </div>
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
-          {!inSendTo && !listen && (
-            <StartRow active={active === COMPOSE} ready={ready} title={startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null)} where={lane ? startWhereWords(lane) : null} underBot={startUnder} suggested={startRowSuggested} from={route?.model} onClick={(e) => clickRow(COMPOSE, e)}>
-              {alreadyOn && `${alreadyOn} `}
-              {primaryRunningWords(held, forTodos.length)}
-              {skillNow && (skillNow.lane ? `Runs /${skillNow.skill.name} from ${skillNow.lane.repo}. ` : `Runs /${skillNow.skill.name}. `)}
-              {startUnder && startUnderNote(startUnder.bot, startUnder.device)}
-              {happens}
-              {skillLeftOut && ` ${skillLeftOut}`}
-              {!barActions.appStart?.selected && attached.length + shots.length > 0 && attachmentsNote(attached.length + shots.length)}
-              {newToCodex && ' Codex adds this folder as a project if it isn’t one yet.'}
-              {deviceNow && forTodos.length > 0 && todosStayNote(forTodos.length)}
-            </StartRow>
-          )}
         </div>
-        {todo && <TodoStrip todo={todo} forTodos={forTodos} blocked={blocked} waitsOn={waitsOn} held={held} marked={marked} showSession={showSession} unlink={() => setTodoIds([])} />}
         <QuickNotes error={error} info={info} startUnderBoundary={inSendTo || listen ? null : startUnderBoundary} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
-        {!inSendTo && (
-          <QuickBar
-            board={board}
-            devices={devices}
-            macs={macs}
-            deviceNow={deviceNow}
-            deviceInfo={deviceInfo}
-            current={current}
-            projects={projects}
-            listen={listen}
-            picker={picker}
-            setPicker={setPicker}
-            togglePicker={togglePicker}
-            stepsPlace={stepsPlace}
-            setStepsPlace={setStepsPlace}
-            refocus={refocus}
-            lanes={lanes}
-            allLanes={allLanes}
-            chatLane={chatLane}
-            lane={lane}
-            laneId={laneId}
-            laneIdNow={laneIdNow}
-            setLaneId={setLaneId}
-            repoList={repoList}
-            repoNow={repoNow}
-            pinnedWorktrees={pinnedWorktrees}
-            adding={adding}
-            addingNow={addingNow}
-            setAdding={setAdding}
-            addTurn={addTurn}
-            dropAdding={dropAdding}
-            setNewWorktree={setNewWorktree}
-            inNewWorktree={inNewWorktree}
-            harnessMakesWorktree={harnessMakesWorktree}
-            codealongMakesWorktree={codealongMakesWorktree}
-            isolatesIn={isolatesIn}
-            accounts={accounts}
-            routingGroups={routingGroups}
-            models={models}
-            efforts={efforts}
-            pick={pick}
-            agents={agents}
-            agentNow={agentNow}
-            autoFor={autoFor}
-            accountInfo={accountInfo}
-            harness={harness}
-            places={places}
-            placeNow={placeNow}
-            effortModel={effortModel}
-            effortShown={effortShown}
-            choice={choice}
-            optionsForStart={optionsForStart}
-            usage={usage}
-            now={now}
-            showOn={showOn}
-            flipShow={flipShow}
-            agentChip={agentChip}
-            pickAgentLine={pickAgentLine}
-            pickPlace={pickPlace}
-            stepEffort={stepEffort}
-            pickEffort={pickEffort}
-            {...barActions}
-            toDevice={toDevice}
-            setError={setError}
-            underBotOption={underBotOption}
-            incognito={incognitoFor(startPicks, deviceInfo, listen)}
-          />
-        )}
         {askingDev && <DevSetupDialog account={account} source={devSource && tildePath(devSource)} onSetUp={setUpDev} onClose={closeDevAsk} />}
         {askingHelpers.dialog}
       </div>

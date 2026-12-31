@@ -22,7 +22,7 @@
 
   var input = function () { return q('.ca-quick-input textarea'); };
   var thumbs = function () { return all('.ca-quick-attached .ca-imgthumb').length; };
-  var projectChip = function () { return q('.ca-quick-project span').textContent; };
+  var projectChip = quickBox.project;
   var stored = function () {
     var raw = localStorage.getItem(KEY);
     return raw ? JSON.parse(raw) : null;
@@ -60,18 +60,18 @@
       // open does: never in the worktree or the chats the panel was opened on.
       var noSource = Object.assign({}, board, { improve: {} });
       var bar = function () { return q('.ca-quick-bar').textContent; };
-      var startable = function () { return !!q('.ca-quick-compose') && !q('.ca-quick-compose').classList.contains('is-disabled'); };
+      var startable = quickBox.ready;
       window.__quickOpen({ laneId: lane.id, project: lane.project }, noSource);
       await wait(200);
       var opened = bar();
       await up();
-      check('without the source, the draft has no worktree to start in', input().value === KEPT && bar().indexOf('No worktree') >= 0 && !startable(), bar().slice(0, 120));
+      check('without the source, the draft has no worktree to start in', input().value === KEPT && bar().indexOf('No repo') >= 0 && !startable(), bar().slice(0, 120));
       await down();
       check('and walking off it is back on the worktree it was opened on', bar() === opened && bar().indexOf('No worktree') < 0, bar().slice(0, 120));
       window.__quickOpen({ chat: true }, noSource);
       await wait(200);
       await up();
-      check('nor in the chats the panel was opened for', input().value === KEPT && bar().indexOf('No worktree') >= 0 && !startable(), bar().slice(0, 120));
+      check('nor in the chats the panel was opened for', input().value === KEPT && bar().indexOf('No repo') >= 0 && !startable(), bar().slice(0, 120));
       await down();
 
       // Improve Codealong opened afresh, with pictures of its own, one taken off.

@@ -1,6 +1,5 @@
-// Checks starting a new session under a project's default bot on ⌘⏎ (`Start in <repo>, under
-// <Bot>`) and toggling `On its own` in the quick panel's bottom bar (Quick.tsx, QuickBits.tsx,
-// QuickBar.tsx, useQuickActions.ts).
+// Checks starting a new session under a project's default bot (Start under, with its face) and the
+// caret beside Start that has it start on its own (QuickStart.tsx, useQuickActions.ts).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-start-under-bot-check.js
 (function () {
   window.__BOTS__ = {};
@@ -23,17 +22,21 @@
   };
 
   var input = function () { return document.querySelector('.ca-quick-input textarea'); };
-  var startRow = function () { return document.querySelector('.ca-quick-compose'); };
-  var underChip = function () { return document.querySelector('.ca-quick-under-chip'); };
+  var more = function () { return document.querySelector('.ca-quick-startmore'); };
+  var under = function () { return quickBox.start().getAttribute('aria-label') === 'Start under Security obligations'; };
+  // Opens the caret's menu and picks the line that starts so.
+  var how = function (words) {
+    more().click();
+    return until(function () { return all('.ca-quick-startmenu button').filter(function (b) { return q('.ca-menu-label', b).textContent.indexOf(words) === 0; })[0]; }, 3000, words + ' in the menu').then(function (line) { line.click(); return wait(50); });
+  };
   var cmdEnter = function () { key(input(), { key: 'Enter', code: 'Enter', metaKey: true }); };
 
   say('quick start-under-bot check: waiting for quick panel');
-  until(function () { return !!input() && !!startRow() && !!underChip(); }, 20000, 'start row and under-bot chip')
+  until(function () { return !!input() && !!quickBox.start() && !!more(); }, 20000, 'Start and its caret')
     .then(function () { return wait(250); })
     .then(function () {
-      var sr = startRow().textContent;
-      check('start row shows ", under <Bot>" and report-back subtitle', /,\s*under\b/.test(sr) && /Security obligations/.test(sr) && /Reports back to Security obligations\./.test(sr), sr);
-      check('bottom bar shows active "Under <Bot>" toggle chip', /Under Security obligations/.test(underChip().textContent) && underChip().getAttribute('aria-pressed') === 'true', underChip().textContent);
+      check('Start says it’s under the bot, with its face', under() && /^Start under/.test(quickBox.start().textContent) && !!q('.ca-emblem', quickBox.start()), quickBox.start().outerHTML.slice(0, 300));
+      check('and that it reports back', /Reports back to Security obligations\./.test(quickBox.does()), quickBox.does());
 
       // 1. Pressing ⌘⏎ sends start_from_quick with from="bot:b-sec", helper=true, report=true.
       type(input(), PROMPT);
@@ -47,13 +50,11 @@
       var spec = sent('start_from_quick')[0] && sent('start_from_quick')[0].spec;
       check('⌘⏎ starts under the default bot as a reporting helper', !!spec && spec.from === 'bot:b-sec' && spec.helper === true && spec.report === true && spec.prompt === PROMPT, JSON.stringify(spec));
 
-      // 2. Clicking the toggle chip switches to "On its own" and removes ", under <Bot>".
-      underChip().click();
-      return until(function () { return /On its own/.test(underChip().textContent); }, 3000, 'On its own chip');
+      // 2. The caret's menu has it start on its own.
+      return how('On its own');
     })
     .then(function () {
-      var sr = startRow().textContent;
-      check('toggling On its own clears ", under <Bot>" from start row', !/,\s*under\s*Security obligations/.test(sr) && !/Reports back to Security obligations/.test(sr) && underChip().getAttribute('aria-pressed') === 'false', sr);
+      check('on its own, Start names no bot, and the menu goes', !under() && !/Reports back/.test(quickBox.does()) && !q('.ca-quick-startmenu') && document.activeElement === input(), quickBox.does());
       type(input(), PROMPT);
       return wait(150);
     })
@@ -68,8 +69,7 @@
       // 3. Switching back to Under <Bot> across a boundary surfaces the non-blocking boundary note
       // and toggling Allow across work sends allowBoundary=true.
       window.__BOT_BOUNDARY__ = ['work'];
-      underChip().click();
-      return until(function () { return !!document.querySelector('.ca-quick-boundary'); }, 5000, 'quick boundary note');
+      return how('Under Security obligations').then(function () { return until(function () { return !!document.querySelector('.ca-quick-boundary'); }, 5000, 'quick boundary note'); });
     })
     .then(function () {
       var note = document.querySelector('.ca-quick-boundary');

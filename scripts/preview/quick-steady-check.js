@@ -1,5 +1,5 @@
 // Checks that the quick panel's rows hold still as Jev's suggestions come in (Quick.tsx, aim.ts):
-// Suggested is there, saying Jev is working, before the first answer; at the next key the last
+// under a prompt, who could take it is there, saying Jev is working, before the first answer; at the next key the last
 // answer's suggestions stay where they were, dimmed, without keys and doing nothing when clicked,
 // and the rows under them don't move, then or when the next answer comes; and a click on a row
 // that came under a pointer that stayed put only selects it, the next click doing it, while a
@@ -14,8 +14,8 @@
   // until Jev's answer puts it first.
   localStorage.setItem('codealong.quick.project', 'All projects');
   var TITLE = 'Steady the zebrafinch and the marmoset';
-  var FIRST = 'zebrafinch marmoset';
-  var NEXT = 'zebrafinch marmoset zebrafinch';
+  var FIRST = 'zebrafinch marmoset zebrafinch marmoset';
+  var NEXT = FIRST + ' zebrafinch';
   var picked = null;
   var jevs = null;
   var real = window.__TAURI_INTERNALS__.invoke;
@@ -58,10 +58,10 @@
     .then(function () { return wait(300); })
     .then(function () {
       type(input(), FIRST);
-      return until(function () { return q('.ca-quick-row.is-note.is-routing') && found(); }, 3000, 'Suggested saying Jev is working, and the session found');
+      return until(function () { return q('.ca-quick-row.is-note.is-routing') && found(); }, 3000, 'the line saying Jev is working, and the session found');
     })
     .then(function () {
-      check('Suggested is there before Jev answers, saying it’s working', /Working out where this goes/.test(q('.ca-quick-row.is-note').textContent), q('.ca-quick-row.is-note').textContent);
+      check('who could take it is there before Jev answers, saying it’s working', /Working out who could take it/.test(q('.ca-quick-row.is-note').textContent), q('.ca-quick-row.is-note').textContent);
       check('and nothing over the list says so instead', !q('.ca-quick-note.is-routing'));
       foundAt = top(found());
       return until(function () { return fresh().length > 0; }, 8000, 'Jev’s suggestions');
@@ -105,7 +105,7 @@
       check('at the next key the last suggestions stay', stale().length === count && fresh().length === 0, stale().length + ' stale, ' + fresh().length + ' fresh');
       check('without their keys', stale().every(function (r) { return !r.querySelector('.ca-kbd'); }));
       check('the rows under them don’t move', found() && top(found()) === foundAt, found() && top(found()) + ' vs ' + foundAt);
-      check('Suggested’s heading says Jev is working', !!q('.ca-quick-glabel-routing'));
+      check('its heading says Jev is working', !!q('.ca-quick-glabel-routing'));
       pointAt(stale()[0]);
       hidden = hides();
       click(stale()[0]);
@@ -132,7 +132,7 @@
     .then(function () {
       // Scrolling moves rows under a still pointer too, but that's yours: the row it brings there
       // is the one you aim at.
-      at = pointAt(q('.ca-quick-compose'));
+      at = pointAt(quickBox.start());
       return wait(50);
     })
     .then(function () {
@@ -154,11 +154,11 @@
       return wait(50);
     })
     .then(function () {
-      // A scroll, then rows moved by themselves, keeping their keys: Suggested comes in over
-      // them as the search becomes a few words for Jev.
+      // A scroll, then rows moved by themselves, keeping their keys: who could take it comes in over
+      // them as the search becomes a prompt.
       q('.ca-quick-list').dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 }));
-      type(input(), 'zebrafinch zebrafinch');
-      return until(function () { return q('.ca-quick-row.is-note') && found(); }, 3000, 'Suggested over the search');
+      type(input(), 'zebrafinch zebrafinch zebrafinch zebrafinch');
+      return until(function () { return q('.ca-quick-row.is-note') && found(); }, 3000, 'who could take it, over what was found');
     })
     .then(function () {
       still(found(), at);

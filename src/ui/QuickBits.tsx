@@ -1,8 +1,8 @@
 // Pieces of the quick panel's page around its list (Quick.tsx has the panel, QuickRows.tsx the
-// list's rows): what it asks when it's set to listen, the row that starts (Listen now's, or the
-// new session's), the todos the session is for, and the notes under them.
+// list's rows, QuickStart.tsx Start): what it asks when it's set to listen and the row that starts
+// listening, the todos a session is for, and the notes under the list.
 
-import type { ReactNode, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { hideQuick, showQuick } from '../api';
 import { boundaryWords } from '../boundary';
 import { CODEALONG_PROJECT, type improveWords } from '../improve';
@@ -10,24 +10,12 @@ import { deviceLabel } from '../devices';
 import { CALMER_CHORD, loadSentence, type Calmer } from '../machineLoad';
 import { meetingTime, meetingWith } from '../meetings';
 import { chordKeys } from '../platform';
-import { COMPOSE } from '../quickRows';
-import { sureness } from '../route';
-import { startHappens, type StartPlan } from '../start';
-import type { AppStartChoice } from './startInApp';
 import type { StartUnderBoundary } from './useQuickBots';
-import type { BotItem, DeviceView, Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
+import type { Lane, ListenAsk, Load, MeetingAhead, Session, Todo } from '../types';
 import { MEETING_ROLES } from '../listening';
 import { ListenChoices } from './Listening';
-import { Button, CheckBox, cx, Icon, Kbd, SessionEmblem } from './primitives';
+import { Button, CheckBox, cx, Icon, Kbd } from './primitives';
 import { TodoGlyph } from './TodoBits';
-
-/** The line and readiness describe the same destination as the start action. */
-export function startRowWords(plan: StartPlan & { lane: Lane | null }, codexProjects: string[] | undefined, app: AppStartChoice | null) {
-  const { lane, account, place, prompted, onModel } = plan;
-  if (app?.selected) return { ready: !app.why, happens: app.why ?? `Starts ${account}${onModel} in ${app.name}.`, newToCodex: false };
-  const newToCodex = place === 'codex-app' && !prompted && !!lane && !!codexProjects && !codexProjects.includes(lane.path);
-  return { ready: !!lane && !!account && !!place, happens: startHappens(plan), newToCodex };
-}
 
 /** What the panel asks in the list's place, set to listen: whether it's the meeting in your
  *  calendar (`its`, until you say it isn't), and what a session's Listen… asks (Listening.tsx). */
@@ -63,56 +51,15 @@ export function ListenRow({ problem, title, why, onClick }: { problem: string | 
   );
 }
 
-/** The new session's row, under the list: where it starts (`title`, `where`), what starting does
- *  (its children, on the line under the title), an optional default coordinator bot it will report
- *  back to (`underBot`), and how likely Jev thinks this start is when it suggested just this one
- *  (`suggested`, by the model `from`). */
-export function StartRow({ active, ready, title, where, underBot, suggested, from, onClick, children }: { active: boolean; ready: boolean; title: string; where: string | null; underBot?: { bot: BotItem; device: DeviceView | null } | null; suggested: { p: number } | null; from?: string; onClick: (e: React.MouseEvent) => void; children: ReactNode }) {
-  return (
-    <div
-      role="option"
-      aria-selected={active}
-      className={cx('ca-quick-row', 'ca-quick-compose', active && 'is-active', !ready && 'is-disabled')}
-      data-row={COMPOSE}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onClick}
-    >
-      <span className="ca-quick-plus">
-        <Icon name="plus" size={14} stroke={2} />
-      </span>
-      <span className="ca-quick-row-main">
-        <span className="ca-quick-row-title">
-          {title}
-          {underBot && (
-            <span className="ca-quick-under">
-              , under{' '}
-              {underBot.bot.face?.picture || underBot.bot.face?.emoji ? (
-                <SessionEmblem emblem={underBot.bot.face} of={underBot.bot.session ?? underBot.bot.id} size={14} />
-              ) : (
-                <Icon name="robot" size={13} />
-              )}
-              {underBot.bot.name}
-            </span>
-          )}
-        </span>
-        <span className="ca-quick-row-why">{children}</span>
-      </span>
-      {where !== null && <span className="ca-quick-row-where">{where}</span>}
-      {/* Where a suggestion says how likely it is, so the columns line up with theirs,
-          when just this start was suggested. */}
-      {suggested ? (
-        <span className={`ca-quick-sure is-${sureness(suggested.p)}`} title={`Suggested: ${Math.round(suggested.p * 100)}% likely${from ? `, from ${from}` : ''}`}>
-          {Math.round(suggested.p * 100)}%
-        </span>
-      ) : (
-        <span className="ca-quick-sure" aria-hidden="true" />
-      )}
-      <Kbd keys={['⌘', '⏎']} />
-    </div>
-  );
+/** Why no skill is listed for the name being typed: they're still being read (`read`), or none of
+ *  the project's repos (`project`, none for all of them) or accounts has one that starts like it. */
+export function noSkillWords({ read, repos, project }: { read: boolean; repos: number; project: string | null }): string {
+  if (!read) return 'Reading skills…';
+  if (repos === 0) return 'No skill of your accounts starts like that, and no repo here to read others from.';
+  return `No skill of ${project ? `${project}’s repos` : 'these repos'} or your accounts starts like that.`;
 }
 
-/** The todos a new session is for, under the list: what they wait on (`blocked`, `waitsOn`), the
+/** The todos a new session is for, in the box over its foot: what they wait on (`blocked`, `waitsOn`), the
  *  ones whose primary session is running (`held`), the ones marked as waiting (`marked`), and
  *  the way to start without them. */
 export function TodoStrip({ todo, forTodos, blocked, waitsOn, held, marked, showSession, unlink }: { todo: Todo; forTodos: Todo[]; blocked: { t: Todo; on: Todo[] }[]; waitsOn: Todo[]; held: { todo: Todo; at: { lane: Lane; session: Session } }[]; marked: Todo[]; showSession: (lane: Lane, session: Session) => void; unlink: () => void }) {

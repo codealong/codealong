@@ -1,7 +1,7 @@
 // Quick-panel bot targets controller (quickBots.ts, Quick.tsx): resolves the project's default
-// coordinator bot, composes the instant `Hand to <Bot>` row alongside Jev suggestions, lists
-// reachable bots at the top of Send to (deduplicating their sessions below), and finds stand-in
-// bots during search.
+// coordinator bot and lists it at once with who else a prompt could go to, beside Jev's
+// suggestions; lists reachable bots at the top of Send to (deduplicating their sessions below); and
+// finds stand-in bots during search.
 
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { botBoundaryCheck } from '../api';
@@ -33,16 +33,16 @@ export interface QuickBotsArgs {
   devicesOn: DevicesView | null;
   deviceLanes: readonly Lane[];
   start: { incognito: boolean; standalone: boolean; setStandalone: Dispatch<SetStateAction<boolean>>; deviceNow: string | null; lane: Lane | null; forTodosCount: number; appSelected: boolean; current: string; account: string | null; opens: number };
-  prompt: { query: string; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
+  prompt: { query: string; asPrompt: boolean; attachedCount: number; todo: boolean; slash: boolean; listen: boolean; searching: boolean; improve: boolean; improveProject: string | null; improveShots: number };
   send: { inSendTo: boolean; sendTo: string | null; jevPicks: readonly RoutePick[] | undefined; said: ReadonlyMap<string, TextHit>; archivedMode: Archived; withArchived: boolean; extraCount: number; now: number; sendableSessions: number };
-  list: { suggested: SuggestRow[]; asSearch: boolean; routeFor: string | null; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[] };
+  list: { suggested: SuggestRow[]; ranked: SessionRow[]; showAll: boolean; moreRow: MoreRow[]; foundTodos: TodoRow[]; foundPrs: PrRow[] };
 }
 
 export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start, prompt, send, list }: QuickBotsArgs) {
   const { incognito, standalone, setStandalone, deviceNow, lane, forTodosCount, appSelected, current, account, opens } = start;
-  const { query, attachedCount, todo, slash, listen, searching, improve, improveProject, improveShots } = prompt;
+  const { query, asPrompt, attachedCount, todo, slash, listen, searching, improve, improveProject, improveShots } = prompt;
   const { inSendTo, sendTo, jevPicks, said, archivedMode, withArchived, extraCount, now, sendableSessions } = send;
-  const { suggested, asSearch, routeFor, ranked, showAll, moreRow, foundTodos, foundPrs } = list;
+  const { suggested, ranked, showAll, moreRow, foundTodos, foundPrs } = list;
 
   // Reset On its own when switching projects; fresh opens reset it in useQuickOpen so kept opens
   // (unfolding a folded draft or reopening after a failed start) preserve the user's opt-out.
@@ -95,9 +95,9 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start
   const sendScope = improve ? (improveProject ?? ALL_PROJECTS) : current;
   const foundStandInBots = useMemo(() => (searchBoard && searching ? findStandInBots(searchBoard, devicesOn, knownLanes, current, query) : []), [searchBoard, devicesOn, knownLanes, current, query, searching]);
   const sendableBots = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendBotTargets(board, devicesOn, knownLanes, sendScope, '', []).length : 0), [board, devicesOn, knownLanes, sendScope, query, inSendTo]);
-  const sendable = sendableSessions + sendableBots;
-  const sendToRow: SendToRow[] = sendable > 0 ? [{ kind: 'sendto', key: 'sendto', group: routeFor && !asSearch ? 'suggested' : 'found', count: sendable, ...(sendableBots > 0 ? { bots: sendableBots } : {}) }] : [];
-  const sendToIn = sendToRow[0]?.group ?? null;
+  // An incognito prompt is kept apart from your other sessions and bots, so it goes to none of them.
+  const sendable = incognito ? 0 : sendableSessions + sendableBots;
+  const sendToRow: SendToRow[] = sendable > 0 ? [{ kind: 'sendto', key: 'sendto', group: 'suggested', count: sendable, ...(sendableBots > 0 ? { bots: sendableBots } : {}) }] : [];
 
   const sendBots = useMemo(() => (searchBoard && inSendTo ? sendBotTargets(searchBoard, devicesOn, knownLanes, sendScope, sendTo ?? '', jevPicks ?? []) : []), [searchBoard, devicesOn, knownLanes, sendScope, inSendTo, sendTo, jevPicks]);
   const sendList = useMemo(() => {
@@ -109,16 +109,14 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start
 
   const hasPromptInput = !!query || (attachedCount > 0 && !todo && !slash && !listen);
   const promptLike = worthRouting(query) || attachedCount > 0 || (improve && !!query);
-  const promptList = composePromptRows({
-    defaultBot,
-    promptLike,
+  const promptRows = composePromptRows({
+    defaultBot: promptLike && !incognito ? defaultBot : null,
+    prompt: asPrompt,
     improveShots,
     suggested,
-    asSearch,
     allLanes: knownLanes,
     devices: devicesOn,
     sendToRow,
-    sendToIn,
     ranked,
     standInBots: foundStandInBots,
     showAll,
@@ -136,10 +134,9 @@ export function useQuickBots({ board, searchBoard, devicesOn, deviceLanes, start
     underBotOption,
     foundStandInBots,
     sendable,
-    sendToIn,
     sendBots,
     sendList,
     hasPromptInput,
-    promptList,
+    promptRows,
   };
 }

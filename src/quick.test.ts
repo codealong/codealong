@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agoPhrase } from './format';
-import { windowRows, WINDOW_READS, ALL_PROJECTS, CHATS, GENERAL_CHAT, attachmentsNote, attentionRows, draftCodec, queueReads, folderChoices, foldedWords, holdsPrompt, folderStart, isFolderPath, macUnavailable, nextDraft, primaryRunningWords, queueRows, recallList, startTitle, todosStayNote, withPrompt, findPrs, findSessions, findTodos, heldSaid, laneGroups, projectCounts, pickInProject, repoChoices, repoForProject, repoKey, repoWorktrees, startLaneIn, worktreeName, readyTodos, recentRows, sendTargets, shortcutFromKey, shortcutKeys, shortcutLabel, stillSaid, TAKEN, takenFor, titleMarks, worktreeCount, deviceHits, inProject, projectLabel, projectShownIn } from './quick';
+import { windowRows, WINDOW_READS, ALL_PROJECTS, CHATS, GENERAL_CHAT, attachmentsNote, attentionRows, draftCodec, queueReads, folderChoices, foldedWords, holdsPrompt, folderStart, isFolderPath, macUnavailable, nextDraft, primaryRunningWords, queueRows, readsAsPrompt, recallList, startTitle, todosStayNote, withPrompt, findPrs, findSessions, findTodos, heldSaid, laneGroups, projectCounts, pickInProject, repoChoices, repoForProject, repoKey, repoWorktrees, startLaneIn, worktreeName, readyTodos, recentRows, sendTargets, shortcutFromKey, shortcutKeys, shortcutLabel, stillSaid, TAKEN, takenFor, titleMarks, worktreeCount, deviceHits, inProject, projectLabel, projectShownIn } from './quick';
 import { setPlatform } from './platform';
 import * as fx from './testing/fixtures';
 import { inQueueOrder } from './queue';
@@ -937,6 +937,13 @@ describe('prompt history', () => {
     expect(holdsPrompt('fix\nthe gate', 0)).toBe(true);
     expect(holdsPrompt('', 1)).toBe(true);
     expect(holdsPrompt('   ', 0)).toBe(false);
+  });
+  it('starts four words or more with ⏎, or something attached, and looks for three or fewer', () => {
+    for (const search of ['', '  ', 'pangolin', 'build failure', '  fix\nthe gate  ']) expect(readsAsPrompt(search, 0), search).toBe(false);
+    expect(readsAsPrompt('fix the pangolin gate', 0)).toBe(true);
+    expect(readsAsPrompt('fix the\npangolin gate', 0)).toBe(true);
+    expect(readsAsPrompt('', 1)).toBe(true);
+    expect(readsAsPrompt('pangolin', 1)).toBe(true);
   });
   it('says the first line of the prompt the folded panel holds, or what is attached', () => {
     expect(foldedWords('  Fix the pangolin pen\nso the gate shuts\n', 0)).toBe('Fix the pangolin pen');

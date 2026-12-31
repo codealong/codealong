@@ -11,7 +11,7 @@
 (function () {
   // This runs before the app's script: some of the board's sessions and PRs get words nothing
   // else has, so a search for either lists them all, more than the list shows at once, and with
-  // the rest of the sessions shown, much more. One word each: two would go to Jev, whose rows
+  // the rest of the sessions shown, much more, on a screen with room for a short panel. One word each: two would go to Jev, whose rows
   // would lead.
   localStorage.setItem('codealong.quick.project', 'All projects');
   var WORD = 'zebrafinch';
@@ -79,6 +79,7 @@
   say('quick scroll check: waiting for the list');
   until(function () { return calls('quick_ready').length > 0 && !!input(); }, 30000, 'the quick panel')
     .then(function () {
+      window.__quickOpen({ room: 440 }, null);
       check('the board has sessions and PRs to name', named.length >= 3, 'named ' + named.length);
       type(input(), WORD);
       return until(function () { return prs().length > 0; }, 5000, 'the PRs found');

@@ -11,10 +11,8 @@
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };
-  var projectChip = function () { return q('.ca-quick-project span'); };
   var thumbs = function () { return all('.ca-quick-attached .ca-imgthumb'); };
   var box = function () { return q('.ca-quick-improve'); };
-  var compose = function () { return q('.ca-quick-compose'); };
   var SHOTS = [
     { kind: 'image', name: 'Main window', path: 'images/0000000000000000000000000000000000000000000000000000000000000001.png' },
     { kind: 'image', name: 'Floating bar', path: 'images/0000000000000000000000000000000000000000000000000000000000000002.png' },
@@ -33,14 +31,14 @@
       window.__quickOpen({ improve: { shots: SHOTS } }, onProject);
       await until(function () { return thumbs().length === 2; }, 5000, 'the pictures as attachments');
       check('the input asks how to improve Codealong', input().placeholder === 'Describe how to improve Codealong…', input().placeholder);
-      check('on the project Codealong’s source is in', projectChip().textContent === lane.project, projectChip().textContent);
+      check('on the project Codealong’s source is in', quickBox.project() === lane.project, quickBox.project());
       check('the pictures show as attachments', thumbs().length === 2);
       check('no note while the source is in a project', !box());
       // One picture taken off stays out of the prompt.
       q('.ca-imgthumb-x', thumbs()[1]).click();
       await until(function () { return thumbs().length === 1; }, 3000, 'removing a picture');
       type(input(), 'Make the bar taller.');
-      await until(function () { return compose() && !compose().classList.contains('is-disabled'); }, 10000, 'a start that’s ready (an account and a place)');
+      await until(function () { return quickBox.ready(); }, 10000, 'a start that’s ready (an account and a place)');
       var starts = calls('start_from_quick').length;
       key(input(), { key: 'Enter', metaKey: true });
       await until(function () { return calls('start_from_quick').length > starts; }, 5000, '⌘⏎ starting');
@@ -68,12 +66,12 @@
       await until(function () { return box() && !q('button', box()); }, 5000, 'the note about cloning the source');
       check('without the source it says where to clone it', box().textContent.indexOf('github.com/codealong/codealong') >= 0, box().textContent);
       check('and has no button', !q('button', box()));
-      check('and no worktree to start in', compose().classList.contains('is-disabled') && q('.ca-quick-bar').textContent.indexOf('No repo') >= 0, compose().textContent.slice(0, 80));
+      check('and no worktree to start in', !quickBox.ready() && q('.ca-quick-bar').textContent.indexOf('No repo') >= 0, quickBox.said());
       // Nor General chat's chats, with General chat picked in the project menu.
       localStorage.setItem('codealong.quick.project', 'codealong:general-chat');
       window.__quickOpen({ improve: { shots: [] } }, Object.assign({}, board, { improve: {} }));
       await wait(300);
-      check('on General chat, still no worktree to start in', compose().classList.contains('is-disabled') && q('.ca-quick-bar').textContent.indexOf('No repo') >= 0, q('.ca-quick-bar').textContent.slice(0, 80));
+      check('on General chat, still no worktree to start in', !quickBox.ready() && q('.ca-quick-bar').textContent.indexOf('No repo') >= 0, q('.ca-quick-bar').textContent.slice(0, 80));
       localStorage.setItem('codealong.quick.project', 'All projects');
 
       // The source on another Mac and none here: the panel goes there and starts there, the
@@ -90,7 +88,7 @@
       await until(function () { return box() && box().textContent.indexOf('Mini') >= 0; }, 5000, 'the note about the source on Mini');
       check('the note says the session starts on the Mac with the source', box().textContent.indexOf('starts there and the pictures go with it') >= 0, box().textContent);
       type(input(), 'Make the bar taller.');
-      await until(function () { return compose() && !compose().classList.contains('is-disabled'); }, 10000, 'a start on Mini that’s ready');
+      await until(function () { return quickBox.ready(); }, 10000, 'a start on Mini that’s ready');
       starts = calls('start_from_quick').length;
       key(input(), { key: 'Enter', metaKey: true });
       await until(function () { return calls('start_from_quick').length > starts; }, 5000, '⌘⏎ starting on Mini');
@@ -102,7 +100,7 @@
       // An ordinary open is itself again.
       window.__quickOpen({}, board);
       await wait(200);
-      check('an ordinary open asks to search or prompt', input().placeholder.indexOf('Search or prompt') === 0, input().placeholder);
+      check('an ordinary open asks what to start, or search', input().placeholder.indexOf('Start something, or search') === 0, input().placeholder);
       check('with no pictures and no note', thumbs().length === 0 && !box());
       done();
     } catch (e) {

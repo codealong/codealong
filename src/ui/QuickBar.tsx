@@ -1,7 +1,9 @@
-// Bottom picker bar of the quick panel: Machine, Repo, Worktree, and Agent chips plus their
-// Picker menus, folder-path lookup, and AgentFoot (effort/place/default controls).
+// The foot of the quick panel's box, which is the new session's: where it starts at the left (repo,
+// worktree, machine), what runs it at the right (agent, incognito) with the box's own tools and
+// Start (`end`), each chip with its Picker menu, the folder-path lookup, and AgentFoot
+// (effort/place/default controls). It's one line whatever it holds (`useOneLine`).
 
-import { useEffect, useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import type { AppStartChoice } from './startInApp';
 import { addFolder } from '../api';
 import { deviceLabel } from '../devices';
@@ -9,20 +11,20 @@ import { findIn } from '../find';
 import { tildePath } from '../format';
 import { repoOnMachine } from '../machineLoad';
 import { keysIn } from '../platform';
-import { GENERAL_CHAT, folderChoices, folderStart, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
+import { GENERAL_CHAT, folderChoices, folderStart, projectLabel, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { errorText } from '../report';
 import { REUSE_STATE } from '../reusable';
 import { agentId, autoGroupIn, effortNote, keepPlaceFor, keptAt, newWorktreeDetail, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
-import type { Board, DeviceView, DevicesView, Harness, Lane, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
+import type { Board, DeviceView, DevicesView, Harness, Lane, ProjectIcon as IconSource, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
 import { useFolderLook } from '../useFolderLook';
 import { AgentFoot, levelFoot } from './AgentMenu';
 import { IncognitoToggle } from './IncognitoBits';
+import { ProjectIcon } from './ProjectSaid';
 import { Picker, filterWords, matches, type PickerSection } from './Picker';
-import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, repoOption, repoSections, worktreeMenu } from './pickerOptions';
-import { cx, Icon, SessionEmblem } from './primitives';
+import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, projectMenu, repoOption, repoSections, worktreeMenu } from './pickerOptions';
+import { cx, Icon, Kbd } from './primitives';
 import { agentMenuSections, placeIcon } from './StartControls';
-import type { UnderBotOption } from './useQuickBots';
 
 /** What Auto does when it starts a session, on its line in the agent menu. */
 const AUTO_STARTS =
@@ -44,6 +46,7 @@ export interface QuickBarProps {
   picker: PickerKind | null;
   setPicker: Dispatch<SetStateAction<PickerKind | null>>;
   togglePicker: (k: PickerKind) => void;
+  closePicker: () => void;
   stepsPlace: boolean;
   setStepsPlace: (v: boolean) => void;
   refocus: () => void;
@@ -87,7 +90,7 @@ export interface QuickBarProps {
   now: number;
   showOn: boolean;
   flipShow: (on: boolean) => void;
-  agentChip: { label: string; detail?: string | null };
+  agentChip: { label: string; detail: string; effort: string };
   pickAgentLine: (id: string) => void;
   pickPlace: (p: StartPlace) => void;
   stepEffort: (delta: -1 | 1) => void;
@@ -95,47 +98,91 @@ export interface QuickBarProps {
   keepPlace: (names: string[], p: StartPlace) => void;
   toDevice: (d: string | null, laneTo?: string | null) => void;
   setError: (e: string | null) => void;
-  underBotOption?: UnderBotOption | null;
   /** Whether it starts incognito; null where one can't. */
   incognito: { on: boolean; onFlip: () => void } | null;
+  projectIcons: ReadonlyMap<string, IconSource>;
+  /** The box's own tools and Start, at the end of the line, and what they say. */
+  end: ReactNode;
+  endWords: string;
 }
 
-/** Bottom-bar toggle chip letting the user switch between starting under the project's default
- *  coordinator bot and starting a standalone session on its own. */
-function UnderBotChip({ option, refocus }: { option: UnderBotOption; refocus: () => void }) {
-  const { bot, device, standalone, onToggle } = option;
-  const where = device ? ` on ${device.name}` : '';
-  const tip = standalone
-    ? `Starting on its own · click to report back to ${bot.name}${where}`
-    : `Reports back to ${bot.name}${where} when its turn ends · click to start on its own`;
-  const hasFace = !!(bot.face?.picture || bot.face?.emoji);
+/** What the foot leaves out in turn when its line is full: the effort, then the model, both a menu
+ *  away, then it cuts the repo's and the worktree's names. */
+const TIGHTEST = 3;
+
+/** Keeps the foot on one line: tries it whole, then with less (`data-tight`, Quick.css), each time
+ *  what it says (`words`) changes. */
+function useOneLine(words: string): RefObject<HTMLDivElement | null> {
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    for (let tight = 0; tight <= TIGHTEST; tight++) {
+      el.dataset.tight = String(tight);
+      if (el.scrollWidth <= el.clientWidth) return;
+    }
+  }, [words]);
+  return bar;
+}
+
+/** Under the repo menu: the project whose repos and sessions the panel lists, and the way to
+ *  another, by its own menu. */
+function ProjectFoot({ current, onPick }: { current: string; onPick: () => void }) {
   return (
-    <div className="ca-quick-pick">
-      <button
-        type="button"
-        className={cx('ca-quick-chip', 'ca-quick-under-chip', standalone && 'is-standalone')}
-        aria-pressed={!standalone}
-        title={tip}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          onToggle();
-          refocus();
-        }}
-      >
-        {standalone ? (
-          <>
-            <Icon name="user" size={13} />
-            <span>On its own</span>
-          </>
-        ) : (
-          <>
-            {hasFace ? <SessionEmblem emblem={bot.face} of={bot.session ?? bot.id} size={14} /> : <Icon name="robot" size={13} />}
-            <span>Under {bot.name}</span>
-          </>
-        )}
+    <div className="ca-picker-foot-row">
+      <span className="ca-picker-foot-label">Project</span>
+      <button type="button" className="ca-linkbtn" data-picker-trigger title={keysIn('Another project’s sessions and repos (⌘P)')} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
+        {projectLabel(current)}
       </button>
+      <Kbd keys={['⌘', 'P']} />
     </div>
   );
+}
+
+/** One thing the foot sets: what it is now, and while it's open the menu that changes it
+ *  (`children`). `quiet`: it's what it nearly always is, so it's said without asking for a look. */
+function FootChip({ className, open, title, icon, label, more, quiet = false, disabled, hidden, onClick, children }: { className?: string; open: boolean; title: string; icon: ReactNode; label: string; more?: ReactNode; quiet?: boolean; disabled?: boolean; hidden?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <div className={cx('ca-quick-pick', className)} hidden={hidden}>
+      <button type="button" data-picker-trigger className={cx('ca-quick-chip', quiet && 'is-quiet')} title={keysIn(title)} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={onClick}>
+        {icon}
+        <span>{label}</span>
+        {more}
+        {!quiet && <Icon name="chevron-down" size={11} />}
+      </button>
+      {open && children}
+    </div>
+  );
+}
+
+/** The repo chip's tooltip: where a session starts, or the folder that's on its way to the list. */
+function repoTitle(lane: Lane | null, adding: { name: string } | null): string {
+  if (adding) return `Adding ${adding.name}…`;
+  const at = lane?.startsChats ? 'A general chat, in a folder of its own: no repo, no project' : lane && `${lane.repo}, in ${lane.project}`;
+  return [at, 'Repo (⌘T) · Project (⌘P)'].filter(Boolean).join('\n');
+}
+
+/** After the account on the agent's chip: its model, its effort, and where it runs when that isn't
+ *  the account's own place. */
+function AgentMore({ chip, place }: { chip: QuickBarProps['agentChip']; place: QuickBarProps['destinations'][number] | null }) {
+  return (
+    <>
+      {chip.detail && <span className="ca-quick-chip-detail">{chip.detail}</span>}
+      {chip.effort && <span className="ca-quick-chip-detail is-effort">{chip.effort}</span>}
+      {place && (
+        <span className="ca-quick-chip-place">
+          <Icon name={place.place === 'app' ? 'app' : placeIcon(place.place)} size={13} />
+          {place.label}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The projects, over the box rather than from a chip of its own (⌘P, or the repo menu's foot): what
+ *  the panel lists, and the repos a session can start in. */
+export function ProjectMenu({ projects, counts, chatShortcut, current, onPick, onClose }: { projects: ProjectSummary[]; counts: Record<string, { needs: number; unread: number }>; chatShortcut: string | null | undefined; current: string; onPick: (name: string) => void; onClose: () => void }) {
+  return <Picker sections={projectMenu(projects, counts, chatShortcut)} value={current} placeholder="Project" onPick={onPick} onClose={onClose} />;
 }
 
 export function QuickBar(props: QuickBarProps) {
@@ -151,6 +198,7 @@ export function QuickBar(props: QuickBarProps) {
     picker,
     setPicker,
     togglePicker,
+    closePicker,
     stepsPlace,
     setStepsPlace,
     refocus,
@@ -204,8 +252,10 @@ export function QuickBar(props: QuickBarProps) {
     keepPlace,
     toDevice,
     setError,
-    underBotOption,
     incognito,
+    projectIcons,
+    end,
+    endWords,
   } = props;
 
   // A folder's path typed in the repo menu is looked up as it's typed; an answer goes only
@@ -373,116 +423,68 @@ export function QuickBar(props: QuickBarProps) {
     toDevice(to, repoOnMachine(lane, to, board?.lanes ?? [], devices?.lanes ?? [], REPO));
   };
 
+  // A place that isn't the account's own is said on the chip; its own is in the menu and on hover.
+  const usualPlace = destination !== 'app' && !!accountInfo && !!placeNow && keptAt([accountInfo.name], accounts, placeNow);
+  const placeSaid = placeShown && destinations.length > 1 && !usualPlace ? placeShown : null;
+  const repoSaid = addingNow ? addingNow.name : lane ? (lane.startsChats ? GENERAL_CHAT : lane.repo) : 'No repo';
+  const treeSaid = lane && repoNow && !addingNow ? (inNewWorktree ? 'New worktree' : worktreeName(lane)) : null;
+  const machineSaid = macs.length > 0 && !listen ? (deviceInfo ? deviceLabel(deviceInfo.name) : 'This machine') : null;
+  const bar = useOneLine([repoSaid, treeSaid, machineSaid, agentChip.label, agentChip.detail, agentChip.effort, placeSaid?.label, !!incognito, listen, endWords].join('\n'));
+
+  const icon = (name: string) => <Icon name={name} size={14} />;
+  const repoIcon = addingNow ? icon('folder-plus') : lane?.startsChats ? icon('message-circle') : <ProjectIcon src={lane && projectIcons.get(lane.project)} size={14} fallback />;
+
   return (
-    <div className="ca-quick-bar">
-      {macs.length > 0 && !listen && (
-        <div className="ca-quick-pick">
-          <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(deviceInfo ? `On ${deviceInfo.name}\nMachine (⌘D)` : 'Machine (⌘D)')} aria-haspopup="dialog" aria-expanded={picker === 'device'} onClick={() => togglePicker('device')}>
-            {deviceInfo ? <i className={`ca-labeldot is-${deviceInfo.color}`} aria-hidden="true" /> : <Icon name="device-desktop" size={14} />}
-            <span>{deviceInfo ? deviceLabel(deviceInfo.name) : 'This machine'}</span>
-            <Icon name="chevron-down" size={12} />
-          </button>
-          {picker === 'device' && (
-            <Picker
-              sections={deviceSections}
-              value={deviceNow ?? HERE}
-              placeholder="Machine"
-              onPick={pickDevice}
-              onClose={() => {
-                setPicker(null);
-                refocus();
-              }}
-            />
-          )}
-        </div>
-      )}
-      <div className="ca-quick-pick">
-        <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(addingNow ? `Adding ${addingNow.name}…` : lane ? `${lane.startsChats ? 'A general chat, in a folder of its own: no repo, no project' : `${lane.repo}, in ${lane.project}`}\nRepo (⌘T)` : 'Repo (⌘T)')} disabled={lanes.length === 0 && !chatLane} aria-haspopup="dialog" aria-expanded={picker === 'repo'} onClick={() => togglePicker('repo')}>
-          <Icon name={addingNow ? 'folder-plus' : lane?.startsChats ? 'message-circle' : 'folder'} size={14} />
-          <span>{addingNow ? addingNow.name : lane ? (lane.startsChats ? GENERAL_CHAT : lane.repo) : 'No repo'}</span>
-          <Icon name="chevron-down" size={12} />
-        </button>
-        {picker === 'repo' && (
-          <Picker
-            sections={repoMenuSections}
-            value={repoValue}
-            placeholder={deviceNow ? 'Repo, or a worktree by name' : 'Repo, a worktree by name, or a folder’s path'}
-            empty={typingFolder ? 'Looking for it…' : undefined}
-            onPick={pickRepo}
-            onFilter={setFolderTyped}
-            onClose={() => {
-              setPicker(null);
-              refocus();
-            }}
-          />
-        )}
-      </div>
-      {lane && repoNow && !addingNow && (
-        <div className="ca-quick-pick">
-          <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(`${inNewWorktree ? (appStart?.selected ? appStart.title : newWorktreeTitle(true, placeNow, harness, codealongMakesWorktree)) : tildePath(lane.path)}\nWorktree (⌘B)`)} aria-haspopup="dialog" aria-expanded={picker === 'worktree'} onClick={() => togglePicker('worktree')}>
-            <Icon name={inNewWorktree ? 'plus' : 'branch'} size={14} />
-            <span>{inNewWorktree ? 'New worktree' : worktreeName(lane)}</span>
-            <Icon name="chevron-down" size={12} />
-          </button>
-          {picker === 'worktree' && (
-            <Picker
-              sections={worktreeSections}
-              value={inNewWorktree ? NEW_WORKTREE : lane.id}
-              placeholder="Worktree or branch"
-              onPick={pickInRepo}
-              onClose={() => {
-                setPicker(null);
-                refocus();
-              }}
-            />
-          )}
-        </div>
-      )}
-      {incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} />}
-      {underBotOption && !listen && <UnderBotChip option={underBotOption} refocus={refocus} />}
-      {listen && <span className="ca-quick-listen-on">Its session starts on the account Settings › Experimental names for meetings.</span>}
-      <div className="ca-quick-pick ca-quick-agent" hidden={listen}>
-        <button
-          type="button"
-          data-picker-trigger
-          className="ca-quick-chip"
-          title={keysIn('Account, model, effort (⌘L) and where it runs (⌘O)')}
-          disabled={accounts.length === 0}
-          aria-haspopup="dialog"
-          aria-expanded={picker === 'agent'}
-          onClick={() => {
-            setStepsPlace(false);
-            togglePicker('agent');
-          }}
+    <div ref={bar} className="ca-quick-bar">
+      <FootChip className="is-named" open={picker === 'repo'} disabled={(!board || board.loading) && lanes.length === 0}
+        title={repoTitle(lane, addingNow)} icon={repoIcon} label={repoSaid} onClick={() => togglePicker('repo')}>
+        <Picker
+          sections={repoMenuSections}
+          value={repoValue}
+          placeholder={deviceNow ? 'Repo, or a worktree by name' : 'Repo, a worktree by name, or a folder’s path'}
+          empty={typingFolder ? 'Looking for it…' : undefined}
+          onPick={pickRepo}
+          onFilter={setFolderTyped}
+          onClose={closePicker}
+          foot={<ProjectFoot current={current} onPick={() => setPicker('project')} />}
+        />
+      </FootChip>
+      {treeSaid && lane && (
+        <FootChip
+          className="is-named"
+          open={picker === 'worktree'}
+          title={`${inNewWorktree ? (appStart?.selected ? appStart.title : newWorktreeTitle(true, placeNow, harness, codealongMakesWorktree)) : tildePath(lane.path)}\nWorktree (⌘B)`}
+          icon={icon(inNewWorktree ? 'plus' : 'branch')}
+          label={treeSaid}
+          onClick={() => togglePicker('worktree')}
         >
-          <Icon name={autoFor ? 'sparkles' : 'user'} size={14} />
-          <span>{agentChip.label}</span>
-          {agentChip.detail && <span className="ca-quick-chip-detail">{agentChip.detail}</span>}
-          {placeShown && destinations.length > 1 && (
-            <span className="ca-quick-chip-place">
-              <Icon name={placeShown.place === 'app' ? 'app' : placeIcon(placeShown.place)} size={13} />
-              {placeShown.label}
-            </span>
-          )}
-          <Icon name="chevron-down" size={12} />
-        </button>
-        {picker === 'agent' && (
-          <Picker
-            className="is-agents"
-            sections={agentSections}
-            value={agentNow}
-            placeholder="Account or model"
-            onPick={pickAgent}
-            onClose={() => {
-              setPicker(null);
-              refocus();
-            }}
-            foot={agentFoot}
-            onStep={stepsPlace && destinations.length > 1 ? stepPlace : step}
-            find={findIn}
-          />
-        )}
-      </div>
+          <Picker sections={worktreeSections} value={inNewWorktree ? NEW_WORKTREE : lane.id} placeholder="Worktree or branch" onPick={pickInRepo} onClose={closePicker} />
+        </FootChip>
+      )}
+      {machineSaid && (
+        <FootChip quiet={!deviceInfo} open={picker === 'device'} title={deviceInfo ? `On ${deviceInfo.name}\nMachine (⌘D)` : 'Machine (⌘D)'} icon={deviceInfo ? <i className={`ca-labeldot is-${deviceInfo.color}`} aria-hidden="true" /> : icon('device-desktop')} label={machineSaid} onClick={() => togglePicker('device')}>
+          <Picker sections={deviceSections} value={deviceNow ?? HERE} placeholder="Machine" onPick={pickDevice} onClose={closePicker} />
+        </FootChip>
+      )}
+      {listen && <span className="ca-quick-listen-on">Its session starts on the account Settings › Experimental names for meetings.</span>}
+      <FootChip
+        className="ca-quick-agent"
+        hidden={listen}
+        open={picker === 'agent'}
+        title={`${[agentChip.label, agentChip.detail, agentChip.effort].filter(Boolean).join(' · ')}${placeShown ? `, in ${placeShown.label}` : ''}\nAccount, model, effort (⌘L) and where it runs (⌘O)`}
+        disabled={accounts.length === 0}
+        icon={icon(autoFor ? 'sparkles' : 'user')}
+        label={agentChip.label}
+        more={<AgentMore chip={agentChip} place={placeSaid} />}
+        onClick={() => {
+          setStepsPlace(false);
+          togglePicker('agent');
+        }}
+      >
+        <Picker className="is-agents" sections={agentSections} value={agentNow} placeholder="Account or model" onPick={pickAgent} onClose={closePicker} foot={agentFoot} onStep={stepsPlace && destinations.length > 1 ? stepPlace : step} find={findIn} />
+      </FootChip>
+      {incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} />}
+      {end}
     </div>
   );
 }

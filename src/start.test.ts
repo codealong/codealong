@@ -552,13 +552,13 @@ describe('what the quick panel says of a start', () => {
 
   it('puts the account, Auto’s pick, the model and the effort on the agent chip', () => {
     const chip = (over: Partial<Parameters<typeof agentChipWords>[0]>) => agentChipWords({ auto: false, account: 'work', accounts: 2, remote: null, model: 'Opus', effortWord: null, ...over });
-    expect(chip({})).toEqual({ label: 'work', detail: 'Opus' });
-    expect(chip({ auto: true, effortWord: 'High' })).toEqual({ label: 'Auto', detail: 'work · Opus · High effort' });
-    expect(chip({ model: 'GPT-6.3 Astra', effortWord: 'Persistent' })).toEqual({ label: 'work', detail: 'GPT-6.3 Astra · Persistent' });
+    expect(chip({})).toEqual({ label: 'work', detail: 'Opus', effort: '' });
+    expect(chip({ auto: true, effortWord: 'High' })).toEqual({ label: 'Auto', detail: 'work · Opus', effort: 'High effort' });
+    expect(chip({ model: 'GPT-6.3 Astra', effortWord: 'Persistent' })).toEqual({ label: 'work', detail: 'GPT-6.3 Astra', effort: 'Persistent' });
     expect(effortPhrase('High')).toBe('High effort');
     expect(effortPhrase('Persistent')).toBe('Persistent');
     expect(effortPhrase('persistent')).toBe('Persistent');
-    expect(chip({ account: null, model: null })).toEqual({ label: 'No account', detail: '' });
+    expect(chip({ account: null, model: null })).toEqual({ label: 'No account', detail: '', effort: '' });
     expect(chip({ accounts: 0 }).label).toBe('No accounts');
     expect(chip({ accounts: 0, remote: { read: false, error: null } }).label).toBe('Reading accounts…');
     expect(chip({ accounts: 0, remote: { read: false, error: 'no answer' } }).label).toBe('Couldn’t read its accounts');

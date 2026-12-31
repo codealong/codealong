@@ -46,8 +46,8 @@ const REVIEW = 'northwind/app#12';
 const TODO = 'todo:t1';
 const COMPOSE = 'compose';
 const DAY = 24 * 60 * 60 * 1000;
-/** The rows of the panel with nothing typed, in order, the new session's last. */
-const LISTED = [KESTREL, REVIEW, WREN, TODO, COMPOSE];
+/** The rows of the panel with nothing typed, in order. */
+const LISTED = [KESTREL, REVIEW, WREN, TODO];
 /** A prompt, which Send to can send, and a word, which only finds. */
 const PROMPT = 'fix the login page';
 
@@ -140,7 +140,15 @@ const atlasBoard = (accounts = ['northwind']) => board({ apps: { ...board().apps
 const footOption = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-foot [role=radio]')).find((b) => b.textContent === label);
 const atlasOption = () => footOption('Atlas Desktop');
 const menuOption = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-picker-opt')).find((b) => b.querySelector('.ca-picker-title')?.textContent === label)!;
+/** Where it runs, as the agent chip says it when that isn't the account's own place. */
 const destination = () => document.querySelector('.ca-quick-chip-place')?.textContent;
+/** The box's Start, whether it can start, and the line under the box. */
+const startButton = () => document.querySelector<HTMLButtonElement>('.ca-quick-start')!;
+const canStart = () => startButton().getAttribute('aria-disabled') === 'false';
+const underBox = () => document.querySelector('.ca-quick-said')?.textContent ?? null;
+/** A chip of the box's foot, by the key its tooltip names. */
+const chip = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-chip')).find((b) => new RegExp(`\\b${name} \\(`).test(b.title));
+const chipSays = (name: string) => chip(name)?.querySelector('span')?.textContent ?? null;
 const refocused = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 async function pickAtlas() {
   await key('Cmd+O');
@@ -189,15 +197,16 @@ async function open(context: QuickOpen = {}, on: Board = board()): Promise<void>
 }
 
 const box = () => document.querySelector<HTMLTextAreaElement>('.ca-quick-input textarea')!;
-/** The rows listed, the new session's among them, by their keys. */
+/** The rows listed, by their keys. */
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>('.ca-quick-list [data-row]'), (el) => el.dataset.row);
-/** The row selected. */
-const selected = () => document.querySelector<HTMLElement>('.ca-quick-list [data-row][aria-selected="true"]')?.dataset.row ?? null;
+/** What ⏎ does: the row selected, or the box's Start. */
+const selected = () => document.querySelector<HTMLElement>('.ca-quick-list [data-row][aria-selected="true"], .ca-quick-go.is-active [data-row]')?.dataset.row ?? null;
 /** The menu that's open, by what its filter says it finds. */
 const menu = () => document.querySelector<HTMLInputElement>('.ca-picker-filter')?.placeholder ?? null;
 /** Whether the agent menu's ← → step where it runs. */
 const stepsPlace = () => !!document.querySelector('.ca-picker-foot .ca-kbds');
-const project = () => document.querySelector('.ca-quick-project span')?.textContent ?? null;
+/** The project the panel lists, as its first heading says it: none, when that's all of them. */
+const project = () => document.querySelector('.ca-quick-scope')?.textContent?.replace(/^in /, '') ?? 'All projects';
 const inSendTo = () => box().placeholder === SEND_TO_PLACEHOLDER;
 const folded = () => !!document.querySelector('.ca-quick-root.is-folded');
 
@@ -227,7 +236,7 @@ async function key(chord: string): Promise<[boolean, string[]]> {
 const MENUS = { project: 'Project', device: 'Machine', repo: 'Repo, a worktree by name, or a folder’s path', worktree: 'Worktree or branch', agent: 'Account or model' };
 
 describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in it, as %s presses them', (platform) => {
-  it('lists what waits on you, a todo ready to start and the new session’s row, the first selected and the keyboard in the box', async () => {
+  it('lists what waits on you and a todo ready to start, the first selected and the keyboard in the box', async () => {
     setPlatform(platform);
     await panel();
     expect([rows(), selected(), document.activeElement === box(), project()]).toEqual([LISTED, KESTREL, true, 'All projects']);
@@ -259,7 +268,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     const atlas = fx.startAccount({ name: 'atlas', places: [], unavailable });
     await panel({ options: { ...OPTIONS, accounts: [...OPTIONS.accounts, atlas] }, open: { account: 'atlas', laneId: SITE, prompt: '' } });
     expect(document.querySelector('.ca-quick-agent .ca-quick-chip > span')?.textContent).toBe('atlas');
-    expect(document.querySelector('.ca-quick-compose.is-disabled .ca-quick-row-why')?.textContent).toContain(unavailable);
+    expect([canStart(), underBox()]).toEqual([false, unavailable]);
     await write(PROMPT);
     expect(await key('Cmd+Enter')).toEqual([true, []]);
     expect(box().value).toBe(PROMPT);
@@ -273,7 +282,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     const begun = (key: string, title: string, ago: number) => fx.session({ key, title, startedAt: fx.NOW - ago, lastActivity: fx.NOW - ago });
     const site = { ...on.lanes[1], sessions: [...on.lanes[1].sessions, begun(ROWAN, 'Rowan', DAY / 24), begun('claude:atlas:alder', 'Alder', DAY + DAY / 24)] };
     await panel({ board: { ...on, lanes: [on.lanes[0], site] } });
-    expect(rows()).toEqual([KESTREL, REVIEW, WREN, TODO, ROWAN, COMPOSE]);
+    expect(rows()).toEqual([KESTREL, REVIEW, WREN, TODO, ROWAN]);
     expect(Array.from(document.querySelectorAll('.ca-quick-group'), (g) => g.getAttribute('aria-label'))).toEqual(['Needs you', 'Review requested', 'Your turn', 'Ready todos', 'Last 24 hours']);
   });
 
@@ -283,7 +292,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     const on = board();
     const readyPr = fx.prItem({ repoSlug: 'northwind/app', number: 14, title: 'Ship Kestrel', project: 'Northwind', mine: true, state: 'approved', merge: 'clean', waitsToMerge: true });
     await panel({ board: { ...on, prs: [...on.prs, readyPr] } });
-    expect(rows()).toEqual([KESTREL, REVIEW, MERGE, WREN, TODO, COMPOSE]);
+    expect(rows()).toEqual([KESTREL, REVIEW, MERGE, WREN, TODO]);
     expect(Array.from(document.querySelectorAll('.ca-quick-group'), (g) => g.getAttribute('aria-label'))).toEqual(['Needs you', 'Review requested', 'Ready to merge', 'Your turn', 'Ready todos']);
   });
 
@@ -384,8 +393,8 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(await key('Cmd+3')).toEqual([true, [HIDE, showSession(APP, WREN)]]);
     await panel();
     expect(await key('Cmd+4')).toEqual([true, []]);
-    expect([rows(), selected(), box().value.split('\n')[0]]).toEqual([[COMPOSE], COMPOSE, 'Ship the login']);
-    // The new session's row has ⌘⏎, not a number, and there's no fifth row.
+    expect([rows(), selected(), box().value.split('\n')[0]]).toEqual([[], COMPOSE, 'Ship the login']);
+    // Start has ⌘⏎, not a number, and there's no fifth row.
     await panel();
     expect([await key('Cmd+5'), await key('Cmd+9'), rows()]).toEqual([[false, []], [false, []], LISTED]);
   });
@@ -393,7 +402,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
   it('switches project with ⌥⌘ and a digit, ⌥⌘0 going back to all of them, and takes a digit that has no project for itself', async () => {
     setPlatform(platform);
     await panel();
-    expect([await key('Alt+Cmd+2'), project(), rows()]).toEqual([[true, []], 'Atlas', [CEDAR, COMPOSE]]);
+    expect([await key('Alt+Cmd+2'), project(), rows()]).toEqual([[true, []], 'Atlas', [CEDAR]]);
     expect([await key('Alt+Cmd+1'), project(), rows()]).toEqual([[true, []], 'Northwind', LISTED]);
     expect([await key('Alt+Cmd+9'), project()]).toEqual([[true, []], 'Northwind']);
     expect([await key('Alt+Cmd+0'), project()]).toEqual([[true, []], 'All projects']);
@@ -417,7 +426,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     await write('kestrel');
     expect([await key('Cmd+F'), inSendTo()]).toEqual([[false, []], false]);
     await write(PROMPT);
-    expect([rows(), selected()]).toEqual([['sendto', COMPOSE], 'sendto']);
+    expect([rows(), selected()]).toEqual([['sendto'], COMPOSE]);
     expect([await key('Cmd+F'), inSendTo(), rows(), selected(), box().value]).toEqual([[true, []], true, [CEDAR, KESTREL, WREN], CEDAR, '']);
     expect([await key('Cmd+F'), inSendTo(), box().value]).toEqual([[true, []], false, PROMPT]);
     // ⇧⌘F is not Send to's.
@@ -464,10 +473,10 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(calls.some((c) => c.startsWith('start_from_quick'))).toBe(false);
     expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
     await open({ keep: true }, board());
-    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Atlas Desktop is no longer configured');
+    expect(underBox()).toContain('Atlas Desktop is no longer configured');
     expect(await key('Cmd+Enter')).toEqual([true, []]);
     await open({}, on);
-    expect(destination()).toBe('Terminal');
+    expect(destination()).toBeUndefined();
   });
 
   it('lets you pick the app before a compatible account and never falls back to a native start', async () => {
@@ -479,7 +488,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     act(() => atlasOption()!.click());
     expect(document.querySelector('.ca-picker-foot')?.textContent).toContain('Choose atlas for Atlas Desktop.');
     await key('Cmd+O');
-    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Choose atlas for Atlas Desktop.');
+    expect(underBox()).toContain('Choose atlas for Atlas Desktop.');
     expect(await key('Cmd+Enter')).toEqual([true, []]);
     expect(box().value).toBe(PROMPT);
     await key('Cmd+L');
@@ -490,7 +499,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(calls).toEqual([HIDE, atlasStart(APP, 'atlas')]);
   });
 
-  it('carries the chosen model and effort to the app when starting from the row', async () => {
+  it('carries the chosen model and effort to the app when started with a click', async () => {
     setPlatform(platform);
     const account = { ...OPTIONS.accounts[0], models: [{ id: 'sonnet', label: 'Sonnet' }], efforts: [{ id: 'high', label: 'High' }] };
     await panel({ board: atlasBoard(), options: { ...OPTIONS, accounts: [account] } });
@@ -500,11 +509,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     act(() => footOption('High')!.click());
     act(() => menuOption('Sonnet').click());
     engine.answer('start_in_app', null);
-    const row = document.querySelector<HTMLElement>('.ca-quick-compose')!;
-    act(() => {
-      row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: 10, screenY: 15 }));
-      row.click();
-    });
+    act(() => startButton().click());
     await settle();
     expect(did()).toEqual([HIDE, atlasStart(APP, 'northwind', 'sonnet', 'high')]);
   });
@@ -515,8 +520,8 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     const prompt = withAttachments(PROMPT, [{ kind: 'image', path: 'images/0123456789abcdef.png', name: 'window' }]);
     await panel({ board: on, open: { prompt } });
     await pickAtlas();
-    expect(document.querySelector('.ca-quick-compose')?.textContent).toContain('Remove attachments');
-    expect(document.querySelector('.ca-quick-compose')?.textContent).not.toContain('a file path');
+    expect(underBox()).toContain('Remove attachments');
+    expect(underBox()).not.toContain('a file path');
     expect(await key('Cmd+Enter')).toEqual([true, []]);
     await panel({ board: withMini({ apps: on.apps }), devices: mini(), open: { laneId: MINI_APP } });
     await key('Cmd+O');
@@ -534,8 +539,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
       await key('Cmd+B');
       act(() => menuOption('New worktree').click());
       await pickAtlas();
-      expect(document.querySelector('.ca-quick-compose')?.textContent, chosen).toContain('Choose an existing local worktree');
-      expect(document.querySelector('.ca-quick-bar')?.textContent, chosen).toContain('New worktree');
+      expect([underBox(), chipSays('Worktree')], chosen).toEqual(['Choose an existing local worktree for Atlas Desktop.', 'New worktree']);
       expect(await key('Cmd+Enter'), chosen).toEqual([true, []]);
       expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
       await key('Cmd+B');
@@ -629,11 +633,11 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect([await key('Shift+Cmd+O'), menu(), stepsPlace()]).toEqual([[true, []], MENUS.agent, true]);
   });
 
-  it('takes the calm machine offered while this one is strained with ⇧⌘D, the new session’s row selected', async () => {
+  it('takes the calm machine offered while this one is strained with ⇧⌘D, Start then ⏎’s', async () => {
     setPlatform(platform);
     const calm = { level: 'calm', perCpu: 0.1, cpus: 10, memoryFree: 60, memoryShort: false } as const;
     await panel({ board: withMini({ load: { level: 'strained', perCpu: 9, cpus: 10, memoryFree: 5, memoryShort: true } }), devices: mini({ load: calm }) });
-    const machine = () => document.querySelector('.ca-quick-bar .ca-quick-chip span')?.textContent ?? null;
+    const machine = () => chipSays('Machine');
     expect([machine(), !!document.querySelector('.ca-quick-calmer'), selected()]).toEqual(['This machine', true, KESTREL]);
     expect([await key('Shift+Cmd+D'), machine(), menu(), selected()]).toEqual([[true, []], 'Mac mini', null, COMPOSE]);
     expect(await key('Cmd+Enter')).toEqual([true, [HIDE, start('', MINI_APP)]]);
@@ -705,7 +709,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await panel();
     for (let i = 0; i < 3; i++) await key('Down');
     expect(selected()).toBe(TODO);
-    expect([await key('Enter'), rows(), selected(), box().value.split('\n')[0]]).toEqual([[true, []], [COMPOSE], COMPOSE, 'Ship the login']);
+    expect([await key('Enter'), rows(), selected(), box().value.split('\n')[0]]).toEqual([[true, []], [], COMPOSE, 'Ship the login']);
     // And ⏎ again starts it, for the todo, on the todo's prompt.
     const prompt = box().value;
     expect((await key('Enter'))[1]).toEqual([HIDE, `start_from_quick ${JSON.stringify({ spec: { laneId: APP, account: 'northwind', place: 'terminal', prompt, model: null, effort: null, worktree: false, todos: ['t1'] } })}`]);
@@ -714,13 +718,66 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Alt+Enter')).toEqual([true, [HIDE, `show_main ${JSON.stringify({ reveal: { kind: 'todo', id: 't1' } })}`]]);
   });
 
-  it('starts a session with ⏎ on the new session’s row, and makes a new line with ⇧⏎', async () => {
+  it('starts a prompt with ⏎, whatever else it could go to, and makes a new line with ⇧⏎', async () => {
     setPlatform(platform);
     await panel();
-    for (let i = 0; i < 4; i++) await key('Down');
-    expect(selected()).toBe(COMPOSE);
+    await write(PROMPT);
+    expect([rows(), selected()]).toEqual([['sendto'], COMPOSE]);
     expect(await key('Shift+Enter')).toEqual([false, []]);
-    expect(await key('Enter')).toEqual([true, [HIDE, start('')]]);
+    expect(await key('Enter')).toEqual([true, [HIDE, start(PROMPT)]]);
+  });
+
+  it('opens what a search of a word or two finds with ⏎, and starts it when nothing is found', async () => {
+    setPlatform(platform);
+    await panel();
+    await write('ked');
+    expect(selected()).toBe(COMPOSE);
+    await write('cedar');
+    expect(selected()).toBe(CEDAR);
+    expect(await key('Enter')).toEqual([true, [HIDE, showSession(SITE, CEDAR)]]);
+    await write('cedar');
+    expect(await key('Cmd+Enter')).toEqual([true, [HIDE, start('cedar')]]);
+  });
+
+  it('goes from Start to the rows under it with ↓ and back with ↑, and gives ⏎ back to Start as the pointer leaves them', async () => {
+    setPlatform(platform);
+    await panel();
+    await write(PROMPT);
+    expect([await key('Down'), selected()]).toEqual([[true, []], 'sendto']);
+    expect([await key('Down'), selected()]).toEqual([[true, []], 'sendto']);
+    expect([await key('Up'), selected()]).toEqual([[true, []], COMPOSE]);
+    const row = document.querySelector<HTMLElement>('[data-row="sendto"]')!;
+    act(() => void row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: 10, screenY: 15 })));
+    act(() => void row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: 12, screenY: 16 })));
+    expect(selected()).toBe('sendto');
+    act(() => void row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: box() })));
+    expect(selected()).toBe(COMPOSE);
+  });
+
+  it('keeps an incognito prompt from everyone: nobody to send it to, nothing asked of Jev, and Start says so', async () => {
+    setPlatform(platform);
+    await panel({ board: board({ decisions: { default: 'jev', quick_panel: true, sessions: false, todos: false, pull_requests: false, prompts: false } }) });
+    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-incognito')!.click());
+    await write(PROMPT);
+    await pause(500);
+    expect([rows(), startButton().textContent?.startsWith('Start incognito'), !!document.querySelector('.ca-quick-box.is-incognito')]).toEqual([[], true, true]);
+    expect(underBox()).toBe('Kept apart from your other sessions, so there’s no one else to send it to.');
+    expect([engine.sent('route_quick').length, await key('Cmd+F'), inSendTo()]).toEqual([0, [false, []], false]);
+    await key('Enter');
+    expect(engine.sent('start_from_quick').at(-1)).toMatchObject({ spec: { prompt: PROMPT, incognito: true } });
+  });
+
+  it('says the project it lists only while that’s one of them, and changes it from there or from the repo menu', async () => {
+    setPlatform(platform);
+    await panel();
+    expect(document.querySelector('.ca-quick-scope')).toBeNull();
+    await key('Cmd+T');
+    act(() => document.querySelector<HTMLButtonElement>('.ca-picker-foot .ca-linkbtn')!.click());
+    expect(menu()).toBe(MENUS.project);
+    act(() => menuOption('Atlas').click());
+    expect([project(), menu(), rows()]).toEqual(['Atlas', null, [CEDAR]]);
+    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-scope')!.click());
+    expect(menu()).toBe(MENUS.project);
   });
 
   it('answers the session selected in the waiting window with ⇥, reviews a PR there, and leaves ⇥ alone on any other row', async () => {
@@ -732,13 +789,13 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Tab')).toEqual([true, [HIDE, answer(REVIEW)]]);
     await panel();
     for (let i = 0; i < 3; i++) await key('Down');
-    expect([await key('Tab'), await key('Down'), await key('Tab'), selected()]).toEqual([[false, []], [true, []], [false, []], COMPOSE]);
+    expect([await key('Tab'), selected()]).toEqual([[false, []], TODO]);
     // ⇧⇥ moves the focus back, as anywhere.
     await panel();
     expect(await key('Shift+Tab')).toEqual([false, []]);
   });
 
-  it('finishes a skill’s name with ⇥ or ⏎ on its row, the new session’s row then selected', async () => {
+  it('finishes a skill’s name with ⇥ or ⏎ on its row, ⏎ then Start’s', async () => {
     setPlatform(platform);
     const deploy: Skill = { name: 'deploy', description: 'Ships what’s merged', typed: true, byModel: false, written: { claude: '/deploy' }, uses: 0, lastUsed: 0 };
     // In a repo of its own: a list of skills is kept a while by the folders it's of (useSkills.ts).
@@ -749,7 +806,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
         if (app && chord === 'Tab') await pickAtlas();
         await write('/dep');
         if (app && chord === 'Enter') await pickAtlas();
-        expect([rows().length, selected() === rows()[0], selected() === COMPOSE], chord).toEqual([2, true, false]);
+        expect([rows().length, selected() === rows()[0]], chord).toEqual([1, true]);
         expect([await key(chord), box().value, selected()], chord).toEqual([[true, []], '/deploy ', COMPOSE]);
       }
     }
@@ -759,10 +816,10 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     setPlatform(platform);
     await panel();
     const walked = [];
-    for (let i = 0; i < 5; i++) walked.push([(await key('Down'))[0], selected()]);
-    expect(walked).toEqual([[true, REVIEW], [true, WREN], [true, TODO], [true, COMPOSE], [true, COMPOSE]]);
-    expect([await key('Up'), selected()]).toEqual([[true, []], TODO]);
-    for (const chord of ['Shift+Down', 'Alt+Down', 'Cmd+Down', 'Shift+Up', 'Alt+Up', 'Cmd+Up']) expect([await key(chord), selected()], chord).toEqual([[false, []], TODO]);
+    for (let i = 0; i < 4; i++) walked.push([(await key('Down'))[0], selected()]);
+    expect(walked).toEqual([[true, REVIEW], [true, WREN], [true, TODO], [true, TODO]]);
+    expect([await key('Up'), selected()]).toEqual([[true, []], WREN]);
+    for (const chord of ['Shift+Down', 'Alt+Down', 'Cmd+Down', 'Shift+Up', 'Alt+Up', 'Cmd+Up']) expect([await key(chord), selected()], chord).toEqual([[false, []], WREN]);
   });
 
   it('moves through the rows with ⌃N and ⌃P where text fields have them: on macOS', async () => {
@@ -825,7 +882,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     setPlatform(platform);
     const source = board({ improve: { project: 'Atlas', laneId: SITE } });
     const pictures = () => document.querySelectorAll('.ca-quick-attached img').length;
-    const repo = () => document.querySelector('.ca-quick-bar .ca-quick-chip span')?.textContent ?? null;
+    const repo = () => chipSays('Repo');
     await panel({ open: { improve: { shots: [{ kind: 'image', path: 'images/window.png', name: 'window.png' }] } }, board: source });
     expect([project(), repo(), pictures()]).toEqual(['Atlas', 'site', 1]);
     await write('make the bar a little wider');
@@ -839,11 +896,10 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
   it('leaves ↑ and ↓ to the caret within a prompt of several lines, and moves through the rows from its first and last', async () => {
     setPlatform(platform);
     await panel();
-    await write('one line\nand another');
-    const first = selected();
-    expect([await key('Up'), selected()]).toEqual([[false, []], first]);
-    expect([await key('Down'), selected() === first]).toEqual([[true, []], false]);
-    await write('one line\nand another', 0);
+    await write('one line of it\nand another');
+    expect([await key('Up'), selected()]).toEqual([[false, []], COMPOSE]);
+    expect([await key('Down'), selected()]).toEqual([[true, []], 'sendto']);
+    await write('one line of it\nand another', 0);
     expect((await key('Down'))[0]).toBe(false);
     expect((await key('Up'))[0]).toBe(true);
   });
@@ -892,7 +948,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Tab')).toEqual([true, [HIDE, answer(CEDAR)]]);
   });
 
-  it('does what Jev suggests for a prompt with ⏎ and with its number, and answers the session it names with ⇥', async () => {
+  it('starts a prompt with ⏎ however sure Jev is that a session should have it, which its number sends it to and ⇥ answers', async () => {
     setPlatform(platform);
     const suggested = async () => {
       await panel({ board: board({ decisions: { default: 'jev', quick_panel: true, sessions: false, todos: false, pull_requests: false, prompts: false } }) });
@@ -904,14 +960,18 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
       told = engine.calls.length;
     };
     await suggested();
-    const first = rows()[0];
-    expect([rows().length, selected() === first, first?.includes(WREN)]).toEqual([3, true, true]);
-    expect(await key('Enter')).toEqual([true, [HIDE, send(WREN, PROMPT)]]);
+    expect([rows(), selected()]).toEqual([[`send:${WREN}`, 'sendto'], COMPOSE]);
+    expect(await key('Enter')).toEqual([true, [HIDE, start(PROMPT)]]);
     await suggested();
     expect(await key('Cmd+1')).toEqual([true, [HIDE, send(WREN, PROMPT)]]);
     await suggested();
+    await key('Down');
+    expect(await key('Enter')).toEqual([true, [HIDE, send(WREN, PROMPT)]]);
+    await suggested();
+    await key('Down');
     expect(await key('Alt+Enter')).toEqual([true, [HIDE, showSession(APP, WREN)]]);
     await suggested();
+    await key('Down');
     expect(await key('Tab')).toEqual([true, [HIDE, answer(WREN)]]);
   });
 
@@ -981,7 +1041,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     };
     await openRouted();
     // Top suggestion (Northwind/app on non-isolating `personal`) starts in its free worktree
-    // APP_WT (folded into compose as the leading start); runner-up (Atlas/site on isolating `work`)
+    // APP_WT (left out, as the box's Start is that one); runner-up (Atlas/site on isolating `work`)
     // must start in its main checkout SITE rather than SITE_WT.
     expect(rows()).toContain(`start:${SITE}`);
     expect(rows()).not.toContain(`start:${SITE_WT}`);
@@ -993,10 +1053,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     const runnerIdx = rows().indexOf(`start:${SITE}`);
     expect(runnerIdx).toBeGreaterThanOrEqual(0);
     // Select the runner-up row and press Enter to verify it launches in SITE on `work` (claude-app).
-    const startIdx = rows().indexOf(selected() ?? undefined);
-    for (let i = startIdx; i !== runnerIdx; i += startIdx < runnerIdx ? 1 : -1) {
-      await key(startIdx < runnerIdx ? 'Down' : 'Up');
-    }
+    for (let i = 0; i <= runnerIdx; i++) await key('Down');
     expect(selected()).toBe(`start:${SITE}`);
     expect(await key('Enter')).toEqual([
       true,
@@ -1135,7 +1192,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     const [, appCalls] = await key('Enter');
     expect(appCalls).toEqual([HIDE, atlasStart()]);
 
-    // 2. Search (Jev action=find) with no matching rows does not fall back to Hand to <Bot>.
+    // 2. Words that find nothing start a session, whatever Jev takes them for, and never go to the bot.
     const jevBoard = withDefaultBot({ decisions: { ...board().decisions, quick_panel: true } });
     engine.answer('route_quick', {
       action: 'find',
@@ -1170,17 +1227,19 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(impCalls.some((c) => c.startsWith('send_to_bot'))).toBe(false);
 
     // 4. Toggling "On its own" persists across a kept reopen (unfold or reopen after failed start)
-    // and resets to "Under <Bot>" on a fresh open.
+    // and resets to starting under the bot on a fresh open.
     const underBoard = withDefaultBot();
     await panel({ board: underBoard, open: { project: 'Northwind' } });
     await write(PROMPT);
-    const chip = () => document.querySelector<HTMLButtonElement>('.ca-quick-under-chip');
-    expect(chip()?.textContent).toContain('Under Northwind Coord');
-    act(() => chip()!.click());
-    expect(chip()?.textContent).toBe('On its own');
+    const startsUnder = () => startButton().getAttribute('aria-label');
+    const how = (line: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-startmenu button')).find((b) => b.textContent?.includes(line))!;
+    expect(startsUnder()).toBe('Start under Northwind Coord');
+    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
+    act(() => how('On its own').click());
+    expect([startsUnder(), document.querySelector('.ca-quick-startmenu')]).toEqual([null, null]);
     // Reopen with keep: true (e.g. unfolding a folded draft or after a failed start): stays On its own.
     await open({ keep: true }, underBoard);
-    expect(chip()?.textContent).toBe('On its own');
+    expect(startsUnder()).toBeNull();
     engine.answer('start_from_quick', { key: 'claude:northwind:own1', live: true });
     const [, keptCalls] = await key('Cmd+Enter');
     const keptStart = keptCalls.find((c) => c.startsWith('start_from_quick '));
@@ -1189,7 +1248,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     // Fresh open resets back to Under Northwind Coord and passes from/helper/report.
     await open({ project: 'Northwind' }, underBoard);
     await write(PROMPT);
-    expect(chip()?.textContent).toContain('Under Northwind Coord');
+    expect(startsUnder()).toBe('Start under Northwind Coord');
     const [, freshCalls] = await key('Cmd+Enter');
     const freshStart = freshCalls.find((c) => c.startsWith('start_from_quick '));
     expect(freshStart).toBeTruthy();

@@ -46,7 +46,7 @@
       check('a skill every repo has leads the list, and leaves the others room', got[0] === '/ship' && got[1] !== '/ship', got.join(' '));
       if (asked.folders.length > 1) check('and is a row for each repo after them', got.filter(function (n) { return n === '/ship'; }).length > 1, got.join(' '));
       check('a skill in one repo is one row', got.filter(function (n) { return n === '/shape-up'; }).length === 1, got.join(' '));
-      check('only skills are listed', all('.ca-quick-row').length === rows().length + 1, String(all('.ca-quick-row').length));
+      check('only skills are listed', all('.ca-quick-row').length === rows().length, String(all('.ca-quick-row').length));
       check('the first row is the one ⏎ does', rows()[0].classList.contains('is-active'));
       type(input(), '/shape');
       return until(function () { return names().length === 1 && names()[0] === '/shape-up'; }, 3000, 'no single /shape-up row');
@@ -61,8 +61,8 @@
     .then(function () {
       check('finishing a name starts nothing', sent('start_from_quick').length === startsBefore);
       check('with the name whole there’s nothing left to list', rows().length === 0, names().join(' '));
-      check('the start row says the skill and its repo', q('.ca-quick-compose').textContent.indexOf('Runs /shape-up from ' + first.repo) >= 0, q('.ca-quick-compose').textContent);
-      if (options.accounts.some(function (a) { return a.harness !== 'claude'; })) check('and which accounts it leaves out', /isn’t where .* reads? skills/.test(q('.ca-quick-compose').textContent), q('.ca-quick-compose').textContent);
+      check('the box says the skill and its repo', quickBox.said().indexOf('Runs /shape-up from ' + first.repo) >= 0, quickBox.said());
+      if (options.accounts.some(function (a) { return a.harness !== 'claude'; })) check('and which accounts it leaves out', /isn’t where .* reads? skills/.test(quickBox.said()), quickBox.said());
       type(input(), '/shape-up the next cycle');
       return wait(200);
     })
@@ -107,8 +107,8 @@
       return wait(400);
     })
     .then(function () {
-      var text = q('.ca-quick-compose').textContent;
-      check('and the start row names no skill', text.indexOf('Runs /') < 0 && text.indexOf('Only ') < 0, text);
+      var text = quickBox.said();
+      check('and the box names no skill', text.indexOf('Runs /') < 0 && text.indexOf('Only ') < 0, text);
       startsBefore = sent('start_from_quick').length;
       key(input(), { key: 'Enter', metaKey: true });
       return until(function () { return sent('start_from_quick').length > startsBefore; }, 3000, 'no start with a name after words');
@@ -124,7 +124,7 @@
     .then(function () {
       startsBefore = sent('start_from_quick').length;
       check('a slash that names no skill lists no skills', rows().length === 0);
-      check('and names none on the start row', q('.ca-quick-compose').textContent.indexOf('Runs /') < 0, q('.ca-quick-compose').textContent);
+      check('and names none under the box', quickBox.said().indexOf('Runs /') < 0, quickBox.said());
       key(input(), { key: 'Enter', metaKey: true });
       return until(function () { return sent('start_from_quick').length > startsBefore; }, 3000, 'no start on plain words');
     })
@@ -138,7 +138,7 @@
       var mine = options.accounts.map(function (a) { return a.name; });
       check('an account’s own skill is one row naming the accounts that have it', q('.ca-quick-row-where', rows()[0]).textContent.trim() === mine.join(', '), q('.ca-quick-row-where', rows()[0]).textContent);
       // One only the first account has: it starts there, where the panel was set to.
-      laneBefore = (q('.ca-quick-compose .ca-quick-row-where') || { textContent: '' }).textContent;
+      laneBefore = quickBox.does().split('\n')[0];
       type(input(), '/des');
       return until(function () { return names().length === 1 && names()[0] === '/design'; }, 3000, 'no /design row: ' + names().join(' '));
     })
@@ -150,10 +150,10 @@
     })
     .then(function () { return wait(300); })
     .then(function () {
-      var text = q('.ca-quick-compose').textContent;
-      check('the start row says the skill, and no repo', text.indexOf('Runs /design. ') >= 0, text);
+      var text = quickBox.said();
+      check('the box says the skill, and no repo', text.indexOf('Runs /design. ') >= 0, text);
       if (options.accounts.length > 1) check('and that the other accounts haven’t got it', text.indexOf('Only ' + options.accounts[0].name + ' has /design, so ') >= 0, text);
-      check('the worktree stays as it was', (q('.ca-quick-compose .ca-quick-row-where') || { textContent: '' }).textContent === laneBefore, laneBefore + ' → ' + (q('.ca-quick-compose .ca-quick-row-where') || { textContent: '' }).textContent);
+      check('the worktree stays as it was', quickBox.does().split('\n')[0] === laneBefore, laneBefore + ' → ' + quickBox.does().split('\n')[0]);
       type(input(), '/design a landing page');
       return wait(300);
     })

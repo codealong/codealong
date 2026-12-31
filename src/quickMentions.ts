@@ -261,11 +261,13 @@ export function mentionBotRows(
   }));
 }
 
-/** Builds the leading `Hand to <Bot>` row for a resolved `@<slug> <prompt>` mention. */
+/** The row for a resolved `@<slug> <prompt>` mention: the bot named, which is who it goes to rather
+ *  than someone it could, so it's under Bots, as it was while its name was being typed. */
 export function mentionedHandOffRow(resolved: ResolvedBotMention, lanes: readonly Lane[], devices: DevicesView | null | undefined, shots = 0, hasAttachment = false): BotRow {
   return {
     ...handOffRow(resolved.bot, lanes, devices, { shots }),
     key: `bot-mention:${resolved.bot.id}`,
+    group: 'bots',
     mentionPrompt: resolved.prompt,
     ...(hasAttachment ? { hasAttachment: true } : {}),
   };

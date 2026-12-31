@@ -1,4 +1,5 @@
-// Checks project default bot hand-off (`Hand to <Bot>`), Send to's top Bots group (including
+// Checks handing a prompt to a project's default bot, listed first under Or send it to at once,
+// ⏎ staying Start's and ⌘1 the bot's; Send to's top Bots group (including
 // stand-in bots), stand-in bot search, and Improve Codealong routing through the default bot
 // (quickBots.ts, Quick.tsx, QuickRows.tsx).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-bot-handoff-check.js
@@ -10,7 +11,7 @@
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
     if (cmd === 'search_text') return Promise.resolve({ hits: [], building: false, off: false });
-    if (cmd === 'route_quick') return new Promise(function () {}); // never resolves: proves Hand to needs no Jev wait
+    if (cmd === 'route_quick') return new Promise(function () {}); // never resolves: proves the bot needs no Jev wait
     var p = real(cmd, args, options);
     if (cmd !== 'get_board') return p;
     return p.then(function (board) {
@@ -38,14 +39,14 @@
     .then(function () {
       var rel = rows().find(function (r) { return /Release captain/.test(r.textContent); });
       check('searching finds a stand-in bot with no session', !!rel && /bot:release/.test(rel.textContent), rel && rel.textContent);
-      // 2. Typing a prompt immediately shows Hand to <Default Bot> at #1 without waiting for Jev.
+      // 2. Typing a prompt lists the default bot first at once, without waiting for Jev.
       type(input(), PROMPT);
-      return until(function () { return rows().length > 0 && /Hand to Security obligations/.test(rows()[0].textContent); }, 5000, 'Hand to <Bot> row');
+      return until(function () { return rows().length > 0 && /Security obligations/.test(rows()[0].textContent); }, 5000, 'the default bot’s row');
     })
     .then(function () {
       var first = rows()[0];
-      check('Hand to <Bot> leads immediately without waiting for Jev', first.classList.contains('is-active') && /Hand to Security obligations/.test(first.textContent) && /bot:security/.test(first.textContent), first.textContent);
-      check('its Enter hint shows ⏎', /⏎/.test(first.textContent), first.textContent);
+      check('the default bot is first of who could take it, without waiting for Jev', /^Or send it to/.test(groups()[0]) && /1 ahead of this/.test(first.textContent) && /bot:security/.test(first.title), groups()[0] + ': ' + first.textContent + ' / ' + first.title);
+      check('its key is ⌘1, and ⏎ is Start’s', /⌘\s*1/.test(first.textContent) && !first.classList.contains('is-active') && quickBox.lit(), first.textContent);
       // 3. Send to (⌘F) puts Bots group at the top with both live and stand-in bots, no duplicate session below.
       cmdF();
       return until(function () { return groups().some(function (g) { return /^Bots/.test(g); }); }, 5000, 'Send to Bots group');
@@ -67,13 +68,14 @@
       });
     })
     .then(function () {
-      // 4. Pressing Enter on Hand to <Bot> calls send_to_bot with the prompt.
-      key(input(), { key: 'Enter' });
+      // 4. ⌘1 calls send_to_bot with the prompt.
+      key(window, { key: '1', code: 'Digit1', metaKey: true });
       return until(function () { return sent('send_to_bot').length > 0; }, 5000, 'send_to_bot called');
     })
     .then(function () {
       var call = sent('send_to_bot')[0];
-      check('Enter on Hand to <Bot> delivers via send_to_bot', call && call.id === 'b-sec' && call.text === PROMPT, JSON.stringify(call));
+      check('⌘1 hands it to the bot, and nothing starts', sent('start_from_quick').length === 0);
+      check('through send_to_bot', call && call.id === 'b-sec' && call.text === PROMPT, JSON.stringify(call));
       done();
     })
     .catch(function (e) { check('ran', false, String(e)); done(); });

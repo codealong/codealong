@@ -6,7 +6,7 @@
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-route-log-check.js
 // The board needs a worktree that isn't hidden and two sessions in such worktrees.
 (function () {
-  // This runs before the app's script: one worktree is pinned, so the start row starts there;
+  // This runs before the app's script: one worktree is pinned, so the box starts there;
   // two sessions get titles nothing else has. Jev is on, answering that what's typed goes to the
   // first of them, or else to the second.
   localStorage.setItem('codealong.quick.project', 'All projects');
@@ -61,7 +61,7 @@
   };
 
   var input = function () { return document.querySelector('.ca-quick-input textarea'); };
-  var suggested = function () { return Array.prototype.filter.call(document.querySelectorAll('.ca-quick-group'), function (g) { return g.getAttribute('aria-label') === 'Suggested'; })[0]; };
+  var suggested = function () { return Array.prototype.filter.call(document.querySelectorAll('.ca-quick-group'), function (g) { return g.getAttribute('aria-label') === 'Or send it to'; })[0]; };
   var notes = function () { return sent('note_route').map(function (a) { return a.note; }); };
   var ask = function (text) {
     type(input(), '');
@@ -74,6 +74,10 @@
   until(function () { return picked.sessions.length === 2 && !!input() && document.querySelectorAll('.ca-quick-row').length > 0; }, 20000, 'the list')
     .then(function () { return wait(300); })
     .then(function () { return ask('Please tidy the release notes before Friday'); })
+    .then(function () {
+      key(input(), { key: 'ArrowDown' });
+      return wait(50);
+    })
     .then(function () {
       key(input(), { key: 'Enter' });
       return until(function () { return notes().length === 1; }, 3000, 'the first note');
@@ -103,7 +107,7 @@
     })
     .then(function () {
       var n = notes()[2];
-      check('⌘⏎ notes a start from the new session’s row, in its worktree', did(n) === JSON.stringify(['start', picked.lane, 'start-row']), did(n));
+      check('⌘⏎ notes a start from the box, in its worktree', did(n) === JSON.stringify(['start', picked.lane, 'start-row']), did(n));
       return wait(300);
     })
     .then(function () { return ask('Please tidy the backlog before Thursday'); })

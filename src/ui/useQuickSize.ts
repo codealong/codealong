@@ -1,8 +1,8 @@
 // The quick panel's size. The card is one height whatever it lists, less only on a screen without
 // the room (asked 2026-10-16: it grew and shrank as suggestions, results and actions came and
 // went, and holding the list's height while you typed only put off the shrink until you paused).
-// What it lists scrolls within it, the new-session row stays above the bar, and the bar's menus
-// open over the list. quick.rs sizes its window to the card, plus room for the shadow; the open
+// What it lists scrolls within it, and the box's menus open over the list, no taller than the card
+// has room for under the box. quick.rs sizes its window to the card, plus room for the shadow; the open
 // reports that height, to the script that opened it, which returns it, or with quickReady.
 // Opened to listen (Quick.tsx) it lists nothing, and is one height of its own: what a listening
 // asks, with room for every choice it can show.
@@ -34,6 +34,8 @@ export interface QuickSize {
   /** True while a dialog over the panel has the keyboard (DevSetupDialog.tsx): an open leaves it
    *  there rather than giving it to the input behind it. */
   asking: { readonly current: boolean };
+  /** A menu of the box's is open (quickKeys.ts `PickerKind`). */
+  menu: string | null;
   /** Counts opens; each is answered with the height. */
   opens: number;
   /** How tall the window can be on its screen. */
@@ -48,9 +50,23 @@ export interface QuickSize {
   caretKept: MutableRefObject<boolean>;
 }
 
-export function useQuickSize({ list, scroller, input, asking, opens, room, tall, opening, reported, caretKept }: QuickSize): void {
-  // A scrollbar, where macOS shows one, narrows the rows while the list scrolls; the new-session
-  // row below it keeps in line with them.
+export function useQuickSize({ list, scroller, input, asking, menu, opens, room, tall, opening, reported, caretKept }: QuickSize): void {
+  // The box grows with what's written, and what's past the card is off the window: a menu is as tall
+  // as what's left under the box (`--quick-menu-room`, Quick.css), and one whose button is too far
+  // along for its width is moved back to the box's edge (`--quick-menu-shift`).
+  useLayoutEffect(() => {
+    const box = menu ? input.current?.closest<HTMLElement>('.ca-quick-box') : null;
+    const card = box?.closest('.ca-quick');
+    if (!box || !card) return;
+    const at = box.getBoundingClientRect();
+    box.style.setProperty('--quick-menu-room', `${Math.round(card.getBoundingClientRect().bottom - at.bottom)}px`);
+    box.style.setProperty('--quick-menu-shift', '0px');
+    const past = (box.querySelector('.ca-picker')?.getBoundingClientRect().right ?? 0) - at.right;
+    if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
+  }, [menu, input]);
+
+  // A scrollbar, where macOS shows one, narrows the rows while the list scrolls; Listen now's row
+  // below it keeps in line with them.
   useLayoutEffect(() => {
     const el = scroller.current;
     list.current?.style.setProperty('--quick-gutter', `${el ? el.offsetWidth - el.clientWidth : 0}px`);

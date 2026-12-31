@@ -328,4 +328,20 @@
     window.rightClick(el, init);
     return window.until(function () { return window.menus() > before; }, 3000, 'no menu').then(window.menuLabels);
   };
+
+  // The quick panel's box, which is the new session's (Quick.tsx, QuickStart.tsx): its Start, what
+  // its tooltip says it does, the line under the box, the project its list keeps to, and where a
+  // session would run, as the agent chip's tooltip says it.
+  window.quickBox = {
+    start: function () { return q('.ca-quick-start'); },
+    lit: function () { return !!q('.ca-quick-go.is-active'); },
+    ready: function () { return !!q('.ca-quick-go:not(.is-disabled)'); },
+    does: function () { var b = q('.ca-quick-start'); return b ? b.title : ''; },
+    said: function () { var p = q('.ca-quick-said'); return p ? p.textContent : ''; },
+    project: function () {
+      var at = q('.ca-quick-scope') || all('.ca-quick-note').filter(function (n) { return /^Nothing needs you in /.test(n.textContent); })[0];
+      return at ? at.textContent.replace(/^(Nothing needs you )?in /, '').replace(/( · \d+ working)?\.$/, '') : 'All projects';
+    },
+    place: function () { var c = q('.ca-quick-agent .ca-quick-chip'); var m = c && /, in (.+)\n/.exec(c.title); return m ? m[1] : ''; },
+  };
 })();

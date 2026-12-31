@@ -54,11 +54,10 @@
     check('Jev’s pick on another machine is suggested', !!row, suggestions().map(function (r) { return r.textContent.slice(0, 60); }).join(' | '));
     if (!row) return done();
     var title = q('.ca-quick-row-title', row);
-    check('it says it sends there', /^Send to “Tidy the /.test(title.textContent), title.textContent);
+    check('it names the session, under who else could take it', /^Tidy the /.test(title.textContent) && /^Or send it to/.test(row.closest('.ca-quick-group').textContent), title.textContent);
     var badge = q('.ca-devbadge', row);
     check('its row says the machine', !!badge && badge.textContent.indexOf('Mac mini') >= 0, badge ? badge.textContent : row.innerHTML);
-    var where = q('.ca-quick-row-where', row);
-    check('the badge comes before where it works, as on a found row', !!badge && !!where && badge.nextElementSibling === where, row.innerHTML);
+    check('with where it works and how it stands beside its name', / · .+ · \S/.test(q('.ca-quick-row-why', row).textContent), row.innerHTML);
     check('it fits its row', row.scrollWidth <= row.clientWidth + 1 && Math.round(row.getBoundingClientRect().height) === Math.round(suggestions()[0].getBoundingClientRect().height), row.scrollWidth + ' > ' + row.clientWidth);
     check('its tooltip offers showing it, as for a session here', row.title.indexOf('⌥⏎ shows the session in the main window') >= 0, row.title);
     if (row !== suggestions()[0]) note('it isn’t first: ' + suggestions()[0].textContent.slice(0, 60));
