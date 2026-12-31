@@ -24,6 +24,13 @@ import { Quick } from './Quick';
 
 const PLATFORMS: Platform[] = ['mac', 'linux'];
 
+// The panel follows an open menu's height with ResizeObserver, which jsdom omits.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 // The day is the tests' own, whatever the day they're run on: the panel lists the sessions begun
 // in the last day, and says how long ago things were, by the clock. Only the date is made up;
 // what waits on a timer (typing that pauses, an answer coming) waits as it does in the app.

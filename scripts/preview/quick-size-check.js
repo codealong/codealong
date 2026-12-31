@@ -3,7 +3,8 @@
 // type it only grows, taking the height of what it shows once you pause; that every height it takes
 // is said to the window; that a menu of the box's and Start's have the panel make room for them, and
 // give it back; that the input grows to its tallest, taking its room from the list, and goes back to
-// one line when emptied and on the next open; and that opening again says the height it opens at.
+// one line when emptied and on the next open; that opening again says the height it opens at; and
+// that set to listen it stays one height, a menu fitting in what the box leaves of it.
 //
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-size-check.js
 // The board needs enough waiting on you, or started today, to fill the panel.
@@ -61,12 +62,27 @@
       check('a menu opens over the list, the card growing to hold it', tall() > prompted && tall() <= MOST && m.top >= foot && m.bottom < c.bottom && m.left >= c.left && m.right <= c.right && m.height > 200, JSON.stringify({ card: tall(), menu: m, foot: foot }));
       check('with the window', said() === tall() + 40, said() + ' vs ' + tall());
       key(window, { key: 'Escape' });
-      return wait(150);
+      return until(function () { return tall() === prompted; }, 3000, 'the panel going back as the menu closes');
     })
     .then(function () {
-      check('and it goes back as the menu closes', tall() === prompted && said() === prompted + 40, tall() + ' vs ' + prompted);
+      check('and it goes back as the menu closes', said() === prompted + 40, said() + ' vs ' + prompted);
+      return menu('b');
+    })
+    .then(function () {
+      // The worktrees under way are folded to a line: unfolding them draws the menu alone again.
+      var folded = tall();
+      var rows = all('.ca-picker [role="option"]').length;
+      q('.ca-picker-more').closest('[role="option"]').click();
+      return until(function () { return all('.ca-picker [role="option"]').length > rows && tall() > folded; }, 3000, 'the panel growing with the menu').then(function () {
+        var m = q('.ca-quick-box .ca-picker').getBoundingClientRect();
+        check('a menu unfolded in place has room made for it too', m.bottom < card().getBoundingClientRect().bottom && said() === tall() + 40, JSON.stringify({ folded: folded, card: tall(), said: said(), menu: Math.round(m.bottom) }));
+        key(window, { key: 'Escape' });
+        return until(function () { return tall() === prompted; }, 3000, 'the panel going back again');
+      });
+    })
+    .then(function () {
       type(input(), LONG);
-      return wait(900);
+      return until(function () { return height(input()) > oneLine * 4 && spare() === 0 && said() === tall() + 40; }, 5000, 'the panel fitting the long prompt');
     })
     .then(function () {
       var grown = height(input());
@@ -102,6 +118,16 @@
       check('and one that brings a prompt opens at the prompt’s, which it says as it opens', h === tall() + 40 && tall() < 400, h + ' vs ' + tall());
       h = window.__quickOpen({ room: 400 }, null);
       check('on a screen with less room it keeps to it', h === 400 && tall() === 360, h + ' and ' + tall());
+      window.__quickOpen({ listen: true }, null);
+      type(input(), LONG);
+      return until(function () { return height(input()) > oneLine * 4; }, 3000, 'the input at its tallest, listening');
+    })
+    .then(function () {
+      return menu('t');
+    })
+    .then(function () {
+      var m = q('.ca-quick-box .ca-picker').getBoundingClientRect();
+      check('set to listen, a menu keeps within the card too, which stays its height', tall() === 500 && m.bottom <= card().getBoundingClientRect().bottom, JSON.stringify({ card: tall(), below: Math.round(m.bottom - card().getBoundingClientRect().bottom) }));
     })
     .then(done, stopped);
 })();
