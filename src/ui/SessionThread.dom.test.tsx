@@ -620,6 +620,23 @@ describe('SessionThread message the session shows no sign of', () => {
     act(() => engine.emit('ahead', { from: 'other', drop: 'other:answers' }));
   });
 
+  it('shows an answer Codex has as your next message once, though its agent has replied already', async () => {
+    const s = session({ key: 'codex:codex:t8', harness: 'codex', status: 'working', statusSince: Date.now() - 60_000, live: true });
+    const at = Date.now();
+    const questions = [{ question: 'Which region?', header: null, options: [], multiSelect: false }];
+    const t = await thread(s, [item(0, 'you', 'Ask me something.')]);
+    act(() => engine.emit('ahead', { from: 'other', put: { id: 'other:picked', at, doneAt: at + 100, shownAt: null, change: { kind: 'send', key: s.key, text: '', working: true, starts: false, given: { answers: { 'Which region?': 'West' }, questions } } } }));
+    for (let i = 0; i < 6; i++) await settle();
+    expect(t.host.querySelector('.ca-thread-said.is-ahead .ca-thread-meta .ca-meta')?.textContent).toBe('Sent');
+    engine.answer('session_newer', () => ({ items: [item(20, 'you', '> Which region?\n\nWest', { at: at + 400 }), item(21, 'agent', 'West it is!', { at: at + 1_900 })], before: null, after: 30 }));
+    t.show({ ...s, status: 'unread', lastActivity: at + 1_900 });
+    for (let i = 0; i < 6; i++) await settle();
+    expect(t.host.querySelector('.is-ahead')).toBeNull();
+    expect([...t.host.querySelectorAll('.ca-thread-said')].filter((row) => row.textContent?.includes('Which region?'))).toHaveLength(1);
+    t.close();
+    act(() => engine.emit('ahead', { from: 'other', drop: 'other:picked' }));
+  });
+
   it('has a prompt go on as the same row once the record has it, its words and pictures drawn already', async () => {
     const s = session({ key: 'claude:claude:t7', status: 'idle', statusSince: Date.now() - 60_000, live: true });
     const at = Date.now();
