@@ -45,6 +45,11 @@
     })
     .then(function () {
       check('a press on its own button closes it', all('.ca-picker').length === 0, all('.ca-picker').length + ' open');
+      // Each lit as it is under the pointer, the selected row lit under them.
+      var under = q('.ca-quick-row').getBoundingClientRect().top;
+      var over = q('.ca-quick-box').getBoundingClientRect().bottom;
+      var clear = all('.ca-quick-scope > button').map(function (b) { var at = b.getBoundingClientRect(); return [at.top - over, under - at.bottom].map(Math.round); });
+      check('the buttons at the list’s head are clear of the box over them and the row under them', clear.length === 2 && clear.every(function (c) { return c[0] >= 4 && c[1] >= 4; }), JSON.stringify(clear));
       check('the list says it’s in all projects, with no way back to them', quickBox.project() === 'All projects' && !q('.ca-quick-scope-all'), quickBox.project());
       worktree().click();
       return until(function () { return !!q('.ca-picker-foot .ca-quick-chip'); }, 3000, 'the project at the repo menu’s foot');

@@ -255,18 +255,26 @@ html.is-quick body {
 .ca-quick-glabel > span {
   font: var(--type-code-sm);
 }
-/* The project the list keeps to, at its head: at the right of its first heading, which leaves it the
-   room, or of what's said with nothing listed. The row under them has its whole width: the margin
-   under it takes back what it's taller than they are. */
+/* The type and the project the list keeps to, at its head: at the right of its first heading, which
+   leaves them the room, or of what's said with nothing listed. The row under them has its whole width:
+   the margin under them takes back what they're taller than that. */
 .ca-quick-scope {
   display: flex;
   float: right;
   align-items: center;
-  height: 26px;
-  margin: 6px 0 -8px var(--space-3);
+  height: 22px;
+  margin: 7px 0 -8px var(--space-3);
+}
+.ca-quick-scope > button {
+  height: 22px;
 }
 .ca-quick-scope-all {
   width: 22px;
+}
+/* A little more under that heading than under the others, so a button lit under the pointer is clear
+   of a row lit under it (asked 2026-12-31). */
+.ca-quick-scope + .ca-quick-group > .ca-quick-glabel {
+  padding-bottom: 7px;
 }
 /* How many there are of each type, at the end of its line in their menu. */
 .ca-quick-howmany {
