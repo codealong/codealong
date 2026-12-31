@@ -253,6 +253,18 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(agent()).toBe('Auto');
   });
 
+  it('keeps an unavailable account selected and explains why it can’t start', async () => {
+    setPlatform(platform);
+    const unavailable = 'Install the command line in Settings › Accounts.';
+    const atlas = fx.startAccount({ name: 'atlas', places: [], unavailable });
+    await panel({ options: { ...OPTIONS, accounts: [...OPTIONS.accounts, atlas] }, open: { account: 'atlas', laneId: SITE, prompt: '' } });
+    expect(document.querySelector('.ca-quick-agent .ca-quick-chip > span')?.textContent).toBe('atlas');
+    expect(document.querySelector('.ca-quick-compose.is-disabled .ca-quick-row-why')?.textContent).toContain(unavailable);
+    await write(PROMPT);
+    expect(await key('Cmd+Enter')).toEqual([true, []]);
+    expect(box().value).toBe(PROMPT);
+  });
+
   it('lists a session begun in the last day after what waits, by the tests’ clock, and none begun before', async () => {
     setPlatform(platform);
     // Rowan and Alder are idle in Atlas's site: Rowan began an hour ago, Alder a day and an hour.

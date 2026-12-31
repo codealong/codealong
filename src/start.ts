@@ -482,6 +482,8 @@ export interface StartPlan {
   /** The worktree it starts in, when there's one. */
   lane: Pick<Lane, 'repo' | 'callsign' | 'startsChats'> | null;
   account: string | null;
+  /** Why the selected account has nowhere to start on this machine. */
+  unavailable?: string | null;
   place: StartPlace | null;
   /** On another Mac: its name once your devices are read, and why it didn't say where its
    *  accounts can start, if it didn't. Null on this one. */
@@ -522,9 +524,9 @@ export function startsOnFirstSend(place: StartPlace | null, prompted: boolean): 
   return !prompted && opensNothing(place);
 }
 
-function startHappensThere({ lane, account, place, mac: on, reading, newWorktree, onModel, prompted, terminal, behind }: StartPlan, mac: string): string {
+function startHappensThere({ lane, account, unavailable, place, mac: on, reading, newWorktree, onModel, prompted, terminal, behind }: StartPlan, mac: string): string {
   if (!lane) return on ? `No worktrees in this project on ${mac}.` : reading ? 'Reading worktrees…' : 'No worktrees in this project yet.';
-  if (!account || !place) return on?.error ? `${mac} didn’t say where its accounts can start: ${on.error}` : '';
+  if (!account || !place) return on?.error ? `${mac} didn’t say where its accounts can start: ${on.error}` : (unavailable ?? '');
   const does = startDoes({ lane, who: `${account}${onModel}`, onModel, place, newWorktree, prompted, terminal, behind });
   if (startsOnFirstSend(place, prompted)) return `${does.slice(0, -1)}, on the first prompt you send from the new session that opens for it.`;
   // What the start row has room to add after the words it shares with Jev's suggestions.

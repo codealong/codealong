@@ -403,6 +403,10 @@ html.is-quick body {
 .ca-quick-compose.is-disabled {
   cursor: default;
 }
+/* Leave room for where to install a missing command line. */
+.ca-quick-compose.is-disabled .ca-quick-row-why {
+  -webkit-line-clamp: 3;
+}
 .ca-quick-compose.is-disabled .ca-quick-plus {
   opacity: 0.45;
 }
