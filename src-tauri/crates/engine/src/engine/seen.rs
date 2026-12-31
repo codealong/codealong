@@ -679,12 +679,12 @@ mod tests {
         assert_eq!(shown2.snoozed_until, Some(now + 60 * MIN));
 
         // Writing to the bot records Kind::You in conversation.jsonl; load_bot_asks picks it up
-        // into bot_you_at and ends the snooze.
+        // into bot_wrote and ends the snooze.
         let support = config::support_dir();
         crate::bots::voice::heard_in(&support, "b-spot", "claude:claude:s2", 2, "Check this now", now + 3 * MIN).unwrap();
         assert!(e.load_bot_asks(), "new Kind::You marks conversation changed");
         assert!(!e.load_bot_asks(), "unchanged conversation reports false");
-        assert_eq!(e.bot_you_at.get("b-spot").copied(), Some(now + 3 * MIN));
+        assert_eq!(e.bot_wrote.get("b-spot").map(|w| w.at), Some(now + 3 * MIN));
         let after_msg = e.with_snoozes(vec![s2.clone()], &Default::default(), &Default::default(), now + 4 * MIN).remove(0);
         assert_eq!(after_msg.snoozed_until, None);
 
@@ -696,7 +696,7 @@ mod tests {
         assert!(e.seen.snooze_of("bot:b-spot").is_none());
 
         // After an expired snooze is marked seen on the bot's session, a later session rotation stays Idle.
-        e.bot_you_at.clear();
+        e.bot_wrote.clear();
         e.seen.snooze("bot:b-spot", now - 20 * MIN, now - 10 * MIN);
         e.on_mark_seen(vec!["claude:claude:s2".into()], None, now - 5 * MIN);
         let s3 = Session {

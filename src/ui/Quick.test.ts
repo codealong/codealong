@@ -475,7 +475,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(destination()).toBe('Background');
     await key('Right');
     expect([destination(), atlasOption()?.getAttribute('aria-checked')]).toEqual(['Atlas Desktop', 'true']);
-    expect(document.querySelector('.ca-picker-foot-note, .ca-picker-foot-show')).toBeNull();
+    expect(document.querySelector('.ca-picker-foot-note, .ca-quick-startmore')).toBeNull();
     await key('Left');
     expect(destination()).toBe('Background');
     await key('Right');
@@ -855,6 +855,43 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([engine.sent('route_quick').length, await key('Cmd+F'), inSendTo()]).toEqual([0, [false, []], false]);
     await key('Enter');
     expect(engine.sent('start_from_quick').at(-1)).toMatchObject({ spec: { prompt: PROMPT, incognito: true } });
+  });
+
+  it('shows what’s attached over the words, as a session’s box does', async () => {
+    setPlatform(platform);
+    await panel();
+    await open({ prompt: 'The totals don’t line up\n\n![image](images/0123456789abcdef.png)' });
+    expect(box().value).toBe('The totals don’t line up');
+    const strip = document.querySelector('.ca-quick-attached')!;
+    expect(strip.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says beside Start whether you go to the session as it starts, where nothing of its own opens', async () => {
+    setPlatform(platform);
+    const caret = () => document.querySelector<HTMLButtonElement>('.ca-quick-startmore');
+    const how = () => Array.from(document.querySelectorAll<HTMLElement>('.ca-quick-startmenu [role=menuitemradio]'));
+    const picked = () => how().find((l) => l.getAttribute('aria-checked') === 'true')?.querySelector('.ca-menu-label > span')?.textContent ?? null;
+    // A terminal comes forward by itself.
+    await panel();
+    expect(caret()).toBeNull();
+    await panel({ options: { ...OPTIONS, accounts: OPTIONS.accounts.map((a) => ({ ...a, chosen: 'background' as const })) } });
+    engine.answer('keep_show_started', null);
+    await write(PROMPT);
+    act(() => caret()!.click());
+    expect([picked(), document.activeElement === how()[0]]).toEqual(['Stay where you are', true]);
+    // The keyboard is the menu's while it's open: ↓ and ⏎ pick there, not the rows behind it.
+    did();
+    expect([await key('Down'), document.activeElement === how()[1], selected()]).toEqual([[true, []], true, COMPOSE]);
+    expect([await key('Enter'), how()]).toEqual([[true, ['keep_show_started {"on":true}']], []]);
+    await refocused();
+    expect([document.activeElement === box(), box().value]).toEqual([true, PROMPT]);
+    act(() => caret()!.click());
+    expect(picked()).toBe('Go to it in Codealong');
+    // Escape puts it away and nothing else, and so does another menu's key.
+    expect([await key('Esc'), how(), menu()]).toEqual([[true, []], [], null]);
+    await refocused();
+    act(() => caret()!.click());
+    expect([await key('Cmd+T'), how(), menu()]).toEqual([[true, []], [], MENUS.repo]);
   });
 
   it('says the project it lists at the head of the list, which changes it and goes back to all of them, as the repo menu’s foot does', async () => {
@@ -1358,55 +1395,23 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     const [, impCalls] = await key('Enter');
     expect(impCalls.some((c) => c.startsWith('send_to_bot'))).toBe(false);
 
-    // 4. Toggling "On its own" persists across a kept reopen (unfold or reopen after failed start)
-    // and resets to starting under the bot on a fresh open.
-    const underBoard = withDefaultBot();
-    await panel({ board: underBoard, open: { project: 'Northwind' } });
+    // 4. Start starts a session of its own, which reports to nobody: the bot is under the box, with
+    // what it answers on, and while ⏎ is its row's the box's settings stand back.
+    const own = withDefaultBot();
+    await panel({ board: own, open: { project: 'Northwind' } });
     await write(PROMPT);
-    const startsUnder = () => startButton().getAttribute('aria-label');
-    const how = (line: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-quick-startmenu button')).find((b) => b.textContent?.includes(line))!;
-    expect(startsUnder()).toBe('Start under Northwind Coord');
-    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
-    act(() => how('On its own').click());
-    expect([startsUnder(), document.querySelector('.ca-quick-startmenu')]).toEqual([null, null]);
-    // The keyboard is the menu's while it's open: ↓ and ⏎ pick there, not the bot's row behind it.
-    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
-    act(() => how('Under Northwind Coord').click());
-    expect(startsUnder()).toBe('Start under Northwind Coord');
-    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
-    expect(document.activeElement).toBe(how('Under Northwind Coord'));
-    did();
-    expect([await key('Down'), document.activeElement === how('On its own'), selected()]).toEqual([[true, []], true, COMPOSE]);
-    expect([await key('Enter'), startsUnder(), document.querySelector('.ca-quick-startmenu')]).toEqual([[true, []], null, null]);
-    await refocused();
-    expect([document.activeElement === box(), box().value]).toEqual([true, PROMPT]);
-    // Escape puts it away and nothing else, and so does another menu's key.
-    for (const chord of ['Esc', 'Cmd+T']) {
-      act(() => document.querySelector<HTMLButtonElement>('.ca-quick-startmore')!.click());
-      expect([await key(chord), document.querySelector('.ca-quick-startmenu'), startsUnder()], chord).toEqual([[true, []], null, null]);
-      await refocused();
-    }
-    expect(menu()).toBe(MENUS.repo);
-    await key('Cmd+T');
-    // Reopen with keep: true (e.g. unfolding a folded draft or after a failed start): stays On its own.
-    await open({ keep: true }, underBoard);
-    expect(startsUnder()).toBeNull();
+    const stoodBack = () => !!document.querySelector('.ca-quick-bar.is-aside');
+    const botRowEl = () => document.querySelector<HTMLElement>('[data-row="bot-handoff:b-nw"]')!;
+    expect([startButton().textContent?.startsWith('Start'), /under/i.test(startButton().textContent ?? ''), rows()[0], selected(), stoodBack()]).toEqual([true, false, 'bot-handoff:b-nw', COMPOSE, false]);
+    expect(botRowEl().querySelector('.ca-quick-row-where')?.textContent).toBe('northwind');
+    await key('Down');
+    expect([selected(), stoodBack()]).toEqual(['bot-handoff:b-nw', true]);
+    await key('Up');
+    expect([selected(), stoodBack()]).toEqual([COMPOSE, false]);
     engine.answer('start_from_quick', { key: 'claude:northwind:own1', live: true });
-    const [, keptCalls] = await key('Cmd+Enter');
-    const keptStart = keptCalls.find((c) => c.startsWith('start_from_quick '));
-    expect(keptStart).toBeTruthy();
-    expect(JSON.parse(keptStart!.slice('start_from_quick '.length)).spec.from).toBeUndefined();
-    // Fresh open resets back to Under Northwind Coord and passes from/helper/report.
-    await open({ project: 'Northwind' }, underBoard);
-    await write(PROMPT);
-    expect(startsUnder()).toBe('Start under Northwind Coord');
-    const [, freshCalls] = await key('Cmd+Enter');
-    const freshStart = freshCalls.find((c) => c.startsWith('start_from_quick '));
-    expect(freshStart).toBeTruthy();
-    const freshSpec = JSON.parse(freshStart!.slice('start_from_quick '.length)).spec;
-    expect(freshSpec.from).toBe('bot:b-nw');
-    expect(freshSpec.helper).toBe(true);
-    expect(freshSpec.report).toBe(true);
+    const [, ownCalls] = await key('Enter');
+    const ownSpec = JSON.parse(ownCalls.find((c) => c.startsWith('start_from_quick '))!.slice('start_from_quick '.length)).spec;
+    expect([ownSpec.from, ownSpec.helper, ownSpec.report]).toEqual([undefined, undefined, undefined]);
 
     // 5. Typing @ completes a bot handle with Tab and sends the stripped prompt via send_to_bot on Enter.
     engine.answer('send_to_bot', { message: 'Sent.', opened: false });
@@ -1453,35 +1458,5 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(offlineCalls.some((c) => c.startsWith('send_to_bot') || c.startsWith('start_from_quick'))).toBe(false);
     const [, offlineTab] = await key('Tab');
     expect(offlineTab.some((c) => c.startsWith('show_waiting') || c.startsWith('show_main'))).toBe(false);
-
-    // 7. Starting under a local bot across a boundary shows a non-blocking boundary note with a
-    // user-only override toggle that sends allowBoundary=true and resets after starting.
-    engine.answer('bot_boundary_check', { boundaries: ['work'] });
-    engine.answer('start_from_quick', { key: 'claude:northwind:b1', live: true });
-    await panel({ board: underBoard, open: { project: 'Northwind' } });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const note = () => document.querySelector<HTMLElement>('.ca-quick-boundary');
-    expect(note()?.textContent).toContain('is in the boundary work');
-    expect(note()?.classList.contains('is-allowed')).toBe(false);
-    // Starting without toggling keeps it inside the boundary (no allowBoundary flag).
-    await write(PROMPT);
-    const [, keepBoundaryCalls] = await key('Cmd+Enter');
-    const keepStart = keepBoundaryCalls.find((c) => c.startsWith('start_from_quick '));
-    expect(keepStart).toBeTruthy();
-    expect(JSON.parse(keepStart!.slice('start_from_quick '.length)).allowBoundary).toBeUndefined();
-    // Clicking Allow across work toggles the override on and sends allowBoundary=true.
-    const toggleBtn = () => note()?.querySelector<HTMLButtonElement>('button');
-    act(() => toggleBtn()!.click());
-    expect(note()?.classList.contains('is-allowed')).toBe(true);
-    expect(note()?.textContent).toContain('will be allowed to read this session across the boundary work');
-    await write(PROMPT);
-    const [, allowBoundaryCalls] = await key('Cmd+Enter');
-    const allowStart = allowBoundaryCalls.find((c) => c.startsWith('start_from_quick '));
-    expect(allowStart).toBeTruthy();
-    expect(JSON.parse(allowStart!.slice('start_from_quick '.length)).allowBoundary).toBe(true);
-    // After starting, the override resets to false so the next start isn't silently overridden.
-    expect(note()?.classList.contains('is-allowed')).toBe(false);
   });
 });

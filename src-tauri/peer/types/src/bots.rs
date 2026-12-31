@@ -279,6 +279,18 @@ impl BotEntry {
     }
 }
 
+/// How often you write to a bot (the engine's voice.rs `wrote`), so the quick panel offers a prompt
+/// to the ones you do.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct BotWrote {
+    /// When you last wrote to it or answered it.
+    pub at: i64,
+    /// How many times you had in the month up to then.
+    pub times: u32,
+}
+
 /// A bot's one-line status (`codealong bot status`), as its session last set it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -540,6 +552,9 @@ pub struct BotCard {
     /// moves on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<i64>,
+    /// How often you write to it; none before you have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrote: Option<BotWrote>,
     /// The project of the worktree it starts in, which lists it there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,

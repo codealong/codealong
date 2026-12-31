@@ -1291,6 +1291,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 status: voice::status_in(&support_dir(), &bot.id),
                 said: crate::util::mtime_ms(&voice::path_in(&support_dir(), &bot.id)),
                 // The engine's (publish.rs).
+                wrote: None,
                 asks: Vec::new(),
                 asked_about: Default::default(),
                 attached: Vec::new(),

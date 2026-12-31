@@ -15,22 +15,17 @@
 // comes in where its harness names them so (`levelFoot`, modelLines.ts), and, where a start picks
 // one, where it runs (`PlaceRow`): each account has a place its sessions start in (its `start` in
 // config.toml, Settings › Accounts), which a start goes by unless another is picked for it alone;
-// Make default, offered once another is, keeps it as the account's (asked 2026-10-19). At that
-// row's end, where nothing of the session's own opens (in the background, in Codealong), is the
-// quick panel's switch for showing it in the main window as it starts (`ShowRow`, newSession.ts
-// `showsStart`).
+// Make default, offered once another is, keeps it as the account's (asked 2026-10-19).
 
 import { useMemo, type ComponentProps } from 'react';
 import { findIn } from '../find';
 import { HARNESS_WORD } from '../harness';
 import { levelsOf, levelStep } from '../modelLines';
-import { opensNothing } from '../newSession';
-import { keysIn } from '../platform';
 import { agentChipWords, agentId, agentOptions, autoPick, effortsForModel, effortStep, isAuto, isGroup, modelName, ownModels, parseAgent, pickFromGroup, placeNote, takesModel, type ModelOption } from '../start';
 import type { Lane, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import { BoxMenu } from './ModelMenu';
 import type { PickerSection } from './Picker';
-import { cx, Icon, Kbd, Seg } from './primitives';
+import { Kbd, Seg } from './primitives';
 import { agentMenuSections, EffortFoot } from './StartControls';
 
 /** Where a start runs, among the places its account offers (`places`, each a Seg option with what
@@ -54,14 +49,6 @@ export interface PlaceRow {
     whose: string;
     onKeep: () => void;
   };
-  /** The quick panel's switch for showing the session in the main window as it starts, offered
-   *  where the place picked opens nothing of its own (`[sessions] show_started`). */
-  shows?: ShowRow;
-}
-
-export interface ShowRow {
-  on: boolean;
-  onFlip: (on: boolean) => void;
 }
 
 /** The rows under an agent menu's lines: its effort and where it runs, either left out where
@@ -69,8 +56,7 @@ export interface ShowRow {
 export function AgentFoot({ effort, place }: { effort?: ComponentProps<typeof EffortFoot> | null; place?: PlaceRow | null }) {
   const app = place?.app;
   const placed = place && (place.places.length > 1 || app) ? place : null;
-  const shows = !app?.selected && place?.shows && opensNothing(place.value) ? place.shows : null;
-  if ((!effort || effort.efforts.length === 0) && !placed && !shows) return null;
+  if ((!effort || effort.efforts.length === 0) && !placed) return null;
   const kept = app?.selected ? null : placed?.usual;
   return (
     <div className="ca-picker-foot-rows">
@@ -79,27 +65,22 @@ export function AgentFoot({ effort, place }: { effort?: ComponentProps<typeof Ef
           <EffortFoot {...effort} keys={effort.keys !== false && !placed?.stepped} />
         </div>
       )}
-      {(placed || shows) && (
+      {placed && (
         <div className="ca-picker-foot-row">
           <span className="ca-picker-foot-label">Runs in</span>
-          {placed ? (
-            <Seg
-              label="Runs in"
-              options={[
-                ...placed.places.map((p) => ({ id: p.place, label: p.label, title: placeNote(p.place, p.behind, placed.resuming) })),
-                ...(app ? [{ id: 'app' as const, label: app.name, title: app.title }] : []),
-              ]}
-              value={app?.selected ? 'app' : placed.value}
-              keepsFocus
-              onPick={(p) => (p === 'app' ? app?.pick() : placed.onPick(p))}
-            />
-          ) : (
-            <span className="ca-effort-said">{place?.places.find((p) => p.place === place.value)?.label}</span>
-          )}
-          {shows && <ShowButton {...shows} />}
-          {placed?.stepped && <Kbd keys={['←', '→']} />}
+          <Seg
+            label="Runs in"
+            options={[
+              ...placed.places.map((p) => ({ id: p.place, label: p.label, title: placeNote(p.place, p.behind, placed.resuming) })),
+              ...(app ? [{ id: 'app' as const, label: app.name, title: app.title }] : []),
+            ]}
+            value={app?.selected ? 'app' : placed.value}
+            keepsFocus
+            onPick={(p) => (p === 'app' ? app?.pick() : placed.onPick(p))}
+          />
+          {placed.stepped && <Kbd keys={['←', '→']} />}
           {app?.selected && app.why && <span className="ca-picker-foot-note" title={app.why}>{app.why}</span>}
-          {kept && placed?.value && !kept.kept && (
+          {kept && placed.value && !kept.kept && (
             <button type="button" className="ca-linkbtn ca-picker-foot-note" title={`Start ${kept.whose === 'their' ? 'their' : `${kept.whose}’s`} sessions here unless you pick another`} onMouseDown={(e) => e.preventDefault()} onClick={kept.onKeep}>
               Make default
             </button>
@@ -107,17 +88,6 @@ export function AgentFoot({ effort, place }: { effort?: ComponentProps<typeof Ef
         </div>
       )}
     </div>
-  );
-}
-
-/** The quick panel's switch for showing the session as it starts, at the end of where it runs: a
- *  quiet setting of the place's, seldom flipped, so an eye that says itself on hover. The menu
- *  keeps the keyboard. */
-function ShowButton({ on, onFlip }: ShowRow) {
-  return (
-    <button type="button" className={cx('ca-picker-foot-show', on && 'is-on')} aria-pressed={on} aria-label="Show it as it starts" title={keysIn(`Show it as it starts: ${on ? 'on' : 'off'}\nBrings Codealong’s window forward on the new session as it starts, rather than leave it in the list. ⌥⌘⏎ does the other for one start.`)} onMouseDown={(e) => e.preventDefault()} onClick={() => onFlip(!on)}>
-      <Icon name="eye" size={14} />
-    </button>
   );
 }
 

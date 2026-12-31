@@ -53,7 +53,7 @@ const ALONG_EVERY: i64 = 10_000;
 // What a bot's conversation and status line are, as its windows and your other devices read them,
 // are codealong-peer's (peer/types/src/bots.rs): kept here in those shapes, under the names this
 // module has always given them.
-pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAlong as Along, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotHanded as Handed, BotStatusLine as StatusLine};
+pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAlong as Along, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotHanded as Handed, BotStatusLine as StatusLine, BotWrote};
 
 /// A bot's conversation, where `support` is Codealong's data folder.
 /// A bot's conversation and its status line, in its folder.
@@ -161,6 +161,16 @@ pub fn asked_about(entries: &[Entry]) -> BTreeMap<String, i64> {
         }
     }
     out
+}
+
+/// How often you write to a bot: when you last did, or answered it, and how many times you had in
+/// the month up to then. It needs no clock, so it only changes as the conversation does; whoever
+/// reads it judges how long ago that is. None before you have.
+pub fn wrote(entries: &[Entry]) -> Option<BotWrote> {
+    let yours = || entries.iter().filter(|e| e.kind == Kind::You).map(|e| e.at);
+    let at = yours().max()?;
+    let times = yours().filter(|t| *t > at - 30 * crate::util::DAY_MS).count();
+    Some(BotWrote { at, times: u32::try_from(times).unwrap_or(u32::MAX) })
 }
 
 /// The `limit` entries of bot `id`'s conversation before its `before`th, or its last ones. An

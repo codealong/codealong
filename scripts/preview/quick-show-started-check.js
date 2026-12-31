@@ -1,9 +1,9 @@
-// Checks the quick panel's switch for showing what it starts as it starts (AgentMenu.tsx
-// `ShowButton`, newSession.ts `showsStart`, `[sessions] show_started`): an eye at the end of Runs
-// in in the agent menu (⌘O), offered only where nothing of the session's own opens (Background, Codealong), off
-// until turned on. Off, ⌘⏎ on a prompt starts it from the panel (`start_from_quick`) and ⌥⌘⏎
+// Checks whether the quick panel goes to what it starts as it starts (QuickStart.tsx `ShowMenu`,
+// newSession.ts `showsStart`, `[sessions] show_started`): the caret beside Start, there only where
+// nothing of the session's own opens (Background, Codealong), says whether you stay where you are,
+// as you do until you pick otherwise, or go to it. Off, ⌘⏎ on a prompt starts it from the panel (`start_from_quick`) and ⌥⌘⏎
 // hands it to the main window already sent (`show_main` with a new session whose `sent` is the
-// prompt), which shows it as it starts; on, the two swap. Flipping it keeps it in config.toml
+// prompt), which shows it as it starts; on, the two swap. Picking the other keeps it in config.toml
 // (`keep_show_started`).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-show-started-check.js
 // It needs an account that starts in the background and somewhere else; without one it's noted
@@ -11,7 +11,9 @@
 (function () {
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
-  var switchRow = function () { return q('.ca-quick-agent .ca-picker-foot-show'); };
+  var caret = function () { return q('.ca-quick-startmore'); };
+  var lines = function () { return all('.ca-quick-startmenu [role=menuitemradio]'); };
+  var goes = function () { var l = lines()[1]; return !!l && l.getAttribute('aria-checked') === 'true'; };
   var placeNow = quickBox.place;
   var box = function () { return q('.ca-quick-input textarea'); };
   var filter = function () { return q('.ca-quick-agent .ca-picker-filter'); };
@@ -86,15 +88,21 @@
         })
         .then(function () { return pickPlace(labelOf('terminal')); })
         .then(function () {
-          check('a terminal comes forward by itself: no switch beside Runs in', !switchRow(), switchRow() ? switchRow().title : '');
-          return pickPlace(labelOf('background'));
+          check('a terminal comes forward by itself: no caret beside Start', !caret(), caret() ? caret().title : '');
+          return pickPlace(labelOf('background')).then(closeMenu);
         })
         .then(function () {
-          var row = switchRow();
-          check('in the background the switch is at the end of Runs in', !!row && row.closest('.ca-picker-foot-row') === placeRow() && /Show it as it starts/.test(row.getAttribute('aria-label')), row ? row.outerHTML : 'none');
-          check('and off until turned on', !!row && row.getAttribute('aria-pressed') === 'false', '');
-          check('it says what it does on hover, with the key for one start', !!row && /⌥⌘⏎/.test(row.title), row ? row.title : '');
-          return closeMenu();
+          check('in the background it’s there, saying the key for one start on hover', !!caret() && /⌥⌘⏎/.test(caret().title), caret() ? caret().title : 'none');
+          caret().click();
+          return until(function () { return lines().length === 2; }, 2000, 'the caret opens nothing');
+        })
+        .then(function () {
+          var menu = q('.ca-quick-startmenu').getBoundingClientRect();
+          var card = q('.ca-quick').getBoundingClientRect();
+          check('it opens with you staying where you are', !goes() && lines()[0].getAttribute('aria-checked') === 'true', lines()[0].textContent);
+          check('in the card, which makes room for it', menu.left >= card.left && menu.right <= card.right && menu.bottom <= card.bottom, JSON.stringify([menu.left - card.left, card.right - menu.right, card.bottom - menu.bottom]));
+          key(document.activeElement, { key: 'Escape' });
+          return until(function () { return !lines().length; }, 2000, 'Escape leaves the menu up');
         })
         .then(function () { return startWith('Tidy the importer'); })
         .then(function (did) {
@@ -103,17 +111,25 @@
         })
         .then(function (did) {
           check('off, ⌥⌘⏎ shows it in the main window, already sent', shownSent(did, 'Tidy the exporter'), JSON.stringify(did).slice(0, 400));
-          return pickPlace(labelOf('background'));
+          return pickPlace(labelOf('background')).then(closeMenu);
         })
         .then(function () {
-          switchRow().click();
-          return until(function () { return calls('keep_show_started').length > 0; }, 2000, 'the switch kept nothing');
+          caret().click();
+          return until(function () { return lines().length === 2; }, 2000, 'the caret opens nothing');
         })
         .then(function () {
-          check('turning it on keeps it in config.toml', calls('keep_show_started').pop()[1].on === true, JSON.stringify(calls('keep_show_started')));
-          check('and it shows on at once', switchRow().getAttribute('aria-pressed') === 'true', '');
-          check('the menu stays open for it', !!placeRow(), '');
-          return closeMenu();
+          lines()[1].click();
+          return until(function () { return calls('keep_show_started').length > 0; }, 2000, 'the pick kept nothing');
+        })
+        .then(function () {
+          check('Go to it in Codealong is kept in config.toml', calls('keep_show_started').pop()[1].on === true, JSON.stringify(calls('keep_show_started')));
+          caret().click();
+          return until(function () { return lines().length === 2; }, 2000, 'the caret opens nothing');
+        })
+        .then(function () {
+          check('and is what it says at once', goes(), '');
+          key(document.activeElement, { key: 'Escape' });
+          return wait(150);
         })
         .then(function () { return startWith('Tidy the parser'); })
         .then(function (did) {

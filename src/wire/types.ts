@@ -2092,6 +2092,11 @@ status?: BotStatusLine,
  */
 said?: number, 
 /**
+ * How often you write to it (voice.rs `wrote`): the engine's, as it last read its conversation
+ * (publish.rs). None before you have.
+ */
+wrote?: BotWrote, 
+/**
  * Its questions to you still open, oldest first (voice.rs `open_asks`): the engine's, as it
  * last read its conversation (publish.rs).
  */
@@ -2293,6 +2298,16 @@ rule: string, prompt: string,
  * Run once as soon as it's made too, as `schedule run` would.
  */
 right_away?: boolean, };
+
+export type BotWrote = { 
+/**
+ * When you last wrote to it or answered it.
+ */
+at: number, 
+/**
+ * How many times you had in the month up to then.
+ */
+times: number, };
 
 export type BoundaryCfg = { name: string, 
 /**

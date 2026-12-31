@@ -4196,11 +4196,13 @@ What ⏎ does goes by what you've typed, and by nothing else: suggestions that c
 **Start** is filled while ⏎ is its own, and says ⌘⏎, which always starts, while a row has ⏎.
 
 - **A prompt**, four words or more, or something attached: ⏎ starts it. Under the box, *Or send it
-  to* lists who else could take it: the project's default bot, the sessions the decision model
+  to* lists who else could take it: your bots, the sessions the decision model
   suggests, and *Another bot or session…* (⌘F), each done with its key or a click.
-- **A prompt in a project with a default bot** (`default_bot`, Settings › Projects) starts under the
-  bot: Start says *Start under* with the bot's face, and the session reports back to it when its turn
-  ends. The caret beside it has *On its own*, for that one start (↑, ↓ and ⏎ pick there).
+  Up to three bots are there at once, without waiting for the decision model: the project's default
+  bot (`default_bot`, Settings › Projects), then the ones of the project you've written to most in
+  the last month. A bot has a session of its own already, so its row says what it answers on (its account
+  and model, and its machine when that's another), and while ⏎ is a bot's or a session's the box's
+  settings, which are only the new session's, stand back.
 - **A search**, three words or fewer: ⏎ opens the first thing found, or starts it when nothing is.
 - **Nothing typed**: ⏎ does the first row.
 
@@ -4671,17 +4673,18 @@ is kept for the worktree, so the next new session started there with nothing typ
 
 #### Showing it as it starts
 
-*The eye at the end of Runs in in the agent menu (⌘L, or ⌘O where there's more than one place to run), or Settings › General*
+*The caret beside Start in the quick panel, or Settings › General*
 
 A session started on a prompt in the background or In Codealong only joins the list: nothing of its
 own comes forward, as a terminal or an app does, and the main window stays on what you were reading.
-With **Show it as it starts** on (the eye beside Runs in, while one of those two is picked), the
+The caret beside Start, there while one of those two places is picked, says which you want: *Stay where
+you are*, as above, or *Go to it in Codealong*, when the
 main window comes forward on Sessions instead, its panel saying the new session is starting, as
 above, and the session takes its place once the board lists it, selected, with the cursor in its
 box. Picking another row meanwhile leaves the session in the list, so it never takes the panel from
 what you went on to. A start that fails says why there, with what you wrote in the box to send
-again. ⌥⌘⏎, or Start clicked with ⌥ held, does the other for one start. It's `[sessions] show_started` in
-config.toml, off until you turn it on.
+again. What you pick is kept for the starts after it, and ⌥⌘⏎, or Start clicked with ⌥ held, does the other for one start. It's `[sessions] show_started` in
+config.toml: you stay where you are until you pick otherwise.
 
 #### Environment variables
 
@@ -4924,9 +4927,8 @@ decisions = "jev"
     Alex about northwind/web#12 · leaves authorized", with the question to read before it goes. Ask
     sends it as your agent's, and its session is told. Deny keeps it in. After a day unanswered it's
     dropped, and never asked.
-  - *Putting or starting a session under a bot.* Putting a boundary session under an outside bot
-    (*Put under bot*, `codealong bot attach --allow-boundary`) or starting one under a local bot
-    from the quick panel keeps the session inside its boundary by default (its turns still report,
+  - *Putting a session under a bot.* Putting a boundary session under an outside bot
+    (*Put under bot*, `codealong bot attach --allow-boundary`) keeps the session inside its boundary by default (its turns still report,
     and reading its words asks you first), or lets you explicitly allow that bot — across its
     future session rotations while the helper stays attached — to read that one session and
     receive its messages without asking. Detaching the session (*Make it my own*), moving it to

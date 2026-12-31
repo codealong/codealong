@@ -4,7 +4,7 @@
 // in (asked 2026-12-30: a bar under the list read as the list's). With nothing typed the list has
 // the sessions that need you, then the ones whose turn ended, then a few todos ready to start, then
 // the other sessions started in the last day; a few words find sessions, todos and PRs; a prompt has
-// who else it could go to: the project's default bot, the sessions Jev suggests, any other.
+// who else it could go to: the bots you write to most, the sessions Jev suggests, any other.
 //
 // A slash and the start of a name that start the text list the skills of the project's repos
 // and of the accounts instead (skills.ts); one later on is words. ⏎ or ⇥ finishes the name,
@@ -101,6 +101,7 @@ import {
   startChoice,
   startTitleWords,
 } from '../start';
+import { opensNothing } from '../newSession';
 import { rankedBy, suggestedChoice, toSessionSuggestion, worthRouting } from '../route';
 import { sessionHomes } from '../lanes';
 import { blockedBy, mergeAttachments, splitAttachments, todoItem, withAttachments } from '../todos';
@@ -174,7 +175,6 @@ export function Quick() {
   // How tall the window can be on its screen; the card keeps within it (useQuickSize.ts).
   const [room, setRoom] = useState<number | null>(null);
   const [opener, setOpener] = useState<string | null>(null);
-  const [standalone, setStandalone] = useState(false);
   const [project, setProject] = useState<string>(() => readStored(PROJECT_KEY, asText, ALL_PROJECTS));
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
@@ -626,7 +626,6 @@ export function Quick() {
     setPlace,
     setDevice,
     setNewWorktree,
-    setStandalone,
     setIncognito,
     setActiveKey,
     aim,
@@ -641,12 +640,13 @@ export function Quick() {
   const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
   const ranked = rankedBy(foundSessions, route ?? lastRoute, !asPrompt);
   const moreRow: MoreRow[] = !showAll && ranked.length > FOUND_SESSIONS ? [{ kind: 'more', key: 'more:found', group: 'found', count: ranked.length - FOUND_SESSIONS }] : [];
-  const { startUnder, startUnderBoundary, resetUnderBoundary, underBotOption, foundStandInBots, sendable, sendBots, sendList, hasPromptInput, promptRows } = useQuickBots({
+  const { foundStandInBots, sendable, sendBots, sendList, hasPromptInput, promptRows } = useQuickBots({
     board,
     searchBoard,
     devicesOn,
     deviceLanes: quickArchived.deviceLanes,
-    start: { incognito, standalone, setStandalone, deviceNow, lane, forTodosCount: forTodos.length, appSelected: !!startPicks.appName, current, account, opens },
+    current,
+    incognito,
     prompt: { query, asPrompt, attachedCount: attached.length, todo: !!todo, slash, listen, searching, improve: !!improve, improveProject, improveShots: shots.length },
     send: { inSendTo, sendTo, jevPicks: (route ?? lastRoute)?.sessions, said, archivedMode, withArchived, extraCount: quickArchived.extraCount, now, sendableSessions },
     list: { suggested, ranked, showAll, moreRow, foundTodos, foundPrs },
@@ -742,9 +742,6 @@ export function Quick() {
     skillNow,
     forTodos,
     todoIds,
-    startUnder: startUnder?.bot ?? null,
-    allowUnderBoundary: !!startUnderBoundary?.allowed,
-    resetUnderBoundary,
     improve,
     withShots,
     deviceInfo,
@@ -773,7 +770,6 @@ export function Quick() {
       codexProjects: startOptionsNow?.codexProjects,
       app: barActions.appStart,
       title: startTitle(forTodos.length, lane ? startTitleWords(lane, inNewWorktree) : null),
-      under: underBotOption,
       incognito,
       named: resolvedMention?.bot.name ?? null,
       prompt: asPrompt,
@@ -978,6 +974,7 @@ export function Quick() {
     return shownCount;
   };
   const activeGroup = isGroup(choice, routingGroups);
+  const showChoice = !startPicks.appName && opensNothing(placeNow) ? { on: showOn, onFlip: flipShow } : null;
   const agentChip = agentChipWords({ auto: isAuto(choice), group: activeGroup?.name ?? null, account, accounts: accounts.length, remote: deviceNow ? { read: !!startOptionsNow, error: remote?.error ?? null } : null, model: modelShown, effortWord });
   const shortcut = shortcutLabel(listen ? board?.listenShortcut : improve ? board?.improveShortcut : asChat ? board?.chatShortcut : board?.quickShortcut);
 
@@ -1080,8 +1077,6 @@ export function Quick() {
               optionsForStart={optionsForStart}
               usage={usage}
               now={now}
-              showOn={showOn}
-              flipShow={flipShow}
               agentChip={agentChip}
               pickAgentLine={pickAgentLine}
               pickPlace={pickPlace}
@@ -1092,11 +1087,12 @@ export function Quick() {
               setError={setError}
                 incognito={incognitoFor(startPicks, deviceInfo, listen)}
               projectIcons={projectIcons}
-              endWords={[!!board?.experimental?.voice, incognito, startUnder?.bot.id, !!underBotOption, active === COMPOSE, board?.showKeys, opens].join()}
+              aside={asPrompt && active !== COMPOSE}
+              endWords={[!!board?.experimental?.voice, incognito, !!showChoice, active === COMPOSE, board?.showKeys, opens].join()}
               end={
                 <>
                   {board?.experimental?.voice && <QuickMic talking={talking} talk={talk} talkKeys={talkKeys} setError={setError} />}
-                  {!listen && <StartButton active={active === COMPOSE} ready={startWords.ready} tip={startWords.tip} under={underBotOption} incognito={incognito} onStart={(e) => activate(COMPOSE, e.altKey)} open={picker === 'start'} onToggle={() => togglePicker('start')} onClose={closePicker} onLeave={() => setPicker((p) => (p === 'start' ? null : p))} />}
+                  {!listen && <StartButton active={active === COMPOSE} ready={startWords.ready} tip={startWords.tip} shows={showChoice} incognito={incognito} onStart={(e) => activate(COMPOSE, e.altKey)} open={picker === 'start'} onToggle={() => togglePicker('start')} onClose={closePicker} onLeave={() => setPicker((p) => (p === 'start' ? null : p))} />}
                 </>
               }
             />
@@ -1164,7 +1160,7 @@ export function Quick() {
           {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
         </div>
-        <QuickNotes error={error} info={info} startUnderBoundary={inSendTo || listen ? null : startUnderBoundary} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
+        <QuickNotes error={error} info={info} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
         {askingDev && <DevSetupDialog account={account} source={devSource && tildePath(devSource)} onSetUp={setUpDev} onClose={closeDevAsk} />}
         {askingHelpers.dialog}
       </div>

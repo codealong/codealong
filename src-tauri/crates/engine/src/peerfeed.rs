@@ -360,6 +360,7 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
             past: i.past.iter().take(codealong_peer::bots::PAST).map(bot_past).collect(),
             problem: i.problem.clone(),
             said: i.said,
+            wrote: i.wrote,
             project: i.project.clone(),
             worktree: i.worktree.clone(),
         })
@@ -876,7 +877,7 @@ pub fn bots_for_windows(short: &str, me: &str, cards: &[BotCard], lanes: &[Lane]
         }
         Item {
             bot, past, asks, carried: card.carried.iter().map(history).collect(), n: card.n, since: card.since, waiting: card.waiting as usize, starting: card.starting,
-            face: card.face.clone(), status, next_at: card.next_at, problem: card.problem.clone(), said: card.said,
+            face: card.face.clone(), status, next_at: card.next_at, problem: card.problem.clone(), said: card.said, wrote: card.wrote,
             project: card.project.as_ref().map(|p| worktree_lane.or(lane).map_or_else(|| p.clone(), |l| l.project.clone())), worktree: lane.map(|l| l.id.clone()).or_else(|| card.worktree.as_ref().map(qualify)),
             session: card.session.as_ref().map(qualify), kept: card.kept.as_ref().map(qualify), ..Default::default()
         }
@@ -1360,6 +1361,7 @@ mod tests {
             starting: true,
             next_at: Some(11),
             said: Some(9),
+            wrote: Some(codealong_peer::bots::BotWrote { at: 8, times: 4 }),
             problem: Some("It can't start.".into()),
             project: Some("Northwind".into()),
             triggers: vec!["s-1".into(), "s-2".into()],
@@ -1400,6 +1402,7 @@ mod tests {
             schedules: 2,
             problem: Some("It can't start.".into()),
             said: Some(9),
+            wrote: Some(codealong_peer::bots::BotWrote { at: 8, times: 4 }),
             project: Some("Northwind".into()),
             worktree: None,
         };
@@ -1407,6 +1410,7 @@ mod tests {
         let other = bots_for_windows("mini", "book", &cards, &[]);
         assert_eq!(other[0].bot.id, "@mini:b-1");
         assert_eq!(other[0].bot.takes, "Small fixes");
+        assert_eq!(other[0].wrote.map(|w| w.times), Some(4));
         assert_eq!(other[0].session.as_deref(), Some("@mini:claude:work:s1"));
         assert_eq!(other[0].asks[0].session, "@mini:claude:work:s1");
         assert_eq!(other[0].past[0].key, "@mini:claude:work:p14");

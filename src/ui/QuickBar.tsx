@@ -90,8 +90,6 @@ export interface QuickBarProps {
   optionsForStart: StartOptions | null;
   usage: Usage[];
   now: number;
-  showOn: boolean;
-  flipShow: (on: boolean) => void;
   agentChip: { label: string; detail: string; effort: string };
   pickAgentLine: (id: string) => void;
   pickPlace: (p: StartPlace) => void;
@@ -103,6 +101,9 @@ export interface QuickBarProps {
   /** Whether it starts incognito; null where one can't. */
   incognito: { on: boolean; onFlip: () => void } | null;
   projectIcons: ReadonlyMap<string, IconSource>;
+  /** ⏎ goes to someone else, a bot or a session with settings of its own: what the foot sets is
+   *  the new session's, so it stands back. */
+  aside: boolean;
   /** The box's own tools and Start, at the end of the line, and what they say. */
   end: ReactNode;
   endWords: string;
@@ -278,8 +279,6 @@ export function QuickBar(props: QuickBarProps) {
     optionsForStart,
     usage,
     now,
-    showOn,
-    flipShow,
     agentChip,
     pickAgentLine,
     pickPlace,
@@ -290,6 +289,7 @@ export function QuickBar(props: QuickBarProps) {
     setError,
     incognito,
     projectIcons,
+    aside,
     end,
     endWords,
   } = props;
@@ -448,7 +448,6 @@ export function QuickBar(props: QuickBarProps) {
         onPick: pickPlace,
         stepped: stepsPlace,
         usual: keepers.length > 0 && placeNow ? { kept: keptAt(keepers, accounts, placeNow), whose: keepers.length === 1 ? keepers[0] : 'their', onKeep: () => keepPlace(keepers, placeNow) } : undefined,
-        shows: { on: showOn, onFlip: flipShow },
       }}
     />
   );
@@ -473,7 +472,7 @@ export function QuickBar(props: QuickBarProps) {
   const repoIcon = addingNow ? icon('folder-plus') : lane?.startsChats ? icon('message-circle') : <ProjectIcon src={lane && projectIcons.get(lane.project)} size={14} fallback />;
 
   return (
-    <div ref={bar} className="ca-quick-bar">
+    <div ref={bar} className={cx('ca-quick-bar', aside && 'is-aside')}>
       <FootChip className="is-named" open={picker === 'repo'} disabled={(!board || board.loading) && lanes.length === 0}
         title={repoTitle(lane, addingNow)} icon={repoIcon} label={repoSaid} onClick={() => togglePicker('repo')}>
         <Picker

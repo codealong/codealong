@@ -85,8 +85,8 @@ export async function botArchive(bot: string, ask: string, keys: string[]): Prom
   return serverCall('bot_archive', { bot, ask, keys });
 }
 
-/** Checks which boundary groups keep `session` (Put under bot) or a new helper on `account`
- *  (Start under bot) from `bot` (calls.rs `bot_boundary_check`). */
+/** Checks which boundary groups keep `session` from `bot` (Put under bot), or a new session on
+ *  `account` (calls.rs `bot_boundary_check`). */
 export async function botBoundaryCheck(bot: string, session: string | null = null, account: string | null = null): Promise<{ boundaries: string[] }> {
   if (!inTauri) return { boundaries: [] };
   return serverCall('bot_boundary_check', { bot, session, account });

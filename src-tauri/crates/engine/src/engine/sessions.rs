@@ -651,7 +651,7 @@ impl Engine {
                 let bot_key = crate::bots::stand_in_key(&b.id);
                 let snooze = seen.snooze_of(&bot_key).or_else(|| seen.snooze_of(&s.key));
                 let bot_seen = seen_at.max(self.seen.seen_at(&bot_key));
-                board::apply_bot_snooze(s, snooze, bot_seen, self.bot_you_at.get(&b.id).copied(), now);
+                board::apply_bot_snooze(s, snooze, bot_seen, self.bot_wrote.get(&b.id).map(|w| w.at), now);
             } else {
                 board::apply_snooze(s, seen.snooze_of(&s.key), seen_at, now);
             }
