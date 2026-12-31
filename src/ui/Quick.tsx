@@ -631,7 +631,7 @@ export function Quick() {
     holdsPromptNow,
   });
 
-  useQuickSize({ list, scroller, input, boxText: inSendTo ? (sendTo ?? '') : boxText, asking: askingDevNow, opens, up: shown && !folded, room, listen, settled, opening, reported, caretKept });
+  useQuickSize({ list, scroller, input, boxText: inSendTo ? (sendTo ?? '') : boxText, asking: askingDevNow, menu: picker, opens, up: shown && !folded, room, listen, settled, opening, reported, caretKept });
 
   // Whether ⏎ starts what's typed: a prompt, or words that can only be one (a skill's, Improve's, an app's).
   const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
