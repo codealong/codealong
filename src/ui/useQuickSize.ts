@@ -50,10 +50,14 @@ export function fitHeight({ content, menu, now, settled, most }: { content: numb
 /** Whether what's typed has settled: you've paused, and Jev's suggestions for it are in
  *  (`routing`: they're being worked out). An empty box is settled as it's emptied. */
 export function useSettled(typed: string, routing: boolean): boolean {
-  const [paused, setPaused] = useState('');
+  const [paused, setPaused] = useState<string | null>(null);
   useEffect(() => {
     const id = window.setTimeout(() => setPaused(typed), PAUSE_MS);
-    return () => window.clearTimeout(id);
+    return () => {
+      window.clearTimeout(id);
+      // A letter taken out and typed again is typing, though it's what you'd paused on.
+      setPaused(null);
+    };
   }, [typed]);
   return !typed || (paused === typed && !routing);
 }
