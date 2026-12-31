@@ -3002,6 +3002,37 @@ mod tests {
         assert_eq!(pick.account, "claude", "the other at its limit");
     }
 
+    /// A bot's next session never starts on an account that's signed out while its group has
+    /// another, Auto's as a named one's, whether the account signed out is its last session's or
+    /// the one it would go to, and though every other is near its limit. One on a single account
+    /// has nowhere else to start (bots/switch.rs `start_on`).
+    #[test]
+    fn a_bots_next_session_passes_over_a_signed_out_account() {
+        use config::{GroupMemberCfg, RoutingGroupCfg, RoutingStrategy};
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let names = ["claude", "claude2", "claude3"];
+        let mut cfg = Config { accounts: names.iter().map(|n| account(n, "claude", &format!("/Users/me/.{n}"), Some("claude"))).collect(), ..Config::default() };
+        let out = |a: &str| Usage { needs_sign_in: true, meters: Vec::new(), ..usage(a, 0.0, 0.0, None) };
+        let on = |cfg: &Config, usage: &[Usage], account: &str, last: &str| {
+            let board = Board { usage: usage.to_vec(), ..Board::default() };
+            super::pick_except(cfg, Some(&board), account, None, None, None, None, false, NOW, Path::new("/Users/me"), Some(last)).map(|p| p.account).unwrap()
+        };
+        for strategy in [RoutingStrategy::Usage, RoutingStrategy::Pace, RoutingStrategy::AlternateHarness, RoutingStrategy::RoundRobin, RoutingStrategy::Fallback] {
+            cfg.routing.groups = vec![RoutingGroupCfg { name: "work".into(), strategy, members: vec![member("claude"), member("claude2")] }];
+            for auto in ["", "work"] {
+                cfg.routing.auto = auto.into();
+                for name in ["work", "auto"] {
+                    let all = [out("claude"), usage("claude2", 10.0, 20.0, Some(100)), out("claude3")];
+                    assert_eq!(on(&cfg, &all, name, "claude"), "claude2", "{strategy:?}: its last session's is signed out");
+                    assert_eq!(on(&cfg, &all, name, "claude2"), "claude2", "{strategy:?}: the others are");
+                    let near = [out("claude"), usage("claude2", 10.0, 99.0, Some(100)), out("claude3")];
+                    assert_eq!(on(&cfg, &near, name, "claude"), "claude2", "{strategy:?}: though it's near its limit");
+                }
+            }
+        }
+        assert_eq!(on(&cfg, &[out("claude")], "claude", "claude"), "claude");
+    }
+
     /// A bot's next session keeps to its last one's side of a boundary group while an account there
     /// has room (`rotated`): another member inside, else the last one again, and out of it only when
     /// no account inside has room, where its start asks you first (bots/cross.rs). One that ran

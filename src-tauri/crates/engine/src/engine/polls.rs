@@ -48,9 +48,10 @@ impl Engine {
         }
         self.usage_inflight = true;
         let tx = self.tx.clone();
+        let began = now_ms();
         // `on_usage` hears that the read is over however it ends, so usage is read again.
         throttle::background("codealong-usage", move || usage::read_all(&accounts), move |list| {
-            let _ = tx.send(Msg::UsageDone(list));
+            let _ = tx.send(Msg::UsageDone(began, list));
         });
     }
 
@@ -286,9 +287,10 @@ impl Engine {
         self.team_files.due(&repos, &bases, Instant::now())
     }
 
-    /// The usage read is over. One that fell over, or never started, read nothing: the numbers
-    /// and the backoff stay as they were, and the next read goes at its usual time.
-    pub(super) fn on_usage(&mut self, list: Option<Vec<Usage>>) {
+    /// The usage read that began at `began` (ms) is over. One that fell over, or never started,
+    /// read nothing: the numbers and the backoff stay as they were, and the next read goes at its
+    /// usual time.
+    pub(super) fn on_usage(&mut self, began: i64, list: Option<Vec<Usage>>) {
         self.usage_inflight = false;
         let Some(list) = list else { return };
         let turned_away: Vec<&str> = list.iter().filter(|u| u.rate_limited).map(|u| u.account.as_str()).collect();
@@ -299,6 +301,11 @@ impl Engine {
         }
         let now = now_ms();
         for u in list {
+            // One that couldn't say (offline, turned away) is no word that it's signed out still.
+            match u.needs_sign_in {
+                true => self.signed_out_reads.insert(u.account.clone(), began),
+                false => self.signed_out_reads.remove(&u.account),
+            };
             let u = keep_last_good(self.usage.get(&u.account), u, now);
             self.usage.insert(u.account.clone(), u);
         }
@@ -420,15 +427,34 @@ mod tests {
         let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         engine.usage.insert("claude".into(), usage(None, false, 47.0));
         (engine.usage_inflight, engine.usage_backoff) = (true, true);
-        engine.on_usage(None);
+        engine.on_usage(0, None);
         assert!(!engine.usage_inflight, "the next read can go");
         assert!(engine.usage_backoff && !engine.dirty, "nothing was read: nothing else changes");
         assert_eq!(engine.usage["claude"].meters[0].percent, 47.0);
 
         engine.usage_inflight = true;
-        engine.on_usage(Some(vec![usage(None, false, 50.0)]));
+        engine.on_usage(0, Some(vec![usage(None, false, 50.0)]));
         assert!(!engine.usage_inflight && !engine.usage_backoff && engine.dirty);
         assert_eq!(engine.usage["claude"].meters[0].percent, 50.0);
+    }
+
+    /// Which accounts the latest read found signed out, by when it began, is what a bot's session
+    /// goes by to leave one (`SignedOut::read_out`). One that couldn't say is no word of it.
+    #[test]
+    fn an_account_is_signed_out_by_its_latest_read_alone() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let mut read = |began: i64, u: Usage| {
+            engine.on_usage(began, Some(vec![u]));
+            engine.signed_out_reads.get("claude").copied()
+        };
+        let out = || usage(Some("Sign-in expired"), true, 0.0);
+        assert_eq!(read(1_000, out()), Some(1_000));
+        assert_eq!(read(2_000, out()), Some(2_000));
+        assert_eq!(read(3_000, usage(Some("Couldn't read usage: offline"), false, 0.0)), None);
+        assert_eq!(read(4_000, out()), Some(4_000));
+        assert_eq!(read(5_000, usage(None, false, 20.0)), None);
     }
 
     #[test]

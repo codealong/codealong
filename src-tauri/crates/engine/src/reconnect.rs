@@ -201,9 +201,9 @@ struct Run {
 
 /// What a message telling a session to carry on comes to on its card in the conversation
 /// (glance.rs): what stopped it, in a few words. A conversation moved to another account with room
-/// (start.rs `GO_ON`) carries on too.
+/// (start.rs `GO_ON`, bots/switch.rs `GO_ON_SIGNED_OUT`) carries on too.
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
-    let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message() || text == w.before()).map(Why::glance).or_else(|| (text == crate::start::GO_ON).then_some("Carry on · moved account"))?;
+    let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message() || text == w.before()).map(Why::glance).or_else(|| [crate::start::GO_ON, crate::bots::switch::GO_ON_SIGNED_OUT].contains(&text).then_some("Carry on · moved account"))?;
     Some(crate::glance::line(crate::glance::About::CarryOn, line))
 }
 
@@ -269,7 +269,7 @@ fn owed(s: &Session, usage: &[Usage], now: i64, cut_offs: bool, ended_with_serve
 /// Whether `usage` says `account` is signed in since `at` (ms): its usage was read after then with
 /// the account's sign-in, and wasn't turned away for want of one. A read that failed for another
 /// reason keeps the time of the last good one (engine/polls.rs `keep_last_good`), so it says nothing.
-fn signed_in_since(usage: &[Usage], account: &str, at: i64) -> bool {
+pub(crate) fn signed_in_since(usage: &[Usage], account: &str, at: i64) -> bool {
     usage.iter().any(|u| u.account == account && !u.needs_sign_in && u.as_of.is_some_and(|t| t > at))
 }
 
@@ -318,6 +318,8 @@ pub struct Continuer {
     /// Whether automatic cut-off continuation for `account` is gated by a pending adapter cleanup
     /// (`procs::is_cleanup_blocked`).
     cleanup_blocked: fn(&str) -> bool,
+    /// Whether a session's bot is moving it off its signed-out account now (`agentmove::leaving`).
+    leaving: fn(&str) -> bool,
     /// Follow-up wake timer so retry deadlines fire even when no new board is published.
     wake: crate::automate::WakeTimer,
 }
@@ -333,6 +335,7 @@ impl Default for Continuer {
             carry_on_aborted: crate::acp::take_carry_on_aborted,
             cut_turn: crate::acp::cut_off_turn,
             cleanup_blocked: crate::procs::is_cleanup_blocked,
+            leaving: crate::agentmove::leaving,
             wake: crate::automate::WakeTimer::default(),
         }
     }
@@ -342,7 +345,7 @@ impl Continuer {
     /// What's due at `now` (ms): each session here whose last turn a lost connection, a limit that
     /// has lifted, a sign-in its account has again or a cut (with `cut_offs` on) stopped (`owed`) and that Codealong is to carry on,
     /// unless it's been answered, waits on you, is in a turn Codealong's adapter hasn't settled
-    /// (`in_turn`), has a job under way or a wait that isn't over. A
+    /// (`in_turn`), has a job under way or a wait that isn't over, or is being moved off its signed-out account by its bot (`leaving`). A
     /// session the board no longer lists is forgotten; one that stopped running and came back
     /// keeps its answers, so no stop is answered twice. They're kept only while the app runs, so
     /// a cut by each relaunch is answered afresh.
@@ -366,6 +369,7 @@ impl Continuer {
         let carry_on_aborted = self.carry_on_aborted;
         let cut_turn_of = self.cut_turn;
         let cleanup_blocked = self.cleanup_blocked;
+        let leaving = self.leaving;
         for s in here {
             if s.archived || s.moved_to.is_some() || board.automation_blocked(&s.key) {
                 continue;
@@ -432,6 +436,12 @@ impl Continuer {
             // 2026-12-02 a turn left open by a lost connection overnight took 17 in a row as it
             // closed. It's told once its turn is over, if it still stands where it stopped.
             if in_turn(s) {
+                continue;
+            }
+            // Its bot is moving it to another account: told here too, it would go on in both. It's
+            // looked at again shortly, for a move that didn't go.
+            if why == Why::SignIn && leaving(&s.key) {
+                next_wake = Some(next_wake.map_or(now + OFFLINE_RETRY_MS, |w| w.min(now + OFFLINE_RETRY_MS)));
                 continue;
             }
             run.sending = true;
@@ -598,10 +608,12 @@ fn probe(engine: &Handle, continuer: &Mutex<Continuer>, address: &str) -> bool {
 /// Whether the session `job` is for still stands where it stopped, on the latest `board`. Since it
 /// came due the API was tried, which can take seconds, and the jobs before it were sent: in that
 /// time a command its turn left running may have ended and begun its next turn, or you may have
-/// sent it something. A cut is claimed as it's told instead (`send::tell_cut_off`).
+/// sent it something, or its bot begun to move it off its signed-out account. A cut is claimed as
+/// it's told instead (`send::tell_cut_off`).
 fn stands(board: &Board, job: &Job, now: i64) -> bool {
     job.why == Why::CutOff
-        || board.session(&job.session).is_some_and(|(_, s)| {
+        || !(job.why == Why::SignIn && crate::agentmove::leaving(&job.session))
+            && board.session(&job.session).is_some_and(|(_, s)| {
             !s.archived && !crate::send::waits_on_you(s) && !crate::acp::begun_a_turn(s) && matches!(owed(s, &board.usage, now, false, None), Some((why, at, _)) if (why, at) == (job.why, job.at))
         })
 }
@@ -669,6 +681,7 @@ mod tests {
         assert_eq!(line(Why::SignIn.message()), Some((crate::glance::About::CarryOn, "Carry on · signed in".into())));
         assert_eq!(line(Why::CutOff.message()), Some((crate::glance::About::CarryOn, "Carry on · cut off".into())));
         assert_eq!(line(crate::start::GO_ON).unwrap().1, "Carry on · moved account");
+        assert_eq!(line(crate::bots::switch::GO_ON_SIGNED_OUT).unwrap().1, "Carry on · moved account");
         assert_eq!(line("Something else."), None);
     }
 
@@ -693,7 +706,7 @@ mod tests {
 
     /// A session whose account's sign-in was turned down at `at`.
     fn signed_out(key: &str, at: i64) -> Session {
-        let out = SignedOut { at, said: "OAuth token revoked · Please run /login".into(), continues: true };
+        let out = SignedOut { at, said: "OAuth token revoked · Please run /login".into(), continues: true, ..Default::default() };
         Session { live: true, status: Status::Unread, title: key.rsplit(':').next().unwrap().into(), signed_out: Some(out), ..crate::fixtures::session(key) }
     }
 
@@ -861,6 +874,27 @@ mod tests {
         }
         let due = c.due(&board(vec![limited(A, at, at - LIFTED_GRACE_MS)]), at, true);
         assert_eq!((due.jobs.len(), due.left), (0, vec![("a".to_string(), Why::Limit)]));
+    }
+
+    /// Signing in just as its bot moves a session off the account leaves one session, not two: it
+    /// isn't told to carry on where it is meanwhile, nor once the move has archived it. A move that
+    /// doesn't go has it told after all, though nothing else on the board changes.
+    #[test]
+    fn a_session_its_bot_is_moving_off_its_account_isnt_told_as_the_account_signs_in() {
+        let mut b = board(vec![signed_out(A, NOW - 600_000)]);
+        b.usage = vec![read(NOW - 1_000, true)];
+        let mut c = Continuer { leaving: |key| key == A, ..Continuer::default() };
+        assert!(c.due(&b, NOW, true).is_empty());
+        assert_eq!(c.wake(), Some(NOW + OFFLINE_RETRY_MS));
+        let mut moved = b.clone();
+        moved.lanes[0].sessions[0].archived = true;
+        c.leaving = |_| false;
+        assert!(c.due(&moved, NOW + 1_000, true).is_empty(), "it goes on where it was moved");
+        let (due, _) = c.woke(NOW + OFFLINE_RETRY_MS, &b, NOW + OFFLINE_RETRY_MS, true);
+        assert_eq!(keys(&due), [A], "the move didn't go");
+        // Another stop of its isn't the move's business.
+        let mut c = Continuer { leaving: |_| true, ..Continuer::default() };
+        assert_eq!(keys(&c.due(&board(vec![lost(A, NOW - 1_000)]), NOW, true)), [A]);
     }
 
     /// As it was found: a background job's turn was refused 8 seconds after another process had

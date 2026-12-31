@@ -264,6 +264,7 @@ export function board(over: Partial<Board> = {}): Board {
       keep_conversations: 0,
       show_started: false,
       agent_move: 'ask',
+      when_bot_signed_out: 'move',
     },
     prStopped: {},
     archivedRev: 0,

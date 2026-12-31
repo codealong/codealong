@@ -250,7 +250,7 @@ pub fn claude_session(
     let api_error = tr.and_then(|t| t.api_error.clone()).filter(|_| !in_turn);
     // A sign-in turned down, which only a sign-in mends; whether Codealong carries it on once
     // there's one is the engine's to say (`engine::with_sign_ins`).
-    let signed_out = tr.and_then(|t| t.signed_out.clone()).filter(|_| !in_turn).map(|e| SignedOut { at: e.at, said: e.said, continues: false });
+    let signed_out = tr.and_then(|t| t.signed_out.clone()).filter(|_| !in_turn).map(|e| SignedOut { at: e.at, said: e.said, continues: false, read_out: None });
     // A refusal it ended on; while it's told to go on after one, its turn runs.
     let blocked = tr.and_then(|t| t.blocked.clone()).filter(|_| !in_turn).map(|e| Blocked { at: e.at, said: e.said, by: None });
     // Its process went away partway through a turn: its terminal closed, the Mac restarted, it

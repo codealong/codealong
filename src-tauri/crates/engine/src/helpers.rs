@@ -1409,7 +1409,7 @@ mod tests {
     #[test]
     fn a_helper_stopped_on_its_sign_in_waits_on_its_user() {
         let mut r = Reporter::default();
-        let out = |activity| Session { signed_out: Some(crate::model::SignedOut { at: activity, said: "OAuth token revoked · Please run /login".into(), continues: true }), ..rev(Status::Idle, 10, activity) };
+        let out = |activity| Session { signed_out: Some(crate::model::SignedOut { at: activity, said: "OAuth token revoked · Please run /login".into(), continues: true, ..Default::default() }), ..rev(Status::Idle, 10, activity) };
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20)]), NOW).is_empty());
         let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), out(30)]), NOW);
         assert!(matches!(news(&jobs)[..], [(_, News::OnUser(_))]), "{:?}", news(&jobs));

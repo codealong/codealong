@@ -844,6 +844,9 @@ in any session's box, so it never reaches the session: typed into a background j
 own `/login` opens its sign-in in a terminal you can't see, and the job waits there. A session on
 another Mac signs in there, and its box says so.
 
+A bot doesn't wait for you to sign in where its routing group has another account with room: it
+moves itself there and carries on (*Bots*).
+
 Only a refusal a sign-in mends counts: Claude Code says the same of an API key set outside it, a
 cloud provider's credentials (Bedrock, Vertex, Foundry) and a gateway that turned the request down,
 which show as before. An Antigravity turn that Google answered with a 401 is carried on the same way:
@@ -9708,7 +9711,7 @@ one account isn't asked about. Until you answer, its session waits on you, so wh
 waits, as it would while its account is out; the question lapses once the limit lifts. A bot on
 one account whose session you moved to another yourself starts its next session (one taking over
 from a session grown full, or started afresh) where you moved it while its own account is out (at
-a usage limit, or past its buffer) and that one has room, an account of the same harness on the
+a usage limit, past its buffer, or signed out) and that one has room, an account of the same harness on the
 same side of any boundary, and on its own again once that has room.
 The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
 
@@ -9723,6 +9726,30 @@ which and why, and what was sent to it while it waited goes to it there. With no
 go it's still asked, as it is while you're at the machine, and on Linux, where Codealong can't tell
 that the screen is locked; a move it tried that didn't go is put back to you, with a notice saying
 why, and left to you.
+
+When a bot's session stops because its account is signed out, the bot moves itself without asking
+first, whether or not you're at the machine. It goes where one left unanswered at a usage limit
+would: to the account of its group with room that the group would start on then, only where the
+whole conversation goes, never to one that skips permission prompts its session doesn't, and only
+on its own side of any boundary, where its account still counts as inside though it's signed out.
+It isn't moved while a command or agents its turn left running go on. In its new place it's told to
+carry on, and its conversation says it moved itself, from which account to which and why ("claude2
+is signed out, and claude3 has room, in the group schedules").
+
+Most refusals aren't a signed-out account (*Signed out*), so it waits for two reads of the account
+to say so: Codealong's usual one, which comes within five minutes of the turn ending, and another
+at least two minutes later, just before it goes. That makes it two to seven minutes from the turn
+that failed, or up to twelve while Claude turns usage reads away for coming too often. If either
+finds the account signed in, the session carries on where it is. From the first read on, what's
+sent to the bot waits, and goes to it once it goes on.
+
+Where the only move there is needs your yes, Codealong asks you, as at a usage limit, and the
+question lapses once the account is signed in: a move to another harness or to an account that skips
+permission prompts, one of a session kept out of automatic moves, or one back to an account the bot
+left within the last hour because that one was signed out. With nowhere in its group to go (a bot
+on one account, say), it stays, and carries on once you've signed in. `[sessions]
+when_bot_signed_out = "ask"` asks you every time. Its next session passes over an account that's
+signed out too, wherever its group or Auto has another.
 
 A bot's next session that would start on an account outside a boundary waits for you when
 the session it takes over from ran inside it (or the one that set its status line, or asked

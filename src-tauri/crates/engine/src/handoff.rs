@@ -161,7 +161,8 @@ fn waited_for(p: &crate::harness::Pending) -> String {
 }
 
 /// What a native move types into the copy: your own words, else what the move withdrew, else a
-/// carry-on when a usage limit stopped it (`GO_ON`), else nothing.
+/// carry-on when a usage limit stopped it (`GO_ON`), or it's a bot's and its account's sign-in did
+/// (`GO_ON_SIGNED_OUT`), else nothing.
 fn native_prompt(s: &Session, ask: &Ask) -> String {
     if !ask.prompt.trim().is_empty() {
         ask.prompt.trim().to_string()
@@ -169,9 +170,17 @@ fn native_prompt(s: &Session, ask: &Ask) -> String {
         crate::send::by_codealong(&withdrew_note(waited))
     } else if s.limit.is_some() && !ask.keep {
         crate::send::by_codealong(start::GO_ON)
+    } else if bot_signed_out(s) && !ask.keep {
+        crate::send::by_codealong(crate::bots::switch::GO_ON_SIGNED_OUT)
     } else {
         String::new()
     }
+}
+
+/// Whether `s` is a bot's session its account's sign-in stopped, which goes on by itself where it's
+/// moved (bots/switch.rs). Any other you move waits for you there, as it did here.
+fn bot_signed_out(s: &Session) -> bool {
+    s.bot.is_some() && s.signed_out.is_some()
 }
 
 /// A handoff's next step: your own words, else what the move withdrew, else the reason's own
@@ -188,6 +197,8 @@ fn directive(ask: &Ask) -> String {
 pub enum Reason {
     Manual,
     Limit(String),
+    /// A bot's, whose account is signed out (`bot_signed_out`).
+    SignedOut(String),
     CutOff,
     ApiError(String),
 }
@@ -197,6 +208,9 @@ impl Reason {
         if let Some(limit) = &s.limit {
             let meter = limit.meter.as_deref().unwrap_or("usage");
             return Reason::Limit(format!("Stopped at {}'s {meter} limit", s.account));
+        }
+        if bot_signed_out(s) {
+            return Reason::SignedOut(format!("Stopped as {}'s sign-in was turned down", s.account));
         }
         if s.cut_off.is_some() {
             return Reason::CutOff;
@@ -214,7 +228,7 @@ impl Reason {
     fn line(&self) -> String {
         match self {
             Reason::Manual => "Handed off by the user to continue here.".into(),
-            Reason::Limit(why) => format!("{why}."),
+            Reason::Limit(why) | Reason::SignedOut(why) => format!("{why}."),
             Reason::CutOff => "The previous session's last turn was cut off partway.".into(),
             Reason::ApiError(why) => format!("Previous turn ended on an API error: {why}"),
         }
@@ -223,6 +237,7 @@ impl Reason {
     fn default_directive(&self) -> &'static str {
         match self {
             Reason::Limit(_) => "The previous session stopped at its usage limit and was handed off here to carry on. Inspect the current workspace state and continue where it left off.",
+            Reason::SignedOut(_) => "The previous session stopped as its account was signed out, and was handed off here to carry on. Inspect the current workspace state and continue where it left off.",
             Reason::CutOff => "The previous session's last turn was cut off partway (a command or edit may have been interrupted). Check what its last step did on disk, then carry on where it left off.",
             Reason::ApiError(_) => "The previous session's last turn ended on an API error. Inspect where things stand in the workspace and carry on where it left off.",
             Reason::Manual => "Review the handoff context and current workspace state, briefly confirm where things stand, and wait for the user's next instruction unless the context above leaves an obvious unfinished request from them.",
@@ -755,6 +770,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
             at,
             why: None,
             until: None,
+            signed_out: None,
         });
         return Ok(serde_json::json!({
             "deferred": true,
@@ -1298,6 +1314,7 @@ pub fn unwrap_prior_handoff(text: &str) -> Option<(Vec<PriorHandoff>, Option<Str
             || body == Reason::Manual.default_directive()
             || body == Reason::CutOff.default_directive()
             || body == Reason::Limit(String::new()).default_directive()
+            || body == Reason::SignedOut(String::new()).default_directive()
             || body == Reason::ApiError(String::new()).default_directive();
         (!is_default).then(|| body.to_string())
     });
@@ -2073,6 +2090,23 @@ mod tests {
         let packet = build_packet(&input, &items);
         assert!(packet.prompt.contains("Which strategy? → A: Tiered deterministic"));
         assert!(packet.prompt.contains("## Next step"));
+    }
+
+    /// A bot's session its account's sign-in stopped carries on where it's moved, natively or in a
+    /// handoff; any other waits there for you, as it did where it was, and so does a copy kept
+    /// beside a bot's.
+    #[test]
+    fn a_bots_session_moved_off_a_signed_out_account_carries_on() {
+        let out = crate::model::SignedOut { at: 1, said: "OAuth token revoked · Please run /login".into(), ..Default::default() };
+        let yours = Session { signed_out: Some(out), ..Session::new(Harness::Claude, "claude", "s1") };
+        let bots = Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), ..Default::default() }), ..yours.clone() };
+        let ask = Ask { account: "claude2".into(), ..Default::default() };
+        assert_eq!(native_prompt(&bots, &ask), crate::send::by_codealong(crate::bots::switch::GO_ON_SIGNED_OUT));
+        assert_eq!(native_prompt(&bots, &Ask { prompt: "Look at #12 first".into(), ..ask.clone() }), "Look at #12 first");
+        assert_eq!((native_prompt(&yours, &ask), native_prompt(&bots, &Ask { keep: true, ..ask })), (String::new(), String::new()));
+        assert_eq!(Reason::of(&bots), Reason::SignedOut("Stopped as claude's sign-in was turned down".into()));
+        assert!(Reason::of(&bots).default_directive().contains("handed off here to carry on"));
+        assert_eq!(Reason::of(&yours), Reason::Manual);
     }
 
     /// A copy whose move withdrew the call its session waited on you to allow is told the call

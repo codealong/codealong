@@ -1670,7 +1670,7 @@ mod tests {
         assert_eq!(Watch { through_user: true, ..Watch::default() }.look(&s(Status::Error, 1), 0, never), Seen::OnUser);
         // A turn its account's sign-in stopped didn't end: it waits on its user, and with
         // --until-done it's waited through until Codealong carries it on and it ends.
-        let out = |status| Session { signed_out: Some(crate::model::SignedOut { at: 1, said: "OAuth token revoked".into(), continues: true }), ..s(status, 1) };
+        let out = |status| Session { signed_out: Some(crate::model::SignedOut { at: 1, said: "OAuth token revoked".into(), continues: true, ..Default::default() }), ..s(status, 1) };
         assert_eq!(waited(&out(Status::Idle)), Waited::OnUser);
         assert_eq!(Watch::default().look(&out(Status::Unread), 0, never), Seen::OnUser);
         let mut w = Watch { through_user: true, ..Watch::default() };

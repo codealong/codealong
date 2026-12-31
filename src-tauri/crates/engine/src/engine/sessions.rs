@@ -576,7 +576,9 @@ impl Engine {
     /// it's still open where it stopped (a process that takes up the new sign-in by itself, or one
     /// a message starts again), the refusal is recent enough to (`reconnect::MAX_AGE_MS`), and the account is on, its usage
     /// read. One at work again (Codealong's own, whose turn shows before its transcript has the
-    /// prompt) is past it; one that only waits on what its turn left running isn't.
+    /// prompt) is past it; one that only waits on what its turn left running isn't. Each says too
+    /// whether its account has been read since and is signed out itself (`SignedOut::read_out`),
+    /// which a bot's session moves on (bots/switch.rs).
     fn with_sign_ins(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let on = self.cfg.sessions.continue_after_sign_in;
         for s in &mut sessions {
@@ -587,6 +589,7 @@ impl Engine {
             let read = self.cfg.accounts.iter().any(|a| a.name == s.account && !a.disabled);
             if let Some(out) = s.signed_out.as_mut() {
                 out.continues = on && open && read && now - out.at <= crate::reconnect::MAX_AGE_MS;
+                out.read_out = self.signed_out_reads.get(&s.account).copied().filter(|began| read && *began > out.at);
             }
         }
         sessions
@@ -1050,7 +1053,7 @@ mod tests {
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let account = |disabled: bool| config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None, effort: None };
         e.cfg.accounts = vec![account(false)];
-        let out = |at: i64| crate::model::Session { status: Status::Unread, signed_out: Some(SignedOut { at, said: "OAuth token revoked · Please run /login".into(), continues: false }), ..crate::fixtures::session("a") };
+        let out = |at: i64| crate::model::Session { status: Status::Unread, signed_out: Some(SignedOut { at, said: "OAuth token revoked · Please run /login".into(), continues: false, ..Default::default() }), ..crate::fixtures::session("a") };
         let continues = |e: &Engine, s: crate::model::Session| e.with_sign_ins(vec![s], NOW).remove(0).signed_out.map(|o| o.continues);
         assert_eq!(continues(&e, out(NOW - 60_000)), Some(true));
         assert_eq!(continues(&e, out(NOW - crate::reconnect::MAX_AGE_MS - 1)), Some(false), "too long ago");
@@ -1058,6 +1061,13 @@ mod tests {
         assert_eq!(continues(&e, crate::model::Session { live: false, retired: true, ..out(NOW - 60_000) }), Some(true), "its background service retired it");
         assert_eq!(continues(&e, crate::model::Session { status: Status::Working, ..out(NOW - 60_000) }), None, "at work again");
         assert_eq!(continues(&e, crate::model::Session { status: Status::Working, background: Some("npm run build".into()), ..out(NOW - 60_000) }), Some(true), "waiting on a command its turn left running");
+        // Whether the account itself is signed out, by a read that began since.
+        let read_out = |e: &Engine| e.with_sign_ins(vec![out(NOW - 60_000)], NOW).remove(0).signed_out.unwrap().read_out;
+        assert_eq!(read_out(&e), None, "not read since");
+        e.signed_out_reads.insert("claude".into(), NOW - 60_000);
+        assert_eq!(read_out(&e), None, "that read began before the turn was refused");
+        e.signed_out_reads.insert("claude".into(), NOW - 30_000);
+        assert_eq!(read_out(&e), Some(NOW - 30_000));
         e.cfg.accounts = vec![account(true)];
         assert_eq!(continues(&e, out(NOW - 60_000)), Some(false), "its account is off");
         e.cfg.accounts = vec![account(false)];

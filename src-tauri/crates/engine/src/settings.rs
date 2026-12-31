@@ -851,6 +851,22 @@ start = \" terminal \"
     }
 
     #[test]
+    fn a_bot_leaves_a_signed_out_account_by_itself_unless_the_file_says_to_ask() {
+        assert_eq!(toml::from_str::<Config>("").unwrap().sessions.when_bot_signed_out, WhenBotSignedOut::Move);
+        // A file from before the setting reads so too, and gets no line for it.
+        let old = render(&full());
+        assert!(!old.contains("when_bot_signed_out ="), "{old}");
+        let asking = Config { sessions: SessionsCfg { when_bot_signed_out: WhenBotSignedOut::Ask, ..SessionsCfg::default() }, ..full() };
+        let out = with_config(&old, &asking).unwrap();
+        assert!(out.contains("when_bot_signed_out = \"ask\"\n"), "{out}");
+        assert_eq!(parse(&out).unwrap().sessions.when_bot_signed_out, WhenBotSignedOut::Ask);
+        assert_eq!(parse(&render(&asking)).unwrap(), asking);
+        // Put back, the key stays, saying so.
+        assert!(with_config(&out, &full()).unwrap().contains("when_bot_signed_out = \"move\"\n"));
+        assert!(parse(&"[sessions]\nwhen_bot_signed_out = \"never\"\n".to_string()).is_err());
+    }
+
+    #[test]
     fn continuing_after_a_restart_is_on_unless_the_file_turns_it_off() {
         assert!(toml::from_str::<Config>("").unwrap().sessions.continue_after_restart);
         // A file written before the setting has it on, and keeps the others as they were.

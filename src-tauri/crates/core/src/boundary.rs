@@ -949,7 +949,7 @@ mod tests {
             at: 124,
         });
         s.api_error = Some(crate::model::ApiError { at: 125, said: "Bearer sk-secret-org-key prompt leak".into() });
-        s.signed_out = Some(crate::model::SignedOut { at: 126, said: "Auth failed for tenant-acme-secret".into(), continues: false });
+        s.signed_out = Some(crate::model::SignedOut { at: 126, said: "Auth failed for tenant-acme-secret".into(), continues: false, ..Default::default() });
         s.blocked = Some(crate::model::Blocked { at: 127, by: Some("Google".into()), said: "Blocked: tenant-acme-secret".into() });
         veil(&mut s);
         assert_eq!((s.excerpt.as_deref(), s.reply_tail.as_deref(), s.headline.as_str(), s.status), (None, None, "Atlas billing export", crate::model::Status::Needs));

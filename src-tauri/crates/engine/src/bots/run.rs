@@ -57,6 +57,7 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
         }
         let said = match crossed {
             Some(held) => held.waits(),
+            None if moving && signed_out_unasked(board, s, track) => "Its account is signed out: it gets this once it goes on, on another account of its group or on its own.".to_string(),
             None if moving => "You're asked whether to move its session to another account: it gets this once you've answered.".to_string(),
             None => "Its new session is still starting: it gets this once it has shown.".to_string(),
         };
@@ -139,8 +140,14 @@ pub(crate) fn waits_for_a_move(board: &Board, s: &Schedule, track: &Track, asked
     runner::target(board, s, Some(track)).is_some_and(|key| asked(&key))
 }
 
-/// Whether a move waits on you for session `key`, or its bot is making it as nobody answered
-/// (agentmove.rs `holds`).
+/// Whether what holds the bot's messages is its account being signed out, with no question up for
+/// you: it's about to move itself, or to ask (agentmove.rs `leave_signed_out`).
+fn signed_out_unasked(board: &Board, s: &Schedule, track: &Track) -> bool {
+    runner::target(board, s, Some(track)).is_some_and(|key| board.session(&key).is_some_and(|(_, x)| x.signed_out.is_some()) && crate::agentmove::pending_for(&key).is_none())
+}
+
+/// Whether a move waits on you for session `key`, or its bot is making it as nobody answered or
+/// its account is signed out (agentmove.rs `holds`).
 pub(crate) fn asked_to_move(key: &str) -> bool {
     crate::agentmove::holds(key)
 }
@@ -413,6 +420,12 @@ mod tests {
         assert!(waits_for_a_move(&board, &s, &track, |k| k == key));
         assert!(!waits_for_a_move(&board, &s, &track, |_| false));
         assert!(!waits_for_a_move(&board, &s, &Track::default(), |_| true), "no session of its yet: nothing to move");
+        // What's said of it: you're asked, but for one whose account is signed out, with no question
+        // up for you.
+        assert!(!signed_out_unasked(&board, &s, &track));
+        let mut out = board.clone();
+        out.lanes[0].sessions[0].signed_out = Some(Default::default());
+        assert!(signed_out_unasked(&out, &s, &track));
     }
 
     #[test]
