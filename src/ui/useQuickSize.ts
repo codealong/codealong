@@ -1,47 +1,80 @@
-// The quick panel's size. The card is one height whatever it lists, less only on a screen without
-// the room (asked 2026-10-16: it grew and shrank as suggestions, results and actions came and
-// went, and holding the list's height while you typed only put off the shrink until you paused).
-// What it lists scrolls within it, and the box's menus open over the list, no taller than the card
-// has room for under the box. quick.rs sizes its window to the card, plus room for the shadow; the open
-// reports that height, to the script that opened it, which returns it, or with quickReady.
-// Opened to listen (Quick.tsx) it lists nothing, and is one height of its own: what a listening
-// asks, with room for every choice it can show.
+// The quick panel's size. The card is as tall as what's in it: the box, and what's listed under it,
+// up to a height past which the list scrolls (asked 2026-12-30; from 2026-10-16 it kept one height,
+// as it grew and shrank with every key while suggestions and results came and went). So that typing
+// doesn't bounce it, it only grows while you type, and takes the height of what it shows once you
+// pause and the suggestions for what's typed are in. A menu of the box's opens within it, over the
+// list, the card growing to hold it: macOS's glass fills the window but for the shadow's room
+// (quick.rs `fit_glass`), so nothing can hang past the card.
+//
+// quick.rs sizes its window to the card, plus room for the shadow, its top edge staying where it
+// is: the open reports that height, to the script that opened it, which returns it, or with
+// quickReady, and so does each change after. Opened to listen (Quick.tsx) it lists nothing, and is
+// one height of its own: what a listening asks, with room for every choice it can show.
 
-import { useLayoutEffect, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { quickReady } from '../api';
 
 /** Room around the card for its shadow, which is drawn to fit it (`--shadow-quick`, held to it by
  *  quick.rs's tests). The window (quick.rs `MARGIN`) is the card and this on each side. */
 export const MARGIN = 20;
-/** The card's height: what it reached with the list at its tallest, before it was fixed. */
+/** The tallest the card is: past it, what's listed scrolls. */
 export const HEIGHT = 640;
 
 /** The card's height when the panel is opened to listen: the box, what a listening asks with
- *  every choice showing (a meeting from the calendar, a session on each request), the row that
- *  starts it and the bar, with a line to spare for something that went wrong. */
+ *  every choice showing (a meeting from the calendar, a session on each request), and the row that
+ *  starts it, with a line to spare for something that went wrong. */
 export const LISTEN_HEIGHT = 500;
 
-/** The card's height where the window has `room` on its screen (null: off any screen), `tall`
- *  when it has the room. */
+/** How long typing has to pause before the card may shrink to what it shows. */
+const PAUSE_MS = 400;
+/** The input grows to this many lines, then scrolls. */
+const INPUT_LINES = 8;
+/** What a menu keeps clear of the card's foot. */
+const MENU_FOOT = 12;
+
+/** The tallest the card can be where the window has `room` on its screen (null: off any screen),
+ *  `tall` when it has the room. */
 export function cardHeight(room: number | null, tall: number = HEIGHT): number {
   return room ? Math.min(tall, room - 2 * MARGIN) : tall;
+}
+
+/** The card's height for what's in it (`content`) and the menu open over it, which reaches down to
+ *  `menu`: no taller than `most`, and no shorter than it is (`now`) while what's typed hasn't
+ *  settled. */
+export function fitHeight({ content, menu, now, settled, most }: { content: number; menu: number; now: number; settled: boolean; most: number }): number {
+  return Math.min(most, Math.ceil(Math.max(content, menu, settled ? 0 : now)));
+}
+
+/** Whether what's typed has settled: you've paused, and Jev's suggestions for it are in
+ *  (`routing`: they're being worked out). An empty box is settled as it's emptied. */
+export function useSettled(typed: string, routing: boolean): boolean {
+  const [paused, setPaused] = useState('');
+  useEffect(() => {
+    const id = window.setTimeout(() => setPaused(typed), PAUSE_MS);
+    return () => window.clearTimeout(id);
+  }, [typed]);
+  return !typed || (paused === typed && !routing);
 }
 
 export interface QuickSize {
   list: RefObject<HTMLDivElement | null>;
   scroller: RefObject<HTMLDivElement | null>;
   input: RefObject<HTMLTextAreaElement | null>;
+  /** What the box holds, which it grows to show. */
+  boxText: string;
   /** True while a dialog over the panel has the keyboard (DevSetupDialog.tsx): an open leaves it
    *  there rather than giving it to the input behind it. */
   asking: { readonly current: boolean };
-  /** A menu of the box's is open (quickKeys.ts `PickerKind`). */
-  menu: string | null;
   /** Counts opens; each is answered with the height. */
   opens: number;
+  /** Up, and not folded to its chip, which quick.rs sizes the window to by itself. */
+  up: boolean;
   /** How tall the window can be on its screen. */
   room: number | null;
-  /** How tall the card is with the room for it: `HEIGHT`, or `LISTEN_HEIGHT` opened to listen. */
-  tall: number;
+  /** Opened to listen: one height, `LISTEN_HEIGHT`. */
+  listen: boolean;
+  /** What's typed has settled (`useSettled`), so the card may shrink. */
+  settled: boolean;
   /** Who opens the panel while it's being laid out: the script that returns the height, or the page. */
   opening: MutableRefObject<'script' | 'page' | null>;
   /** The height last reported, which the opening script returns. */
@@ -50,32 +83,66 @@ export interface QuickSize {
   caretKept: MutableRefObject<boolean>;
 }
 
-export function useQuickSize({ list, scroller, input, asking, menu, opens, room, tall, opening, reported, caretKept }: QuickSize): void {
-  // The box grows with what's written, and what's past the card is off the window: a menu is as tall
-  // as what's left under the box (`--quick-menu-room`, Quick.css), and one whose button is too far
-  // along for its width is moved back to the box's edge (`--quick-menu-shift`).
-  useLayoutEffect(() => {
-    const box = menu ? input.current?.closest<HTMLElement>('.ca-quick-box') : null;
-    const card = box?.closest('.ca-quick');
-    if (!box || !card) return;
-    const at = box.getBoundingClientRect();
-    box.style.setProperty('--quick-menu-room', `${Math.round(card.getBoundingClientRect().bottom - at.bottom)}px`);
-    box.style.setProperty('--quick-menu-shift', '0px');
-    const past = (box.querySelector('.ca-picker')?.getBoundingClientRect().right ?? 0) - at.right;
-    if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
-  }, [menu, input]);
+/** Makes room for the menu that's open over the card, if one is, and says how far down it reaches:
+ *  it's as tall as what's left under the box at the card's tallest (`--quick-menu-room`, Quick.css),
+ *  and one whose button is too far along for its width is moved back to the box's edge
+ *  (`--quick-menu-shift`). A dialog over the panel has all of the card. */
+function menuReach(card: HTMLElement, box: HTMLElement, most: number): number {
+  if (card.querySelector(':scope > .ca-scrim')) return most;
+  const menu = box.querySelector('.ca-picker, .ca-quick-startmenu');
+  if (!menu) return 0;
+  const top = card.getBoundingClientRect().top;
+  const at = box.getBoundingClientRect();
+  box.style.setProperty('--quick-menu-room', `${Math.round(top + most - at.bottom)}px`);
+  box.style.setProperty('--quick-menu-shift', '0px');
+  const past = menu.getBoundingClientRect().right - at.right;
+  if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
+  return menu.getBoundingClientRect().bottom - top + MENU_FOOT;
+}
 
-  // A scrollbar, where macOS shows one, narrows the rows while the list scrolls; Listen now's row
-  // below it keeps in line with them.
+/** How tall the card would be with everything in it: its parts, the list by what it holds
+ *  (`.ca-quick-content`) rather than by the room the card leaves it, so that nothing has to be let
+ *  go of to measure. */
+function contentHeight(card: HTMLElement, scroller: HTMLElement): number {
+  const parts = Array.from(card.children).filter((c): c is HTMLElement => c instanceof HTMLElement && !c.classList.contains('ca-scrim'));
+  const tall = parts.map((c) => (c.contains(scroller) ? ((scroller.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0) : c.offsetHeight));
+  return tall.reduce((sum, h) => sum + h, parseFloat(getComputedStyle(card).paddingTop) || 0);
+}
+
+export function useQuickSize({ list, scroller, input, boxText, asking, opens, up, room, listen, settled, opening, reported, caretKept }: QuickSize): void {
+  // The input grows with what you write. At its tallest with more than it shows there's nothing
+  // to measure: setting it to auto to measure laid a long prompt out again at every key.
   useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
+    const tallest = Math.ceil(line * INPUT_LINES);
+    if (el.style.height === `${tallest}px` && el.scrollHeight > el.clientHeight) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, tallest)}px`;
+  }, [boxText, opens, input]);
+
+  // The card's own height, after every render. An open starts afresh, whatever the last one held.
+  const now = useRef(0);
+  const openAt = useRef(0);
+  useLayoutEffect(() => {
+    const card = list.current?.closest<HTMLElement>('.ca-quick');
+    const box = input.current?.closest<HTMLElement>('.ca-quick-box');
     const el = scroller.current;
-    list.current?.style.setProperty('--quick-gutter', `${el ? el.offsetWidth - el.clientWidth : 0}px`);
+    if (!card || !box || !el || !up) return;
+    const most = cardHeight(room, listen ? LISTEN_HEIGHT : HEIGHT);
+    const fresh = openAt.current !== opens;
+    openAt.current = opens;
+    now.current = listen ? most : fitHeight({ content: contentHeight(card, el), menu: menuReach(card, box, most), now: now.current, settled: settled || fresh, most });
+    card.style.height = `${now.current}px`;
+    // A scrollbar, where macOS shows one, narrows the rows while the list scrolls; Listen now's row
+    // below it keeps in line with them.
+    list.current?.style.setProperty('--quick-gutter', `${el.offsetWidth - el.clientWidth}px`);
   });
 
   useLayoutEffect(() => {
     if (opens === 0) return;
-    const h = cardHeight(room, tall) + 2 * MARGIN;
-    reported.current = h;
+    reported.current = now.current + 2 * MARGIN;
     // The cursor goes at the end of whatever the panel opens with: nothing, a todo's prompt, or
     // what a failed start left; unfolded, where you left it.
     const el = input.current;
@@ -84,8 +151,15 @@ export function useQuickSize({ list, scroller, input, asking, menu, opens, room,
       if (!caretKept.current) el.setSelectionRange(el.value.length, el.value.length);
     }
     caretKept.current = false;
-    if (opening.current !== 'script') void quickReady(h);
-    // The room and what it's opened for come with each open. The refs are the same objects on
-    // every render.
-  }, [opens, room, tall, input, asking, opening, reported, caretKept]);
+    if (opening.current !== 'script') void quickReady(reported.current);
+    // The refs are the same objects on every render: it runs as each open lays out.
+  }, [opens, input, asking, opening, reported, caretKept]);
+
+  // The window follows the card once it's open.
+  useLayoutEffect(() => {
+    const height = now.current + 2 * MARGIN;
+    if (!up || opens === 0 || opening.current || height === reported.current) return;
+    reported.current = height;
+    void quickReady(height);
+  });
 }

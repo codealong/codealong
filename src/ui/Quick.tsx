@@ -120,7 +120,8 @@ import { useStartChoice, useStartPicks } from '../useStartChoice';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
 import { useQuickArchived } from '../useArchivedSessions';
-import { cardHeight, HEIGHT, LISTEN_HEIGHT, useQuickSize } from './useQuickSize';
+import { useQuickSize, useSettled } from './useQuickSize';
+import { useTallest } from './useTallest';
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
 import { useRemoteOptions } from '../useRemoteOptions';
@@ -148,8 +149,6 @@ const HISTORY_KEY = 'codealong.quick.history';
 const DRAFT_KEY = 'codealong.quick.draft';
 /** Whether a search lists archived sessions too, after the others that match as closely. */
 const ARCHIVED_KEY = 'codealong.quick.archived';
-/** The input grows to this many lines, then scrolls. */
-const INPUT_LINES = 8;
 /** The most sessions a search lists once you ask for all of them. */
 const FOUND_ALL = 40;
 
@@ -490,18 +489,6 @@ export function Quick() {
   });
   const talkKeys = shortcutLabel(board?.talkShortcut);
 
-  // The input grows with what you write. At its tallest with more than it shows there's nothing
-  // to measure: setting it to auto to measure laid a long prompt out again at every key.
-  useLayoutEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
-    const tallest = Math.ceil(line * INPUT_LINES);
-    if (el.style.height === `${tallest}px` && el.scrollHeight > el.clientHeight) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, tallest)}px`;
-  }, [boxText, sendTo, opens]);
-
   /* ---- The list & Jev routing ---- */
 
   const mentionLanes = useMemo(() => [...(board?.lanes ?? []), ...deviceLanes], [board?.lanes, deviceLanes]);
@@ -544,7 +531,7 @@ export function Quick() {
   const behind = places.find((p) => p.place === 'background')?.behind ?? false;
 
   // A local app starts in the selected worktree. An alternate start suggestion can't hand off there.
-  // Nor does an incognito prompt go anywhere else, so nothing is asked about it.
+  // Nor is Jev asked who else could take an incognito prompt: nobody can.
   const routePrompt = query && !startPicks.appName && !incognito ? withShots(withAttachments(query, attached)) : '';
   const {
     routes,
@@ -557,7 +544,6 @@ export function Quick() {
     suggested,
     lastSuggested,
     alreadyOn,
-    suggestedGroup,
     noteDone,
     noteRow,
     describe,
@@ -586,6 +572,10 @@ export function Quick() {
     terminalName,
     choiceForAgent,
   });
+
+  // The panel holds its size while you type, and who could take it only grows; both let go as it settles.
+  const settled = useSettled(inSendTo ? `\n${sendTo}` : boxText, routing);
+  const suggestedGroup = useTallest<HTMLDivElement>(settled);
 
   useQuickOpen({
     projectKey: PROJECT_KEY,
@@ -641,8 +631,7 @@ export function Quick() {
     holdsPromptNow,
   });
 
-  const tall = listen ? LISTEN_HEIGHT : HEIGHT;
-  useQuickSize({ list, scroller, input, asking: askingDevNow, menu: picker, opens, room, tall, opening, reported, caretKept });
+  useQuickSize({ list, scroller, input, boxText: inSendTo ? (sendTo ?? '') : boxText, asking: askingDevNow, opens, up: shown && !folded, room, listen, settled, opening, reported, caretKept });
 
   // Whether ⏎ starts what's typed: a prompt, or words that can only be one (a skill's, Improve's, an app's).
   const asPrompt = !mentionActive && !slash && (!!todo || !!skillNow || (!!query && (!!improve || !!startPicks.appName)) || readsAsPrompt(query, attached.length));
@@ -1018,7 +1007,7 @@ export function Quick() {
     >
       {drag.ghost}
       {folded && <QuickFold chip={foldChip} words={foldedWords(text, attached.length)} shortcut={shortcut} />}
-      <div className="ca-quick" role="dialog" aria-label="Codealong" style={{ height: cardHeight(room, tall) }}>
+      <div className="ca-quick" role="dialog" aria-label="Codealong">
         <div className={cx('ca-quick-box', incognito && 'is-incognito ca-dark')}>
           <QuickInput
             input={input}
@@ -1120,7 +1109,7 @@ export function Quick() {
               end={
                 <>
                   {board?.experimental?.voice && <QuickMic talking={talking} talk={talk} talkKeys={talkKeys} setError={setError} />}
-                  {!listen && <StartButton active={active === COMPOSE} ready={startWords.ready} tip={startWords.tip} under={underBotOption} incognito={incognito} onStart={(e) => activate(COMPOSE, e.altKey)} refocus={refocus} />}
+                  {!listen && <StartButton active={active === COMPOSE} ready={startWords.ready} tip={startWords.tip} under={underBotOption} incognito={incognito} onStart={(e) => activate(COMPOSE, e.altKey)} open={picker === 'start'} onToggle={() => togglePicker('start')} onClose={closePicker} onLeave={() => setPicker((p) => (p === 'start' ? null : p))} />}
                 </>
               }
             />
@@ -1151,38 +1140,40 @@ export function Quick() {
               if (e.target === e.currentTarget) scrolledByYou.current = true;
             }}
           >
-            {listen ? (
-              <ListenAsked meeting={calendarMeeting} its={!!itsMeeting} setNotMeeting={setNotMeeting} now={now} ask={listenAsk} set={setListenAsk} />
-            ) : !board || board.loading ? (
-              <>
-                <p className="ca-quick-note">{error ? '' : 'Reading sessions…'}</p>
-                {!error && <Tip place="quick" />}
-              </>
-            ) : (
-              <>
-                {nothingWaits && (
-                  <p className="ca-quick-note">{`Nothing needs you${scope ? ` in ${projectLabel(current)}` : ''}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
-                )}
-                {typing && rows.length === 0 && <p className="ca-quick-note">{noSkillWords({ read: !!listedSkills, repos: repos.length, project: current === ALL_PROJECTS || chatting ? null : current })}</p>}
-                {mentionEmptyNote && <p className="ca-quick-note">{mentionEmptyNote}</p>}
-                <QuickSections
-                  sections={sections}
-                  rows={rowsShown}
-                  scope={scope}
-                  suggestedGroup={suggestedGroup}
-                  count={groupCount}
-                  stale={(g) => (g in stale ? stale[g as keyof typeof stale] : [])}
-                  routing={routing}
-                  asPrompt={asPrompt}
-                  routeProblem={routeProblem}
-                  foundNothing={foundNothing}
-                  archived={{ on: withArchived, found: archivedFound, flip: toggleArchived }}
-                  refocus={refocus}
-                  sendList={sendList}
-                  building={!!textFound?.building}
-                />
-              </>
-            )}
+            <div className="ca-quick-content">
+              {listen ? (
+                <ListenAsked meeting={calendarMeeting} its={!!itsMeeting} setNotMeeting={setNotMeeting} now={now} ask={listenAsk} set={setListenAsk} />
+              ) : !board || board.loading ? (
+                <>
+                  <p className="ca-quick-note">{error ? '' : 'Reading sessions…'}</p>
+                  {!error && <Tip place="quick" />}
+                </>
+              ) : (
+                <>
+                  {nothingWaits && (
+                    <p className="ca-quick-note">{`Nothing needs you${scope ? ` in ${projectLabel(current)}` : ''}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
+                  )}
+                  {typing && rows.length === 0 && <p className="ca-quick-note">{noSkillWords({ read: !!listedSkills, repos: repos.length, project: current === ALL_PROJECTS || chatting ? null : current })}</p>}
+                  {mentionEmptyNote && <p className="ca-quick-note">{mentionEmptyNote}</p>}
+                  <QuickSections
+                    sections={sections}
+                    rows={rowsShown}
+                    scope={scope}
+                    suggestedGroup={suggestedGroup}
+                    count={groupCount}
+                    stale={(g) => (g in stale ? stale[g as keyof typeof stale] : [])}
+                    routing={routing}
+                    asPrompt={asPrompt}
+                    routeProblem={routeProblem}
+                    foundNothing={foundNothing}
+                    archived={{ on: withArchived, found: archivedFound, flip: toggleArchived }}
+                    refocus={refocus}
+                    sendList={sendList}
+                    building={!!textFound?.building}
+                  />
+                </>
+              )}
+            </div>
           </div>
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
         </div>

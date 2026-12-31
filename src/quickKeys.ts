@@ -26,7 +26,7 @@ import { dialogUp } from './ui/focusTrap';
 import { projectForDigit } from './ui/ProjectSwitcher';
 
 /** The panel's menus, by what each picks. */
-export type PickerKind = 'project' | 'device' | 'repo' | 'worktree' | 'agent';
+export type PickerKind = 'project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
 
 /** What the box's keys read and do, as the panel has it. */
 export interface QuickBoxKeys {

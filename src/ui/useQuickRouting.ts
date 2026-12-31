@@ -11,7 +11,6 @@ import { errorText } from '../report';
 import { alreadyOnWords, duplicateOf, routeChoice, routeDone, sameStart, startAgentOf, suggestionWords, toSessionSuggestion, worthRouting, type StartFacts, type Suggestion } from '../route';
 import { onModelWords, ownModels, type ChosenStart, type ModelOption } from '../start';
 import type { Board, DevicesView, Lane, Route, RouteChoice, RouteNote, Session, StartAccount, StartPlace } from '../types';
-import { useTallest } from './useTallest';
 
 /** How long typing has to pause before what's typed goes to Jev. */
 const ROUTE_AFTER_MS = 350;
@@ -160,12 +159,6 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   const duplicate = board ? duplicateOf(route, board, machines) : null;
   const alreadyOn = alreadyOnWords(duplicate, route?.teammate);
 
-  // The Suggested group is there while what's typed goes to Jev, and only grows meanwhile: an
-  // answer with fewer suggestions than the last leaves room where they were, so the rows under it
-  // stay put. It lets go once what's typed no longer goes to Jev. Laid out before where the rows
-  // sit is compared, below.
-  const suggestedGroup = useTallest<HTMLDivElement>();
-
   /** Keeps what you did with what you typed beside what Jev suggested for it, to measure how often
    *  its first suggestion is what you did (routelog.rs). Only for what went to Jev. */
   const noteDone = (did: RouteChoice, via: RouteNote['via']) => {
@@ -217,7 +210,6 @@ export function useQuickRouting(args: QuickRoutingArgs) {
     suggested,
     lastSuggested,
     alreadyOn,
-    suggestedGroup,
     noteDone,
     noteRow,
     describe,

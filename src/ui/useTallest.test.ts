@@ -89,6 +89,19 @@ describe('an element that keeps the tallest it has been', () => {
     expect(next.el.style.minHeight).toBe('32px');
   });
 
+  it('lets go while it’s told to rest, and holds afresh after', () => {
+    const tall = { px: 96 };
+    const { el } = element(tall);
+    const held = mountHook((rest: boolean) => useTallest<HTMLDivElement>(rest), false as boolean);
+    held.current.current = el;
+    held.rerender(false);
+    tall.px = 32;
+    held.rerender(true);
+    expect(el.style.minHeight).toBe('');
+    held.rerender(false);
+    expect(el.style.minHeight).toBe('32px');
+  });
+
   it('does nothing with no element to hold', () => {
     const held = mountHook(() => useTallest<HTMLDivElement>());
     held.rerender();

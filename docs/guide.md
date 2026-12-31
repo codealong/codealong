@@ -4245,8 +4245,9 @@ prompt's first line, which stays over every app while you copy from them. A clic
 panel's shortcut, opens the panel again as you left it, the caret where it was; sending it, Escape
 or the chip's × puts it away, and ↑ brings it back later as any draft. An open that brings a prompt
 of its own (a todo's, one Codealong writes for you) takes the box, what you'd written going to ↑;
-⌘N and New session open it again as it was. The panel keeps one size whatever it lists (smaller only on a screen too short
-for it): the list scrolls within it, and the box's menus open over the list. A click does a row
+⌘N and New session open it again as it was. The panel is as tall as what's in it, up to a height past which the list scrolls (less on a
+screen too short for it), its top edge staying where it is. While you type it only grows, and it takes the size of what it shows once you pause and the
+suggestions are in. The box's menus open over the list, the panel growing to hold one. A click does a row
 only when you moved the pointer onto it: one the list moved under a pointer that stayed put (as
 suggestions and what was said come in) is selected by the click, and a second click does it. The
 project menu (⌘P, or from the foot of the repo menu) narrows everything to one project, which the
