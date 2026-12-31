@@ -64,7 +64,6 @@ import {
   findSessions,
   findTodos,
   FOUND_SESSIONS,
-  inProject,
   MAX_ROWS,
   nextDraft,
   primaryRunningWords,
@@ -75,13 +74,9 @@ import {
   readsAsPrompt,
   readyTodos,
   recallList,
-  pickInProject,
   recentRows,
-  repoChoices,
-  repoKey,
   sendTargets,
   shortcutLabel,
-  startLaneIn,
   startTitle,
   todosStayNote,
   type Machines,
@@ -90,26 +85,15 @@ import {
   type TodoRow,
   withPrompt as historyWith,
 } from '../quick';
-import {
-  agentChipWords,
-  autoGroupIn,
-  autoPick,
-  isAuto,
-  isGroup,
-  onModelWords,
-  ownModels,
-  startChoice,
-  startTitleWords,
-} from '../start';
+import { startTitleWords } from '../start';
 import { opensNothing } from '../newSession';
-import { rankedBy, suggestedChoice, toSessionSuggestion, worthRouting } from '../route';
-import { sessionHomes } from '../lanes';
-import { blockedBy, mergeAttachments, splitAttachments, todoItem, withAttachments } from '../todos';
+import { rankedBy, toSessionSuggestion, worthRouting } from '../route';
+import { startTodosOf } from '../startTodos';
+import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, Board, DevicesView, Lane, StartOptions } from '../types';
 import { DevSetupDialog } from './DevSetupDialog';
-import { REPO } from './pickerOptions';
 import { cx } from './primitives';
-import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
+import { ProjectIcons, ProjectShown } from './ProjectSaid';
 import { useTheme } from './ThemeSwitch';
 import { useGlass } from '../glass';
 import { Tip } from './Tip';
@@ -118,7 +102,7 @@ import { useShowStarted } from './useShowStarted';
 import { asText, flag, readStored, strings, useStored, writeStored } from '../stored';
 import { useLatest } from '../latest';
 import { useViewKeys } from '../mainKeys';
-import { useDefaultRepo, useStartChoice, useStartPicks, type HeldRepo } from '../useStartChoice';
+import { useStartBox, useStartSettings } from '../useStartBox';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
 import { useQuickArchived } from '../useArchivedSessions';
@@ -126,7 +110,6 @@ import { useQuickSize, useSettled } from './useQuickSize';
 import { useTallest } from './useTallest';
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
-import { useRemoteOptions } from '../useRemoteOptions';
 import { ListenAsked, ListenRow, noSkillWords, QuickFold, QuickNotes, TodoStrip } from './QuickBits';
 import { StartButton, startSaid } from './QuickStart';
 import { QuickSections, type RowsShown } from './QuickRows';
@@ -143,7 +126,6 @@ import { useQuickListen } from './useQuickListen';
 import { useQuickMenus } from './useQuickMenus';
 import { useQuickOpen } from './useQuickOpen';
 import { useQuickRouting } from './useQuickRouting';
-import { useQuickSkills } from './useQuickSkills';
 
 const PROJECT_KEY = 'codealong.quick.project';
 const HISTORY_KEY = 'codealong.quick.history';
@@ -171,40 +153,21 @@ export function Quick() {
   const caretKept = useRef(false);
   // Counts opens; each one is answered with the page's height once it's laid out.
   const [opens, setOpens] = useState(0);
-  const heldRepo = useRef<HeldRepo>(null);
   // How tall the window can be on its screen; the card keeps within it (useQuickSize.ts).
   const [room, setRoom] = useState<number | null>(null);
   const [opener, setOpener] = useState<string | null>(null);
-  const [project, setProject] = useState<string>(() => readStored(PROJECT_KEY, asText, ALL_PROJECTS));
+  // What a new session starts on, as the box is set (useStartBox.ts).
+  const settings = useStartSettings(() => readStored(PROJECT_KEY, asText, ALL_PROJECTS));
+  const { project, setProject, laneId, setLaneId, setAdding, addTurn, device, setDevice, asChat, setAsChat, heldRepo, picks: startPicks } = settings;
+  const { setEffort, newWorktree, setNewWorktree, setAgent, setPlace, incognito, setIncognito } = startPicks;
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
-  // The worktree picked or asked for, or a repo picked in the repo menu (`REPO` and its key):
-  // where new work goes in it, which follows the place picked (quick.ts `startLaneIn`).
-  const [laneId, setLaneId] = useState<string | null>(null);
-  // A folder picked in the worktree menu that's being put on the board (newfolder.rs).
-  const [adding, setAdding] = useState<{ name: string; from: string | null; laneId: string | null } | null>(null);
-  const addTurn = useRef(0);
-  const addingNow = adding && laneId === (adding.laneId ?? adding.from) ? adding : null;
-  /** Forgets a folder being added: another project or Mac is picked, where it isn't. */
-  const dropAdding = () => {
-    addTurn.current += 1;
-    setAdding(null);
-  };
-  // The account or Auto, model, effort and place picked for a new session, and whether it gets a
-  // new worktree (useStartChoice.ts).
-  const startPicks = useStartPicks();
-  const { setEffort, newWorktree, setNewWorktree, setAgent, setPlace, incognito, setIncognito } = startPicks;
-  // The Mac a new session starts on, by its short id; null is this one.
-  const [device, setDevice] = useState<string | null>(null);
   const [devices, setDevices] = useState<DevicesView | null>(null);
   // The todos a new session is for: one, or several started together on one prompt.
   const [todoIds, setTodoIds] = useState<string[]>([]);
   // While ↑ shows a draft written over Improve's pictures: the pictures the panel had before it,
   // which walking on brings back, and where it was starting, when it wasn't open for Improve.
   const recalledOver = useRef<{ improve: { shots: Attachment[] } | null; place: { project: string; laneId: string | null; device: string | null; asChat: boolean } | null } | null>(null);
-  // Opened by the chat shortcut: on Codealong's chats, which the repo picker calls General chat,
-  // until another is picked, and the hint names that shortcut.
-  const [asChat, setAsChat] = useState(false);
   const openedToHear = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // Whether a start in the background or in Codealong shows its session as it starts.
@@ -257,7 +220,6 @@ export function Quick() {
   const aim = useRef<Aim | null>(null);
   const scrolledByYou = useRef(false);
   const shownNow = useLatest(shown);
-  const laneIdNow = useLatest(laneId);
   const [caret, setCaret] = useState(0);
 
   // Not out of a menu that opened since: a press on another menu's button closes the one open,
@@ -285,67 +247,13 @@ export function Quick() {
   useGlass(!!board?.glass);
   useKeysShown(board?.showKeys);
 
-  /* ---- Where ---- */
-
-  const projects = useMemo(() => board?.projects ?? [], [board?.projects]);
-  const projectIcons = useMemo(() => projectIconMap(projects), [projects]);
-  const current = project === ALL_PROJECTS || project === CHATS || projects.some((p) => p.name === project) || !board || board.loading ? project : ALL_PROJECTS;
-  const chatting = current === CHATS;
-  const counts = useMemo(() => (board ? projectCounts(board, [...projects.map((p) => p.name), CHATS, ALL_PROJECTS]) : {}), [board, projects]);
-
-  const macs = useMemo(() => (devices?.enabled ? devices.devices : []), [devices]);
-  const deviceNow = device && (!devices || macs.some((d) => d.short === device)) ? device : null;
-  const deviceInfo = macs.find((d) => d.short === deviceNow) ?? null;
-  const { remote, askAgain } = useRemoteOptions(shown, deviceNow);
-  const startOptionsNow = deviceNow ? (remote?.options ?? null) : options;
-
-  const { lanes, chatLane, lanesOn } = useMemo(() => {
-    const all = deviceNow ? (devices?.lanes ?? []).filter((l) => shortOf(l.id) === deviceNow) : (board?.lanes ?? []);
-    const worktrees = all.filter((l) => !l.startsChats);
-    const mine = current === CHATS ? [] : worktrees.filter((l) => inProject(l, current));
-    const isAsked = (l: Lane) => l.id === laneId || `${REPO}${repoKey(l)}` === laneId;
-    const asked = laneId && !mine.some(isAsked) ? worktrees.find(isAsked) : undefined;
-    const extra = asked ? worktrees.filter((l) => repoKey(l) === repoKey(asked)) : [];
-    return { lanes: [...mine, ...extra], chatLane: all.find((l) => l.startsChats) ?? null, lanesOn: all };
-  }, [board?.lanes, devices?.lanes, deviceNow, current, laneId]);
-  const pinnedWorktrees = board?.pinnedWorktrees;
-  const repoList = useMemo(() => repoChoices(lanes, pinnedWorktrees ?? []), [lanes, pinnedWorktrees]);
-  const defaultRepo = useDefaultRepo(repoList, `${deviceNow} ${current}`, heldRepo);
+  /* ---- What it starts ---- */
 
   // Listen-now state is read before skills & routing, which need `listen`; the worktree it
   // starts in is worked out after them, so `listenRowAt` and `listenToIt` are handed `lane`.
   const listenState = useQuickListen(shown, opens, text);
   const { listen, setListen, listenWas, listenHow, setMeetings, setNotMeeting, setAskedMeeting, hearing, calendarMeeting, itsMeeting, listenAsk, setListenAsk, listenProblem } = listenState;
 
-  /* ---- A skill, which picks its repo ---- */
-
-  const { typing, repos, listedSkills, skillNow, slash, skillsListed, beforeSkill, optionsForStart, skillLeftOut, pickSkill } = useQuickSkills({
-    text,
-    textNow,
-    caret,
-    setCaret,
-    setText,
-    input,
-    todoIdsLength: todoIds.length,
-    deviceNow,
-    listen,
-    shown,
-    lanes,
-    laneId,
-    setLaneId,
-    newWorktree,
-    setNewWorktree,
-    options,
-    startOptionsNow,
-    setActiveKey,
-    setError,
-  });
-
-  /* ---- Who ---- */
-
-  const usage = useMemo(() => (deviceNow ? (deviceInfo?.usage ?? []) : (board?.usage ?? [])), [deviceNow, deviceInfo?.usage, board?.usage]);
-  const allLanes = useMemo(() => (deviceNow ? (devices?.lanes ?? []).filter((l) => shortOf(l.id) === deviceNow) : (board?.lanes ?? [])), [deviceNow, devices?.lanes, board?.lanes]);
-  const repoPicked = laneId?.startsWith(REPO) ? repoList.find((r) => `${REPO}${r.key}` === laneId) : undefined;
   const startRef = useRef<(over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip?: boolean) => void>(() => {});
   const improveState = useQuickImprove({
     board,
@@ -360,61 +268,30 @@ export function Quick() {
   });
   const { improve, setImprove, improveNow, setDevAsk, improveFollowed, improveProject, shots, withShots, improveNote, askingDev, askingDevNow, devSource, setUpDev, closeDevAsk, addCodealongProject } = improveState;
 
-  const laneWith = (isolates: string[]) =>
-    lanes.find((l) => l.id === laneId) ??
-    (chatLane && (chatLane.id === laneId || ((asChat || (chatting && !improve)) && !laneId)) ? chatLane : null) ??
-    (improve && !repoPicked ? null : startLaneIn((repoPicked ?? defaultRepo)?.lanes ?? [], false, isolates));
-
-  const {
-    accounts,
-    groups: routingGroups,
-    models,
-    efforts,
-    pick,
-    agents,
-    first,
-    agentNow,
-    autoFor,
-    accountInfo,
-    account,
-    harness,
-    places,
-    placeNow,
-    makesWorktree: harnessMakesWorktree,
-    codealongMakesWorktree,
-    inNewWorktree: newWorktreePicked,
-    isolatesIn,
-    modelNow,
-    startsOn,
-    effortModel,
-    effortNow,
-    effortWord,
-    modelShown,
-    choice,
-    pickAgent: pickAgentLine,
-    pickPlace,
-    stepEffort,
-    pickEffort,
-    effortShown,
-  } = useStartChoice(startPicks, optionsForStart, usage, now, allLanes, laneWith([])?.project ?? null);
-  const lane = laneWith(isolatesIn);
+  const box = useStartBox({
+    settings,
+    board,
+    devices,
+    options,
+    shown,
+    now,
+    improving: !!improve,
+    listen,
+    words: { text, textNow, setText, caret, setCaret, input, todos: todoIds.length },
+    setActiveKey,
+    setError,
+  });
+  const { projects, projectIcons, current, chatting, macs, deviceNow, deviceInfo, startOptionsNow, addingNow, allLanes, lane, repoNow, inNewWorktree, startLane, choiceForAgent, terminalName, onModel, behind } = box;
+  const { typing, repos, listedSkills, skillNow, slash, skillsListed, skillLeftOut, pickSkill, models, account, accountInfo, harness, places, placeNow, harnessMakesWorktree, isolatesIn, modelNow, effortNow } = box;
+  const counts = useMemo(() => (board ? projectCounts(board, [...projects.map((p) => p.name), CHATS, ALL_PROJECTS]) : {}), [board, projects]);
   const listenRow = listenState.listenRowAt(lane);
-  const repoNow = lane && !lane.startsChats ? (repoList.find((r) => r.key === repoKey(lane)) ?? null) : null;
   const startsOnName = deviceInfo?.name ?? (devices?.me.name || 'This machine');
   const startsOnLoad = deviceNow ? deviceInfo?.load : board?.load;
   const calmer = devicesOn && !inSendTo && !listen && !improve && !skillNow && !text.trimStart().startsWith('/') ? calmerMachine({ on: deviceNow, lane }, { name: devices?.me.name || 'This machine', load: board?.load, lanes: board?.lanes ?? [] }, macs, devices?.lanes ?? []) : null;
 
   /** A project picked, kept for the next open unless `keep` is false (the chat shortcut's). */
   const pickProject = (name: string, keep = true) => {
-    if (name !== current) dropAdding();
-    if (name !== current && (name === CHATS || (chatting && lane?.startsChats))) {
-      setLaneId(null);
-      setAsChat(false);
-    } else if (name !== current) {
-      setLaneId(pickInProject(laneId, lane, lanesOn, name, pinnedWorktrees ?? [], REPO));
-      beforeSkill.current = null;
-    }
-    setProject(name);
+    box.toProject(name);
     setActiveKey(null);
     setPicker(null);
     if (keep) writeStored(PROJECT_KEY, asText, name);
@@ -430,37 +307,10 @@ export function Quick() {
   });
   useEffect(() => onQuickChat(() => chatKey.current()), [chatKey]);
 
-  const choiceForAgent = (suggestedAgent: string | undefined, overWorktree: boolean, only: string[] | null = null, at: Lane | null = null) => {
-    const picks = { agent: startPicks.agent, effort: startPicks.effort, place: placeNow, newWorktree: overWorktree };
-    const groupName = autoGroupIn(optionsForStart, at?.project ?? lane?.project);
-    const projectGroup = groupName ? (routingGroups.find((g) => g.name === groupName) ?? null) : null;
-    if (!suggestedAgent) {
-      const there = at && isAuto(choice) ? autoGroupIn(optionsForStart, at.project) : null;
-      if (there === null || there === autoGroupIn(optionsForStart, lane?.project)) return null;
-      const pickThere = autoPick(accounts, usage, now, null, projectGroup, allLanes);
-      return startChoice(accounts, models, efforts, usage, pickThere, agents, first, { ...picks, place: startPicks.place }, () => undefined, routingGroups, now, allLanes);
-    }
-    return suggestedChoice(suggestedAgent, accounts, models, efforts, usage, pick, agents, first, picks, () => undefined, routingGroups, now, allLanes, only, projectGroup);
-  };
-  const inNewWorktree = newWorktreePicked && !lane?.startsChats;
-  const startLane = inNewWorktree && repoNow ? (startLaneIn(repoNow.lanes, true) ?? lane) : lane;
-
   /* ---- What for ---- */
 
-  const forTodos = useMemo(() => (board ? todoIds.flatMap((id) => board.todos.find((t) => t.id === id) ?? []) : []), [board, todoIds]);
-  const todo = forTodos[0] ?? null;
-  const blocked = board ? forTodos.map((t) => ({ t, on: blockedBy(t, board.todos).filter((w) => !todoIds.includes(w.id)) })).filter((b) => b.on.length > 0) : [];
-  const waitsOn = [...new Map(blocked.flatMap((b) => b.on).map((w) => [w.id, w])).values()];
-  const marked = forTodos.filter((t) => t.waiting);
-  const held = useMemo(() => {
-    if (!board) return [];
-    const laneById = new Map(board.lanes.map((l) => [l.id, l]));
-    const homes = sessionHomes(board.lanes);
-    return forTodos.flatMap((t) => {
-      const at = todoItem(t, laneById, homes, new Map()).primary;
-      return at ? [{ todo: t, at }] : [];
-    });
-  }, [board, forTodos]);
+  const forStart = useMemo(() => startTodosOf(board, todoIds), [board, todoIds]);
+  const { forTodos, todo, held } = forStart;
 
   const addAttachments = (kept: Attachment[]) => {
     setAttached((prev) => mergeAttachments(prev, kept));
@@ -528,10 +378,6 @@ export function Quick() {
     const live = sendTargets(board, current, '', [], now, undefined, 'without', 0).count;
     return live + (withArchived ? Math.max(sendTargets(board, current, '', [], now, undefined, 'only', 0).count, quickArchived.sendableExtra) : 0);
   }, [board, current, query, inSendTo, withArchived, now, quickArchived.sendableExtra]);
-
-  const terminalName = places.find((p) => p.place === 'terminal')?.label ?? 'The terminal';
-  const onModel = onModelWords(startsOn, effortWord, ownModels(accountInfo, models));
-  const behind = places.find((p) => p.place === 'background')?.behind ?? false;
 
   // A local app starts in the selected worktree. An alternate start suggestion can't hand off there.
   // Nor is Jev asked who else could take an incognito prompt: nobody can.
@@ -753,19 +599,7 @@ export function Quick() {
 
   const files = attached.length + shots.length;
   const startWords = startSaid(
-    {
-      lane,
-      account,
-      unavailable: accountInfo?.unavailable,
-      place: placeNow,
-      mac: deviceNow ? { name: deviceInfo?.name ?? null, error: remote?.error ?? null } : null,
-      reading: !board || board.loading,
-      newWorktree: inNewWorktree,
-      onModel,
-      prompted,
-      terminal: terminalName,
-      behind,
-    },
+    box.planFor(prompted),
     {
       codexProjects: startOptionsNow?.codexProjects,
       app: barActions.appStart,
@@ -939,14 +773,7 @@ export function Quick() {
   };
 
   const toDevice = (d: string | null, laneTo: string | null = null) => {
-    if (d !== deviceNow) {
-      dropAdding();
-      setDevice(d);
-      setLaneId(laneTo);
-      setAgent(null);
-      setPlace(null);
-      if (d) askAgain(d);
-    }
+    box.toMachine(d, laneTo);
     setPicker(null);
     refocus();
   };
@@ -973,9 +800,7 @@ export function Quick() {
     if (g === 'sendto') return sendList?.count ?? shownCount;
     return shownCount;
   };
-  const activeGroup = isGroup(choice, routingGroups);
   const showChoice = !startPicks.appName && opensNothing(placeNow) ? { on: showOn, onFlip: flipShow } : null;
-  const agentChip = agentChipWords({ auto: isAuto(choice), group: activeGroup?.name ?? null, account, accounts: accounts.length, remote: deviceNow ? { read: !!startOptionsNow, error: remote?.error ?? null } : null, model: modelShown, effortWord });
   const shortcut = shortcutLabel(listen ? board?.listenShortcut : improve ? board?.improveShortcut : asChat ? board?.chatShortcut : board?.quickShortcut);
 
   const page = (
@@ -1020,16 +845,11 @@ export function Quick() {
             onInputKey={onInputKey}
             closeSendTo={closeSendTo}
           />
-          {todo && <TodoStrip todo={todo} forTodos={forTodos} blocked={blocked} waitsOn={waitsOn} held={held} marked={marked} showSession={showSession} unlink={() => setTodoIds([])} />}
+          {todo && <TodoStrip {...forStart} todo={todo} showSession={showSession} unlink={() => setTodoIds([])} />}
           {!inSendTo && (
             <QuickBar
-              board={board}
-              devices={devices}
-              macs={macs}
-              deviceNow={deviceNow}
-              deviceInfo={deviceInfo}
-              current={current}
-              projects={projects}
+              {...box.bar}
+              pickProject={pickProject}
               listen={listen}
               picker={picker}
               setPicker={setPicker}
@@ -1038,55 +858,10 @@ export function Quick() {
               stepsPlace={stepsPlace}
               setStepsPlace={setStepsPlace}
               refocus={refocus}
-              lanes={lanes}
-              allLanes={allLanes}
-              chatLane={chatLane}
-              lane={lane}
-              laneId={laneId}
-              laneIdNow={laneIdNow}
-              setLaneId={setLaneId}
-              repoList={repoList}
-              repoNow={repoNow}
-              pickProject={pickProject}
-              pinnedWorktrees={pinnedWorktrees}
-              adding={adding}
-              addingNow={addingNow}
-              setAdding={setAdding}
-              addTurn={addTurn}
-              dropAdding={dropAdding}
-              setNewWorktree={setNewWorktree}
-              inNewWorktree={inNewWorktree}
-              harnessMakesWorktree={harnessMakesWorktree}
-              codealongMakesWorktree={codealongMakesWorktree}
-              isolatesIn={isolatesIn}
-              accounts={accounts}
-              routingGroups={routingGroups}
-              models={models}
-              efforts={efforts}
-              pick={pick}
-              agents={agents}
-              agentNow={agentNow}
-              autoFor={autoFor}
-              accountInfo={accountInfo}
-              harness={harness}
-              places={places}
-              placeNow={placeNow}
-              effortModel={effortModel}
-              effortShown={effortShown}
-              choice={choice}
-              optionsForStart={optionsForStart}
-              usage={usage}
-              now={now}
-              agentChip={agentChip}
-              pickAgentLine={pickAgentLine}
-              pickPlace={pickPlace}
-              stepEffort={stepEffort}
-              pickEffort={pickEffort}
               {...barActions}
               toDevice={toDevice}
               setError={setError}
                 incognito={incognitoFor(startPicks, deviceInfo, listen)}
-              projectIcons={projectIcons}
               aside={(asPrompt || !!resolvedMention) && active !== COMPOSE}
               endWords={[!!board?.experimental?.voice, incognito, !!showChoice, active === COMPOSE, board?.showKeys, opens].join()}
               end={
