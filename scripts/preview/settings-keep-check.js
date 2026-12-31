@@ -11,7 +11,9 @@
   var on = function () { return q('[role="radio"][aria-checked="true"]', field()).textContent.trim(); };
   var dialog = function () { return q('.ca-keepdlg'); };
   var button = function (label) { return all('button', dialog()).filter(function (b) { return b.textContent.trim() === label; })[0]; };
-  var saved = function () { return calls('keep_conversations').map(function (c) { return c[1]; }).filter(function (a) { return !a.dryRun; }); };
+  // The saves that took: a pick the server turned back, for its days to be shown first, isn't one.
+  var asks = function () { return calls('keep_conversations').map(function (c) { return c[1]; }).filter(function (a) { return a.ask.is === 'save'; }); };
+  var saved = function () { return window.__keptConfig ? asks().slice(-1)[0] : null; };
   var line = function (account) { return all('.ca-keep-plan > div', dialog()).filter(function (d) { return d.querySelector('dt').firstChild.textContent === account; })[0]; };
   until(function () { return q('.ca-side-config'); }, 20000)
     .then(function (gear) { gear.click(); return until(function () { return all('.ca-settings-nav button').filter(function (b) { return b.textContent.trim() === 'Automation'; })[0]; }, 10000); })
@@ -25,12 +27,12 @@
       check('it says what goes of an account', /4,980 conversations, 2\.0 GB; 3 in use or pinned stay/.test(line('codex').textContent), line('codex').textContent);
       check('and whose stay', /Cursor/.test(q('.ca-keep-kept', dialog()).textContent) && !line('cursor'), q('.ca-keep-kept', dialog()).textContent);
       check('the lines fit the dialog', all('.ca-keep-plan > div', dialog()).every(function (d) { return d.scrollWidth <= d.clientWidth; }));
-      check('nothing is saved yet', saved().length === 0);
+      check('nothing is saved yet', !saved());
       button('Cancel').click();
       return until(function () { return !dialog(); }, 5000);
     })
     .then(function () {
-      check('Cancel leaves it as it was', on() === 'Never' && saved().length === 0, on());
+      check('Cancel leaves it as it was', on() === 'Never' && !saved(), on());
       option('After 30 days').click();
       return until(function () { return dialog() && line('codex'); }, 5000);
     })
@@ -39,7 +41,8 @@
       return until(function () { return !dialog() && on() === 'After 30 days'; }, 5000, 'the days saved to show');
     })
     .then(function () {
-      check('Delete saves the days', saved().length === 1 && saved()[0].days === 30, JSON.stringify(saved()));
+      check('Delete saves the days, and says which it showed', saved().days === 30 && saved().ask.shown.codex === 30 && !('cursor' in saved().ask.shown), JSON.stringify(saved()));
+      check('none waits to be shown', !q('.ca-keep-waiting', field()));
       all('button', field()).filter(function (b) { return /^Set by account/.test(b.textContent.trim()); })[0].click();
       return until(function () { return q('.ca-keep-accounts select[aria-label="Delete codex’s old conversations"]'); }, 5000);
     })
@@ -47,14 +50,14 @@
       check('an account goes by everyone’s days until it has its own', select.selectedOptions[0].textContent === 'As above: after 30 days', select.selectedOptions[0].textContent);
       select.value = '90';
       select.dispatchEvent(new Event('change', { bubbles: true }));
-      return until(function () { return saved().length === 2; }, 5000);
+      return until(function () { return saved().daysFor.codex === 90; }, 5000);
     })
     .then(function () {
-      check('longer days for one account save as picked', !dialog() && saved()[1].daysFor.codex === 90 && saved()[1].days === 30, JSON.stringify(saved()[1]));
+      check('longer days for one account save as picked', !dialog() && saved().days === 30, JSON.stringify(saved()));
       return until(function () { return option('Never'); }, 5000);
     })
     .then(function (never) { never.click(); return until(function () { return on() === 'Never'; }, 5000); })
-    .then(function () { check('Never saves as picked', !dialog() && saved().length === 3 && saved()[2].days === 0, JSON.stringify(saved()[2])); })
+    .then(function () { check('Never saves as picked', !dialog() && saved().days === 0, JSON.stringify(saved())); })
     .then(done)
     .catch(stopped);
 })();

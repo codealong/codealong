@@ -7937,15 +7937,17 @@ Codealong's lists go, so nothing goes while it's still listed there; ten years i
 | The Claude app | keeps everything, or by its own `desktopSessionCleanupPeriodDays` | not deleted |
 | Cursor, OpenCode, Antigravity, Aside | as each does | not deleted |
 
-Picking fewer days than now shows what would go, by account, and deletes nothing until you say
-Delete old conversations. Only you can: an agent can't change it through Codealong, and days in
-config.toml shorter than you've agreed to, by hand or by an agent, delete nothing and say so in a
-notice until you choose them in Settings (`retention.json` keeps what you agreed to). It starts
-within the hour, and goes on up to 500 an hour for each account.
+Picking fewer days than you've agreed to shows what would go, by account, and deletes nothing until
+you say Delete old conversations. Only you can: an agent can't change it through Codealong, and days
+in config.toml shorter than you've agreed to, by hand or by an agent, delete nothing and say so in a
+notice. Settings names the accounts they're for, and **Show what would go…** there lets you agree to
+them as they are. What you pick for one account never agrees to days you weren't shown for another
+(`retention.json` keeps what you agreed to). It starts within the hour, and goes on up to 500 an
+hour for each account.
 
 A conversation Codealong would delete stays while its session is running or in your lists and not
-archived, while it's pinned (in Codealong or the Codex app) or snoozed, while it's a bot's or a
-schedule's current one or a Codex automation writes to it, while a copy of it failed to reach your
+archived, while it's pinned (in Codealong or the Codex app) or snoozed, while it's a bot's current
+one, a schedule sends to it or keeps it going, or a Codex automation writes to it, while a copy of it failed to reach your
 transcript archive, and while a subagent of it has worked since. Codex itself keeps one that a fork
 still reads its history from; it's asked again a day later. Claude Code goes by age alone: what
 you've pinned there goes too.

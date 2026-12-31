@@ -1,10 +1,12 @@
 // Settings › Automation › Delete old conversations: how long each account's stay on this machine
 // after they were last active (`[sessions] keep_conversations`, `keep_conversations_for`,
-// retention.rs). Days shorter than an account has now delete for good, so what goes is shown first
-// and saved on your Delete, which is what agrees to it; longer ones, or Never, save as picked.
+// retention.rs). Days shorter than you agreed to for an account delete for good, so what goes is
+// shown first and saved on your Delete, which is what agrees to it; longer ones, or Never, save as
+// picked. The server says which (`keep_conversations`), as config.toml may have days you never
+// agreed to (an agent's, or your own by hand): those wait, with a button here that shows them.
 
 import { useEffect, useState } from 'react';
-import { keepConversations, retentionPlan } from '../../api';
+import { daysNotAgreed, keepConversations, retentionPlan } from '../../api';
 import { sizeWords } from '../../filePreview';
 import { DELETES, HARNESS_WORD } from '../../harness';
 import { errorText } from '../../report';
@@ -33,16 +35,6 @@ export function keepOptions(current: number): { id: number; label: string }[] {
 
 const LISTED = new Intl.ListFormat('en-GB');
 
-const daysOf = (k: Keeps, account: string): number => k.own[account] ?? k.days;
-
-/** Whether `next` would delete, for any of `accounts`, what `now` keeps. */
-export function deletesMore(now: Keeps, next: Keeps, accounts: string[]): boolean {
-  return accounts.some((a) => {
-    const [was, will] = [daysOf(now, a), daysOf(next, a)];
-    return will > 0 && (was === 0 || will < was);
-  });
-}
-
 /** What becomes of one account's conversations, as its line in the dialog says it. */
 export function planWords(p: AccountPlan): string {
   if (p.days == null) return 'Not changed';
@@ -58,19 +50,40 @@ export function KeepConversationsField({ cfg, disabled, onReload }: { cfg: Confi
   const accounts: AccountCfg[] = cfg.accounts ?? [];
   // The rest keep theirs whatever the days (retention.rs `How::Never`).
   const goes = accounts.filter((a) => DELETES.includes(a.harness));
-  const names = goes.map((a) => a.name);
   const [asking, setAsking] = useState<Keeps | null>(null);
+  const [saves, setSaves] = useState(0);
   const [each, setEach] = useState(Object.keys(now.own).length > 0);
   const [error, setError] = useState<string | null>(null);
-  const save = async (next: Keeps) => {
-    await keepConversations(next.days, next.own);
-    setAsking(null);
-    onReload();
+  // The accounts whose days in the file wait for you to be shown what they delete.
+  const [waiting, setWaiting] = useState<string[]>([]);
+  const said = JSON.stringify([now, accounts.map((a) => a.name)]);
+  useEffect(() => {
+    let gone = false;
+    daysNotAgreed(now.days, now.own).then(
+      (w) => !gone && setWaiting(w),
+      (e: unknown) => !gone && setError(errorText(e)),
+    );
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `said` is what `now` and the accounts come to, made again on every render; `saves` counts yours, after which none may wait
+  }, [said, saves]);
+  /** The accounts still to be shown, when nothing was saved. */
+  const save = async (next: Keeps, shown?: Record<string, number>): Promise<string[]> => {
+    const toShow = await keepConversations(next.days, next.own, shown);
+    if (toShow.length === 0) {
+      setAsking(null);
+      setSaves((n) => n + 1);
+      onReload();
+    }
+    return toShow;
   };
   const pick = (next: Keeps) => {
     setError(null);
-    if (deletesMore(now, next, names)) setAsking(next);
-    else save(next).catch((e: unknown) => setError(errorText(e)));
+    save(next).then(
+      (toShow) => toShow.length > 0 && setAsking(next),
+      (e: unknown) => setError(errorText(e)),
+    );
   };
   const pickOwn = (account: string, days: number | null) => {
     const own = { ...now.own };
@@ -87,6 +100,14 @@ export function KeepConversationsField({ cfg, disabled, onReload }: { cfg: Confi
         <small>
           How long a conversation stays on this machine after you or its agent last wrote in it. Then it’s deleted for good, from its agent’s own app or command line too. Never leaves it to each agent: Claude Code deletes a terminal session’s after 30 days, and Codex keeps them. What you’ve pinned or snoozed stays, as does anything running, except in Claude Code, which goes by age alone. Claude Code and Codex accounts, for now: sessions of the Claude app and other agents aren’t deleted, nor are copies in a transcript archive.
         </small>
+        {waiting.length > 0 && (
+          <div className="ca-keep-waiting" role="status">
+            <span>The days config.toml has for {LISTED.format(waiting)} wait for your OK: they delete nothing until you’ve seen what would go.</span>
+            <Button variant="ghost" size="sm" onClick={() => setAsking(now)}>
+              Show what would go…
+            </Button>
+          </div>
+        )}
         {error && <span className="ca-form-error">{error}</span>}
         {each ? (
           <div className="ca-keep-accounts">
@@ -108,12 +129,12 @@ export function KeepConversationsField({ cfg, disabled, onReload }: { cfg: Confi
           </Button>
         )}
       </div>
-      {asking && <KeepDialog next={asking} accounts={accounts} onClose={() => setAsking(null)} onSave={() => save(asking)} />}
+      {asking && <KeepDialog next={asking} accounts={accounts} onClose={() => setAsking(null)} onSave={(shown) => save(asking, shown)} />}
     </fieldset>
   );
 }
 
-function KeepDialog({ next, accounts, onClose, onSave }: { next: Keeps; accounts: AccountCfg[]; onClose: () => void; onSave: () => Promise<void> }) {
+function KeepDialog({ next, accounts, onClose, onSave }: { next: Keeps; accounts: AccountCfg[]; onClose: () => void; onSave: (shown: Record<string, number>) => Promise<string[]> }) {
   const [plan, setPlan] = useState<AccountPlan[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,10 +153,16 @@ function KeepDialog({ next, accounts, onClose, onSave }: { next: Keeps; accounts
     if (!plan) return;
     setBusy(true);
     setError(null);
-    onSave().catch((e: unknown) => {
-      setBusy(false);
-      setError(errorText(e));
-    });
+    const shown = Object.fromEntries(plan.flatMap((p) => (p.how !== 'never' && p.days != null ? [[p.account, p.days]] : [])));
+    onSave(shown)
+      .then((toShow) => {
+        // An account added since the plan was made. Saved, the dialog has closed.
+        if (toShow.length > 0) throw new Error(`Nothing was saved: this doesn’t show ${LISTED.format(toShow)}. Close it and pick the days again.`);
+      })
+      .catch((e: unknown) => {
+        setBusy(false);
+        setError(errorText(e));
+      });
   };
   return (
     <Dialog

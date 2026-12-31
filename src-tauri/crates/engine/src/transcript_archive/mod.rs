@@ -283,11 +283,13 @@ pub fn compute_target_notices(cfg: &Config, store: &Store) -> HashMap<String, St
 }
 
 /// The sessions a copy of which failed to go to some target, and will be tried again.
-pub fn failed_sessions() -> Result<HashSet<String>> {
-    if !Store::default_path().exists() {
+/// `support` is Codealong's folder.
+pub fn failed_sessions(support: &Path) -> Result<HashSet<String>> {
+    let path = Store::path_in(support);
+    if !path.exists() {
         return Ok(HashSet::new());
     }
-    Store::open_default()?.failed_sessions()
+    Store::open(&path)?.failed_sessions()
 }
 
 fn needs_upload(cfg: &Config, lane: &Lane, s: &Session, archive: &ProjectArchiveCfg, dest_key: &str, store: Option<&Store>) -> bool {

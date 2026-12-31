@@ -1009,10 +1009,10 @@ calls! {
         c.engine.save_config(&config).map_err(words)
     }
 
-    /// Keeps conversations that long, by your click in Settings (retention.rs); `dry_run` only says
-    /// what that would delete now, by account.
-    fn keep_conversations(c, days: u32, days_for: BTreeMap<String, u32>, dry_run: bool) -> Result<Vec<crate::retention::AccountPlan>, String> {
-        retention::keep(c, days, days_for, dry_run)
+    /// Keeps conversations that long, by your click in Settings (retention.rs), or says what that
+    /// would delete now.
+    fn keep_conversations(c, days: u32, days_for: BTreeMap<String, u32>, ask: retention::KeepAsk) -> Result<retention::KeepAnswer, String> {
+        retention::keep(c, days, days_for, ask)
     }
 
     /// Takes what a repo's team suggests in its `.codealong/config.toml` on `branch`, writing it

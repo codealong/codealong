@@ -25,3 +25,12 @@
 .ca-keep-plan dt small { margin-left: var(--space-2); font: var(--type-meta); color: var(--ink-3); }
 .ca-keep-plan dd { margin: 0; font: var(--type-body); color: var(--ink-2); text-align: right; }
 .ca-keep-kept { margin: 0; font: var(--type-meta); color: var(--ink-3); }
+.ca-keep-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font: var(--type-body);
+  color: var(--ink);
+}
+.ca-keep-waiting button { flex: none; }

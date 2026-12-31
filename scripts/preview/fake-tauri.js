@@ -1456,17 +1456,25 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'keep_conversations') {
       return fetch('./config.json').then(function (r) { return r.json(); }).then(function (view) {
         var base = window.__keptConfig || view.config;
-        if (!args.dryRun) {
+        var agreed = window.__keepAgreed || (window.__keepAgreed = {});
+        var daysOf = function (a) { return a.name in args.daysFor ? args.daysFor[a.name] : args.days; };
+        var goes = function (a) { return a.harness === 'claude' || a.harness === 'codex'; };
+        if (args.ask.is === 'plan') {
+          return { toShow: [], plan: base.accounts.map(function (a, i) {
+            var days = daysOf(a);
+            var how = a.harness === 'claude' ? 'itself' : a.harness === 'codex' ? 'asked' : 'never';
+            var n = days && how === 'asked' ? 5060 - i * 40 : 0;
+            return { account: a.name, days: days || null, how: how, goes: n, bytes: n * 397000, stays: n ? 3 : 0, problem: null };
+          }) };
+        }
+        var shown = args.ask.shown || {};
+        var toShow = base.accounts.filter(function (a) { var d = daysOf(a); return goes(a) && d > 0 && !(agreed[a.name] <= d) && shown[a.name] !== d; }).map(function (a) { return a.name; });
+        if (args.ask.is === 'save' && !toShow.length) {
+          base.accounts.filter(goes).forEach(function (a) { agreed[a.name] = daysOf(a) || undefined; });
           window.__keepConfig = true;
           window.__keptConfig = Object.assign({}, base, { sessions: Object.assign({}, base.sessions, { keep_conversations: args.days, keep_conversations_for: args.daysFor }) });
-          return [];
         }
-        return base.accounts.map(function (a, i) {
-          var days = a.name in args.daysFor ? args.daysFor[a.name] : args.days;
-          var how = a.harness === 'claude' ? 'itself' : a.harness === 'codex' ? 'asked' : 'never';
-          var goes = days && how === 'asked' ? 5060 - i * 40 : 0;
-          return { account: a.name, days: days || null, how: how, goes: goes, bytes: goes * 397000, stays: goes ? 3 : 0, problem: null };
-        });
+        return { toShow: toShow, plan: [] };
       });
     }
     if (cmd === 'save_config' && window.__keepConfig) {

@@ -4332,6 +4332,14 @@ export type JevUsed = { requests: number, tokens: number, cost: number, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
+export type KeepAnswer = { 
+/**
+ * The accounts whose days delete nothing until you've been shown what they would.
+ */
+toShow: Array<string>, plan: Array<AccountPlan>, };
+
+export type KeepAsk = { "is": "check" } | { "is": "plan" } | { "is": "save", shown: { [key in string]: number }, };
+
 export type KeptMeeting = { folder: string, 
 /**
  * The folder's name: when it was and what it was called.
