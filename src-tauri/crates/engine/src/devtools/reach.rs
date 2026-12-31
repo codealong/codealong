@@ -74,8 +74,9 @@ pub fn reach_of(cfg: &Config, reader: Option<&Reader>, profiles: &[Profile], ope
     }
     let theirs: Vec<&str> = kept.iter().filter_map(|(name, _)| find(name)).map(|p| p.dir.as_str()).collect();
     let named: Vec<&str> = names.iter().filter_map(|n| find(n)).map(|p| p.dir.as_str()).collect();
-    // Any of the rest could be the one another boundary means by a name Chrome doesn't have.
-    let rest = rest && gone.is_none();
+    // Any of the rest could be the one another boundary means by a name Chrome doesn't have; and
+    // with none of its own there, a boundary's new tabs would open among the rest.
+    let rest = rest && gone.is_none() && (names.is_empty() || !named.is_empty());
     let others = profiles.iter().filter(|p| rest && p.browser == Browser::Chrome && !named.contains(&p.dir.as_str()));
     let mut mine: Vec<&Profile> = names.iter().filter_map(|n| find(n)).chain(others).collect();
     mine.retain(|p| !theirs.contains(&p.dir.as_str()));
@@ -83,8 +84,8 @@ pub fn reach_of(cfg: &Config, reader: Option<&Reader>, profiles: &[Profile], ope
     mine.sort_by_key(|p| (!named.contains(&p.dir.as_str()), Some(p.dir.as_str()) != own, !open.contains(&p.dir)));
     let said = mine.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
     let why = match (of, mine.is_empty()) {
-        (Some(b), false) => format!("Sessions in boundary {b} reach only these Chrome profiles: {said}."),
-        (Some(b), true) => format!("Chrome has none of the profiles boundary {b} names for its sessions."),
+        (Some(b), false) => format!("Sessions in boundary {} reach only these Chrome profiles: {said}.", b.name.trim()),
+        (Some(b), true) => format!("Chrome has none of the profiles boundary {} names for its sessions.", b.name.trim()),
         (None, false) => format!("This session reaches only these Chrome profiles: {said}."),
         (None, true) => "No Chrome profile is open to a session outside the boundaries that have them.".into(),
     };
@@ -194,6 +195,11 @@ mod tests {
         // One Chrome doesn't have could be any of the rest.
         c.boundaries[1].chrome_profiles = vec!["Savings".into()];
         assert_eq!(inside(&c).profiles, ["Profile 2"]);
+        // With none of its own there (its one was renamed, say), its new tabs would open in the rest.
+        c.boundaries.pop();
+        c.boundaries[0].chrome_profiles = vec!["Northwind Team".into()];
+        assert!(!inside(&c).all && inside(&c).profiles.is_empty());
+        assert!(inside(&c).why.contains("none of the profiles boundary northwind names"), "{}", inside(&c).why);
     }
 
     #[test]
