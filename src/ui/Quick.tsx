@@ -116,7 +116,7 @@ import { useShowStarted } from './useShowStarted';
 import { asText, flag, readStored, strings, useStored, writeStored } from '../stored';
 import { useLatest } from '../latest';
 import { useViewKeys } from '../mainKeys';
-import { useDefaultRepo, useStartChoice, useStartPicks } from '../useStartChoice';
+import { useDefaultRepo, useStartChoice, useStartPicks, type HeldRepo } from '../useStartChoice';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
 import { useQuickArchived } from '../useArchivedSessions';
@@ -169,6 +169,7 @@ export function Quick() {
   const caretKept = useRef(false);
   // Counts opens; each one is answered with the page's height once it's laid out.
   const [opens, setOpens] = useState(0);
+  const heldRepo = useRef<HeldRepo>(null);
   // How tall the window can be on its screen; the card keeps within it (useQuickSize.ts).
   const [room, setRoom] = useState<number | null>(null);
   const [opener, setOpener] = useState<string | null>(null);
@@ -308,7 +309,7 @@ export function Quick() {
   }, [board?.lanes, devices?.lanes, deviceNow, current, laneId]);
   const pinnedWorktrees = board?.pinnedWorktrees;
   const repoList = useMemo(() => repoChoices(lanes, pinnedWorktrees ?? []), [lanes, pinnedWorktrees]);
-  const defaultRepo = useDefaultRepo(repoList, `${deviceNow} ${current}`, opens, !!text);
+  const defaultRepo = useDefaultRepo(repoList, `${deviceNow} ${current}`, heldRepo);
 
   // Listen-now state is read before skills & routing, which need `listen`; the worktree it
   // starts in is worked out after them, so `listenRowAt` and `listenToIt` are handed `lane`.
@@ -590,6 +591,7 @@ export function Quick() {
     foldChip,
     caretKept,
     openedToHear,
+    heldRepo,
     setOpens,
     setRoom,
     setOpener,
