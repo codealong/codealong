@@ -23,7 +23,9 @@
   var opened, prompted, oneLine;
   var menu = function (letter) {
     key(window, { key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true });
-    return until(function () { return !!q('.ca-quick-box .ca-picker'); }, 3000, '⌘' + letter.toUpperCase() + '’s menu').then(function () { return wait(100); });
+    return until(function () { return !!q('.ca-quick-box .ca-picker'); }, 3000, '⌘' + letter.toUpperCase() + '’s menu').then(function () {
+      return until(function () { return q('.ca-quick-box .ca-picker').getBoundingClientRect().bottom <= card().getBoundingClientRect().bottom; }, 3000, 'the panel making room for ⌘' + letter.toUpperCase() + '’s menu');
+    });
   };
 
   say('quick size check: waiting for the panel');

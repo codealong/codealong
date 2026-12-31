@@ -44,6 +44,14 @@ describe('whether what’s typed has settled', () => {
     expect(settled.current).toBe(false);
     wait(150);
     expect(settled.current).toBe(true);
+    // A letter taken out and put back is typing too, though it's what you'd paused on.
+    typed.text = 'fix th';
+    settled.rerender();
+    typed.text = 'fix the';
+    settled.rerender();
+    expect(settled.current).toBe(false);
+    wait(400);
+    expect(settled.current).toBe(true);
     typed.text = '';
     settled.rerender();
     expect(settled.current).toBe(true);
