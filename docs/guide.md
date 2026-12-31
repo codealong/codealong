@@ -7510,6 +7510,11 @@ the chip's other limits; a chip that shows only that one doesn't name it, and it
 does. How long until a limit resets follows its percentage, with a clock once it's over 70%. Add
 accounts in Settings › Accounts, and turn off one you'd rather not see here.
 
+Click a signed-in account to open the quick panel with that account and its default model
+selected. It opens in the same project and worktree as **Search or prompt…**, with an empty
+box. If you left a draft folded up, ↑ brings it back. The next ordinary open uses the usual
+account selection.
+
 The chips are in the order config.toml lists the accounts. Drag one sideways to put it in another
 place: the others make way as it goes, Escape puts it back, and letting go moves its
 `[[accounts]]` table in config.toml, as written and with the comment right above it. Settings ›
@@ -7585,7 +7590,7 @@ An account that falls short of its level has its chip in amber with a crossed-ou
 on hover, lists what's on and stays up while the pointer is on it: **Turn off training** (or **Fix
 privacy settings** when local settings need changing too) turns off everything Codealong can change
 and reads it back to check, and **Open settings** opens the provider's page for anything only its
-website can change. A click on the chip still opens the Analytics window. Settings › Accounts shows
+website can change. A click on the chip still opens the quick panel. Settings › Accounts shows
 every check per account (including optional stricter checks like Claude telemetry with their
 tradeoffs), lets you change `[privacy] level`, and offers a 1-click **Fix N accounts** button for
 everything Codealong can apply locally or via API. Local config edits preserve comments and
@@ -7697,7 +7702,7 @@ date says so too.
 
 #### What sessions used and cost
 
-*View › Analytics… (⇧⌘U), the button at the foot of the sidebar, or a click on an account's chip*
+*View › Analytics… (⇧⌘U), the button at the foot of the sidebar, or a click on the heartbeat*
 
 The Analytics window says what your sessions used over the last 7, 30 or 90 days or the year, for every
 account or one: what the work would have cost at API prices, what you paid, how many dollars of

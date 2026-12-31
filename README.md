@@ -410,15 +410,16 @@ The Codealong mark shows the most urgent of them all at a glance: red for an err
 you're needed (a review request too), blue for finished work you haven't seen, green while agents
 work, and gray when all is quiet.
 
-Along the window's foot, each account's plan limits. Click one for the Analytics window: what your sessions
-used and what that would have cost at API prices, against what your plans and any extra usage
-actually cost, day by day and by account, model, project and session. An account whose provider
+The bottom bar shows each account's plan limits. Click an account to open the quick panel
+with its default model selected. An account whose provider
 may train its models on what you send (Help improve Claude, ChatGPT's Improve the model for
 everyone, Cursor's Share Data, Antigravity's telemetry) has its chip in amber, and its card on hover
 turns that off; one whose command line is out of date shows a mark, with Update on its card.
 
 The [heartbeat](docs/guide.md#heartbeat) at the lower right beats once per model call. Its dot
 shows how busy your machine is. Hover for machine load and model usage, or click for Analytics.
+It compares what you paid with what your sessions would have cost at API prices, day by day
+and by account, model, project and session.
 
 ### Answer agents without switching apps
 

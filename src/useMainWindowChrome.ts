@@ -23,7 +23,7 @@ import { useZoomReload } from './useZoomReload';
 export function useMainWindowChrome(board: Board | null, toasts: ReturnType<typeof useToasts>) {
   const { setToast, track, report } = toasts;
 
-  // Settings, open at a section; at one account when a usage chip opened it. ⌘, comes back to
+  // Settings, open at a section; at one account from Analytics. ⌘, comes back to
   // the section you left, as macOS settings do (useSettingsAt.ts).
   const { settings, setSettings, openSettings, closeSettings } = useSettingsAt();
   // File › Close idle sessions… (ui/CloseIdleDialog.tsx), Close stale terminals…
@@ -34,8 +34,8 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   // Set up Codealong (ui/SetupDialog.tsx): by itself in the main window on a first run, and from
   // the app menu's Set up Codealong… whenever asked.
   const [setup, setSetup] = useState(false);
-  // View › Analytics… and the usage bar (ui/UsageDialog.tsx), for one account or all of them.
-  const [usageOf, setUsageOf] = useState<{ account: string | null } | null>(null);
+  // View › Analytics…, the sidebar and the heartbeat (ui/UsageDialog.tsx).
+  const [usageOpen, setUsageOpen] = useState(false);
   // Your meetings (ui/Meetings.tsx), opened from the window's bar while voice is on.
   const [meetingsOpen, setMeetingsOpen] = useState(false);
   // The worktree whose preview URL is being set (ui/PreviewBits.tsx), by id.
@@ -70,7 +70,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
       .then((needed) => needed && setSetup(true))
       .catch(() => {});
   }, []);
-  useEffect(() => onUsageMenu(() => setUsageOf({ account: null })), []);
+  useEffect(() => onUsageMenu(() => setUsageOpen(true)), []);
   // Help › Codealong Website opens the website in the browser.
   useEffect(() => onWebsiteMenu(() => void openUrl(WEBSITE).catch((e: unknown) => setToast(errorText(e)))), [setToast]);
   // How something done in the peek a PR's or todo's panel opened went (a send that didn't go,
@@ -143,8 +143,8 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     setCleanUpList,
     setup,
     setSetup,
-    usageOf,
-    setUsageOf,
+    usageOpen,
+    setUsageOpen,
     meetingsOpen,
     setMeetingsOpen,
     previewFor,

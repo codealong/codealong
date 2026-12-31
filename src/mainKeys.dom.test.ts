@@ -109,7 +109,7 @@ function mainWindow(over: Partial<MainKeys<View>> = {}, lists: Lists = {}): Wind
   const keys: MainKeys<View> = {
     view: 'sessions',
     views: VIEWS,
-    settings: null,
+    settings: false,
     previewFor: null,
     renaming: null,
     panelMax: false,
@@ -476,7 +476,7 @@ describe.each(PLATFORMS)('the main window’s keys for getting about, as %s pres
     field('other');
     press(VIEW_CHORDS.prs);
     expect(w.did).toEqual(['view prs']);
-    for (const sheet of [{ settings: {} }, { previewFor: '/r/northwind/app' }, { renaming: KESTREL }]) {
+    for (const sheet of [{ settings: true }, { previewFor: '/r/northwind/app' }, { renaming: KESTREL }]) {
       const under = mainWindow(sheet);
       press(VIEW_CHORDS.todo);
       expect(under.did).toEqual([]);
@@ -642,7 +642,7 @@ describe.each(PLATFORMS)('the main window’s keys for getting about, as %s pres
 
   it('zoom, reload and open Settings from anywhere, under a sheet too; the sidebar and the quick panel from the window', () => {
     setPlatform(platform);
-    const under = mainWindow({ settings: {} });
+    const under = mainWindow({ settings: true });
     for (const chord of ['Cmd+=', 'Cmd+-', 'Cmd+0', 'Cmd+R', 'Cmd+,', 'Ctrl+Cmd+S', 'Cmd+K']) press(chord);
     expect(under.did).toEqual(['zoom in', 'zoom out', 'zoom actual', 'reload', 'open Settings']);
     const w = onSession();

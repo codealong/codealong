@@ -108,8 +108,8 @@ export interface MainKeys<V extends string> {
   view: V;
   /** The views in the order ⌃Tab and v go through them; each has a chord (`VIEW_CHORDS`). */
   views: readonly { id: V }[];
-  /** A sheet that has the keyboard while it's open: Settings, the preview URL's, rename. */
-  settings: object | null;
+  /** A sheet that has the keyboard while it's open: Settings or Analytics, the preview URL's, rename. */
+  settings: boolean;
   previewFor: string | null;
   renaming: string | null;
   /** A session's panel takes the whole window. */
