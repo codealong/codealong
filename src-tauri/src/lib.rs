@@ -141,7 +141,7 @@ impl Floating {
 /// teammate's at `…/<name>?from=<its key>`: kept here once that machine has sent them
 /// (`actions::fetched_image`). Only names Codealong made are read, so nothing outside the
 /// images folder can be.
-fn serve_image( request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+fn serve_image(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder, page: String) {
     let name = request.uri().path().trim_start_matches('/').to_string();
     let from = image_whose(request.uri().query());
     std::thread::spawn(move || {
@@ -153,12 +153,13 @@ fn serve_image( request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSch
             view::call("image_from", serde_json::json!({ "device": device, "path": path })).ok()?;
             attachments::locate(&path).and_then(|p| std::fs::read(p).ok())
         });
-        responder.respond(image_answer(&name, found));
+        responder.respond(image_answer(&name, found, &page));
     });
 }
 
-/// The kept image `name`, as the windows are answered: not found without its bytes.
-fn image_answer(name: &str, found: Option<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+/// The kept image `name`, as the windows, whose pages' origin is `page`, are answered: not found
+/// without its bytes.
+fn image_answer(name: &str, found: Option<Vec<u8>>, page: &str) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{header, Response, StatusCode};
     let response = match found {
         Some(bytes) => Response::builder()
@@ -168,7 +169,7 @@ fn image_answer(name: &str, found: Option<Vec<u8>>) -> tauri::http::Response<Vec
             // An image shows on any page, but as a mask (a project's one-color icon, ProjectSaid.css)
             // only where the answer lets the page's origin read it: the app's own pages, and not
             // what they frame (a dashboard, a page a session made).
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, page_origin())
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, page)
             .body(bytes),
         None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()),
     };
@@ -179,11 +180,13 @@ fn image_answer(name: &str, found: Option<Vec<u8>>) -> tauri::http::Response<Vec
     })
 }
 
-/// The origin of the app's own pages, as Tauri serves them on each system.
-fn page_origin() -> &'static str {
-    match os::current() {
-        os::Os::Windows => "http://tauri.localhost",
-        _ => "tauri://localhost",
+/// The origin of the app's own pages: `dev`, the server `npm run tauri dev` has them from, else as
+/// Tauri serves them on each system.
+fn page_origin(dev: Option<&tauri::Url>) -> String {
+    match (dev, os::current()) {
+        (Some(url), _) => url.origin().ascii_serialization(),
+        (None, os::Os::Windows) => "http://tauri.localhost".into(),
+        (None, _) => "tauri://localhost".into(),
     }
 }
 
@@ -715,7 +718,10 @@ pub fn run() {
             kept::on_window_event(window, event);
             dictation::on_window_event(window, event);
         })
-        .register_asynchronous_uri_scheme_protocol("codealong-image", |_, request, responder| serve_image(request, responder))
+        .register_asynchronous_uri_scheme_protocol("codealong-image", |ctx, request, responder| {
+            let dev = ctx.app_handle().config().build.dev_url.as_ref().filter(|_| tauri::is_dev());
+            serve_image(request, responder, page_origin(dev))
+        })
         .register_asynchronous_uri_scheme_protocol("codealong-file", |_, request, responder| sentfiles::serve(request, responder))
         .register_asynchronous_uri_scheme_protocol("codealong-dash", |_, request, responder| dashpage::serve(request, responder))
         .register_asynchronous_uri_scheme_protocol("codealong-page", |_, request, responder| filepage::serve(request, responder))
@@ -820,11 +826,16 @@ mod tests {
     #[test]
     fn a_kept_image_can_be_a_mask_on_the_apps_own_pages_alone() {
         let origin = |r: &tauri::http::Response<Vec<u8>>| r.headers().get("access-control-allow-origin").map(|v| v.to_str().unwrap().to_string());
-        let image = image_answer("0123456789abcdef.png", Some(vec![1, 2]));
-        assert_eq!((image.status().as_u16(), image.body().as_slice(), origin(&image).as_deref()), (200, &[1, 2][..], Some(page_origin())));
+        let image = image_answer("0123456789abcdef.png", Some(vec![1, 2]), "tauri://localhost");
+        assert_eq!((image.status().as_u16(), image.body().as_slice(), origin(&image).as_deref()), (200, &[1, 2][..], Some("tauri://localhost")));
         assert_eq!(image.headers()["content-type"], "image/png");
-        let gone = image_answer("0123456789abcdef.png", None);
+        let gone = image_answer("0123456789abcdef.png", None, "tauri://localhost");
         assert_eq!((gone.status().as_u16(), origin(&gone)), (404, None));
+        for (on, page) in [(os::Os::MacOs, "tauri://localhost"), (os::Os::Linux, "tauri://localhost"), (os::Os::Windows, "http://tauri.localhost")] {
+            os::as_if(on, || assert_eq!(page_origin(None), page, "{on:?}"));
+        }
+        // From the page's own server while it's being worked on.
+        assert_eq!(page_origin(Some(&"http://localhost:1420/index.html".parse().unwrap())), "http://localhost:1420");
     }
 
     #[test]
