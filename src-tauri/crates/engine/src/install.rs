@@ -368,20 +368,25 @@ pub fn in_a_bundle(exe: &Path) -> bool {
     exe.ends_with("Contents/MacOS/codealong") && exe.ancestors().nth(3).and_then(Path::extension).is_some_and(|e| e == "app")
 }
 
-/// Typing `codealong` with nothing after it, in a terminal or an agent's shell, opens the app as
-/// the Dock does: this copy hands its bundle to macOS with the Dock's environment and leaves, and
-/// the copy macOS opens takes over from any that's running (view.rs `take_over`). Run as the
-/// shell's child, the app had that shell's environment (an agent's session ID, message socket and
-/// token, its editor's variables, a PATH of its own) and passed it to every process it started,
-/// long after the session had ended; everything it ran had that session above it, which the
-/// command took for the session running it (caller.rs `session_above`); and macOS didn't know
-/// it as the app (2026-10-14). `open` hands its own environment to the app it opens, so it gets the
-/// Dock's, and `-n` opens a new copy: macOS takes a copy that quit while processes it started
-/// still ran (lsappinfo: "exited-with-subordinates") for one still open, and a plain `open` only
-/// brings that forward. relaunch.sh opens the app this way too. The exit code to leave with once
-/// it's handed over; None opens the app here: as macOS opened it, as the copy before it restarts
-/// it for an update (Tauri's restart runs this binary), as the copy it was handed to, or as a
-/// binary outside a bundle (cargo run, tauri dev), which has no app to open.
+/// Typing `codealong` with nothing after it, in a terminal or an agent's shell — or launching the
+/// bundle with macOS's `open` from one — opens the app as the Dock does: this copy hands its
+/// bundle to macOS with the Dock's environment and leaves, and the copy macOS opens takes over
+/// from any that's running (view.rs `take_over`). Run as the shell's child, the app had that
+/// shell's environment (an agent's session ID, message socket and token, its editor's variables, a
+/// PATH of its own) and passed it to every process it started, long after the session had ended;
+/// everything it ran had that session above it, which the command took for the session running it
+/// (caller.rs `session_above`); and macOS didn't know it as the app (2026-10-14). Launched via
+/// `/usr/bin/open` from an agent's shell, LaunchServices *does* know it (`opened_by_macos`), yet
+/// `open` still forwarded that shell's environment (e.g. `CODEX_THREAD_ID`,
+/// `CODEX_SANDBOX_NETWORK_DISABLED`), so the server took Codealong's own window for that live
+/// agent session and refused project sharing and other user-only calls (`caller_session_for_pid`,
+/// 2026-12-30). `open` hands its own environment to the app it opens, so it gets the Dock's, and
+/// `-n` opens a new copy: macOS takes a copy that quit while processes it started still ran
+/// (lsappinfo: "exited-with-subordinates") for one still open, and a plain `open` only brings that
+/// forward. relaunch.sh opens the app this way too. The exit code to leave with once it's handed
+/// over; None opens the app here: as macOS opened it cleanly, as the copy before it restarts it
+/// for an update (Tauri's restart runs this binary), as the copy it was handed to, or as a binary
+/// outside a bundle (cargo run, tauri dev), which has no app to open.
 pub fn open_as_the_dock_does() -> Option<i32> {
     // The copy it's handed to opens here whatever else it finds, so however the rest misreads a
     // launch, the app is never handed on from copy to copy. Taken out of the environment, so
@@ -394,15 +399,19 @@ pub fn open_as_the_dock_does() -> Option<i32> {
     if !in_a_bundle(&exe) {
         return None;
     }
-    let pid = std::process::id();
-    // LaunchServices knows the copy it opened from its first moment, before it has said it's
-    // running, and nothing else: not one a shell started, nor one started in the background whose
-    // starter quit, which launchd adopts with whatever environment it had (checked 2026-10-14).
-    let by_macos = crate::os::app_info::opened_by_macos(pid);
-    let (ppid, me) = crate::procs::parent_and_name(pid)?;
-    let parent = crate::procs::parent_and_name(ppid).map(|(_, name)| (ppid, name));
-    if !opened_by_hand(by_macos, parent.as_ref().map(|(pid, name)| (*pid, name.as_str())), &me) {
-        return None;
+    let current_env: std::collections::HashMap<String, String> =
+        std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+    if !inherited_session_env(&current_env) {
+        let pid = std::process::id();
+        // LaunchServices knows the copy it opened from its first moment, before it has said it's
+        // running, and nothing else: not one a shell started, nor one started in the background whose
+        // starter quit, which launchd adopts with whatever environment it had (checked 2026-10-14).
+        let by_macos = crate::os::app_info::opened_by_macos(pid);
+        let (ppid, me) = crate::procs::parent_and_name(pid)?;
+        let parent = crate::procs::parent_and_name(ppid).map(|(_, name)| (ppid, name));
+        if !needs_dock_open(by_macos, parent.as_ref().map(|(pid, name)| (*pid, name.as_str())), &me, false) {
+            return None;
+        }
     }
     let bundle = exe.ancestors().nth(3)?;
     let env = dock_environment(|name| std::env::var(name).ok(), &crate::launch::login_shell(), crate::os::dirs::user_temp_dir().as_deref(), launchd_ssh_agent().as_deref());
@@ -428,12 +437,22 @@ pub fn open_as_the_dock_does() -> Option<i32> {
 /// Set for the copy `open_as_the_dock_does` hands the app to.
 const HANDED_OVER: &str = "CODEALONG_HANDED_OVER";
 
-/// Whether a copy was opened by hand: not by macOS (`by_macos`), nor by the copy before it, which
-/// is its parent while it quits after restarting it for an update, from its parent's pid and name
+/// Whether this copy inherited any coding-agent, terminal-multiplexer or Codealong session
+/// environment variable (other than `CARRIED_SESSION_ENV` and `HANDED_OVER`). When `/usr/bin/open`
+/// is invoked from an agent's shell, macOS marks the launched app as `opened_by_macos` while
+/// copying the caller's environment straight into it.
+fn inherited_session_env(env: &std::collections::HashMap<String, String>) -> bool {
+    env.keys().any(|name| name != HANDED_OVER && crate::util::is_session_env(name)) || !crate::harness::started_under(env).is_empty()
+}
+
+/// Whether this copy must hand the bundle over to macOS with the Dock's clean environment:
+/// whenever it inherited session env (even if LaunchServices opened it via `/usr/bin/open`), or
+/// when it was opened by hand — not by macOS (`by_macos`), nor by the copy before it, which is
+/// its parent while it quits after restarting it for an update, from its parent's pid and name
 /// (None once it's gone) and its own name. A copy an update restarted after the one before it
 /// has gone is launchd's, and is handed to macOS as one started in the background is.
-fn opened_by_hand(by_macos: bool, parent: Option<(u32, &str)>, me: &str) -> bool {
-    !by_macos && !parent.is_some_and(|(pid, name)| pid != 1 && name == me)
+fn needs_dock_open(by_macos: bool, parent: Option<(u32, &str)>, me: &str, inherited: bool) -> bool {
+    inherited || (!by_macos && !parent.is_some_and(|(pid, name)| pid != 1 && name == me))
 }
 
 /// The environment the Dock gives an app, for one opened in its place: the opener's home, user,
@@ -1030,14 +1049,51 @@ mod tests {
 
     #[test]
     fn an_app_opened_by_hand_is_opened_by_macos_with_the_docks_environment() {
-        assert!(opened_by_hand(false, Some((4321, "zsh")), "codealong"));
-        assert!(opened_by_hand(false, Some((4321, "bash")), "codealong"), "relaunch.sh");
-        assert!(!opened_by_hand(true, Some((1, "launchd")), "codealong"), "macOS opened it");
-        assert!(!opened_by_hand(false, Some((4321, "codealong")), "codealong"), "the copy before it restarts it for an update");
+        assert!(needs_dock_open(false, Some((4321, "zsh")), "codealong", false));
+        assert!(needs_dock_open(false, Some((4321, "bash")), "codealong", false), "relaunch.sh");
+        assert!(!needs_dock_open(true, Some((1, "launchd")), "codealong", false), "macOS opened it cleanly");
+        assert!(needs_dock_open(true, Some((1, "launchd")), "codealong", true), "`/usr/bin/open` from an agent shell");
+        assert!(!needs_dock_open(false, Some((4321, "codealong")), "codealong", false), "the copy before it restarts it for an update");
+        assert!(needs_dock_open(false, Some((4321, "codealong")), "codealong", true), "update restart with leaked session env");
         // Started in the background (`codealong &`, or detached in a session of its own) by a
         // process that quit before it looked, whatever environment it kept.
-        assert!(opened_by_hand(false, Some((1, "launchd")), "codealong"));
-        assert!(opened_by_hand(false, None, "codealong"));
+        assert!(needs_dock_open(false, Some((1, "launchd")), "codealong", false));
+        assert!(needs_dock_open(false, None, "codealong", false));
+
+        let env_map = |pairs: &[(&str, &str)]| -> std::collections::HashMap<String, String> {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        let dock_clean = env_map(&[
+            ("HOME", "/Users/me"),
+            ("USER", "me"),
+            ("LOGNAME", "me"),
+            ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
+            ("SHELL", "/bin/zsh"),
+            ("TMPDIR", "/var/folders/x/T/"),
+            ("SSH_AUTH_SOCK", "/private/tmp/launchd/Listeners"),
+            ("XPC_SERVICE_NAME", "application.app.codealong.desktop.dev.1"),
+            ("CODEALONG_DEVICE_KEY", "ab12"),
+            ("CODEALONG_UPDATE_URL", "https://example.test/updates"),
+            (HANDED_OVER, "1"),
+        ]);
+        assert!(!inherited_session_env(&dock_clean), "clean Dock env and carried vars must not trigger re-open");
+        for var in [
+            "CODEX_THREAD_ID",
+            "CODEX_SESSION_ID",
+            "CODEX_SANDBOX_NETWORK_DISABLED",
+            "CLAUDE_CODE_SESSION_ID",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "TMUX",
+            crate::start::SESSION_VAR,
+        ] {
+            assert!(inherited_session_env(&env_map(&[("HOME", "/Users/me"), (var, "v")])), "{var} must trigger re-open");
+        }
+        // Pin every harness's `session_var()` so a new harness cannot slip past `inherited_session_env`.
+        for a in crate::harness::all() {
+            if let Some(var) = a.session_var() {
+                assert!(inherited_session_env(&env_map(&[(var, "session-1")])), "{:?}'s {var} must trigger re-open", a.harness());
+            }
+        }
 
         let shell: std::collections::HashMap<&str, &str> = [
             ("HOME", "/Users/me"),
@@ -1046,6 +1102,7 @@ mod tests {
             ("TMPDIR", "/private/tmp/claude-501/"),
             ("SSH_AUTH_SOCK", "/Users/me/.agent.sock"),
             ("CLAUDE_CODE_SESSION_ID", "8a983773"),
+            ("CODEX_THREAD_ID", "01a2c999-3415-7163-a028-432ba93052f3"),
             ("CODEALONG_SESSION", "claude:claude:8a983773"),
             ("CODEALONG_DEVICE_KEY", "ab12"),
         ]
@@ -1059,7 +1116,7 @@ mod tests {
         assert_eq!(env["TMPDIR"], "/var/folders/x/T/");
         assert_eq!(env["SSH_AUTH_SOCK"], "/private/tmp/launchd/Listeners");
         assert_eq!(env["CODEALONG_DEVICE_KEY"], "ab12");
-        assert!(!env.contains_key("CLAUDE_CODE_SESSION_ID") && !env.contains_key("CODEALONG_SESSION"), "{env:?}");
+        assert!(!env.contains_key("CLAUDE_CODE_SESSION_ID") && !env.contains_key("CODEX_THREAD_ID") && !env.contains_key("CODEALONG_SESSION"), "{env:?}");
         assert!(!env.contains_key("LOGNAME"), "only what the opener has");
         if crate::os::NATIVE == crate::os::Os::MacOs {
             let temp = crate::os::dirs::user_temp_dir();
