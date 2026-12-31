@@ -11,7 +11,7 @@ import { findIn } from '../find';
 import { tildePath } from '../format';
 import { repoOnMachine } from '../machineLoad';
 import { keysIn } from '../platform';
-import { GENERAL_CHAT, folderChoices, folderStart, projectLabel, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
+import { ALL_PROJECTS, CHATS, GENERAL_CHAT, folderStart, inProject, projectLabel, repoChoices, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { errorText } from '../report';
 import { REUSE_STATE } from '../reusable';
@@ -21,8 +21,8 @@ import { useFolderLook } from '../useFolderLook';
 import { AgentFoot, levelFoot } from './AgentMenu';
 import { IncognitoToggle } from './IncognitoBits';
 import { ProjectIcon } from './ProjectSaid';
-import { Picker, filterWords, matches, type PickerSection } from './Picker';
-import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, projectMenu, repoOption, repoSections, worktreeMenu } from './pickerOptions';
+import { Picker, type PickerSection } from './Picker';
+import { HERE, NEW_WORKTREE, REPO, addsTo, folderMenu, machineMenu, newWorktreeOption, projectMenu, repoMenu, worktreeMenu } from './pickerOptions';
 import { cx, Icon, Kbd } from './primitives';
 import { agentMenuSections, placeIcon } from './StartControls';
 
@@ -59,6 +59,8 @@ export interface QuickBarProps {
   setLaneId: (id: string | null) => void;
   repoList: RepoChoice[];
   repoNow: RepoChoice | null;
+  /** Has the panel list another project, for this open alone unless `keep`. */
+  pickProject: (name: string, keep?: boolean) => void;
   pinnedWorktrees: string[] | undefined;
   adding: { name: string; from: string | null; laneId: string | null } | null;
   addingNow: { name: string; from: string | null; laneId: string | null } | null;
@@ -125,16 +127,48 @@ function useOneLine(words: string): RefObject<HTMLDivElement | null> {
   return bar;
 }
 
-/** Under the repo menu: the project whose repos and sessions the panel lists, and the way to
- *  another, by its own menu. */
-function ProjectFoot({ current, onPick }: { current: string; onPick: () => void }) {
+/** The project whose sessions and repos the panel lists, as a button that picks another in its own
+ *  menu (`ProjectMenu`). */
+function ProjectButton({ current, icons, open = false, onPick }: { current: string; icons: ReadonlyMap<string, IconSource>; open?: boolean; onPick: () => void }) {
+  const icon = current === ALL_PROJECTS ? <Icon name="stack" size={14} /> : current === CHATS ? <Icon name="message-circle" size={14} /> : <ProjectIcon src={icons.get(current)} size={14} fallback />;
+  return (
+    <button type="button" className="ca-quick-chip" data-picker-trigger title={keysIn(`${current === ALL_PROJECTS ? 'Lists what’s in every project' : `Lists only what’s in ${projectLabel(current)}`}\nProject (⌘P)`)} aria-haspopup="dialog" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
+      {icon}
+      <span>{projectLabel(current)}</span>
+      <Icon name="chevron-down" size={11} />
+    </button>
+  );
+}
+
+/** At the head of the list, whatever it lists: the project it keeps to, and while that's one of
+ *  them the way back to all of them, since a list narrowed without a way out in sight left people
+ *  looking for it (asked 2026-12-30). */
+export function ListScope({ current, icons, open, onPick, onAll }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void }) {
+  return (
+    <div className="ca-quick-scope">
+      <ProjectButton current={current} icons={icons} open={open} onPick={onPick} />
+      {current !== ALL_PROJECTS && (
+        <button type="button" className="ca-quick-tool ca-quick-scope-all" aria-label="Show all projects" title={keysIn('Show all projects (⌥⌘0)')} onMouseDown={(e) => e.preventDefault()} onClick={onAll}>
+          <Icon name="x" size={13} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Under the repo menu: the project whose repos it lists first, and the ways to another and to all
+ *  of them. */
+function ProjectFoot({ current, icons, onPick, onAll }: { current: string; icons: ReadonlyMap<string, IconSource>; onPick: () => void; onAll: () => void }) {
   return (
     <div className="ca-picker-foot-row">
       <span className="ca-picker-foot-label">Project</span>
-      <button type="button" className="ca-linkbtn" data-picker-trigger title={keysIn('Another project’s sessions and repos (⌘P)')} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
-        {projectLabel(current)}
-      </button>
+      <ProjectButton current={current} icons={icons} onPick={onPick} />
       <Kbd keys={['⌘', 'P']} />
+      {current !== ALL_PROJECTS && (
+        <button type="button" className="ca-linkbtn ca-quick-foot-all" onMouseDown={(e) => e.preventDefault()} onClick={onAll}>
+          Show all projects
+        </button>
+      )}
     </div>
   );
 }
@@ -179,10 +213,11 @@ function AgentMore({ chip, place }: { chip: QuickBarProps['agentChip']; place: Q
   );
 }
 
-/** The projects, over the box rather than from a chip of its own (⌘P, or the repo menu's foot): what
- *  the panel lists, and the repos a session can start in. */
+/** The projects (⌘P, the button at the head of the list, or the repo menu's foot): what the panel
+ *  lists, and the repos a session can start in. It's over the
+ *  list, which would cut it off, under the button. */
 export function ProjectMenu({ projects, counts, chatShortcut, current, onPick, onClose }: { projects: ProjectSummary[]; counts: Record<string, { needs: number; unread: number }>; chatShortcut: string | null | undefined; current: string; onPick: (name: string) => void; onClose: () => void }) {
-  return <Picker sections={projectMenu(projects, counts, chatShortcut)} value={current} placeholder="Project" onPick={onPick} onClose={onClose} />;
+  return <Picker sections={projectMenu(projects, counts, chatShortcut)} value={current} placeholder="Project" trigger=".ca-quick-scope" onPick={onPick} onClose={onClose} />;
 }
 
 export function QuickBar(props: QuickBarProps) {
@@ -211,6 +246,7 @@ export function QuickBar(props: QuickBarProps) {
     setLaneId,
     repoList,
     repoNow,
+    pickProject,
     pinnedWorktrees,
     adding,
     addingNow,
@@ -273,21 +309,15 @@ export function QuickBar(props: QuickBarProps) {
     const l = startLaneIn(repoLanes, false, isolatesIn);
     return l ? `${worktreeName(l)}${l.origin !== 'main' && l.reuse ? `, ${REUSE_STATE[l.reuse].toLowerCase()}` : ''}` : '';
   };
-  // A worktree's name or branch typed where it names no repo lists the worktrees it names, so
-  // one you know by name is a pick away from here too.
-  const typedWords = filterWords(folderTyped);
-  const namesRepo = typedWords.length === 0 || repoList.some((r) => matches(repoOption(r, ''), typedWords));
+  // The other projects' repos are a pick away too, so a repo needn't be looked for project by project.
+  const { otherRepos, worktrees } = useMemo(() => {
+    const own = new Set(repoList.map((r) => r.key));
+    const others = allLanes.filter((l) => !l.startsChats && !own.has(repoKey(l)));
+    return { otherRepos: repoChoices(others, pinnedWorktrees ?? []), worktrees: [...lanes, ...others] };
+  }, [allLanes, lanes, repoList, pinnedWorktrees]);
   const repoMenuSections: PickerSection[] = typingFolder
-    ? looked
-      ? [{ key: 'folder', options: folderOptions(folderChoices(looked, current, projects.map((p) => p.name)), folderTyped, board?.lanes ?? []) }]
-      : []
-    : [
-        // First, so a long list of repos doesn't hide them: a chat in no project, and a folder
-        // the list doesn't have.
-        { key: 'elsewhere', options: [...(chatLane ? [chatOption(chatLane.id)] : []), ...(deviceNow ? [] : [anotherFolderOption(folderStart(board?.lanes ?? []))])] },
-        ...repoSections(repoList, (r) => startsInRepo(r.lanes)),
-        ...(namesRepo ? [] : [{ key: 'worktrees', head: 'Worktrees', options: lanes.map(namedWorktreeOption) }]),
-      ];
+    ? folderMenu(looked, current, projects, folderTyped, board?.lanes ?? [])
+    : repoMenu({ typed: folderTyped, chat: chatLane, folderStart: deviceNow ? null : folderStart(board?.lanes ?? []), repos: repoList, elsewhere: otherRepos, worktrees, current, startsIn: (r) => startsInRepo(r.lanes) });
   const repoValue = lane ? (lane.startsChats ? lane.id : `${REPO}${repoKey(lane)}`) : null;
 
   // The worktree menu: the repo's, its main checkout first, then where new work starts, the ones
@@ -297,9 +327,16 @@ export function QuickBar(props: QuickBarProps) {
     ? worktreeMenu(inRepo, inRepo.from && !listen && !appStart?.selected ? newWorktreeOption(newWorktreeDetail(harnessMakesWorktree, placeNow, harness, worktreeName(inRepo.from), codealongMakesWorktree), newWorktreeTitle(harnessMakesWorktree, placeNow, harness, codealongMakesWorktree), !harnessMakesWorktree) : null)
     : [];
 
+  /** Has the panel list the project of a repo or worktree picked in another than it lists: what else
+   *  could take a prompt is then that project's. The next open lists the one it did. */
+  const goTo = (project: string | undefined) => {
+    if (project && !inProject({ project }, current)) pickProject(project, false);
+  };
+
   /** A worktree picked, or a folder typed in the repo menu: added to the project its row says,
    *  then picked once the board has it. */
   const pickWorktree = (id: string) => {
+    goTo(worktrees.find((l) => l.id === id)?.project);
     setPicker(null);
     refocus();
     const turn = ++addTurn.current;
@@ -336,7 +373,7 @@ export function QuickBar(props: QuickBarProps) {
    *  later (`lane`; New worktree, while it's on, is made from the repo's checkout for it as the
    *  session starts). */
   const pickRepo = (id: string) => {
-    const r = id.startsWith(REPO) ? repoList.find((x) => x.key === id.slice(REPO.length)) : undefined;
+    const r = id.startsWith(REPO) ? [...repoList, ...otherRepos].find((x) => x.key === id.slice(REPO.length)) : undefined;
     if (!r) {
       // A chat, a worktree named by what's typed, or a folder to add: just there, a worktree
       // picked by name being where it starts.
@@ -347,6 +384,7 @@ export function QuickBar(props: QuickBarProps) {
     setPicker(null);
     refocus();
     dropAdding();
+    goTo(r.project);
     setLaneId(id);
   };
 
@@ -446,7 +484,7 @@ export function QuickBar(props: QuickBarProps) {
           onPick={pickRepo}
           onFilter={setFolderTyped}
           onClose={closePicker}
-          foot={<ProjectFoot current={current} onPick={() => setPicker('project')} />}
+          foot={<ProjectFoot current={current} icons={projectIcons} onPick={() => setPicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
         />
       </FootChip>
       {treeSaid && lane && (

@@ -44,12 +44,12 @@
     })
     .then(function () {
       check('a press on its own button closes it', all('.ca-picker').length === 0, all('.ca-picker').length + ' open');
-      check('nothing says a project while all of them are listed', !q('.ca-quick-scope'));
+      check('the list says it’s in all projects, with no way back to them', quickBox.project() === 'All projects' && !q('.ca-quick-scope-all'), quickBox.project());
       worktree().click();
-      return until(function () { return !!q('.ca-picker-foot .ca-linkbtn'); }, 3000, 'the project at the repo menu’s foot');
+      return until(function () { return !!q('.ca-picker-foot .ca-quick-chip'); }, 3000, 'the project at the repo menu’s foot');
     })
     .then(function () {
-      var foot = q('.ca-picker-foot .ca-linkbtn');
+      var foot = q('.ca-picker-foot .ca-quick-chip');
       check('the repo menu’s foot says the project', foot.textContent === 'All projects', foot.textContent);
       press(foot);
       foot.click();
@@ -62,14 +62,29 @@
       return until(function () { return quickBox.project() === name; }, 3000, 'the list saying it’s in ' + name);
     })
     .then(function () {
-      var scope = q('.ca-quick-scope');
-      if (!scope) { note('nothing listed in that project to say it over'); return null; }
+      var scope = q('.ca-quick-scope .ca-quick-chip');
       press(scope);
       scope.click();
       return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the list').then(function () {
-        key(window, { key: 'Escape' });
-        return wait(100);
+        var menu = q('.ca-picker').getBoundingClientRect();
+        var chip = scope.getBoundingClientRect();
+        var card = q('.ca-quick').getBoundingClientRect();
+        check('it opens under the button, in the card', menu.top >= chip.bottom && menu.top - chip.bottom < 16 && menu.right <= card.right && menu.bottom <= card.bottom, JSON.stringify([menu.top - chip.bottom, card.right - menu.right, card.bottom - menu.bottom]));
+        press(scope);
+        scope.click();
+        return wait(150);
       });
+    })
+    .then(function () {
+      check('a press on the button again closes it', !q('.ca-picker'));
+      var head = q('.ca-quick-glabel');
+      var row = head && head.parentElement.querySelector('.ca-quick-row');
+      if (row) check('the first row has its whole width', row.getBoundingClientRect().right > q('.ca-quick-scope').getBoundingClientRect().right - 1, row.getBoundingClientRect().right + ' / ' + q('.ca-quick-scope').getBoundingClientRect().right);
+      q('.ca-quick-scope-all').click();
+      return wait(150);
+    })
+    .then(function () {
+      check('its × goes back to all projects', quickBox.project() === 'All projects', quickBox.project());
     })
     .then(function () {
       type(input(), new Array(20).join('A long prompt, with the steps that show what goes wrong.\n'));

@@ -91,20 +91,21 @@ export interface QuickSize {
   caretKept: MutableRefObject<boolean>;
 }
 
-/** The menu open in the box, if one is. */
-const menuIn = (box: HTMLElement | null | undefined) => box?.querySelector<HTMLElement>('.ca-picker, .ca-quick-startmenu') ?? null;
+/** The menu open in the panel, if one is: from the box, or the projects' from the list's head. */
+const menuIn = (card: HTMLElement | null | undefined) => card?.querySelector<HTMLElement>('.ca-picker, .ca-quick-startmenu') ?? null;
 
 /** Makes room for the menu that's open over the card, if one is, and says how far down it reaches:
- *  it's as tall as what's left under the box at the card's tallest (`--quick-menu-room`, Quick.css),
- *  and one whose button is too far along for its width is moved back to the box's edge
+ *  it's as tall as what's left under the box, or from the list's top, at the card's tallest
+ *  (`--quick-menu-room`, Quick.css), and one whose button is too far along for its width is moved back to the box's edge
  *  (`--quick-menu-shift`). A dialog over the panel has all of the card. */
-function menuReach(card: HTMLElement, box: HTMLElement, most: number): number {
+function menuReach(card: HTMLElement, most: number): number {
   if (card.querySelector(':scope > .ca-scrim')) return most;
-  const menu = menuIn(box);
-  if (!menu) return 0;
+  const menu = menuIn(card);
+  const box = menu?.closest<HTMLElement>('.ca-quick-box, .ca-quick-list');
+  if (!menu || !box) return 0;
   const top = card.getBoundingClientRect().top;
   const at = box.getBoundingClientRect();
-  box.style.setProperty('--quick-menu-room', `${Math.round(top + most - at.bottom)}px`);
+  box.style.setProperty('--quick-menu-room', `${Math.round(top + most - (box.classList.contains('ca-quick-box') ? at.bottom : at.top))}px`);
   box.style.setProperty('--quick-menu-shift', '0px');
   const past = menu.getBoundingClientRect().right - at.right;
   if (past > 0) box.style.setProperty('--quick-menu-shift', `${-Math.ceil(past)}px`);
@@ -138,14 +139,13 @@ export function useQuickSize({ list, scroller, input, boxText, asking, menu, ope
   const openAt = useRef(0);
   const fit = () => {
     const card = list.current?.closest<HTMLElement>('.ca-quick');
-    const box = input.current?.closest<HTMLElement>('.ca-quick-box');
     const el = scroller.current;
-    if (!card || !box || !el || !up) return;
+    if (!card || !el || !up) return;
     const most = cardHeight(room, listen ? LISTEN_HEIGHT : HEIGHT);
     const fresh = openAt.current !== opens;
     openAt.current = opens;
     // Listening, its menus have the room there is, and it stays the height it is.
-    const reach = menuReach(card, box, most);
+    const reach = menuReach(card, most);
     now.current = listen ? most : fitHeight({ content: contentHeight(card, el), menu: reach, now: now.current, settled: settled || fresh, most });
     card.style.height = `${now.current}px`;
     // A scrollbar, where macOS shows one, narrows the rows while the list scrolls; Listen now's row
@@ -185,10 +185,10 @@ export function useQuickSize({ list, scroller, input, boxText, asking, menu, ope
     follow();
   });
   useLayoutEffect(() => {
-    const open = menu ? menuIn(input.current?.closest<HTMLElement>('.ca-quick-box')) : null;
+    const open = menu ? menuIn(list.current?.closest<HTMLElement>('.ca-quick')) : null;
     if (!open) return;
     const grown = new ResizeObserver(() => again.current());
     grown.observe(open);
     return () => grown.disconnect();
-  }, [menu, input, again]);
+  }, [menu, list, again]);
 }

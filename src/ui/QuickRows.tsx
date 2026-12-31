@@ -9,7 +9,7 @@ import { dueWords } from '../due';
 import { scopeWords } from '../orchestrators';
 import { keysIn } from '../platform';
 import { prPills } from '../prStatus';
-import { GROUP_WORD, projectLabel, statusTime, type RowGroup, type TodoRow } from '../quick';
+import { GROUP_WORD, statusTime, type RowGroup, type TodoRow } from '../quick';
 import { queueWants } from '../queueView';
 import { botRowWhy, type BotRow } from '../quickBots';
 import type { Row, RowSection, SendToRow, SuggestRow } from '../quickRows';
@@ -169,17 +169,10 @@ function SuggestedStandIn({ last: lastSuggested, describe, now, routing, routePr
   );
 }
 
-/** The project the list is narrowed to, and the way to another (⌘P). */
-export interface Scope {
-  project: string;
-  onPick: () => void;
-}
-
-/** A group's heading: its name, how many there are of it when that's more than are listed, the
- *  project the list keeps to on the first one (`scope`), and for sessions the box that lists
- *  archived ones too. `working`: the next answer is being worked out while the last one's
+/** A group's heading: its name, how many there are of it when that's more than are listed, and for
+ *  sessions the box that lists archived ones too. `working`: the next answer is being worked out while the last one's
  *  suggestions stand in. */
-function GroupLabel({ s, count, working, scope, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; scope: Scope | null; withArchived: boolean; archivedFound: number; onArchived: () => void }) {
+function GroupLabel({ s, count, working, withArchived, archivedFound, onArchived }: { s: RowSection; count: number; working: boolean; withArchived: boolean; archivedFound: number; onArchived: () => void }) {
   return (
     <div className={`ca-quick-glabel is-${s.group}`}>
       {GROUP_WORD[s.group]}
@@ -191,11 +184,6 @@ function GroupLabel({ s, count, working, scope, withArchived, archivedFound, onA
             </span>
           )
         : count > s.rows.length && <span>{count}</span>}
-      {scope && (
-        <button type="button" data-picker-trigger className="ca-quick-scope" title={keysIn(`Lists only what’s in ${projectLabel(scope.project)}\nProject (⌘P)`)} onMouseDown={(e) => e.preventDefault()} onClick={scope.onPick}>
-          in {projectLabel(scope.project)}
-        </button>
-      )}
       {(s.group === 'found' || s.group === 'sendto') && (
         <label
           className="ca-check ca-quick-archived"
@@ -512,8 +500,6 @@ function GroupNotes({ s, foundNothing, archivedFound, withArchived, sendList, bu
 interface Sections {
   sections: RowSection[];
   rows: RowsShown;
-  /** The project it lists, when that isn't all of them. */
-  scope: Scope | null;
   /** Who else a prompt could go to only grows while it goes to Jev (useTallest.ts). */
   suggestedGroup: RefObject<HTMLDivElement | null>;
   /** How many there are of a group, of which so many are listed. */
@@ -533,8 +519,8 @@ interface Sections {
 
 /** The list's groups, each under its heading, with what stands in for the suggestions that haven't
  *  come and the notes under it. */
-export function QuickSections({ sections, rows, scope, suggestedGroup, count, stale, routing, asPrompt, routeProblem, foundNothing, archived, refocus, sendList, building }: Sections) {
-  return sections.map((s, i) => {
+export function QuickSections({ sections, rows, suggestedGroup, count, stale, routing, asPrompt, routeProblem, foundNothing, archived, refocus, sendList, building }: Sections) {
+  return sections.map((s) => {
     const last = stale(s.group);
     const suggests = s.group === 'suggested';
     // The project's default bot is there before Jev answers, so nothing need stand in with it.
@@ -544,7 +530,6 @@ export function QuickSections({ sections, rows, scope, suggestedGroup, count, st
         <GroupLabel
           s={s}
           count={count(s.group, s.rows.length)}
-          scope={i === 0 ? scope : null}
           working={routing && (last.length > 0 || (suggests && asPrompt))}
           withArchived={archived.on}
           archivedFound={archived.found}

@@ -339,8 +339,8 @@
     does: function () { var b = q('.ca-quick-start'); return b ? b.title : ''; },
     said: function () { var p = q('.ca-quick-said'); return p ? p.textContent : ''; },
     project: function () {
-      var at = q('.ca-quick-scope') || all('.ca-quick-note').filter(function (n) { return /^Nothing needs you in /.test(n.textContent); })[0];
-      return at ? at.textContent.replace(/^(Nothing needs you )?in /, '').replace(/( · \d+ working)?\.$/, '') : 'All projects';
+      var at = q('.ca-quick-scope');
+      return at ? at.textContent : '';
     },
     place: function () { var c = q('.ca-quick-agent .ca-quick-chip'); var m = c && /, in (.+)\n/.exec(c.title); return m ? m[1] : ''; },
   };

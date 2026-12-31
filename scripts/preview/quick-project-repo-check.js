@@ -1,6 +1,6 @@
 // Checks that picking another project in the quick panel (⌘P) moves where it starts into that
 // project (quick.ts `repoForProject`, Quick.tsx `pickProject`): a repo picked under All projects
-// gives way to the new project's first repo, ⌘T then lists that project's repos alone, and going
+// gives way to the new project's first repo, ⌘T then lists that project's repos and folds the others' away, and going
 // back to All projects, which has every repo, leaves the repo picked where it is. And a project
 // picked while a skill has moved the start to its repo counts as a pick since: what the skill
 // replaced, a repo of another project, doesn't come back once the skill's gone from the input.
@@ -81,8 +81,8 @@
       return opened();
     })
     .then(function () {
-      var repos = titles().filter(function (t) { return t !== 'General chat' && t !== 'Another folder…'; });
-      check('⌘T lists ' + to + '’s repos alone', repos.length > 0 && repos.every(function (t) { return reposOf[to].indexOf(t) >= 0; }), repos.join(' | '));
+      var repos = titles().filter(function (t) { return t !== 'General chat' && t !== 'Another folder…' && !/in your other projects$/.test(t); });
+      check('⌘T lists ' + to + '’s repos, the others’ folded away', repos.length > 0 && repos.every(function (t) { return reposOf[to].indexOf(t) >= 0; }), repos.join(' | '));
       press('t');
       return closed();
     })
