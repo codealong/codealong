@@ -65,8 +65,8 @@
         key(window, { key: 'Enter', metaKey: true });
         return until(function () { return calls('show_main').length > shows; }, 3000, account.name + ': ⌘⏎ with nothing typed didn’t ask the main window for a new session').then(function () {
           var asked = calls('show_main').pop()[1].reveal || {};
-          var spec = (asked.draft || {}).spec || {};
-          check(account.name + ': ⌘⏎ with nothing typed opens a new session in the main window', asked.kind === 'new' && spec.account === account.name && spec.place === 'background' && spec.prompt === '', JSON.stringify(asked).slice(0, 300));
+          var ask = asked.ask || {};
+          check(account.name + ': ⌘⏎ with nothing typed opens a new session in the main window', asked.kind === 'new' && !asked.sent && (ask.agent || '').split('|')[0] === account.name && ask.place === 'background' && !ask.prompt, JSON.stringify(asked).slice(0, 300));
           check(account.name + ': and starts nothing', calls('start_from_quick').length === starts, String(calls('start_from_quick').length - starts));
         });
       })
