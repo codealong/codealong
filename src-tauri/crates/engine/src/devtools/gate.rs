@@ -207,14 +207,18 @@ impl Gate {
         vec![self.ask(Own::DefaultFor(v), "Target.getBrowserContexts", json!({}), None)]
     }
 
-    /// `create`, with Chrome's `default` context: there when it's the session's, and the one it
-    /// named if it named one; else through Chrome's command line, in the profile it named or the
+    /// `create`, with Chrome's `default` context: there when it's the one the session named, or it
+    /// named none and its new tabs open there (`Reach::opens_in`); else through Chrome's command line, in the profile it named or the
     /// session's first.
     fn create_in(&mut self, mut v: Value, default: &str, now: Instant) -> Vec<Out> {
         let id = v.get("id").and_then(Value::as_i64).unwrap_or_default();
         let session = v.get("sessionId").and_then(Value::as_str).map(str::to_string);
         let named = v.pointer("/params/browserContextId").and_then(Value::as_str).map(str::to_string);
-        if self.sees(default) && named.as_deref().is_none_or(|n| n == default) {
+        let there = match named.as_deref() {
+            Some(n) => n == default,
+            None => self.known.get(default).is_some_and(|dir| self.reach.opens_in(dir)),
+        };
+        if self.sees(default) && there {
             v["params"]["browserContextId"] = default.into();
             return vec![Out::Chrome(v.to_string())];
         }

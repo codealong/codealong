@@ -4793,6 +4793,7 @@ decisions = "jev"
 # emblems = ""  # "", a drawing account in this boundary, "emoji", or "none"
 # session_link = false  # alerts on your phone may link to its sessions
 # chrome_profiles = ["Work"]  # Chrome profiles its sessions alone reach
+# other_chrome_profiles = false  # true: its sessions reach the other profiles too
 # share_teams = ["Acme"]  # projects whose teams may receive its shared content
 ```
 
@@ -4920,8 +4921,8 @@ decisions = "jev"
   choice.
 - **Chrome profiles.** `chrome_profiles` names the Chrome profiles that are the boundary's: through
   Chrome DevTools (*Which Chrome profiles sessions reach*) its sessions reach only those, and no
-  session outside it does. Set it in config.toml: Settings › Boundaries keeps the line but has no
-  control for it.
+  session outside it does. With `other_chrome_profiles = true` its sessions reach the others too.
+  Set them in config.toml: Settings › Boundaries keeps the lines but has no control for them.
 - **What it doesn't do.** It holds the ways Codealong hands one session another's words: the
   `codealong` command as a session runs it, what Codealong sends sessions by itself, and Jev. It
   isn't the operating system's: an agent that can read another account's folder on disk reads its
@@ -6789,6 +6790,7 @@ them:
 name = "authorized"
 accounts = ["claude-work", "codex-work"]
 chrome_profiles = ["Work"]        # this boundary's own
+# other_chrome_profiles = true    # its sessions reach the other profiles too
 
 [browser]
 devtools_mcp = true
@@ -6801,9 +6803,14 @@ chrome_profiles = ["Personal"]    # optional: the only ones every other session 
   session outside any boundary does. A profile belongs to at most one boundary.
 - `[browser] chrome_profiles` are the only ones every other session reaches. Without it, they reach
   every profile no boundary has.
+- `other_chrome_profiles = true` on a boundary holds its profiles without holding its sessions to
+  them: they reach every profile but another boundary's, whatever `[browser] chrome_profiles` says,
+  and sessions outside still never reach the boundary's own. Their new tabs open in the boundary's
+  own profiles, where its sign-ins are, though you used another last.
 - Profiles are named as Chrome's profile picker shows them, or by the account signed in or the
   folder. A name Chrome doesn't have (you renamed the profile, say) closes: while a boundary names
-  one, sessions outside it reach no profile at all, and `codealong config check` warns of it.
+  one, sessions outside it reach no profile at all (another boundary's reach only that boundary's
+  own), and `codealong config check` warns of it.
 
 A profile that isn't a session's is left out whole: its tabs aren't listed, can't be picked, read,
 clicked or closed, and its cookies can't be asked for. An incognito window is hidden from every
@@ -6816,7 +6823,7 @@ does. Start a Codex session in Codealong or a terminal when it needs the boundar
 within half a minute in one already connected this way.
 
 Chrome opens a debugger's new tab only in the profile whose window you used last. When that isn't
-one of the session's, Codealong opens the tab through Chrome's own command line, in the account's
+one the session's tabs open in, Codealong opens the tab through Chrome's own command line, in the account's
 Chrome profile when it's one of them, else one with a window open, which can bring Chrome forward.
 For the same reason a tab can show for a moment, once a profile each time Chrome has started, while
 Codealong finds out which tabs are that profile's.

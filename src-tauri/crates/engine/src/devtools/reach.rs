@@ -26,6 +26,10 @@ pub struct Reach {
     /// Their folders (`Default`, `Profile 12`), the one a new tab opens in first.
     #[serde(default)]
     pub profiles: Vec<String>,
+    /// The ones its new tabs open in, where not every one it reaches will do: its boundary's own,
+    /// with the sign-ins its work needs, however lately you used another. Empty, any.
+    #[serde(default)]
+    pub tabs: Vec<String>,
     /// Why there are no others, for the session.
     #[serde(default)]
     pub why: String,
@@ -35,30 +39,48 @@ impl Reach {
     pub fn has(&self, dir: &str) -> bool {
         self.all || self.profiles.iter().any(|p| p == dir)
     }
+
+    /// Whether a new tab may open in the profile whose folder is `dir`.
+    pub fn opens_in(&self, dir: &str) -> bool {
+        self.has(dir) && (self.tabs.is_empty() || self.tabs.iter().any(|p| p == dir))
+    }
+
+    /// Whether it's what `other` is, in whichever order: a window of yours opened or closed
+    /// changes that alone.
+    pub fn same_as(&self, other: &Reach) -> bool {
+        let sorted = |dirs: &[String]| {
+            let mut dirs = dirs.to_vec();
+            dirs.sort();
+            dirs
+        };
+        self.all == other.all && sorted(&self.profiles) == sorted(&other.profiles) && sorted(&self.tabs) == sorted(&other.tabs)
+    }
 }
 
 /// What `reader` reaches of `profiles` by `cfg`. `open` are the folders Chrome has a window of,
 /// which a new tab goes to before one it would open a window for.
 pub fn reach_of(cfg: &Config, reader: Option<&Reader>, profiles: &[Profile], open: &[String]) -> Reach {
-    let chrome: Vec<&Profile> = profiles.iter().filter(|p| p.browser == Browser::Chrome).collect();
-    let (names, of) = match boundary::chrome_rule(cfg, reader) {
+    let (names, of, rest) = match boundary::chrome_rule(cfg, reader) {
         ChromeRule::Any => return Reach { all: true, ..Reach::default() },
-        ChromeRule::Only { names, of } => (Some(names), of),
-        ChromeRule::Rest => (None, None),
+        ChromeRule::Only { names, of } => (names, of, false),
+        ChromeRule::OwnAndRest { names, of } => (names, Some(of), true),
+        ChromeRule::Rest => (&[][..], None, true),
     };
     let find = |name: &str| chrome::find(profiles, name).filter(|p| p.browser == Browser::Chrome);
     let kept = boundary::chrome_kept(cfg, of);
-    if let Some((name, by)) = kept.iter().find(|(name, _)| of.is_none() && find(name).is_none()) {
+    let gone = kept.iter().find(|(name, _)| find(name).is_none());
+    if let (None, Some((name, by))) = (of, gone) {
         return Reach { why: format!("Boundary {by} keeps Chrome's {name} profile to itself, and Chrome has none of that name, so none is open to a session outside it until config.toml names it as Chrome does."), ..Reach::default() };
     }
     let theirs: Vec<&str> = kept.iter().filter_map(|(name, _)| find(name)).map(|p| p.dir.as_str()).collect();
-    let mut mine: Vec<&Profile> = match names {
-        Some(names) => names.iter().filter_map(|n| find(n)).collect(),
-        None => chrome,
-    };
+    let named: Vec<&str> = names.iter().filter_map(|n| find(n)).map(|p| p.dir.as_str()).collect();
+    // Any of the rest could be the one another boundary means by a name Chrome doesn't have.
+    let rest = rest && gone.is_none();
+    let others = profiles.iter().filter(|p| rest && p.browser == Browser::Chrome && !named.contains(&p.dir.as_str()));
+    let mut mine: Vec<&Profile> = names.iter().filter_map(|n| find(n)).chain(others).collect();
     mine.retain(|p| !theirs.contains(&p.dir.as_str()));
     let own = reader.and_then(|r| cfg.accounts.iter().find(|a| a.name == r.account)).and_then(|a| a.chrome_profile.as_deref()).and_then(find).map(|p| p.dir.as_str());
-    mine.sort_by_key(|p| (Some(p.dir.as_str()) != own, !open.contains(&p.dir)));
+    mine.sort_by_key(|p| (!named.contains(&p.dir.as_str()), Some(p.dir.as_str()) != own, !open.contains(&p.dir)));
     let said = mine.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
     let why = match (of, mine.is_empty()) {
         (Some(b), false) => format!("Sessions in boundary {b} reach only these Chrome profiles: {said}."),
@@ -66,7 +88,9 @@ pub fn reach_of(cfg: &Config, reader: Option<&Reader>, profiles: &[Profile], ope
         (None, false) => format!("This session reaches only these Chrome profiles: {said}."),
         (None, true) => "No Chrome profile is open to a session outside the boundaries that have them.".into(),
     };
-    Reach { all: false, profiles: mine.iter().map(|p| p.dir.clone()).collect(), why }
+    let dirs: Vec<String> = mine.iter().map(|p| p.dir.clone()).collect();
+    let tabs = if rest { dirs.iter().filter(|d| named.contains(&d.as_str())).cloned().collect() } else { Vec::new() };
+    Reach { all: false, profiles: dirs, tabs, why }
 }
 
 /// What `config check` says of the profiles settings name that Chrome doesn't have, the ones a
@@ -145,6 +169,40 @@ mod tests {
         }
         let none = Config { boundaries: vec![], ..cfg() };
         assert!(reach_of(&none, None, &profiles(), &[]).all, "with no rule, every profile");
+    }
+
+    /// A boundary can hold its profiles without holding its sessions to them.
+    #[test]
+    fn a_boundarys_sessions_can_reach_the_rest_too() {
+        let mut c = cfg();
+        c.boundaries[0].other_chrome_profiles = true;
+        c.accounts[1].chrome_profile = Some("Banking".into());
+        let inside = |c: &Config| reach_of(c, reads("kestrel-team", true).as_ref(), &profiles(), &["Default".into()]);
+        // Its own first, and alone for new tabs, whatever window is open or the account is set to.
+        assert_eq!((inside(&c).profiles, inside(&c).tabs), (vec!["Profile 2".to_string(), "Profile 3".into(), "Default".into()], vec!["Profile 2".to_string()]));
+        assert!(inside(&c).opens_in("Profile 2") && !inside(&c).opens_in("Default"));
+        // Nobody outside gets the boundary's for it, and their new tabs open anywhere they reach.
+        for outside in [reads("kestrel", true), reads("kestrel-team", false), None] {
+            let reach = reach_of(&c, outside.as_ref(), &profiles(), &[]);
+            assert_eq!(reach.profiles.iter().filter(|p| *p == "Profile 2").count(), 0);
+            assert!(reach.opens_in("Default") && !reach.opens_in("Profile 2"));
+        }
+        // Everyone else's list isn't its, but another boundary's profiles stay that one's.
+        c.browser.chrome_profiles = vec!["Personal".into()];
+        c.boundaries.push(BoundaryCfg { name: "atlas".into(), accounts: vec!["kestrel".into()], chrome_profiles: vec!["Banking".into()], require_commercial: false, ..BoundaryCfg::default() });
+        assert_eq!(inside(&c).profiles, ["Profile 2", "Default"]);
+        // One Chrome doesn't have could be any of the rest.
+        c.boundaries[1].chrome_profiles = vec!["Savings".into()];
+        assert_eq!(inside(&c).profiles, ["Profile 2"]);
+    }
+
+    #[test]
+    fn a_reach_is_the_same_in_another_order_and_not_with_other_new_tabs() {
+        let reach = |profiles: &[&str], tabs: &[&str]| Reach { profiles: profiles.iter().map(|p| p.to_string()).collect(), tabs: tabs.iter().map(|p| p.to_string()).collect(), ..Reach::default() };
+        assert!(reach(&["Default", "Profile 2"], &[]).same_as(&reach(&["Profile 2", "Default"], &[])));
+        assert!(!reach(&["Default", "Profile 2"], &[]).same_as(&reach(&["Default"], &[])));
+        assert!(!reach(&["Default", "Profile 2"], &["Default"]).same_as(&reach(&["Default", "Profile 2"], &["Profile 2"])));
+        assert!(!reach(&[], &[]).same_as(&Reach { all: true, ..Reach::default() }));
     }
 
     #[test]

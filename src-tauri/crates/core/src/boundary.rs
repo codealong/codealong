@@ -35,7 +35,8 @@
 //! - Whether an alert on your phone may link to one of its sessions (`session_link`), which gives
 //!   the paging service that session's key: off unless it says so (`may_link`).
 //! - Which of Chrome's profiles are its own (`chrome_profiles`): through `codealong browser mcp`,
-//!   its sessions reach those alone, and no session outside it does (`chrome_rule`, which
+//!   its sessions reach those alone, or every one no other boundary has with
+//!   `other_chrome_profiles`, and no session outside it does (`chrome_rule`, which
 //!   devtools/gate.rs holds a connection to).
 //!
 //! It holds Codealong's own ways between sessions, not the operating system's: an agent that can
@@ -320,6 +321,8 @@ pub enum ChromeRule<'a> {
     Any,
     /// These alone, which are boundary `of`'s, or `[browser] chrome_profiles`' with none.
     Only { names: &'a [String], of: Option<&'a str> },
+    /// These, which are boundary `of`'s, and every one no other boundary has.
+    OwnAndRest { names: &'a [String], of: &'a str },
     /// All but the ones boundaries have.
     Rest,
 }
@@ -331,14 +334,15 @@ pub fn chrome_ruled(cfg: &Config) -> bool {
 }
 
 /// The profiles `reader` may reach: its boundary's own, where it has some and `reader` qualifies
-/// for it; else `[browser] chrome_profiles`; else every one no boundary has. One nobody could be
+/// for it, with the rest where it says so (`other_chrome_profiles`); else `[browser] chrome_profiles`; else every one no boundary has. One nobody could be
 /// found for (`None`) is a session outside every boundary, unlike in `may_read`: an agent asks.
 pub fn chrome_rule<'a>(cfg: &'a Config, reader: Option<&Reader>) -> ChromeRule<'a> {
     if !chrome_ruled(cfg) {
         return ChromeRule::Any;
     }
     let own = reader.and_then(|r| group_of(cfg, &r.account).filter(|b| in_boundary(b, &r.account, r.qualifies)));
-    match own.filter(|b| !b.chrome_profiles.is_empty()) {
+    match own.filter(|b| b.other_chrome_profiles || !b.chrome_profiles.is_empty()) {
+        Some(b) if b.other_chrome_profiles => ChromeRule::OwnAndRest { names: &b.chrome_profiles, of: b.name.trim() },
         Some(b) => ChromeRule::Only { names: &b.chrome_profiles, of: Some(b.name.trim()) },
         None if !cfg.browser.chrome_profiles.is_empty() => ChromeRule::Only { names: &cfg.browser.chrome_profiles, of: None },
         None => ChromeRule::Rest,
@@ -809,6 +813,20 @@ mod tests {
         c.boundaries.push(BoundaryCfg { name: "home".into(), accounts: vec!["claude".into()], require_commercial: false, ..BoundaryCfg::default() });
         for outside in ["claude", "codex"] {
             assert_eq!(chrome_rule(&c, Some(&reader(outside, true))), ChromeRule::Only { names: &["Personal".to_string()], of: None });
+        }
+    }
+
+    #[test]
+    fn a_boundary_can_leave_its_sessions_the_other_chrome_profiles_too() {
+        let mut c = cfg();
+        c.boundaries[0].other_chrome_profiles = true;
+        assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::Any, "nothing names a profile");
+        c.boundaries[0].chrome_profiles = vec!["Work".into()];
+        c.browser.chrome_profiles = vec!["Personal".into()];
+        assert_eq!(chrome_rule(&c, Some(&reader("claude-work", true))), ChromeRule::OwnAndRest { names: &["Work".to_string()], of: "authorized" });
+        // It gives the sessions outside nothing.
+        for outside in [Some(reader("claude-work", false)), Some(reader("claude", true)), None] {
+            assert_eq!(chrome_rule(&c, outside.as_ref()), ChromeRule::Only { names: &["Personal".to_string()], of: None }, "{outside:?}");
         }
     }
 

@@ -2314,11 +2314,17 @@ session_link?: boolean,
 /**
  * Chrome's profiles that are this boundary's, by the name its profile picker shows, the
  * account signed in or the folder: through `codealong browser mcp`, its sessions reach these
- * alone, and a session outside it never does. Empty, it has none of its own, and its sessions
- * reach what a session outside any boundary does (boundary.rs `chrome_rule`). In config.toml
- * only: Settings keeps it but has no control for it.
+ * alone (`other_chrome_profiles` says otherwise), and a session outside it never does. Empty,
+ * it has none of its own, and its sessions reach what a session outside any boundary does
+ * (boundary.rs `chrome_rule`). In config.toml only: Settings keeps it but has no control for it.
  */
 chrome_profiles?: Array<string>, 
+/**
+ * Its sessions reach every other of Chrome's profiles too, but for the ones another boundary
+ * has; a new tab of theirs still opens in one of `chrome_profiles`. In config.toml only, as
+ * that is.
+ */
+other_chrome_profiles?: boolean, 
 /**
  * Projects whose teams may receive this boundary's shared dashboard sections, agent PR
  * questions, and shared bot team memory (empty by default: stays inside the boundary).

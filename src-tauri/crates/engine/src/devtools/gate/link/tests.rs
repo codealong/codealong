@@ -185,14 +185,27 @@ fn a_real_chrome_shows_a_session_its_own_profile_alone() {
     std::thread::sleep(Duration::from_secs(5));
     let chrome = crate::procs::sockets_on(address(&data).unwrap().split(['/', ':']).nth(4).unwrap().parse().unwrap()).into_iter().find(|s| s.listening).unwrap().pid;
     let outcome = std::panic::catch_unwind(|| {
+        let session = |reach: Reach, calls: &[(&str, Value)]| {
+            let link = Link::listen(Outside { reach: Box::new(move || reach.clone()), open: Box::new(opener.clone()), data: data.clone(), kept: data.join("contexts.json") }).unwrap();
+            let said = drive(link.endpoint(), calls);
+            println!("{said:#?}\ntrouble: {:?}", link.take_trouble());
+            said
+        };
+        let only = |dir: &str| Reach { profiles: vec![dir.to_string()], ..Reach::default() };
+        let opening = |url: &str| [("list_pages", json!({})), ("new_page", json!({ "url": url })), ("list_pages", json!({}))];
         for (dir, mine, other) in [("Default", "home tab", "work tab"), ("Profile 2", "work tab", "home tab")] {
-            let open = opener.clone();
-            let reach = Reach { profiles: vec![dir.to_string()], ..Reach::default() };
-            let link = Link::listen(Outside { reach: Box::new(move || reach.clone()), open: Box::new(open), data: data.clone(), kept: data.join("contexts.json") }).unwrap();
-            let said = drive(link.endpoint(), &[("list_pages", json!({})), ("new_page", json!({ "url": "https://example.com/" })), ("list_pages", json!({}))]);
-            println!("{dir}: {said:#?}\ntrouble: {:?}", link.take_trouble());
+            let said = session(only(dir), &opening("https://example.com/"));
             assert!(said[0].contains(mine) && !said.iter().any(|s| s.contains(other)), "{dir}");
             assert!(said[2].contains("https://example.com/") && said[2].contains(mine), "{dir}");
+        }
+        // One that reaches both has its new tab in the profile they open in, whichever was used last.
+        for (last, tabs, url) in [("Default", "Profile 2", "https://example.org/"), ("Profile 2", "Default", "https://example.net/")] {
+            opener(last, &titled("used last")).unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+            let said = session(Reach { profiles: vec![tabs.into(), last.into()], tabs: vec![tabs.into()], ..Reach::default() }, &opening(url));
+            assert!(said[0].contains("home tab") && said[0].contains("work tab") && said[2].contains(url), "{tabs}");
+            assert!(session(only(tabs), &[("list_pages", json!({}))])[0].contains(url), "{tabs}");
+            assert!(!session(only(last), &[("list_pages", json!({}))])[0].contains(url), "{last}");
         }
     });
     let _ = std::process::Command::new("kill").arg(chrome.to_string()).status();

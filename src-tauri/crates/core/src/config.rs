@@ -559,12 +559,18 @@ pub struct BoundaryCfg {
     pub session_link: bool,
     /// Chrome's profiles that are this boundary's, by the name its profile picker shows, the
     /// account signed in or the folder: through `codealong browser mcp`, its sessions reach these
-    /// alone, and a session outside it never does. Empty, it has none of its own, and its sessions
-    /// reach what a session outside any boundary does (boundary.rs `chrome_rule`). In config.toml
-    /// only: Settings keeps it but has no control for it.
+    /// alone (`other_chrome_profiles` says otherwise), and a session outside it never does. Empty,
+    /// it has none of its own, and its sessions reach what a session outside any boundary does
+    /// (boundary.rs `chrome_rule`). In config.toml only: Settings keeps it but has no control for it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub chrome_profiles: Vec<String>,
+    /// Its sessions reach every other of Chrome's profiles too, but for the ones another boundary
+    /// has; a new tab of theirs still opens in one of `chrome_profiles`. In config.toml only, as
+    /// that is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub other_chrome_profiles: bool,
     /// Projects whose teams may receive this boundary's shared dashboard sections, agent PR
     /// questions, and shared bot team memory (empty by default: stays inside the boundary).
     /// Full session sharing also requires `PublishOptions.protected = ShareLevel::All`.
@@ -575,7 +581,7 @@ pub struct BoundaryCfg {
 
 impl Default for BoundaryCfg {
     fn default() -> Self {
-        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new(), share_teams: Vec::new() }
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new(), other_chrome_profiles: false, share_teams: Vec::new() }
     }
 }
 
@@ -1502,6 +1508,7 @@ mod tests {
                 privacy: Some(PrivacyLevel::NoTelemetry),
                 session_link: true,
                 chrome_profiles: vec!["Work".into()],
+                other_chrome_profiles: true,
                 share_teams: vec!["Spruce".into()],
             }],
             routing: RoutingCfg {
