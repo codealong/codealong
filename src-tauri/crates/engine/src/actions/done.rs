@@ -1371,4 +1371,97 @@ mod tests {
         assert!(res.message.contains("“Open app helper” is still running, so nothing of it is deleted."), "{}", res.message);
         assert!(res.message.contains("“Archived open helper” is still running, so nothing of it is deleted."), "{}", res.message);
     }
+
+    fn delete_helper_with_unstopped_turn(account: &str, archived: bool) -> (api::Done, std::path::PathBuf, Handle, String, crate::fixtures::Scratch) {
+        use crate::model::{Harness, Helper, Session, Status};
+        let home = crate::fixtures::scratch(&format!("delete-unstopped-{account}"));
+        let write_claude = |id: &str| {
+            let p = home.join(format!("projects/-Users-me-app/{id}.jsonl"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "{}").unwrap();
+            p
+        };
+        let cfg: config::Config = toml::from_str(&format!(
+            "[[accounts]]\nname = {:?}\nharness = \"claude\"\nhome = {:?}\n",
+            account,
+            home.to_string_lossy(),
+        ))
+        .unwrap();
+        let boss = Session {
+            id: "boss".into(),
+            key: Session::key_for(Harness::Claude, account, "boss"),
+            harness: Harness::Claude,
+            account: account.into(),
+            title: "Ship feature".into(),
+            status: Status::Idle,
+            archived: false,
+            live: false,
+            ..crate::fixtures::session("boss")
+        };
+        let helper = Session {
+            id: "pickup".into(),
+            key: Session::key_for(Harness::Claude, account, "pickup"),
+            harness: Harness::Claude,
+            account: account.into(),
+            title: "Claimed helper".into(),
+            status: Status::Idle,
+            archived,
+            live: false,
+            hosted: true,
+            helper: Some(Helper { parent: Some(boss.key.clone()), ..Default::default() }),
+            ..crate::fixtures::session("pickup")
+        };
+        let _boss_file = write_claude("boss");
+        let helper_file = write_claude("pickup");
+        let board = crate::model::Board {
+            lanes: vec![crate::fixtures::lane("/Users/me/app", vec![boss.clone(), helper.clone()])],
+            ..Default::default()
+        };
+        let engine = Handle::for_tests_extracted(board);
+        let delete_keys = vec![helper.key.clone()];
+        let params = Value::Null;
+        let call = Call { key: &boss.key, params: &params, from: &From::Here };
+        let mut out = None;
+        crate::acp::with_held_running_for_test(account, &helper.key, || {
+            let res: api::Done = serde_json::from_value(
+                finish_with_cfg(
+                    &engine,
+                    &cfg,
+                    &call,
+                    &boss.key,
+                    Leave::Delete,
+                    true,
+                    Helpers::Delete(DeleteChosen { delete: &delete_keys, keep: &[] }),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            out = Some(res);
+            true
+        });
+        (out.unwrap(), helper_file, engine, helper.key, home)
+    }
+
+    #[test]
+    fn delete_keeps_active_helper_whose_claimed_turn_does_not_stop() {
+        let (res, helper_file, engine, helper_key, _home) = delete_helper_with_unstopped_turn("delete-unstopped-active", false);
+        assert!(res.done, "{:?}", res);
+        assert!(helper_file.exists(), "active helper with unstopped claimed turn must stay on disk: {:?}", res);
+        let (after, archived) = engine.snapshot();
+        let (_, kept) = after.session(&helper_key).expect("active helper stays active");
+        assert!(kept.helper.is_none(), "active helper becomes its own session");
+        assert!(!archived.contains(&helper_key));
+        assert!(res.message.contains("“Claimed helper” couldn't be ended (Its turn didn't stop"), "{}", res.message);
+    }
+
+    #[test]
+    fn delete_keeps_archived_helper_whose_claimed_turn_does_not_stop() {
+        let (res, helper_file, engine, helper_key, _home) = delete_helper_with_unstopped_turn("delete-unstopped-archived", true);
+        assert!(res.done, "{:?}", res);
+        assert!(helper_file.exists(), "archived helper with unstopped claimed turn must stay on disk: {:?}", res);
+        let (_, archived) = engine.snapshot();
+        assert!(archived.contains(&helper_key), "archived helper stays archived");
+        assert!(res.message.contains("“Claimed helper” isn't deleted: Its turn didn't stop"), "{}", res.message);
+    }
 }
