@@ -15,7 +15,7 @@
     return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, right: r.right };
   };
   var shift = function (el) { return el.style.transform; };
-  var opens = function () { return calls('show_quick').length + calls('token_report').length + calls('sign_in').length; };
+  var opens = function () { return calls('show_quick').length + calls('token_report').length + calls('sign_in').length + (newSession.panel() ? 1 : 0); };
   var before;
 
   say('usage sort check: waiting for the chips');

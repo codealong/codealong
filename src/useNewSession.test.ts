@@ -42,7 +42,7 @@ function has(over: Partial<NewSessionInput> = {}): NewSessionInput {
   };
 }
 /** A new session opened over the row selected, as the quick panel's start leaves one. */
-const opened = (over: Partial<NewSessionShown> = {}): NewSessionShown => ({ ask, over: 'row-a', opened: 1, sending: null, error: null, started: null, ...over });
+const opened = (over: Partial<NewSessionShown> = {}): NewSessionShown => ({ ask, kept: 'new', over: 'row-a', opened: 1, sending: null, error: null, started: null, ...over });
 
 describe('a new session waiting for its first prompt', () => {
   it('stays while the row it opened over is selected, and goes once another is picked', () => {
@@ -229,12 +229,15 @@ describe('one the quick panel sent already (`[sessions] show_started`)', () => {
     writeDraft('new', 'half a thought');
     const w = mountHook(useNewSession, has());
     act(() => w.current.openNew({ laneId: app.id, prompt: 'Ship the login', todos: ['t1'] }, 'row-a', undefined, 'todo'));
-    expect([readDraft('new:t1'), readDraft('new'), w.current.newShown?.from]).toEqual(['Ship the login', 'half a thought', 'todo']);
+    expect([w.current.newShown?.kept, readDraft('new'), w.current.newShown?.from]).toEqual(['new:t1', 'half a thought', 'todo']);
     const set: NewSession = { laneId: '/r/atlas/site', agent: 'account:claude2' };
-    act(() => w.current.keepNew(w.current.newShown!, set));
-    expect(w.current.newShown?.ask).toBe(set);
+    act(() => w.current.keepNew(w.current.newShown!, set, 'Signed out.'));
+    expect(w.current.newShown).toMatchObject({ ask: set, kept: 'new:t1', error: 'Signed out.' });
     // What an earlier open's box was set to isn't this one's.
-    act(() => w.current.keepNew({ ...w.current.newShown!, opened: 1 }, ask));
+    act(() => w.current.keepNew({ ...w.current.newShown!, opened: 1 }, ask, null));
     expect(w.current.newShown?.ask).toBe(set);
+    // Opened again from its own box, closing it still goes back to where the first did.
+    act(() => w.current.openNew({ laneId: app.id }, 'row-a', undefined, 'sessions'));
+    expect(w.current.newShown?.from).toBe('todo');
   });
 });

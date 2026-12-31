@@ -154,9 +154,8 @@ function ProjectButton({ current, icons, open = false, onPick }: { current: stri
 
 /** At the head of the list, whatever it lists: the project it keeps to, and while that's one of
  *  them the way back to all of them, since a list narrowed without a way out in sight left people
- *  looking for it (asked 2026-12-30). `menu`: the projects', while it's open, where the list has room
- *  for it over the button (New session); the quick panel's is over its list. */
-export function ListScope({ current, icons, open, onPick, onAll, menu }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void; menu?: ReactNode }) {
+ *  looking for it (asked 2026-12-30). */
+export function ListScope({ current, icons, open, onPick, onAll }: { current: string; icons: ReadonlyMap<string, IconSource>; open: boolean; onPick: () => void; onAll: () => void }) {
   return (
     <div className="ca-quick-scope">
       <ProjectButton current={current} icons={icons} open={open} onPick={onPick} />
@@ -165,7 +164,6 @@ export function ListScope({ current, icons, open, onPick, onAll, menu }: { curre
           <Icon name="x" size={13} />
         </button>
       )}
-      {menu}
     </div>
   );
 }

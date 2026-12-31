@@ -4,6 +4,7 @@ import * as fx from './testing/fixtures';
 
 const shown = (over: string | null): NewSessionShown => ({
   ask: { laneId: 'l1' },
+  kept: 'new',
   over,
   opened: 1,
   sending: null,
