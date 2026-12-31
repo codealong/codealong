@@ -2,8 +2,9 @@
 // under a prompt, who could take it is there, saying Jev is working, before the first answer; at the next key the last
 // answer's suggestions stay where they were, dimmed, without keys and doing nothing when clicked,
 // and the rows under them don't move, then or when the next answer comes; and a click on a row
-// that came under a pointer that stayed put only selects it, the next click doing it, while a
-// click on a row the pointer was moved onto, or that a scroll brought under it, does it at once.
+// that has just come under a pointer that stayed put only selects it, the next click doing it, while
+// a click on a row the pointer was moved onto, that a scroll brought under it, or that has sat there
+// a while, does it at once.
 // @fixture-run: PREVIEW_ROUTE=scripts/preview/route-late-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-steady-check.js
 // The board needs a session in a worktree that isn't hidden.
 (function () {
@@ -51,6 +52,20 @@
   // pointer that stayed put.
   var still = function (el, at) { el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, screenX: at.x, screenY: at.y })); };
   var click = function (el) { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); };
+  // Runs `act` as the row `which` finds comes, before a click could be meant for it, however busy the machine is.
+  var asItComes = function (which, act, what) {
+    return new Promise(function (ok, no) {
+      var late = setTimeout(function () { seen.disconnect(); no(new Error('timeout: ' + what)); }, 8000);
+      var seen = new MutationObserver(function () {
+        if (!which()) return;
+        seen.disconnect();
+        clearTimeout(late);
+        act();
+        ok();
+      });
+      seen.observe(q('.ca-quick-list'), { childList: true, subtree: true, attributes: true });
+    });
+  };
   var foundAt, count, hidden, at;
 
   say('quick steady check: waiting for the list');
@@ -64,26 +79,24 @@
       check('who could take it is there before Jev answers, saying it’s working', /Working out who could take it/.test(q('.ca-quick-row.is-note').textContent), q('.ca-quick-row.is-note').textContent);
       check('and nothing over the list says so instead', !q('.ca-quick-note.is-routing'));
       foundAt = top(found());
-      return until(function () { return fresh().length > 0; }, 8000, 'Jev’s suggestions');
-    })
-    .then(function () {
-      count = fresh().length;
-      if (!jevs) note('no session running and not waiting on you, so none Jev puts first among those found');
-      note(count + ' suggestions; the session found moved ' + (top(found()) - foundAt) + 'px as the first answer came');
       at = pointAt(found());
       return wait(50);
     })
     .then(function () {
-      // A row that comes under a pointer that stayed put isn't the one you aimed at.
       check('a row the pointer is moved onto is selected', found().classList.contains('is-active'));
-      still(fresh()[0], at);
-      return wait(50);
-    })
-    .then(function () {
-      check('a row that comes under a still pointer isn’t selected by it', !fresh()[0].classList.contains('is-active') && found().classList.contains('is-active'));
       hidden = hides();
-      click(fresh()[0]);
-      return wait(50);
+      // A row that comes under a pointer that stayed put isn't the one you aimed at.
+      return asItComes(function () { return fresh().length > 0; }, function () {
+        still(fresh()[0], at);
+        check('a row that comes under a still pointer isn’t selected by it', !fresh()[0].classList.contains('is-active') && found().classList.contains('is-active'));
+        click(fresh()[0]);
+      }, 'Jev’s suggestions');
+    })
+    .then(function () { return wait(50); })
+    .then(function () {
+      count = fresh().length;
+      if (!jevs) note('no session running and not waiting on you, so none Jev puts first among those found');
+      note(count + ' suggestions; the session found moved ' + (top(found()) - foundAt) + 'px as the first answer came');
     })
     .then(function () {
       check('a click on it only selects it', hides() === hidden && input().value === FIRST && fresh()[0].classList.contains('is-active'), 'hides ' + hidden + '→' + hides() + ', text “' + input().value + '”');
@@ -157,17 +170,27 @@
       // A scroll, then rows moved by themselves, keeping their keys: who could take it comes in over
       // them as the search becomes a prompt.
       q('.ca-quick-list').dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 }));
+      var came = asItComes(function () { return q('.ca-quick-row.is-note') && found(); }, function () {
+        still(found(), at);
+        hidden = hides();
+        click(found());
+      }, 'who could take it, over what was found');
       type(input(), 'zebrafinch zebrafinch zebrafinch zebrafinch');
-      return until(function () { return q('.ca-quick-row.is-note') && found(); }, 3000, 'who could take it, over what was found');
+      return came;
     })
-    .then(function () {
-      still(found(), at);
-      hidden = hides();
-      click(found());
-      return wait(50);
-    })
+    .then(function () { return wait(50); })
     .then(function () {
       check('a scroll aims no more once rows have moved by themselves', hides() === hidden && found().classList.contains('is-active'), 'hides ' + hidden + '→' + hides());
+      // A search, its row there a while, and no word of the pointer: the click is meant for it.
+      window.__quickOpen({}, null);
+      type(input(), 'zebrafinch');
+      return until(function () { return found() && !q('.ca-quick-glabel.is-suggested'); }, 3000, 'the search again');
+    })
+    .then(function () { return wait(700); })
+    .then(function () {
+      hidden = hides();
+      click(found());
+      check('a row that has sat there a while takes one click, wherever the pointer has been', hides() === hidden + 1, 'hides ' + hidden + '→' + hides());
     })
     .then(done)
     .catch(stopped);
