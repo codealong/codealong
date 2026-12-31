@@ -220,8 +220,8 @@ const selected = () => document.querySelector<HTMLElement>('.ca-quick-list [data
 const menu = () => document.querySelector<HTMLInputElement>('.ca-picker-filter')?.placeholder ?? null;
 /** Whether the agent menu's ← → step where it runs. */
 const stepsPlace = () => !!document.querySelector('.ca-picker-foot .ca-kbds');
-/** The project the panel lists, as its first heading says it: none, when that's all of them. */
-const project = () => document.querySelector('.ca-quick-scope')?.textContent?.replace(/^in /, '') ?? 'All projects';
+/** The project the panel lists, as the button at the list's head says it. */
+const project = () => document.querySelector('.ca-quick-scope')?.textContent ?? null;
 const inSendTo = () => box().placeholder === SEND_TO_PLACEHOLDER;
 const folded = () => !!document.querySelector('.ca-quick-root.is-folded');
 
@@ -857,17 +857,46 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(engine.sent('start_from_quick').at(-1)).toMatchObject({ spec: { prompt: PROMPT, incognito: true } });
   });
 
-  it('says the project it lists only while that’s one of them, and changes it from there or from the repo menu', async () => {
+  it('says the project it lists at the head of the list, which changes it and goes back to all of them, as the repo menu’s foot does', async () => {
     setPlatform(platform);
     await panel();
-    expect(document.querySelector('.ca-quick-scope')).toBeNull();
-    await key('Cmd+T');
-    act(() => document.querySelector<HTMLButtonElement>('.ca-picker-foot .ca-linkbtn')!.click());
+    const press = (selector: string) => act(() => document.querySelector<HTMLButtonElement>(selector)!.click());
+    const all = '.ca-quick-scope-all';
+    expect([project(), document.querySelector(all)]).toEqual(['All projects', null]);
+    press('.ca-quick-scope .ca-quick-chip');
     expect(menu()).toBe(MENUS.project);
     act(() => menuOption('Atlas').click());
     expect([project(), menu(), rows()]).toEqual(['Atlas', null, [CEDAR]]);
-    act(() => document.querySelector<HTMLButtonElement>('.ca-quick-scope')!.click());
+    press(all);
+    expect([project(), rows()]).toEqual(['All projects', LISTED]);
+    await key('Cmd+T');
+    press('.ca-picker-foot .ca-quick-chip');
     expect(menu()).toBe(MENUS.project);
+    act(() => menuOption('Atlas').click());
+    await key('Cmd+T');
+    press('.ca-picker-foot .ca-linkbtn');
+    expect([project(), menu()]).toEqual(['All projects', null]);
+  });
+
+  it('lists every project’s repos in the repo menu, on General chat too, and goes to the project of the one picked for this open alone', async () => {
+    setPlatform(platform);
+    await panel();
+    await open({ project: 'Atlas' });
+    await key('Cmd+T');
+    const offered = () => Array.from(document.querySelectorAll('.ca-picker-title'), (el) => el.textContent);
+    // Atlas's own, then the way to the rest.
+    expect(offered().slice(-2)).toEqual(['site', '1 more, in your other projects']);
+    act(() => menuOption('1 more, in your other projects').click());
+    act(() => menuOption('Northwind · app').click());
+    expect([project(), chipSays('Repo'), menu()]).toEqual(['Northwind', 'app', null]);
+    await open({ chat: true }, board());
+    expect(project()).toBe('General chat');
+    await key('Cmd+T');
+    expect(offered().slice(-2).sort()).toEqual(['Atlas · site', 'Northwind · app']);
+    act(() => menuOption('Atlas · site').click());
+    expect([project(), chipSays('Repo')]).toEqual(['Atlas', 'site']);
+    await open({}, board());
+    expect(project()).toBe('All projects');
   });
 
   it('answers the session selected in the waiting window with ⇥, reviews a PR there, and leaves ⇥ alone on any other row', async () => {

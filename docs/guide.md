@@ -4250,9 +4250,10 @@ screen too short for it), its top edge staying where it is. While you type it on
 suggestions are in. The box's menus open over the list, the panel growing to hold one. A click does a row,
 but for one the list has moved under a pointer that stayed put in the last half second (as
 suggestions and what was said come in): that one is selected by the click, and a second click does it. The
-project menu (⌘P, or from the foot of the repo menu) narrows everything to one project, which the
-list's first heading then says (*in Northwind*; a click there changes it), or to General chat (*Chats*), but for a
-search: the sessions it finds in other projects come after the project's own, as if they were eight times older, each saying its
+project it lists is at the head of the list, whatever it lists: a click there (or ⌘P, or the foot of
+the repo menu) opens the project menu, which narrows everything to one project or to General chat,
+and the × beside it (⌥⌘0) goes back to all of them. Narrowed or not, a
+search finds in every project: the sessions it finds in other projects come after the project's own, as if they were eight times older, each saying its
 project before its worktree. A search finds the sessions on your other machines too (Settings ›
 Devices), as the main window lists them, by what was said in them as well (each machine searching
 its own), each row with its machine's badge: they come after the same match on the machine the
@@ -4498,9 +4499,10 @@ its repo's main checkout; with nothing selected, the repo of a pinned worktree, 
 the panel opened, which stays put while it's up wherever your agents go to work.
 Picking another project (⌘P) moves it to that project's first repo, as its repo menu lists them,
 unless where it starts is in that project too (All projects has every repo), so the repo menu
-lists the new project's repos alone; Improve Codealong goes with it. The repo menu lists each repo once (after its project's name, where it lists several), ones with
-a pinned worktree first, with where a session would start in it under its name; a worktree's name or branch typed there, where it names no repo,
-lists the worktrees it names. A repo picked starts where new work goes in it: its main checkout
+lists the new project's repos first; Improve Codealong goes with it. The repo menu lists each repo once (after its project's name, where it lists several), ones with
+a pinned worktree first, with where a session would start in it under its name, and the other projects' repos a row away
+(*3 more, in your other projects*) or by typing; one of those picked takes the panel to its project, for this open alone. A worktree's name or branch typed there, where it names no repo,
+lists the worktrees it names, in any project. A repo picked starts where new work goes in it: its main checkout
 when that holds no work, else a reusable worktree ready for new work, else the main checkout
 anyway; never another worktree with work under way. Where the account and place move a session
 into a worktree of its own before it changes anything, it starts in the main checkout whatever
@@ -5042,8 +5044,8 @@ The quick panel's project picker (⌘P) has **General chat** too, after All proj
 the panel lists your chats (Codealong's, and the Claude app's and the Codex app's, which keep
 theirs in folders of their own too) where a project's sessions would be, with what they wait on
 you for counted beside it in the menu and the chat shortcut (⌥⌘') beside that, as ⌥⌘0 is beside
-All projects and ⌥⌘1 to ⌥⌘9 beside the projects, and the repo picker is on General chat, listing
-no repos.
+All projects and ⌥⌘1 to ⌥⌘9 beside the projects, and the repo picker is on General chat, with every
+project's repos under it, one of which picked goes to its project.
 Jev isn't asked where a prompt goes, as there's no worktree to weigh, so ⏎ on what you type starts
 the chat (Send to still sends it to a session). A search still finds sessions in every project,
 after the chats. Picked in the menu, the panel stays on General chat until another project is

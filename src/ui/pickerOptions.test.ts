@@ -4,7 +4,7 @@ import { setPlatform } from '../platform';
 import { ALL_PROJECTS, CHATS, repoChoices, repoWorktrees } from '../quick';
 import * as fx from '../testing/fixtures';
 import type { Lane, Load } from '../types';
-import { HERE, machineMenu, NEW_WORKTREE, newWorktreeOption, projectMenu, REPO, repoSections, worktreeMenu, worktreeOption } from './pickerOptions';
+import { HERE, machineMenu, NEW_WORKTREE, newWorktreeOption, projectMenu, REPO, repoMenu, repoSections, worktreeMenu, worktreeOption } from './pickerOptions';
 
 afterEach(() => setPlatform(null));
 
@@ -14,7 +14,7 @@ describe('repoSections', () => {
   it('keeps repoChoices’ order across projects, each named after its project there', () => {
     // A and C have pinned worktrees; B is A's project's, and the latest.
     const repos = repoChoices([lane('a', { repo: 'a', project: 'Acme' }), lane('b', { repo: 'b', project: 'Acme', lastActivity: 9 }), lane('c', { repo: 'c', project: 'Globex' })], ['a', 'c']);
-    const [section] = repoSections(repos, (r) => `in ${r.repo}`);
+    const [section] = repoSections(repos, [], (r) => `in ${r.repo}`);
     expect(section.options.map((o) => [o.label, o.detail])).toEqual([
       ['Acme · a', 'in a'],
       ['Globex · c', 'in c'],
@@ -22,7 +22,30 @@ describe('repoSections', () => {
     ]);
     expect(section.options[0].id).toBe(`${REPO}${repos[0].key}`);
     // In one project, the repo's name alone.
-    expect(repoSections(repoChoices([lane('a', { repo: 'a' })], []), () => '')[0].options.map((o) => [o.label, o.detail])).toEqual([['a', undefined]]);
+    expect(repoSections(repoChoices([lane('a', { repo: 'a' })], []), [], () => '')[0].options.map((o) => [o.label, o.detail])).toEqual([['a', undefined]]);
+  });
+
+  it('lists the other projects’ repos after the panel’s own, folded away unless it has none', () => {
+    const own = repoChoices([lane('a', { repo: 'a', project: 'Acme' })], []);
+    const others = repoChoices([lane('c', { repo: 'c', project: 'Globex' })], []);
+    const labels = (s: ReturnType<typeof repoSections>) => s.map((x) => [x.options.map((o) => o.label), !!x.folded]);
+    expect(labels(repoSections(own, others, () => ''))).toEqual([[['a'], false], [['Globex · c'], true]]);
+    // As on General chat.
+    expect(labels(repoSections([], others, () => ''))).toEqual([[[], false], [['Globex · c'], false]]);
+  });
+});
+
+describe('repoMenu', () => {
+  const own = lane('a', { repo: 'a', project: 'Acme', branch: 'main' });
+  const other = lane('w', { repo: 'c', project: 'Globex', branch: 'me/login', callsign: 'fix-login' });
+  const listed = (typed: string) => repoMenu({ typed, chat: lane('chats'), folderStart: '~/', repos: repoChoices([own], []), elsewhere: repoChoices([other], []), worktrees: [own, other], current: 'Acme', startsIn: () => '' });
+  it('lists a chat and another folder, then the repos', () => {
+    expect(listed('').map((s) => s.options.map((o) => o.label))).toEqual([['General chat', 'Another folder…'], ['a'], ['Globex · c']]);
+  });
+  it('lists the worktrees what’s typed names where it names no repo, in any project', () => {
+    expect(listed('login').at(-1)?.options.map((o) => [o.label, o.detail])).toEqual([['a', 'a · main'], ['fix-login', 'Globex · c · me/login']]);
+    // A repo of another project's is a repo all the same.
+    expect(listed('globex').map((s) => s.key)).not.toContain('worktrees');
   });
 });
 

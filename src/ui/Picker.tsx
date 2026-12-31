@@ -48,6 +48,8 @@ export interface PickerSection {
   /** Seldom picked: listed after the other sections, and only once the row in their place is
    *  opened, while the filter looks through them, or while they hold the option picked. */
   folded?: boolean;
+  /** What the row that opens it says of what's folded away, after how many: where they are. */
+  away?: string;
 }
 
 interface PickerProps {
@@ -65,6 +67,8 @@ interface PickerProps {
   onStep?: (delta: -1 | 1) => void;
   /** What's typed in the filter, as it changes: for options that depend on it. */
   onFilter?: (text: string) => void;
+  /** The button that opens it, where that isn't beside it: a press there closes it by itself. */
+  trigger?: string;
   /** The sections with what's typed in them, in the order to list them. */
   find?: (sections: PickerSection[], filter: string) => PickerSection[];
 }
@@ -131,7 +135,7 @@ function handleFootKeyDown(e: ReactKeyboardEvent<HTMLDivElement>, foot: HTMLElem
   }
 }
 
-export function Picker({ sections, value, placeholder, onPick, onClose, empty = 'Nothing matches.', className, foot, onStep, onFilter, find = findListed }: PickerProps) {
+export function Picker({ sections, value, placeholder, onPick, onClose, empty = 'Nothing matches.', className, foot, onStep, onFilter, trigger, find = findListed }: PickerProps) {
   const [filter, setFilter] = useState('');
   const typed = (text: string) => {
     setFilter(text);
@@ -145,7 +149,7 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
     const listed = find([...sections.filter((s) => !s.folded), ...(open ? folded : [])], filter);
     const more = open ? 0 : folded.reduce((n, s) => n + s.options.length, 0);
     if (more === 0) return listed;
-    const row: PickerOption = { id: MORE, text: '', label: <span className="ca-picker-more">{more} more</span>, lead: <Icon name="chevron-down" size={12} /> };
+    const row: PickerOption = { id: MORE, text: '', label: <span className="ca-picker-more">{[`${more} more`, folded.find((s) => s.away)?.away].filter(Boolean).join(', ')}</span>, lead: <Icon name="chevron-down" size={12} /> };
     return [...listed, { key: MORE, options: [row] }];
   }, [sections, words, filter, find, unfolded, value]);
   const pickable = useMemo(() => shown.flatMap((s) => s.options).filter((o) => !o.disabled), [shown]);
@@ -183,6 +187,7 @@ export function Picker({ sections, value, placeholder, onPick, onClose, empty = 
   // closes it itself.
   useDismiss(box, onClose, {
     inside: (t) => {
+      if (trigger && t.closest(trigger)) return true;
       const own = box.current?.parentElement;
       return !!own && t.closest('[data-picker-trigger]')?.parentElement === own;
     },

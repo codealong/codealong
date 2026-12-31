@@ -131,7 +131,7 @@ import { StartButton, startSaid } from './QuickStart';
 import { QuickSections, type RowsShown } from './QuickRows';
 import { type MoreRow, type Row, COMPOSE, deskPin, deskTitle, leadingKey, rowSections, suggestedApart } from '../quickRows';
 import { incognitoFor } from './IncognitoBits';
-import { ProjectMenu, QuickBar } from './QuickBar';
+import { ListScope, ProjectMenu, QuickBar } from './QuickBar';
 import { QuickInput, QuickMic } from './QuickInput';
 import { useQuickActions } from './useQuickActions';
 import { useQuickBots } from './useQuickBots';
@@ -967,7 +967,6 @@ export function Quick() {
 
   const foundNothing = searching && !asPrompt && rows.every((r) => r.kind === 'suggest' || r.kind === 'sendto' || (r.kind === 'bot' && r.group === 'handoff'));
   const sendLikely = !!sendList?.rows.some((r) => r.p != null);
-  const scope = current === ALL_PROJECTS ? null : { project: current, onPick: () => togglePicker('project') };
   const rowsShown: RowsShown = { active, numbered, now, bots: board?.bots, route, lastRoute, sendLikely, describe, inWaiting, held: (key) => drag.rowProps(key, null, 0), click: clickRow, menu: rowMenu };
   const nothingWaits = listing && !!attention && attention.counts.top + attention.counts.firstReviews + attention.counts.needs + attention.counts.reviews + attention.counts.merges + attention.counts.unread === 0;
   const groupCount = (g: RowGroup, shownCount: number): number => {
@@ -1051,6 +1050,7 @@ export function Quick() {
               setLaneId={setLaneId}
               repoList={repoList}
               repoNow={repoNow}
+              pickProject={pickProject}
               pinnedWorktrees={pinnedWorktrees}
               adding={adding}
               addingNow={addingNow}
@@ -1101,7 +1101,6 @@ export function Quick() {
               }
             />
           )}
-          {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
         </div>
         {startWords.note && !inSendTo && !listen && <p className="ca-quick-said">{startWords.note}</p>}
         <div
@@ -1137,15 +1136,15 @@ export function Quick() {
                 </>
               ) : (
                 <>
+                  {(sections.length > 0 || nothingWaits) && <ListScope current={current} icons={projectIcons} open={picker === 'project'} onPick={() => togglePicker('project')} onAll={() => pickProject(ALL_PROJECTS)} />}
                   {nothingWaits && (
-                    <p className="ca-quick-note">{`Nothing needs you${scope ? ` in ${projectLabel(current)}` : ''}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
+                    <p className="ca-quick-note">{`Nothing needs you${current === ALL_PROJECTS ? '' : ` in ${projectLabel(current)}`}${attention.counts.working > 0 ? ` · ${attention.counts.working} working` : ''}.`}</p>
                   )}
                   {typing && rows.length === 0 && <p className="ca-quick-note">{noSkillWords({ read: !!listedSkills, repos: repos.length, project: current === ALL_PROJECTS || chatting ? null : current })}</p>}
                   {mentionEmptyNote && <p className="ca-quick-note">{mentionEmptyNote}</p>}
                   <QuickSections
                     sections={sections}
                     rows={rowsShown}
-                    scope={scope}
                     suggestedGroup={suggestedGroup}
                     count={groupCount}
                     stale={(g) => (g in stale ? stale[g as keyof typeof stale] : [])}
@@ -1162,6 +1161,7 @@ export function Quick() {
               )}
             </div>
           </div>
+          {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
         </div>
         <QuickNotes error={error} info={info} startUnderBoundary={inSendTo || listen ? null : startUnderBoundary} improveNote={improveNote} addCodealongProject={addCodealongProject} calmer={calmer} startsOnLoad={startsOnLoad} startsOnName={startsOnName} takeCalmer={takeCalmer} />
