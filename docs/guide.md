@@ -712,10 +712,10 @@ on no meter), or a signed-in account of another provider as a one-click handoff 
 same-harness account has room.
 Where none has room, or the limit has lifted, the card says Move… instead, which asks which account
 or agent to move or hand off to (API error and cut-off cards offer Move… too). Moved from a usage
-limit, it's told to carry on where it stopped. `[limits] when_hit = "move"` (Settings › Automation)
-moves it automatically only for same-harness native moves, as soon as it stops; cross-provider
-suggestions stay manual, and a session moved there that stops again is offered a move rather than
-moved back.
+limit, it's told to carry on where it stopped; a copy made with **Keep original open** waits for
+what you send it. `[limits] when_hit = "move"` (Settings › Automation) moves it automatically only
+for same-harness native moves, as soon as it stops; cross-provider suggestions stay manual, and a
+session moved there that stops again is offered a move rather than moved back.
 
 A session whose own last turn finished, on an account at a limit its model spends, warns before you
 send it the next one: an amber card directly above the reply box, in its panel and on its card in
@@ -9712,12 +9712,13 @@ account or agent*). Move carries it over (the whole conversation, Claude Code to
 handoff with a brief), and the bot goes on in it; Deny keeps it where it is, and isn't asked again
 until its account is refused again. It's never moved out of its group or a boundary; a bot on
 one account isn't asked about. Until you answer, its session waits on you, so what's sent to it
-waits, as it would while its account is out; the question lapses once the limit lifts. A bot on
-one account whose session you moved to another yourself starts its next session (one taking over
-from a session grown full, or started afresh) where you moved it while its own account is out (at
-a usage limit, past its buffer, or signed out) and that one has room, an account of the same harness on the
-same side of any boundary, and on its own again once that has room.
-The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
+waits, as it would while its account is out; the question lapses once the limit lifts. Started
+afresh meanwhile, it starts its new session and isn't asked about the one it had. A bot on one
+account whose session you moved to another yourself starts its next session (one taking over from a
+session grown full, or started afresh) where you moved it while its own account is out (at a usage
+limit, past its buffer, or signed out) and that one has room, an account of the same harness on the
+same side of any boundary, and on its own again once that has room. The suggestion on a session a
+limit stopped (*Usage limits*) keeps to the bot's group too.
 
 Nobody answers at night, so once a question has gone unanswered for 30 minutes and this machine's
 screen is locked, the bot answers it itself: it moves itself, to the account of its group with room

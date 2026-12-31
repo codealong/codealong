@@ -1553,6 +1553,11 @@ mod tests {
         assert!(!e.with_bots(vec![s.clone()])[0].archived);
         s.status = crate::model::Status::Idle;
         assert!(e.with_bots(vec![s.clone()])[0].archived);
+        // A question whether to move it is a call it waits on you for, by this: it stays in view, so
+        // what acts on the question asks after the bot itself (bots/switch.rs `moves_itself`).
+        let mut asked = s.clone();
+        board::apply_move_ask(&mut asked, 5, 6, "Move to claude2 (Claude Code)".into());
+        assert!(!e.with_bots(vec![asked])[0].archived);
         e.bots.bots[0].archived_at = None;
         assert!(!e.with_bots(vec![s])[0].archived);
     }
