@@ -184,11 +184,15 @@ fn bot_signed_out(s: &Session) -> bool {
 }
 
 /// A handoff's next step: your own words, else what the move withdrew, else the reason's own
-/// (`Reason::default_directive`, which an empty one gets).
-fn directive(ask: &Ask) -> String {
+/// (`Reason::default_directive`, which an empty one gets). A copy kept beside a bot's session that
+/// stopped as its account is signed out isn't the bot's, so it waits for you, as a native one does
+/// (`native_prompt`).
+fn directive(s: &Session, ask: &Ask) -> String {
     match &ask.withdrew {
-        Some(waited) if ask.prompt.trim().is_empty() => withdrew_note(waited),
-        _ => ask.prompt.clone(),
+        _ if !ask.prompt.trim().is_empty() => ask.prompt.clone(),
+        Some(waited) => withdrew_note(waited),
+        None if bot_signed_out(s) && !ask.takes_over() => Reason::Manual.default_directive().to_string(),
+        None => ask.prompt.clone(),
     }
 }
 
@@ -466,7 +470,8 @@ pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Plan
     let (items, read_capped) = collect_items(board, cfg, s)?;
     let preview_path = handoff_file_path(&handoffs_dir(), &s.title, &s.id);
     let budget = budget_for(place);
-    let input = packet_input(board, s, lane, &cwd, &ask.prompt, Some(&preview_path), budget, read_capped);
+    let directive = directive(s, ask);
+    let input = packet_input(board, s, lane, &cwd, &directive, Some(&preview_path), budget, read_capped);
     let packet = build_packet(&input, &items);
     let launch = start::plan_now(cfg, target, place, &cwd, &packet.prompt, ask.model.as_deref(), ask.effort.as_deref(), false, &crate::session_env::at(board, cfg, &cwd))?;
 
@@ -538,7 +543,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
     }
 
     let budget = budget_for(place);
-    let directive = directive(ask);
+    let directive = directive(s, ask);
     // Write the full transcript file before building the inline packet so the exact path goes into
     // the handoff header (and is skipped cleanly if there are no items to write).
     let file_path = if items.is_empty() {
@@ -2107,6 +2112,10 @@ mod tests {
         assert_eq!(Reason::of(&bots), Reason::SignedOut("Stopped as claude's sign-in was turned down".into()));
         assert!(Reason::of(&bots).default_directive().contains("handed off here to carry on"));
         assert_eq!(Reason::of(&yours), Reason::Manual);
+        // To another harness: the bot's own goes on, by its reason; a copy beside it waits for you.
+        let to = |s: &Session, keep: bool, prompt: &str| directive(s, &Ask { account: "codex".into(), keep, prompt: prompt.into(), ..Default::default() });
+        assert_eq!((to(&bots, false, "").as_str(), to(&bots, true, "Look at #12").as_str(), to(&yours, true, "").as_str()), ("", "Look at #12", ""));
+        assert_eq!(to(&bots, true, ""), Reason::Manual.default_directive());
     }
 
     /// A copy whose move withdrew the call its session waited on you to allow is told the call
@@ -2129,9 +2138,9 @@ mod tests {
         assert_eq!(native_prompt(&limited, &Ask { account: "claude2".into(), ..Default::default() }), crate::send::by_codealong(start::GO_ON));
         assert_eq!(native_prompt(&Session::new(Harness::Claude, "claude", "s1"), &Ask { account: "claude2".into(), ..Default::default() }), "");
 
-        assert_eq!(directive(&withdrew), withdrew_note(&waited));
-        assert_eq!(directive(&Ask { prompt: "Ship it".into(), ..withdrew.clone() }), "Ship it");
-        assert_eq!(directive(&Ask::default()), "");
+        assert_eq!(directive(&limited, &withdrew), withdrew_note(&waited));
+        assert_eq!(directive(&limited, &Ask { prompt: "Ship it".into(), ..withdrew.clone() }), "Ship it");
+        assert_eq!(directive(&limited, &Ask::default()), "");
     }
 
     /// A copy that takes its session's place goes on with what's the session's own (a bot's
