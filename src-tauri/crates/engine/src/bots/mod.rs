@@ -1548,6 +1548,13 @@ pub(crate) fn gone_on_from_in<'a>(board: &'a Board, archived: &crate::archived::
     had_in(board, archived, key).filter(|b| !is_kept_live(board, b, key))
 }
 
+/// The bot that takes what's written to session `key` in its place, having gone on from it
+/// (`gone_on_from_in`): not while that session is at work, which takes it into its turn.
+pub(crate) fn takes_instead_of<'a>(board: &'a Board, archived: &crate::archived::ArchivedIndex, key: &str) -> Option<&'a Item> {
+    let at_work = board.session(key).or_else(|| archived.get(key)).is_some_and(|(_, s)| s.live && crate::automate::in_turn(s));
+    gone_on_from_in(board, archived, key).filter(|_| !at_work)
+}
+
 /// Whether `helper` was explicitly put under the bot whose current session is `parent`.
 pub fn is_attached_to(board: &Board, helper: &str, parent: &str) -> bool {
     board.bots.iter().any(|b| b.session.as_deref() == Some(parent) && b.attached.iter().any(|k| k == helper))

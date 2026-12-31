@@ -1192,6 +1192,9 @@ pub fn render(bytes: &[u8]) -> Vec<String> {
 /// you ran it until the session has been sent that, which it waits on meanwhile (`overlay_yours`).
 struct Reporting {
     run: Run,
+    /// The session it's told to, by key, and shown on meanwhile: the one you ran it for, or the
+    /// one that goes on in its place (`goes_to`), as of the last look (`follow`).
+    to: Option<String>,
     /// Whether its session shows it waits on it: not one Codealong can't send a message by itself
     /// (send.rs `takes_unattended`), which telling it would fail for. None for a run kept from
     /// before the server started, until the board has the sessions to ask (`settle_shown`).
@@ -1204,6 +1207,13 @@ struct Reporting {
     /// Ended, and its session can't be told yet (`Hold::Wait`): not laid over the session
     /// meanwhile, whose own turn is what a bot's move waits to end (bots/home.rs `freeze`).
     held: bool,
+}
+
+impl Reporting {
+    /// A run not told yet, for the session you ran it for, which hasn't been asked whether it can be.
+    fn of(run: Run) -> Reporting {
+        Reporting { to: Some(run.session.clone()), run, shown: None, telling_since: None, dropped: false, held: false }
+    }
 }
 
 static TO_REPORT: Mutex<Vec<Reporting>> = Mutex::new(Vec::new());
@@ -1220,7 +1230,7 @@ const TOLD_LAPSE_MS: i64 = 60_000;
 /// Has a run you ran for its session (`Run::reports`) told to the session once it ends
 /// (`report_ended`), and the session shown waiting on it meanwhile when `shown`.
 pub fn report(run: &Run, shown: bool) {
-    to_report().push(Reporting { run: run.clone(), shown: Some(shown), telling_since: None, dropped: false, held: false });
+    to_report().push(Reporting { shown: Some(shown), ..Reporting::of(run.clone()) });
 }
 
 fn mark(id: &str, f: impl FnOnce(&mut Reporting)) {
@@ -1239,20 +1249,58 @@ fn yours_going(key: &str, last_prompt_at: i64, now: i64) -> Option<Run> {
 fn yours_runs(key: &str, last_prompt_at: i64, now: i64) -> Vec<Run> {
     to_report()
         .iter()
-        .filter(|r| r.shown == Some(true) && !r.dropped && !r.held && r.run.session == key && r.telling_since.is_none_or(|t| last_prompt_at < t && now - t < TOLD_LAPSE_MS))
+        .filter(|r| r.shown == Some(true) && !r.dropped && !r.held && r.to.as_deref() == Some(key) && r.telling_since.is_none_or(|t| last_prompt_at < t && now - t < TOLD_LAPSE_MS))
         .map(|r| r.run.clone())
         .collect()
 }
 
 /// Set once a run kept from before the server started was found to be one its session waits on
-/// (`settle_shown`), for the board to show it.
+/// (`settle_shown`), or a run went to another session (`follow`), for the board to show it.
 static SETTLED: AtomicBool = AtomicBool::new(false);
+
+/// Where what a command you ran for the session `key` prints goes, by its key: that session, or
+/// the one that goes on in its place, as any message for it does. That's the copy it moved to, on
+/// the board or else archived since; and for a session its bot has gone on from
+/// (`bots::takes_instead_of`), the one the bot keeps now, or while it keeps none the bot itself
+/// (`bots::stand_in_key`), whose next session starts on it. None while a copy it moved to hasn't
+/// shown yet, which it waits for.
+pub(crate) fn goes_to(origins: &crate::origins::Store, board: &crate::model::Board, archived: &crate::archived::ArchivedIndex, key: &str, now: i64) -> Option<String> {
+    let there = |k: &str| board.session(k).is_some();
+    let mut at = origins.follow_move(key, there);
+    if !there(&at) {
+        at = origins.follow_move(&at, |k| archived.contains(k));
+    }
+    if crate::helpers::pending_handover_head(origins, board, &at, now).is_some_and(|copy| !archived.contains(&copy)) {
+        return None;
+    }
+    Some(match crate::bots::takes_instead_of(board, archived, &at) {
+        Some(bot) => bot.session.clone().unwrap_or_else(|| crate::bots::stand_in_key(&bot.bot.id)),
+        None => at,
+    })
+}
+
+/// Has each run its session hasn't been told of go where what's for that session goes now
+/// (`goes_to`, by the key of the one you ran it for), and show there while it can be told
+/// (`tellable`) rather than on the one gone on from. True when one goes elsewhere than it did.
+fn follow(goes_to: &dyn Fn(&str) -> Option<String>, tellable: &dyn Fn(&str) -> bool) -> bool {
+    let untold: Vec<(String, String, Option<String>)> = to_report().iter().filter(|r| r.telling_since.is_none() && !r.dropped).map(|r| (r.run.id.clone(), r.run.session.clone(), r.to.clone())).collect();
+    let mut moved = false;
+    for (id, session, was) in untold {
+        let to = goes_to(&session);
+        if to != was {
+            let shown = to.as_deref().is_some_and(tellable);
+            mark(&id, |r| (r.to, r.shown) = (to, Some(shown)));
+            moved = true;
+        }
+    }
+    moved
+}
 
 /// Asks whether each run kept from before the server started is one its session can be told
 /// (`tellable`, by its key), as `report`'s caller asked of a run it started. True when a session
 /// was found to wait on one.
 fn settle_shown(tellable: &dyn Fn(&str) -> bool) -> bool {
-    let unasked: Vec<(String, String)> = to_report().iter().filter(|r| r.shown.is_none()).map(|r| (r.run.id.clone(), r.run.session.clone())).collect();
+    let unasked: Vec<(String, String)> = to_report().iter().filter(|r| r.shown.is_none()).filter_map(|r| Some((r.run.id.clone(), r.to.clone()?))).collect();
     let mut found = false;
     for (id, session) in unasked {
         let shown = tellable(&session);
@@ -1267,7 +1315,8 @@ fn settle_shown(tellable: &dyn Fn(&str) -> bool) -> bool {
 
 /// Forgets the runs of yours whose sessions were told what they printed a while ago, or won't be.
 /// True when it forgot one, which the board stops showing, or a session was found to wait on one
-/// kept from before the server started (`settle_shown`), which it starts showing.
+/// kept from before the server started (`settle_shown`) or that went to it from another
+/// (`follow`), which it starts showing.
 pub fn forget_told(now: i64) -> bool {
     let mut r = to_report();
     let before = r.len();
@@ -1497,21 +1546,27 @@ fn parse_ran_it_legacy(text: &str) -> Option<RanReport> {
 /// started since (`report`), and those that ended, or were still running, while the app was closed
 /// or relaunching. `tell` sends the words to the session, as yours, once `ready` says the board has
 /// the sessions: after a relaunch, its first scan may not have them yet. It says whether they
-/// went; a session they didn't reach stops waiting on the run. `tellable` says whether a session
+/// went; a session they didn't reach stops waiting on the run. `goes_to` says which session that
+/// is, for the key of the one you ran it for (`goes_to`), which may have been gone on from while
+/// the command ran: the rest are asked about that one. `tellable` says whether a session
 /// can be told, by its key, for the runs from before, whose sessions wait on them only once it has.
 /// `hold` says whether a session, by its key, is told now (`Hold`), given what it waited on before.
 pub fn report_ended(
     ready: impl Fn() -> bool + Send + 'static,
+    goes_to: impl Fn(&str) -> Option<String> + Send + 'static,
     tellable: impl Fn(&str) -> bool + Send + 'static,
     hold: impl Fn(&str, Option<&str>) -> Hold + Send + 'static,
-    tell: impl Fn(&RunStatus, String) -> bool + Send + 'static,
+    tell: impl Fn(&RunStatus, &str, String) -> bool + Send + 'static,
 ) {
     let left = list(None).into_iter().filter(|s| s.run.reports && !dir(&s.run.id).join(REPORTED).exists());
-    to_report().extend(left.map(|s| Reporting { run: s.run, shown: None, telling_since: None, dropped: false, held: false }));
+    to_report().extend(left.map(|s| Reporting::of(s.run)));
     let _ = std::thread::Builder::new().name("terminal-reports".into()).spawn(move || loop {
         std::thread::sleep(Duration::from_secs(2));
         if !ready() {
             continue;
+        }
+        if follow(&goes_to, &tellable) {
+            SETTLED.store(true, Ordering::SeqCst);
         }
         settle_shown(&tellable);
         let ids: Vec<String> = to_report().iter().filter(|r| r.telling_since.is_none() && !r.dropped).map(|r| r.run.id.clone()).collect();
@@ -1559,18 +1614,21 @@ pub enum Hold {
     Drop,
 }
 
-/// Tells a run's session what it printed, once the run has ended (`report_ended`), unless `hold`
-/// says it waits, which is noted in its folder for the next look, or that it never will be.
-fn tell_if_ended(id: &str, hold: &dyn Fn(&str, Option<&str>) -> Hold, tell: &dyn Fn(&RunStatus, String) -> bool) {
+/// Tells a run's session what it printed, once the run has ended (`report_ended`): the one that
+/// goes to now (`Reporting::to`), once there's one, unless `hold` says it waits, which is noted in
+/// its folder for the next look, or that it never will be.
+fn tell_if_ended(id: &str, hold: &dyn Fn(&str, Option<&str>) -> Hold, tell: &dyn Fn(&RunStatus, &str, String) -> bool) {
     let ended = match status(id) {
         Ok(s) if matches!(s.state, State::Exited | State::Ended) => Some(s),
         Ok(_) => return,
         // Its folder is gone.
         Err(_) => None,
     };
-    if let Some(s) = &ended {
+    let to = to_report().iter().find(|r| r.run.id == id).and_then(|r| r.to.clone());
+    if ended.is_some() {
+        let Some(to) = &to else { return };
         let waited = std::fs::read_to_string(dir(id).join(WAITS)).ok();
-        match hold(&s.run.session, waited.as_deref()) {
+        match hold(to, waited.as_deref()) {
             Hold::Tell => {}
             Hold::Wait(on) => {
                 // Unwritten, a relaunch asks the board again what it waits on, as the first look did.
@@ -1590,13 +1648,13 @@ fn tell_if_ended(id: &str, hold: &dyn Fn(&str, Option<&str>) -> Hold, tell: &dyn
     }
     let since = now_ms();
     // Noted first, so a relaunch while it's told doesn't tell it twice.
-    let Some(s) = ended.filter(|_| std::fs::write(dir(id).join(REPORTED), "").is_ok()) else {
+    let Some((s, to)) = ended.zip(to).filter(|_| std::fs::write(dir(id).join(REPORTED), "").is_ok()) else {
         mark(id, |r| r.dropped = true);
         return;
     };
     mark(id, |r| (r.telling_since, r.held) = (Some(since), false));
     let printed = output(id, REPORT_LINES, 0, None).unwrap_or_default();
-    if !tell(&s, report_text(&s, &printed)) {
+    if !tell(&s, &to, report_text(&s, &printed)) {
         mark(id, |r| r.dropped = true);
     }
 }
@@ -2059,7 +2117,7 @@ mod tests {
         // can be told, and not before.
         let kept = Run { id: "run-test-yours-kept".into(), allowed_at: 11_000, ..run.clone() };
         let elsewhere = Run { id: "run-test-yours-kept-pasted".into(), session: "cursor:cursor:terminal-yours-test".into(), allowed_at: 11_000, ..run.clone() };
-        to_report().extend([kept.clone(), elsewhere.clone()].map(|run| Reporting { run, shown: None, telling_since: None, dropped: false, held: false }));
+        to_report().extend([kept.clone(), elsewhere.clone()].map(Reporting::of));
         let mut s = yours.clone();
         overlay_yours(&mut s, 12_000);
         assert_eq!(shown(&s), shown(&yours), "not asked yet");
@@ -2095,7 +2153,7 @@ mod tests {
             report(&run, true);
         };
         let told = std::cell::RefCell::new(Vec::new());
-        let tell = |s: &RunStatus, text: String| {
+        let tell = |s: &RunStatus, _: &str, text: String| {
             told.borrow_mut().push((s.run.id.clone(), text));
             true
         };
@@ -2165,7 +2223,7 @@ mod tests {
         assert!(!session_waits_on_prompt(&board_with(answered.clone()), key));
 
         let told = std::cell::RefCell::new(Vec::new());
-        let tell = |s: &RunStatus, text: String| {
+        let tell = |s: &RunStatus, _: &str, text: String| {
             told.borrow_mut().push((s.run.id.clone(), text));
             true
         };
@@ -2200,6 +2258,122 @@ mod tests {
         assert!(dir(&run.id).join(REPORTED).exists());
 
         to_report().retain(|r| r.run.session != key);
+        TEST_RUNS.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// The board as it's published, archived sessions off it, with a bot that had `past` before the
+    /// session it keeps now, if it keeps one.
+    fn board_of_bot(sessions: Vec<Session>, past: &str, now: Option<&str>) -> (crate::model::Board, crate::archived::ArchivedIndex) {
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), ..Default::default() };
+        let past = vec![crate::schedules::PastSession { key: past.into(), n: 1, ..Default::default() }];
+        let item = crate::bots::Item { bot, session: now.map(String::from), kept: now.map(String::from), n: 2, past, ..Default::default() };
+        let mut board = crate::model::Board { lanes: vec![crate::fixtures::lane("/p/app", sessions)], bots: vec![item], ..Default::default() };
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        (board, archived)
+    }
+
+    /// What a command you ran for a session prints goes to the one that goes on in its place: the
+    /// session its bot keeps now, or the bot itself while it keeps none, and the copy it moved to,
+    /// once that shows. A session at work, a bot's earlier one too, takes it itself.
+    #[test]
+    fn what_a_run_printed_goes_to_the_session_that_took_over() {
+        const NOW: i64 = 1_800_000_000_000;
+        let (old, new, pre) = ("claude:atlas:bot-1", "claude:atlas:bot-2", "claude:kestrel:bot-0");
+        let done = |key: &str| Session { archived: true, live: false, status: Status::Idle, ..crate::fixtures::session(key) };
+        let open = crate::fixtures::session;
+        let stayed = crate::origins::Store::default();
+        let to = |origins: &crate::origins::Store, (board, archived): &(crate::model::Board, crate::archived::ArchivedIndex), key: &str| goes_to(origins, board, archived, key, NOW);
+
+        let replaced = board_of_bot(vec![done(old), open(new)], old, Some(new));
+        assert_eq!(to(&stayed, &replaced, old).as_deref(), Some(new));
+        assert_eq!(to(&stayed, &replaced, new).as_deref(), Some(new), "its own");
+        assert_eq!(to(&stayed, &replaced, "claude:atlas:other").as_deref(), Some("claude:atlas:other"), "no bot's");
+        let between = board_of_bot(vec![done(old)], old, None);
+        assert_eq!(to(&stayed, &between, old), Some(crate::bots::stand_in_key("b-1")), "its next session's");
+        let back = |status: Status| board_of_bot(vec![Session { live: true, status, ..open(old) }, open(new)], old, Some(new));
+        assert_eq!(to(&stayed, &back(Status::Working), old).as_deref(), Some(old), "into the turn it takes");
+        assert_eq!(to(&stayed, &back(Status::Idle), old).as_deref(), Some(new));
+
+        // Moved to another account: the copy, waited for until it shows, and not once it's been
+        // marked done; one of a bot's that moved and was then replaced, the bot's now.
+        let moved_at = |at: i64| {
+            let mut origins = crate::origins::Store::default();
+            assert!(origins.record_move(pre, old, at, None));
+            origins
+        };
+        let plain = |sessions: Vec<Session>| {
+            let mut board = crate::model::Board { lanes: vec![crate::fixtures::lane("/p/app", sessions)], ..Default::default() };
+            let archived = crate::archived::ArchivedIndex::extract(&mut board);
+            (board, archived)
+        };
+        let just = moved_at(NOW - 1_000);
+        assert_eq!(to(&just, &plain(vec![done(pre), open(old)]), pre).as_deref(), Some(old));
+        assert_eq!(to(&just, &plain(vec![done(pre)]), pre), None, "its copy hasn't shown");
+        assert_eq!(to(&moved_at(NOW - 3_600_000), &plain(vec![done(pre)]), pre).as_deref(), Some(pre), "it never did");
+        assert_eq!(to(&just, &plain(vec![done(pre), done(old)]), pre).as_deref(), Some(old), "marked done since");
+        assert_eq!(to(&just, &board_of_bot(vec![done(pre), done(old), open(new)], old, Some(new)), pre).as_deref(), Some(new));
+    }
+
+    /// A bot's session replaced while your command runs for it: the one that took over shows the
+    /// command and is told what it printed, by the holds as they stand for that one, and the one
+    /// it was run for no longer is. Refused by the old one, which had left the board, its bot
+    /// never learned what the command printed (2026-12-30).
+    #[test]
+    fn a_run_follows_its_bot_to_the_session_that_took_over() {
+        let scratch = crate::fixtures::scratch("terminal-took-over");
+        TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
+        let (old, new) = ("claude:atlas:took-over-1", "claude:atlas:took-over-2");
+        let run = Run { id: "run-test-took-over".into(), session: old.into(), command: "npm test".into(), cwd: scratch.to_path_buf(), terminal: "Ghostty".into(), allowed_at: 1_000, reports: true, ..Default::default() };
+        write_folder(&dir(&run.id), &run, Duration::ZERO).unwrap();
+        report(&run, true);
+        let shows = |key: &str| {
+            let mut s = Session { status: Status::Unread, last_prompt_at: 400, ..crate::fixtures::session(key) };
+            overlay_yours(&mut s, 2_000);
+            s.running.is_some()
+        };
+        assert!(shows(old) && !shows(new));
+
+        // Every other test's runs go where they went.
+        let origins = crate::origins::Store::default();
+        let look = |(board, archived): &(crate::model::Board, crate::archived::ArchivedIndex)| follow(&|key| goes_to(&origins, board, archived, key, 2_000), &|key| key == new);
+        let done = Session { archived: true, live: false, ..crate::fixtures::session(old) };
+        assert!(look(&board_of_bot(vec![done.clone()], old, None)));
+        assert!(!shows(old) && !shows(new), "its bot keeps none yet");
+        let replaced = board_of_bot(vec![done, crate::fixtures::session(new)], old, Some(new));
+        assert!(look(&replaced));
+        assert!(!shows(old) && shows(new), "the one that took over waits on it");
+        assert!(!look(&replaced), "it stays there");
+
+        std::fs::write(dir(&run.id).join(EXIT), "0\n").unwrap();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |_: &RunStatus, to: &str, text: String| {
+            told.borrow_mut().push((to.to_string(), text));
+            true
+        };
+        let waits = |key: &str, _: Option<&str>| {
+            asked.borrow_mut().push(key.to_string());
+            Hold::Wait(WAITS_ON_PROMPT.into())
+        };
+        tell_if_ended(&run.id, &waits, &tell);
+        assert_eq!(*asked.borrow(), [new], "the hold is of the one it goes to");
+        assert!(told.borrow().is_empty());
+        tell_if_ended(&run.id, &|_: &str, _: Option<&str>| Hold::Tell, &tell);
+        assert_eq!(told.borrow().iter().map(|(to, _)| to.as_str()).collect::<Vec<_>>(), [new]);
+        assert!(told.borrow()[0].1.contains("exit 0"), "{}", told.borrow()[0].1);
+        assert!(!look(&board_of_bot(vec![], old, None)), "once told, it's not sent on");
+
+        // One whose session's copy hasn't shown waits for it, asking nothing.
+        let copying = Run { id: "run-test-copying".into(), ..run.clone() };
+        write_folder(&dir(&copying.id), &copying, Duration::ZERO).unwrap();
+        std::fs::write(dir(&copying.id).join(EXIT), "0\n").unwrap();
+        report(&copying, true);
+        follow(&|key| (key != old).then(|| key.to_string()), &|_| true);
+        tell_if_ended(&copying.id, &|_: &str, _: Option<&str>| panic!("asked before its copy shows"), &tell);
+        assert_eq!(told.borrow().len(), 1);
+        assert!(!dir(&copying.id).join(REPORTED).exists());
+
+        to_report().retain(|r| r.run.session != old);
         TEST_RUNS.with(|r| *r.borrow_mut() = None);
     }
 

@@ -354,7 +354,7 @@ pub(crate) fn qualifies(cfg: Option<&crate::config::Config>, account: &str, now:
 /// Recent unresolved move destination for `key` in `starts.chains`: selects the latest chain
 /// containing `key` first (matching `origins::Store::latest_chain_for`), then checks whether its
 /// head is pending (`now - head.at < COPY_MS`, `head.key != key`, and not yet on `board`).
-fn pending_handover_head(starts: &Store, board: &Board, key: &str, now: i64) -> Option<String> {
+pub(crate) fn pending_handover_head(starts: &Store, board: &Board, key: &str, now: i64) -> Option<String> {
     let chain = starts
         .chains
         .iter()

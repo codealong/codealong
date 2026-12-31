@@ -5495,6 +5495,10 @@ under the command is using the CPU, so a build whose progress line sits still wh
 isn't taken for a question. A line that says it's busy (`Restoring the clone...`, `45%`) isn't
 one either, unless it names a key to press. A command in a tab of your terminal app (`run_in =
 "terminal"`) isn't flagged: Codealong can't read that screen as it shows.
+When another session has gone on in place of the one you ran a command for, what it printed goes
+to that one, which is also the one that shows the command while it runs: the copy a session goes
+on as once you move it to another account, or the session a bot has now. A bot that has no
+session just then starts its next one with it.
 A session that couldn't be told leaves a notice saying so, with where to read what it printed: one
 that's gone or waits on you, and one that takes a message only pasted into its app (a Claude app
 session that isn't running, Antigravity's app, Cursor's), which isn't brought forward for it.
