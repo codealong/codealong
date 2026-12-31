@@ -8733,8 +8733,9 @@ made from a linked one or a repo that isn't on GitHub stays here unless the comm
 A bot whose helpers run on a machine you picked has its new worktrees made there by the same rule.
 Nothing copies uncommitted work between machines. Helpers for sessions in
 a boundary stay on their machine. Use `--dry-run` to check a choice: it says which machine was
-picked and why, such as *Picked Atlas: 93 GB of disk free, against 22 GB here.* Once a start goes
-out, a lost reply never causes a second launch on another machine.
+picked and why, such as *Picked Atlas: 93 GB of disk free, against 22 GB here.* The start itself
+says the same: an agent reads the machine's name as `device` (left out when it's this one) and the
+reason as `why`. Once a start goes out, a lost reply never causes a second launch on another machine.
 
 Use the returned `@<short>:` key with `codealong session wait`, `session send` and `session done`.
 The command carries the sending agent's return address. Only the parent can finish a remote

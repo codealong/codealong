@@ -838,9 +838,11 @@ user's sessions with nothing tying them to yours.
 - With `--helper --report`, use `--device <name>` for a linked machine or `--device auto` to let
   Codealong choose by free disk, load and available accounts for a chat or `--new-worktree` in
   this repo, or in another with `--worktree <its main checkout here>`: each machine uses its own
-  checkout of it, so give the repo's name in the prompt rather than paths of this machine. Bots use the helper setting their user chose when `--device` is omitted. Work on
+  checkout of it, so give the repo's name in the prompt rather than paths of this machine, and
+  don't say in it which machine it's on. Bots use the helper setting their user chose when `--device` is omitted. Work on
   local edits stays here by default. Only committed work available there can be used in another
-  machine's checkout. `--dry-run` says which machine it picks and why. Keep the full `@<short>:`
+  machine's checkout. The start's answer names the machine it went to (`device`, left out for this
+  one) and why Codealong picked it (`why`); `--dry-run` says so beforehand. Keep the full `@<short>:`
   key for `session wait`, `session send` and `session done`. The helper keeps running if this
   machine disconnects. On reconnect Codealong checks its latest turn. Check `sessions --devices`
   before retrying a start whose answer was lost. Reply to a linked bot with `session send
