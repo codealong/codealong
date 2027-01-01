@@ -22,23 +22,34 @@ impl Engine {
     }
 
     /// Refreshes the set of session keys kept past `WINDOW_MS` by unfinished `To::Session`
-    /// schedules. Returns true when a newly added target isn't loaded on the published board or
-    /// archive yet (so a runtime edit pointing at a >14-day session rescans once).
+    /// schedules. Returns true when an unfinished `To::Session` schedule newly configures a
+    /// `run.session` key that isn't loaded on the published board or archive yet (so a runtime
+    /// edit pointing at a >14-day session rescans once, while `schedule-runs.json` recording a
+    /// fresh replacement in `track.thread` never triggers a rescan).
     pub(super) fn refresh_scheduled_targets(&mut self) -> bool {
-        let next = crate::schedules::target::active_session_targets(
-            &self.schedules,
-            &self.schedule_runs,
-            &crate::origins::current(),
-            now_ms(),
-            &crate::schedules::rule::Local,
-        );
-        let added_unloaded = self.got_going
-            && next.iter().any(|k| !self.scheduled_targets.contains(k))
-            && self
-                .published
-                .read()
-                .map(|p| next.iter().any(|k| !self.scheduled_targets.contains(k) && p.board.session(k).is_none() && !p.archived.contains(k)))
-                .unwrap_or(false);
+        self.refresh_scheduled_targets_with(&crate::origins::current(), now_ms())
+    }
+
+    pub(super) fn refresh_scheduled_targets_with(&mut self, origins: &crate::origins::Store, now: i64) -> bool {
+        let next = crate::schedules::target::active_session_targets(&self.schedules, &self.schedule_runs, origins, now, &crate::schedules::rule::Local);
+        let added_unloaded = if self.got_going {
+            let configured = crate::schedules::target::configured_session_targets(&self.schedules, &self.schedule_runs, now, &crate::schedules::rule::Local);
+            let moves = origins.move_index();
+            let newly_configured: Vec<&str> = configured.iter().map(String::as_str).filter(|k| !self.scheduled_targets.contains(*k)).collect();
+            !newly_configured.is_empty()
+                && self
+                    .published
+                    .read()
+                    .map(|p| {
+                        newly_configured.iter().any(|k| {
+                            let loaded = |key: &str| p.board.session(key).is_some() || p.archived.contains(key);
+                            !loaded(k) && moves.moved_to(k, loaded).is_none()
+                        })
+                    })
+                    .unwrap_or(false)
+        } else {
+            false
+        };
         self.scheduled_targets = next;
         added_unloaded
     }
@@ -48,6 +59,8 @@ impl Engine {
     pub(super) fn reload_schedules(&mut self) {
         if self.load_schedules() {
             self.scan_sessions();
+            self.place_sessions();
+            self.scan_pr_marks(false);
         }
     }
 
@@ -762,5 +775,79 @@ mod tests {
         ];
         engine.scan_sessions_with(4);
         assert!(engine.trouble(Trouble::Scan).is_none(), "clean scan must clear Trouble::Scan");
+    }
+
+    #[test]
+    fn refresh_scheduled_targets_rescans_only_on_newly_configured_unloaded_session() {
+        use super::*;
+        use crate::archived::ArchivedIndex;
+        use crate::schedules::{File, Run, Runs, Schedule, To, Track, When};
+
+        let now = 1_800_000_000_000;
+        let sched = |id: &str, key: &str| Schedule {
+            id: id.into(),
+            name: id.into(),
+            when: When::Fired,
+            run: Run { to: To::Session, session: key.into(), prompt: "Check".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        let mut board = Board {
+            lanes: vec![crate::fixtures::lane(
+                "/r",
+                vec![
+                    crate::fixtures::session("claude:work:live"),
+                    crate::fixtures::session("codex:codex:moved-live"),
+                    Session { archived: true, ..crate::fixtures::session("claude:work:arch") },
+                ],
+            )],
+            ..Board::default()
+        };
+        let archived = ArchivedIndex::extract(&mut board);
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived: Arc::new(archived), done_after: Arc::default() }));
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, published);
+        let origins = crate::origins::Store {
+            sessions: [
+                ("codex:codex:moved-live".into(), crate::origins::Entry { from: "claude:work:orig-live".into(), how: crate::model::OriginHow::Fork, at: now - 5_000, helper: false, report: false, known: true }),
+                ("codex:codex:moved-old".into(), crate::origins::Entry { from: "claude:work:orig-old".into(), how: crate::model::OriginHow::Fork, at: now - 5_000, helper: false, report: false, known: true }),
+            ]
+            .into(),
+            ..crate::origins::Store::default()
+        };
+
+        // Before `got_going`, initial schedule load populates targets without requesting a rescan.
+        engine.schedules = File { schedules: vec![sched("s1", "claude:work:live")], ..File::default() };
+        assert!(!engine.refresh_scheduled_targets_with(&origins, now));
+        assert!(engine.scheduled_targets.contains("claude:work:live"));
+
+        engine.got_going = true;
+
+        // A replacement/copy recorded in `schedule-runs.json` (`track.thread`) must NOT trigger a
+        // full rescan, even before the new session lands on `published.board`, while still entering
+        // `scheduled_targets` so future scans keep it past 14 days.
+        engine.schedule_runs = Runs {
+            of: [("s1".into(), Track { armed_at: 1, follows: Some("claude:work:live".into()), thread: Some("claude:work:fresh-replacement".into()), ..Track::default() })].into(),
+            ..Runs::default()
+        };
+        assert!(!engine.refresh_scheduled_targets_with(&origins, now));
+        assert!(engine.scheduled_targets.contains("claude:work:fresh-replacement"));
+
+        // Newly configuring sessions already loaded on the board, in the archive, or via a loaded
+        // move destination never triggers a rescan.
+        engine.schedules.schedules.push(sched("s-arch", "claude:work:arch"));
+        engine.schedules.schedules.push(sched("s-moved-live", "claude:work:orig-live"));
+        assert!(!engine.refresh_scheduled_targets_with(&origins, now));
+
+        // Newly configuring an unloaded (>14d) target triggers a rescan once, then settles.
+        engine.schedules.schedules.push(sched("s-old", "claude:work:ancient"));
+        assert!(engine.refresh_scheduled_targets_with(&origins, now));
+        assert!(engine.scheduled_targets.contains("claude:work:ancient"));
+        assert!(!engine.refresh_scheduled_targets_with(&origins, now), "already tracked; must not rescan again");
+
+        // Newly configuring an unloaded moved session triggers a rescan and keeps both keys.
+        engine.schedules.schedules.push(sched("s-moved-old", "claude:work:orig-old"));
+        assert!(engine.refresh_scheduled_targets_with(&origins, now));
+        assert!(engine.scheduled_targets.contains("claude:work:orig-old"));
+        assert!(engine.scheduled_targets.contains("codex:codex:moved-old"));
     }
 }

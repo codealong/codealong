@@ -868,9 +868,12 @@ pub fn items_in(file: &File, runs: &Runs, board: &Board, archived: &crate::archi
                 bot_paused: s.run.to == To::Bot && board.bots.iter().any(|b| b.bot.id == s.run.bot && (b.bot.paused || b.bot.archived_at.is_some())),
                 thread: match s.run.to {
                     To::Thread => runner::target_in_index(board, archived, s, track, &moves),
-                    To::Session => runner::target_in_index(board, archived, s, track, &moves)
-                        .filter(|k| k != s.run.session.trim())
-                        .or_else(|| track.and_then(|t| t.thread.clone())),
+                    To::Session => {
+                        let session = s.run.session.trim();
+                        runner::target_in_index(board, archived, s, track, &moves)
+                            .filter(|k| k != session)
+                            .or_else(|| track.filter(|t| t.follows.as_deref() == Some(session)).and_then(|t| t.thread.clone()))
+                    }
                     _ => track.and_then(|t| t.thread.clone()),
                 },
                 queued: track.and_then(|t| t.queued.clone()),
@@ -2422,5 +2425,61 @@ mod tests {
         assert_eq!(does_words_with(&s, Some("codex:codex:copy"), &board, |_| None), "Sends to “Moved task”");
         assert_eq!(does_words_with(&s, None, &Board::default(), |k| (k == "claude:work:orig").then(|| ("Done task".into(), true))), "Sends to “Done task” (archived)");
         assert!(does_words_with(&s, None, &Board::default(), |_| None).contains("session that's gone"));
+    }
+
+    #[test]
+    fn items_drops_stale_thread_when_session_schedule_is_retargeted() {
+        let z = rule::tests::Fake::utc();
+        let now = 1_800_000_000_000;
+        let sched = |id: &str, session: &str| Schedule {
+            id: id.into(),
+            name: id.into(),
+            when: When::Fired,
+            run: Run { to: To::Session, session: session.into(), prompt: "Check".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        let file = File {
+            schedules: vec![
+                // Edited from targeting A to targeting B after an earlier run went to A.
+                sched("retargeted", "claude:work:b"),
+                // Switched from To::Thread (follows = None, thread = T) to To::Session targeting B.
+                sched("from-thread", "claude:work:b"),
+                // Still targeting A after a replacement/copy R took A's place.
+                sched("followed", "claude:work:a"),
+            ],
+            ..File::default()
+        };
+        let runs = Runs {
+            of: [
+                ("retargeted".into(), Track { armed_at: 1, thread: Some("claude:work:a".into()), follows: Some("claude:work:a".into()), ..Track::default() }),
+                ("from-thread".into(), Track { armed_at: 1, thread: Some("claude:work:t".into()), follows: None, ..Track::default() }),
+                ("followed".into(), Track { armed_at: 1, thread: Some("claude:work:r".into()), follows: Some("claude:work:a".into()), ..Track::default() }),
+            ]
+            .into(),
+            ..Runs::default()
+        };
+        let board = Board {
+            lanes: vec![crate::fixtures::lane(
+                "/r",
+                vec![
+                    crate::fixtures::session("claude:work:a"),
+                    crate::fixtures::session("claude:work:b"),
+                    crate::fixtures::session("claude:work:t"),
+                    crate::fixtures::session("claude:work:r"),
+                ],
+            )],
+            ..Board::default()
+        };
+        let list = items(&file, &runs, &board, &Config::default(), now, &z);
+        let by_id = |id: &str| list.iter().find(|i| i.schedule.id == id).unwrap();
+        assert_eq!(by_id("retargeted").thread, None, "stale thread from old target A must not leak onto retargeted B");
+        assert_eq!(by_id("from-thread").thread, None, "old To::Thread session must not leak after switching to To::Session");
+        assert_eq!(by_id("followed").thread.as_deref(), Some("claude:work:r"), "active follow-on copy still resolves");
+        let b_hits: Vec<&str> = target::targeting(&list, "claude:work:b").into_iter().map(|i| i.schedule.id.as_str()).collect();
+        let a_hits: Vec<&str> = target::targeting(&list, "claude:work:a").into_iter().map(|i| i.schedule.id.as_str()).collect();
+        let r_hits: Vec<&str> = target::targeting(&list, "claude:work:r").into_iter().map(|i| i.schedule.id.as_str()).collect();
+        assert_eq!(b_hits, vec!["retargeted", "from-thread"]);
+        assert!(a_hits.is_empty());
+        assert_eq!(r_hits, vec!["followed"]);
     }
 }
