@@ -40,7 +40,7 @@ pub trait Accounts: Base {
 
     /// How an account is signed in for you at another device (signinrun.rs): a command that
     /// prints a page for a browser anywhere, and how to read it. None where its sign-in can't be.
-    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+    fn remote_sign_in(&self) -> Option<Remote> {
         None
     }
 
@@ -114,12 +114,74 @@ pub trait Accounts: Base {
     /// Who the account is signed in as and on what plan, from its own files alone (signin.rs):
     /// fast, asked before every command a guard hook checks. None where Codealong can't read it
     /// cheaply from local files (never touch the OS keychain here).
-    fn local_sign_in(&self, _account: &AccountCfg) -> Option<crate::signin::Local> {
+    fn local_sign_in(&self, _account: &AccountCfg) -> Option<Local> {
         None
     }
 
     /// The same, asked of its provider with the account's own sign-in. It can take seconds.
-    fn verify_sign_in(&self, account: &AccountCfg) -> std::result::Result<crate::signin::Said, crate::signin::NotSaid> {
-        Err(crate::signin::NotSaid::Refused(format!("Codealong can't ask {}'s provider about its sign-in", account.name)))
+    fn verify_sign_in(&self, account: &AccountCfg) -> std::result::Result<Said, NotSaid> {
+        Err(NotSaid::Refused(format!("Codealong can't ask {}'s provider about its sign-in", account.name)))
     }
+}
+
+/// What an account's sign-in is, as its files or its provider say it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub email: Option<String>,
+    /// The provider's organization or workspace id.
+    pub organization: Option<String>,
+    pub organization_name: Option<String>,
+    /// The provider's own name for the plan: team, enterprise, max, pro, business…
+    pub plan: Option<String>,
+    /// The plan is under the provider's commercial terms.
+    pub commercial: bool,
+}
+
+/// What an account's files say, with what tells one sign-in from another: a sign-in to another
+/// organization or as another person in the same folder has another `identity`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Local {
+    pub said: Said,
+    pub identity: String,
+}
+
+/// Why a provider didn't say what an account's sign-in is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotSaid {
+    /// It turned the sign-in down (expired, signed out, the account not among its own): an
+    /// earlier answer for it no longer stands.
+    Refused(String),
+    /// It couldn't be asked (offline, rate limited, a server error): an earlier answer for the
+    /// same sign-in stands a while (`KEEP_MS`).
+    Unreached(String),
+}
+
+impl NotSaid {
+    pub fn why(&self) -> &str {
+        match self {
+            NotSaid::Refused(w) | NotSaid::Unreached(w) => w,
+        }
+    }
+}
+
+/// How a harness's accounts are signed in from another device (`Adapter::remote_sign_in`).
+#[derive(Clone, Copy)]
+pub struct Remote {
+    /// The command that signs the account in, as typed into a shell, printing a page for a
+    /// browser anywhere rather than opening one here.
+    pub command: fn(&AccountCfg) -> String,
+    /// Set in its environment.
+    pub env: &'static [(&'static str, &'static str)],
+    /// The page, and a code, in what it has printed (`plain`), once it has.
+    pub read: fn(&str) -> Option<Link>,
+}
+
+/// What a sign-in printed for a browser elsewhere.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Link {
+    pub url: String,
+    /// A code to enter on the page.
+    pub code: Option<String>,
+    /// The page gives a code to hand back.
+    pub paste: bool,
 }

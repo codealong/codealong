@@ -3,7 +3,8 @@
 //!
 //! A capability of every harness's adapter (`Adapter` extends it).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 use codealong_peer::api::Started;
@@ -51,7 +52,7 @@ pub trait Starting: Base {
     /// checkout `main` declare it (Claude Code's `WorktreeCreate` hooks), run as the harness
     /// would run it there (worktree.rs): none when the repo declares none, Err with why when it
     /// declares some the account wouldn't run.
-    fn setup_worktree(&self, _ctx: &Ctx, _main: &Path, _name: &str) -> std::result::Result<Vec<crate::cleanup::Hook>, String> {
+    fn setup_worktree(&self, _ctx: &Ctx, _main: &Path, _name: &str) -> std::result::Result<Vec<Hook>, String> {
         Ok(Vec::new())
     }
 
@@ -59,7 +60,7 @@ pub trait Starting: Base {
     /// repo's main checkout `main` declare it (Claude Code's `WorktreeRemove` hooks), run as the
     /// harness would run it there (cleanup.rs): none when the repo declares none, Err with why
     /// when it declares some the account wouldn't run.
-    fn teardown(&self, _ctx: &Ctx, _main: &Path, _worktree: &Path) -> std::result::Result<Vec<crate::cleanup::Hook>, String> {
+    fn teardown(&self, _ctx: &Ctx, _main: &Path, _worktree: &Path) -> std::result::Result<Vec<Hook>, String> {
         Ok(Vec::new())
     }
 
@@ -105,4 +106,15 @@ pub trait Starting: Base {
     fn place_bundle(&self, _place: crate::start::Place) -> Option<&'static str> {
         None
     }
+}
+
+/// A command a repo declares to run as one of its worktrees goes (`Adapter::teardown`): run
+/// through `/bin/sh -c` in `cwd`, with `env` added and `input` on stdin, for up to `timeout`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hook {
+    pub command: String,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub input: String,
+    pub timeout: Duration,
 }

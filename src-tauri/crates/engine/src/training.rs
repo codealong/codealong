@@ -6,16 +6,14 @@
 //! config + login-shell settings (`LocalPrivacyPoll`) off its thread, composes them purely in
 //! memory on publish, and updates both immediately when Codealong fixes an account.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use anyhow::{anyhow, Result};
 use crate::config::{AccountCfg, Config, PrivacyLevel};
+pub use crate::harness::training::ShellEnv;
 pub use codealong_model::training::{PrivacyCheck, State, Training};
-
-/// Pre-fetched login-shell environment variables shared across one local-privacy read pass.
-pub type ShellEnv = HashMap<String, String>;
 
 /// Cached local privacy checks for one account (read off the engine thread via `LocalPrivacyPoll`).
 #[derive(Clone, PartialEq, Debug)]

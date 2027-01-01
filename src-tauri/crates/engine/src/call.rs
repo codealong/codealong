@@ -38,6 +38,7 @@ use anyhow::{anyhow, bail, Result};
 use crate::boundary::{self, Reader};
 use crate::config::{self, AccountCfg, Config};
 use crate::engine::Handle;
+pub use crate::harness::voices::{Dial, Heard, Line};
 use crate::model::{Board, Lane, Need, Session, Status};
 use crate::{listen, send, util};
 
@@ -64,38 +65,6 @@ const LINES: usize = 12;
 const SPOKEN_CHARS: usize = 1600;
 /// How many items back a reply is looked for in its session's conversation.
 const REPLY_ITEMS: usize = 40;
-
-/// What a voice is started with (`Voices::dial`): the window's WebRTC offer, and what it's told
-/// before anything is said, which it has to go by: who it is, how it goes about it, and where things
-/// stand (`prompt`).
-pub struct Dial {
-    pub offer: String,
-    pub prompt: String,
-}
-
-/// What a voice hears and says, as its line tells it.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Heard {
-    Connected,
-    /// More of what you (`mine`) or the voice are saying.
-    Saying { mine: bool, more: String },
-    /// All of what one of you just said.
-    Said { mine: bool, text: String },
-    /// What you want passed on, in your words.
-    Asked(String),
-    /// The call is over at the provider's end, with why when it says.
-    Over(Option<String>),
-}
-
-/// A call's voice, once it's connected (`Voices::dial`). It ends with this.
-pub trait Line: Send + Sync {
-    /// Has it say something, whether or not you asked: in its own words, so nothing that has to
-    /// be exact goes only this way.
-    fn say(&self, text: &str) -> Result<()>;
-    /// Gives it something to go by from now on, saying nothing of it.
-    fn tell(&self, text: &str) -> Result<()>;
-    fn hang_up(&self);
-}
 
 /// What another device that asks about a call that isn't on is told.
 /// Phones and other Macs know it by these words, whatever their build, and say it in their own.

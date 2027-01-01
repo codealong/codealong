@@ -22,58 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{AccountCfg, Config};
 use crate::harness;
+pub use crate::harness::skills::{AsCommands, Builtin, Kind, Root};
 use crate::held::Held;
 use crate::model::Harness;
-
-/// What a folder of skills holds.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind {
-    /// A folder a skill, each with a `SKILL.md`, at most `depth` folders down.
-    Skills { depth: usize },
-    /// Claude Code's commands: a Markdown file each, named by its path (`a/b.md` is `a:b`).
-    Commands,
-}
-
-/// A folder a harness reads skills from.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Root {
-    pub dir: PathBuf,
-    pub kind: Kind,
-    /// What its skills' names start with: a plugin's name, for `plugin:skill`.
-    pub prefix: Option<String>,
-    /// Its harness makes a command of each skill in it (`command_skills`); None for one that
-    /// takes a skill as its file says.
-    pub as_commands: Option<AsCommands>,
-}
-
-/// How a harness that makes a command of each skill in a folder reads it (Cursor's command
-/// line): by the folder each is in, whatever its file's `name` says, and only the ones meant to
-/// be typed.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct AsCommands {
-    /// The harness's program, which a skill's `metadata.surfaces` can leave out (Cursor's say
-    /// `cli`, `ide` or `cloud`): one that lists only others isn't read.
-    pub surface: &'static str,
-    /// Only skills really in the folder: one a link takes out of it isn't read.
-    pub contained: bool,
-}
-
-impl Root {
-    pub fn skills(dir: PathBuf, depth: usize) -> Root {
-        Root { dir, kind: Kind::Skills { depth }, prefix: None, as_commands: None }
-    }
-    pub fn commands(dir: PathBuf) -> Root {
-        Root { dir, kind: Kind::Commands, prefix: None, as_commands: None }
-    }
-    pub fn of_plugin(mut self, plugin: &str) -> Root {
-        self.prefix = Some(plugin.to_string());
-        self
-    }
-    pub fn as_commands(mut self, how: AsCommands) -> Root {
-        self.as_commands = Some(how);
-        self
-    }
-}
 
 /// A skill, as the windows list it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -124,14 +75,6 @@ pub struct AccountSkills {
 pub struct Listed {
     pub folders: Vec<FolderSkills>,
     pub accounts: Vec<AccountSkills>,
-}
-
-/// A skill or command a harness holds in its program, as it lists them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Builtin {
-    pub name: String,
-    pub description: String,
-    pub hint: Option<String>,
 }
 
 /// A skill's file, as read.

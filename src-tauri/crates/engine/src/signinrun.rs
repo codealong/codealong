@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use codealong_peer::api::{SignInRun, SignInState};
 
 use crate::config::AccountCfg;
+pub use crate::harness::accounts::{Link, Remote};
 use crate::os::pty;
 use crate::util::now_ms;
 
@@ -28,28 +29,6 @@ pub const LASTS_MS: i64 = 15 * 60 * 1000;
 const KEEP_BYTES: usize = 64 * 1024;
 /// How many runs at once, so a device that asks again and again doesn't pile them up.
 const MOST: usize = 4;
-
-/// How a harness's accounts are signed in from another device (`Adapter::remote_sign_in`).
-#[derive(Clone, Copy)]
-pub struct Remote {
-    /// The command that signs the account in, as typed into a shell, printing a page for a
-    /// browser anywhere rather than opening one here.
-    pub command: fn(&AccountCfg) -> String,
-    /// Set in its environment.
-    pub env: &'static [(&'static str, &'static str)],
-    /// The page, and a code, in what it has printed (`plain`), once it has.
-    pub read: fn(&str) -> Option<Link>,
-}
-
-/// What a sign-in printed for a browser elsewhere.
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Link {
-    pub url: String,
-    /// A code to enter on the page.
-    pub code: Option<String>,
-    /// The page gives a code to hand back.
-    pub paste: bool,
-}
 
 /// One sign-in, its process and what it printed.
 struct Run {

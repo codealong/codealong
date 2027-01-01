@@ -5,6 +5,7 @@
 //! A capability of every harness's adapter (`Adapter` extends it).
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::Base;
 use crate::config::AccountCfg;
@@ -48,7 +49,7 @@ pub trait Links: Base {
 
     /// All PRs a line of its records says the session made or changed, by URL and time, with the
     /// log it came from (`source`) for harnesses whose command and output live on separate lines.
-    fn pr_marks_on(&self, line: &str, _source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
+    fn pr_marks_on(&self, line: &str, _source: &Source<'_>) -> Vec<(String, i64)> {
         self.pr_made(line).into_iter().collect()
     }
 
@@ -62,7 +63,7 @@ pub trait Links: Base {
     /// All branches a line of its records says the session pushed to, by remote branch name and
     /// time, with the log it came from (`source`) for harnesses whose command and output live on
     /// separate lines.
-    fn pushes_on(&self, line: &str, _source: &crate::prlinks::Source<'_>) -> Vec<(String, i64)> {
+    fn pushes_on(&self, line: &str, _source: &Source<'_>) -> Vec<(String, i64)> {
         self.pushed(line).into_iter().collect()
     }
 
@@ -103,4 +104,13 @@ pub trait Links: Base {
     /// helpers, with `cache` keeping what was found once the process that started one has gone
     /// (engine/sessions.rs). Nothing by default.
     fn link_children(&self, _sessions: &mut [Session], _accounts: &[AccountCfg], _ps: &[crate::procs::PsLine], _links: &HashMap<String, Vec<String>>, _seen: &crate::state::SeenState, _cache: &std::sync::Mutex<HashMap<String, String>>) {}
+}
+
+/// Where a log line being scanned for PR marks or pushes came from, so harnesses whose tool call
+/// and output live on separate lines (Antigravity) can verify the command that produced an output
+/// line.
+pub enum Source<'a> {
+    File(&'a Path),
+    #[cfg(test)]
+    Text(&'a str),
 }

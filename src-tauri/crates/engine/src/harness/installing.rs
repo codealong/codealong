@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
+use serde_json::Value;
 
 use super::Base;
 use crate::config::AccountCfg;
@@ -26,7 +27,7 @@ pub trait Installing: Base {
     /// Codealong doesn't go in as a plugin (install.rs `devtools_mcp`), or takes it out (`on`
     /// false); one of that name someone else wrote stays (mcp.rs `Own`). Whether it changed
     /// anything; false where Codealong doesn't know where the harness keeps them.
-    fn install_mcp_server(&self, _account: &AccountCfg, _server: &crate::mcp::Own, _on: bool) -> Result<bool> {
+    fn install_mcp_server(&self, _account: &AccountCfg, _server: &Own, _on: bool) -> Result<bool> {
         Ok(false)
     }
 
@@ -41,5 +42,35 @@ pub trait Installing: Base {
     /// its settings' servers and its plugins' (mcp.rs). It can take seconds.
     fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
         crate::mcp::Mcp::unknown(account, format!("Codealong can't read {}'s MCP servers yet.", self.harness().word()))
+    }
+}
+
+/// A server Codealong puts in accounts itself: run by `command` (Codealong's own, the plugin's
+/// shim) with `args`, under `name`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Own {
+    pub name: &'static str,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl Own {
+    pub fn command(&self) -> String {
+        self.command.to_string_lossy().into_owned()
+    }
+
+    /// Whether a harness's entry for a server is this one as Codealong wrote it: its command,
+    /// a string or a list's first word (OpenCode's), is Codealong's.
+    pub fn wrote(&self, entry: &Value) -> bool {
+        let command = match &entry["command"] {
+            Value::Array(words) => words.first().and_then(Value::as_str),
+            c => c.as_str(),
+        };
+        command == Some(self.command().as_str())
+    }
+
+    /// The entry most harnesses take: `{"command": …, "args": […]}`.
+    pub fn entry(&self) -> Value {
+        serde_json::json!({ "command": self.command(), "args": self.args })
     }
 }

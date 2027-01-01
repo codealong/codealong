@@ -23,33 +23,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::config::AccountCfg;
+pub use crate::harness::accounts::{Local, NotSaid, Said};
 pub use codealong_model::signin::SignIn;
 
 /// How long a provider's answer stands while the account's files say the same sign-in.
 pub const FRESH_MS: i64 = 10 * 60 * 1000;
 /// How long one stands when the provider can't be asked again (offline, rate limited).
 pub const KEEP_MS: i64 = 60 * 60 * 1000;
-
-/// What an account's sign-in is, as its files or its provider say it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Said {
-    pub email: Option<String>,
-    /// The provider's organization or workspace id.
-    pub organization: Option<String>,
-    pub organization_name: Option<String>,
-    /// The provider's own name for the plan: team, enterprise, max, pro, business…
-    pub plan: Option<String>,
-    /// The plan is under the provider's commercial terms.
-    pub commercial: bool,
-}
-
-/// What an account's files say, with what tells one sign-in from another: a sign-in to another
-/// organization or as another person in the same folder has another `identity`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Local {
-    pub said: Said,
-    pub identity: String,
-}
 
 /// A local sign-in carrying only an email, for harnesses whose files record who is signed in
 /// without a verifiable commercial plan.
@@ -59,25 +39,6 @@ pub fn local_email(email: Option<String>) -> Option<Local> {
         return None;
     }
     Some(Local { identity: email.to_ascii_lowercase(), said: Said { email: Some(email), ..Default::default() } })
-}
-
-/// Why a provider didn't say what an account's sign-in is.
-#[derive(Clone, Debug, PartialEq)]
-pub enum NotSaid {
-    /// It turned the sign-in down (expired, signed out, the account not among its own): an
-    /// earlier answer for it no longer stands.
-    Refused(String),
-    /// It couldn't be asked (offline, rate limited, a server error): an earlier answer for the
-    /// same sign-in stands a while (`KEEP_MS`).
-    Unreached(String),
-}
-
-impl NotSaid {
-    fn why(&self) -> &str {
-        match self {
-            NotSaid::Refused(w) | NotSaid::Unreached(w) => w,
-        }
-    }
 }
 
 /// What an account's files or its provider said, as its sign-in.

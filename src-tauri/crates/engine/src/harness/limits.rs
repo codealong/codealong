@@ -36,7 +36,20 @@ pub trait Limits: Base {
 
     /// Uses one of the account's resets, `credit` when it names one, where `resets` says
     /// Codealong can.
-    fn use_reset(&self, account: &AccountCfg, _credit: Option<&str>) -> Result<crate::resets::Outcome> {
+    fn use_reset(&self, account: &AccountCfg, _credit: Option<&str>) -> Result<Outcome> {
         bail!("Codealong can't use {}'s limit resets.", account.name)
     }
+}
+
+/// What the provider said to a use.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Outcome {
+    /// One was spent and the limits it covers were reset.
+    Reset,
+    /// No limit was far enough along to reset, and nothing was spent.
+    NothingToReset,
+    /// The account had none left.
+    NoCredit,
+    /// The same attempt had already gone through.
+    AlreadyRedeemed,
 }
