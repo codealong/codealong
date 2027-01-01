@@ -1517,6 +1517,17 @@ mod waits {
     #[test]
     #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
     fn composing_asks_nothing_that_waits_for_another_process() {
+        // In a process of its own: a terminal opened here is on every board composed meanwhile,
+        // another test's too.
+        const ALONE: &str = "CODEALONG_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let mut itself = std::process::Command::new(std::env::current_exe().unwrap());
+            itself.args(["engine::publish::waits::composing_asks_nothing_that_waits_for_another_process", "--exact"]).env(ALONE, "1");
+            let run = itself.output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
         // One of Codealong's terminals that's no session's yet: whose process is in it is asked.
         let g = crate::terminals::open(crate::terminals::Open { folder: std::env::temp_dir(), command: Some("sleep 30".into()), size: Some(crate::terminals::DEFAULT_SIZE), ..Default::default() }).unwrap();
         let e = engine_with(Live { pid: std::process::id(), look: Duration::ZERO });
@@ -1533,9 +1544,10 @@ mod waits {
     #[test]
     fn a_slow_board_names_the_part_that_took_its_time() {
         let e = engine_with(Live { pid: std::process::id(), look: Duration::from_secs(20) });
+        perf::pass(Duration::ZERO);
         let timed = perf::Timed::begin("compose");
         let _ = e.compose();
         let line = timed.over().expect("a board that took 20 s");
-        assert!(line.starts_with("slow compose, 2") && line.contains(" ms: codex 2"), "{line}");
+        assert!(line.starts_with("slow compose, 20000 ms: codex 20000 ms, "), "{line}");
     }
 }

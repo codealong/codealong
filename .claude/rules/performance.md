@@ -166,7 +166,9 @@ paths:
     line isn't on the PATH: the engine's thread goes by what it last said
     (`detect::never_wait_for_shell`).
   - The side conversations' lock, held while a copy's process is started (side.rs `live_glances`).
-    Not behind either: the board after it would have said `sides` changed.
+    Not behind either: the board after it would have said `sides` changed. Claude Code's reader
+    still waits for it, outside composing, as it reads its registry (`side::runs`); a stall there
+    is `engine stuck` with no part named.
 
   What's left is locks another thread holds: across a small file's write (origins.json, the held
   messages), milliseconds unless the disk stalls, and the move queue's as it picks an account for a
