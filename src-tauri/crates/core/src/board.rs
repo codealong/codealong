@@ -3,9 +3,13 @@
 //! while it waits on your answer (`asks_you`, of the excerpts in board/sessions.rs), and a hosted
 //! (ACP) session's live state laid over its status (`apply_hosted_status`, `went_on_by_itself`, of
 //! the overlays in board/overlays.rs). acp.rs lays them on the sessions it runs, and is to go below
-//! the engine.
+//! the engine. And what the board and the harnesses' interface hand each other: how a session's ways
+//! to open are said (`Opens`), and what the board asks of a harness (`HarnessHooks`).
 
-use crate::model::{Need, Session, Status};
+use std::cmp::Reverse;
+use std::path::Path;
+
+use crate::model::{Harness, Lane, Need, Session, Status, Target};
 use crate::util::one_line;
 
 /// A session's excerpt while it waits on your answers to its questions: the first of them, as
@@ -98,6 +102,90 @@ pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
         if !s.live {
             s.turn_open = false;
         }
+    }
+}
+
+pub fn target(id: String, icon: &str, label: String, detail: Option<String>, kbd: Option<&[&str]>, disabled: bool, group: &str) -> Target {
+    Target {
+        id,
+        icon: icon.to_string(),
+        label,
+        detail,
+        kbd: kbd.map(|k| k.iter().map(|s| s.to_string()).collect()),
+        disabled,
+        group: group.to_string(),
+    }
+}
+
+/// What a harness needs from the lane to build a session's open targets (`Adapter::targets`).
+pub struct Opens<'a> {
+    /// The terminal app's name.
+    pub term: &'a str,
+    /// Whose it is: its account and title.
+    pub who: String,
+    /// It leads its lane, whose Return opens it. Only then are its other ways listed.
+    pub first: bool,
+    /// It waits on you: opening it is answering it.
+    pub respond: bool,
+}
+
+impl Opens<'_> {
+    /// A way to open the session: `action` names what does it, `main` says it's what Return
+    /// does when the session leads its lane, and a `disabled` one says why in `detail`.
+    pub fn way(&self, s: &Session, action: &str, icon: &str, label: String, detail: String, main: bool, disabled: bool) -> Target {
+        let kbd: Option<&[&str]> = if main && self.first { Some(&["⏎"]) } else { None };
+        target(format!("s|{}|{action}", s.key), icon, label, Some(detail), kbd, disabled, "session")
+    }
+
+    /// The session's terminal: its tab is shown when it has one (`pid`), else a new terminal
+    /// resumes it.
+    pub fn terminal(&self, s: &Session, detail: String, disabled: bool) -> Target {
+        let (verb, action) = match (self.respond, s.pid.is_some()) {
+            (true, true) => ("Respond in", "focus"),
+            (false, true) => ("Show in", "focus"),
+            (_, false) => ("Resume in", "resume"),
+        };
+        let term = if action == "focus" { self.shown_in(s) } else { self.term };
+        self.way(s, action, "terminal", format!("{verb} {term}"), detail, true, disabled)
+    }
+
+    /// The terminal a live session's tab is in, for Show in: the app its process runs under
+    /// (`Session::terminal`), else the one config.toml names.
+    pub fn shown_in<'s>(&'s self, s: &'s Session) -> &'s str {
+        s.terminal.as_deref().unwrap_or(self.term)
+    }
+}
+
+/// The sessions on this Mac that made the page a web link is to (`Session.artifacts`), the one
+/// that last did something with it first: its account's Chrome profile is where you're signed in
+/// to see it (`engine::link_opens`). Callers pass `same_page` (`Adapter::same_page`); most engine
+/// callers use `harness::sessions_with_page`. Another device's sessions are its accounts', not
+/// this Mac's.
+pub fn sessions_with_page_by<'a>(lanes: &'a [Lane], url: &str, same_page: impl Fn(Harness, &str, &str) -> bool) -> Vec<&'a Session> {
+    let mut found: Vec<(&Session, i64)> = lanes
+        .iter()
+        .filter(|l| l.device.is_none())
+        .flat_map(|l| &l.sessions)
+        .filter_map(|s| s.artifacts.iter().find(|a| same_page(s.harness, &a.url, url)).map(|a| (s, a.at)))
+        .collect();
+    found.sort_by_key(|(_, at)| Reverse(*at));
+    found.into_iter().map(|(s, _)| s).collect()
+}
+
+/// Callbacks supplied by the harness layer (`harness::board_hooks`) so `board::compose_with`
+/// avoids direct `crate::harness` calls.
+#[derive(Clone, Copy)]
+pub struct HarnessHooks {
+    pub scratch_owner: fn(&Path) -> Option<(Harness, String)>,
+    pub session_targets: fn(&Session, &Opens) -> Vec<Target>,
+    /// How a session of this harness waits on an approval in its headline
+    /// (`Adapter::approval_phrase`).
+    pub approval_phrase: fn(Harness) -> &'static str,
+}
+
+impl Default for HarnessHooks {
+    fn default() -> Self {
+        Self { scratch_owner: |_| None, session_targets: |_, _| Vec::new(), approval_phrase: |_| "asks for approval" }
     }
 }
 

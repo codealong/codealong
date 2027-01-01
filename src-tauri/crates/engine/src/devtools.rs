@@ -40,26 +40,11 @@ use crate::config::Config;
 use crate::engine;
 use crate::model::{BrowserTab, TabBrowser};
 use crate::util::now_ms;
+pub use crate::chrome::picks_a_browser;
+use crate::chrome::{picks, AUTO_CONNECT, PICKS_A_BROWSER};
 
 /// The chrome-devtools-mcp `codealong browser mcp` runs, whose answers are read as above.
 pub const VERSION: &str = "1.15.0";
-
-/// chrome-devtools-mcp's arguments that pick the browser it drives, where `codealong browser mcp`
-/// would otherwise connect it to the Chrome that's open (`--autoConnect`).
-const PICKS_A_BROWSER: [&str; 10] = ["--browserUrl", "--browser-url", "-u", "--wsEndpoint", "--ws-endpoint", "-w", "--isolated", "--executablePath", "--executable-path", "-e"];
-
-/// The one of them that picks the Chrome that's open, in both its spellings.
-const AUTO_CONNECT: [&str; 2] = ["--autoConnect", "--auto-connect"];
-
-/// Whether chrome-devtools-mcp's arguments `extra` pick its browser themselves.
-pub fn picks_a_browser(extra: &[impl AsRef<str>]) -> bool {
-    picks(extra, &AUTO_CONNECT) || picks(extra, &PICKS_A_BROWSER)
-}
-
-/// Whether one of `options` is among the arguments `extra`, as `--name` or `--name=value`.
-fn picks(extra: &[impl AsRef<str>], options: &[&str]) -> bool {
-    extra.iter().any(|a| options.iter().any(|p| a.as_ref() == *p || a.as_ref().starts_with(&format!("{p}="))))
-}
 
 /// Whether chrome-devtools-mcp, with arguments `extra`, connects to the Chrome that's open, which
 /// asks you to allow it each time. Told not to (`--autoConnect=false`), it starts one of its own.
