@@ -68,7 +68,7 @@ wrap, proxy or replace anything, and it needs no account, no API key and no serv
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/sessions-dark.webp" />
-    <img src="docs/images/sessions-light.webp" alt="Codealong's Sessions view: every agent session on two machines in one list, each with an emoji beside its title to know it by, the three that need you first, then finished turns and running agents. One open on the right wants to run git push, with Deny, Always and Allow. Plan usage for every account runs across the top." width="100%" />
+    <img src="docs/images/sessions-light.webp" alt="Codealong's Sessions view: every agent session on two machines in one list, each with an emoji beside its title to know it by, the three that need you first, then finished turns and running agents. One open on the right wants to run git push, with Deny, Always and Allow. Plan usage for every account runs along the foot." width="100%" />
   </picture>
 </p>
 
@@ -701,19 +701,24 @@ or start in a new one.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/canvas-dark.webp" />
-    <img src="docs/images/canvas-light.webp" alt="A project's board as a canvas: a frame per repo and a column per worktree, with its session, todo and PR cards, and the project's todos that aren't in a worktree yet beside them." width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.webp" />
+    <img src="docs/images/map-light.webp" alt="A board as a Map: live sessions in three clusters of related work, lines joining the ones that belong together, the five that need action outlined in amber and marked Approve, Merge or Asks you, and the ones at work in green." width="100%" />
   </picture>
 </p>
 
-Your project laid out in space, to remember work by where it is. *Tidy* lays it out in a frame per
-repo and a column per worktree, and new work comes in by itself beside what it belongs to. Add
-notes and frames, pan and zoom as in Figma, and zoomed out, every card becomes a block in its
-status color. The canvas and the Kanban are two ways of showing a board you make, for the whole
-project or for a release, a fix or an investigation, holding what its rule takes in (a label, a
-stage, a repo, what needs you) and what you add from any row's menu. A board's Kanban can have
-columns of your own, and agents can put their work on a board with `codealong board add`. Boards
-are an experiment, off until you turn them on in Settings › Experimental.
+Your work laid out in space, on boards you make: for the whole project, or for a release, a fix or
+an investigation. A board holds what its rule takes in (a label, a stage, a repo, what needs you)
+and what you add from any row's menu, and shows it three ways:
+
+- **Map**: what's live now, related sessions drawn together in clusters, each card led by what it
+  wants of you. Tab goes to the next one that needs you.
+- **Kanban**: todos and sessions in columns by how far the work has got, or columns of your own.
+- **Canvas**: a frame per repo and a column per worktree, to remember work by where it is. Add notes
+  and frames, and pan and zoom as in Figma; zoomed out, every card becomes a block in its status
+  color.
+
+Agents can put their work on a board with `codealong board add`. Boards are an experiment, off until
+you turn them on in Settings › Experimental.
 
 ### Voice and meetings
 
