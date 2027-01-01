@@ -2,6 +2,7 @@
 paths:
   - "src-tauri/src/lib.rs"
   - "src-tauri/src/app_commands.rs"
+  - "src-tauri/src/startup.rs"
   - "src-tauri/src/front.rs"
   - "src-tauri/crates/sys/src/procs.rs"
   - "src-tauri/capabilities/**"
@@ -68,6 +69,18 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
   Commands without `async` run on the main thread; one marked `async` that can wait on something
   slow goes through `app_commands.rs` (`blocking`, which says why; tauri-macros 2.6), and errors go to a
   window as `util::words`.
+- On Windows a page's command can run in the middle of `setup` (read from the sources of tauri
+  2.13.1, wry 0.58.2, webview2-com 0.39.1 and tao 0.38.0, 2027-01-01, after issue 1381's log; not
+  seen on a Windows, but a Mac build whose `setup` ran the main run loop for 4 s before
+  `updates::setup` ended in the same panic). Tauri makes the config's windows, whose pages start loading, and then calls
+  `setup` (`app.rs` `setup`), all inside the loop's first event. WebView2 makes an environment and a
+  controller only while its thread handles messages, so wry runs a loop of them for each webview
+  (`wait_with_pump`), and WebView2 hands over what a page already up asks from there, straight to
+  the command handler. A panic under that call can't unwind, so it ends the app. tao keeps what
+  comes to it meanwhile (window and menu events, `run_on_main_thread` from other threads) until the
+  event is over (`runner.rs` `should_buffer`). macOS and Linux hear a page only once `setup` has
+  returned: wry runs no loop there as it makes a webview. So commands wait for the end of `setup`
+  on every OS: `startup.rs`.
 - Transparent windows need `macOSPrivateApi` in tauri.conf.json and the `macos-private-api`
   feature. `data-tauri-drag-region="deep"` drags from anywhere inside except controls, and a
   double-click there zooms the window (its `drag.js`): what takes a double-click of its
