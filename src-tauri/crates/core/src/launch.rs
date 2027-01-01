@@ -1483,6 +1483,15 @@ fn tty_of(pid: u32) -> Option<std::path::PathBuf> {
     procs::tty(pid)
 }
 
+/// `tty_of`, for one of your own processes, as a session's is: waits on no process.
+fn your_tty_of(pid: u32) -> Option<std::path::PathBuf> {
+    #[cfg(any(test, feature = "in-tests"))]
+    if let Some(staged) = stage::tty(pid) {
+        return staged;
+    }
+    procs::your_tty(pid)
+}
+
 /// The shell of the tab a process runs in: the topmost of it and its parents on its terminal,
 /// below a `login` (Ghostty and Terminal start one above the shell, and it runs with your real
 /// user id, so it may be signalled, but it isn't the shell). None for a process with no terminal.
@@ -2411,20 +2420,22 @@ end run
                 }
                 // Gone since `ps` looked.
                 let Some((parent, kernel_name)) = procs::parent_and_name(pid) else { continue };
-                // A name cut to 16 characters can end in a space, which `ps` doesn't print.
-                let kernel = (parent, kernel_name.trim_end().to_string());
+                // macOS says another user's at 15 characters, where `ps` has 16; and a name that's
+                // cut can end in a space, which `ps` doesn't print.
+                let as_cut = |ps: &str| if kernel_name.len() == 15 && ps.starts_with(&kernel_name) { kernel_name.trim_end().to_string() } else { ps.to_string() };
+                let (name, kernel) = (as_cut(name), (parent, kernel_name.trim_end().to_string()));
                 // One that has started another program since (on CI, a forked copy of a test
                 // binary that went on to run `osacompile`, 2026-11-25), or ended and left its pid
                 // to another, is as the kernel says when `ps` is asked again. One that has also
                 // ended since the kernel was read is gone from both (in the release build, an
                 // `xpcproxy` that became a short-lived `seputil`, 2026-12-20).
-                if kernel != (ppid, name.to_string()) {
-                    let now = ps_now(pid);
+                if kernel != (ppid, name.clone()) {
+                    let now = ps_now(pid).map(|(ppid, name)| (ppid, as_cut(&name)));
                     if now.as_ref() == Some(&kernel) || (now.is_none() && procs::parent_and_name(pid).is_none()) {
                         continue;
                     }
                 }
-                assert_eq!(kernel, (ppid, name.to_string()), "pid {pid}");
+                assert_eq!(kernel, (ppid, name), "pid {pid}");
                 // macOS names a tab's (`ttys004`) and not its console; Linux every terminal ps names
                 // (`pts/3`, a VM's console `hvc0`), but none (`?`).
                 let named = match crate::os::NATIVE {

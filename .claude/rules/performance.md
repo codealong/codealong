@@ -1,6 +1,8 @@
 ---
 paths:
   - "src-tauri/crates/core/src/perf.rs"
+  - "src-tauri/crates/core/src/perf/parts.rs"
+  - "src-tauri/crates/engine/src/engine/publish.rs"
   - "src-tauri/crates/sys/src/throttle.rs"
   - "src/perf.ts"
   - "src/reuse.ts"
@@ -40,6 +42,11 @@ paths:
   after 15 s and 45 s is read the same way, the perf log on or off: `ps -M`'s thread states (`U`
   is a wait in the kernel) and `sample`'s stacks, into `stalls/handover-<time>.txt`, the last 10
   kept, each named in `server.log` (perf.rs `sample_handover`).
+- The engine's thread is watched the same way, with the same limits (perf.rs `watch_engine`,
+  `Sampling`): stuck three seconds, and again at ten, the server is read into
+  `stalls/engine-<time>.txt` (the threads' states and stacks, the last 20 kept) and the log says
+  `engine stuck for 3 s, composing the board (<part>): <where its thread was>`. Its first scan is
+  left out. On Linux there are only the states.
 - `node scripts/perf-summary.mjs` sums up the app's latest run (its header has the options). A
   window that can't be seen holds pushes and renders the latest when it's shown, so its push
   times are for boards someone saw. A window still counted as shown while the display sleeps
@@ -135,10 +142,36 @@ paths:
   the engine's for 2 ms. The log's `engine lag` lines say the thread was held; the lines just
   before them say by what (`glance <harness>`, `tick <harness>`, `processes <harness>`, `engine
   tick`, `rescan repos`, each when it took 50 ms or more), and an engine stall with none of them
-  is a sample's job. A slow `fs batch` names its paths when it had three or fewer, or when it
-  took a second or more (the first five, and how many more; perf.rs `batch_at`), and a big one
-  the folders most were in. Before 2026-12-05 one of 4 to 999 paths named none, however long it
-  took.
+  is a sample's job, which the log now takes itself (`engine stuck`, above). Until 2027-01-01 a
+  stall wrote a lag line for each second it lasted, all at its end; from then it writes one, as the
+  main thread's does, so count lags apart across that day. A slow `fs batch` names its paths when
+  it had three or fewer, or when it took a second or more (the first five, and how many more;
+  perf.rs `batch_at`), and a big one the folders most were in. Before 2026-12-05 one of 4 to 999
+  paths named none, however long it took.
+- Composing a board waits on nothing that could take long: every change waits on the engine's
+  thread, and a board is composed for each. Two in three days took 28.7 s (2026-12-29, at a load of
+  674) and 15.7 s (12-31, at 69), where every other took 150 to 460 ms, and the log couldn't say on
+  what. A board that takes a second now names its parts that took longest, `slow compose, 15661 ms:
+  modes 15402 ms, usage 80 ms, …`, by what publish.rs and sessions.rs say they're on
+  (`perf::doing`; a harness's name is its reader's sessions). Give a new part of the board its own.
+  Looking for what those two waited on found three ways composing waited on another process, all
+  three closed:
+  - KERN_PROC_PID, which waits for a process in the middle of an exec until it's over (`tauri.md`):
+    it was asked of each live terminal session's process and of all those above it, for the modes it
+    can be switched to and whether it can be stopped, several times a board. Shown with a process
+    of our own held in its exec: the board took 4.9 s, as long as the exec, and 7 to 18 ms before
+    and after; it takes 8 ms meanwhile now. This is the likeliest to have been behind the two, and it isn't proven: nothing
+    recorded which process, if any, was in an exec then.
+  - A login shell (`detect::shell_finds`), asked every ten minutes about an account whose command
+    line isn't on the PATH: the engine's thread goes by what it last said
+    (`detect::never_wait_for_shell`).
+  - The side conversations' lock, held while a copy's process is started (side.rs `live_glances`).
+    Not behind either: the board after it would have said `sides` changed.
+
+  What's left is locks another thread holds: across a small file's write (origins.json, the held
+  messages), milliseconds unless the disk stalls, and the move queue's as it picks an account for a
+  bot's session at its limit, which may ask a login shell (agentmove.rs `tick_on`: read, not seen).
+  The line would name either. KERN_PROCARGS2 is asked too and doesn't wait for an exec.
 - What you send and what comes of it are in the log by window (from 2026-12-25): `ui[<window>]
   sent: went in … ms, taken by … ms, read back by … ms` says how long after you sent it a message
   was in the session, on the board and in its conversation's record as read there (ahead.ts

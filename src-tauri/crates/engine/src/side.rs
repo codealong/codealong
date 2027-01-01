@@ -258,6 +258,11 @@ impl State {
         self.open.values_mut().chain(&mut self.closing).find(|o| o.proc.as_ref().is_some_and(|p| p.id == id))
     }
 
+    /// The open ones and those closed while they answer, as the board lists them, by key.
+    fn glances(&self) -> Vec<(String, Glance)> {
+        self.open.values().chain(&self.closing).filter(|o| !o.side.turns.is_empty()).map(|o| (o.side.key.clone(), glance_of_open(o))).collect()
+    }
+
     /// Takes out the one closed while it answered whose record is `id`.
     fn take_closing(&mut self, id: &str) -> Option<Open> {
         let at = self.closing.iter().position(|o| o.side.id == id)?;
@@ -279,8 +284,50 @@ impl State {
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
+    the_state().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn the_state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-    STATE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    STATE.get_or_init(Default::default)
+}
+
+/// What `glances` lists of the open ones, while a copy's process is started under the state's
+/// lock: a start takes as long as the Mac does to load its program, and the board mustn't wait
+/// for it.
+static STARTING: Mutex<Option<Vec<(String, Glance)>>> = Mutex::new(None);
+
+/// A start under the lock, from `of` until it's dropped.
+struct Starting;
+
+impl Starting {
+    fn of(st: &State) -> Starting {
+        *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.glances());
+        Starting
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// What `glances` lists of the open ones: as they are, or while a copy is being started, as they
+/// were just before. Once that's over the board is composed again (`changed`). Anything else done
+/// under the lock is over in moments, and waited for.
+fn live_glances() -> Vec<(String, Glance)> {
+    loop {
+        match the_state().try_lock() {
+            Ok(st) => return st.glances(),
+            Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner().glances(),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if let Some(before) = STARTING.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return before;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 type Notify = Box<dyn Fn(Side) + Send + Sync>;
@@ -327,11 +374,7 @@ fn changed() {
 /// Every side conversation, kept, open or closed and still answering, as the board lists them
 /// (`Glance`): by the session's or PR's key, the latest started first.
 pub fn glances() -> BTreeMap<String, Vec<Glance>> {
-    let live: Vec<(String, Glance)> = {
-        let st = state();
-        st.open.values().chain(&st.closing).filter(|o| !o.side.turns.is_empty()).map(|o| (o.side.key.clone(), glance_of_open(o))).collect()
-    };
-    glances_of(&kept_glances(), live)
+    glances_of(&kept_glances(), live_glances())
 }
 
 /// The kept ones and the open ones by key, an open one in place of what's kept of it, the latest
@@ -660,6 +703,7 @@ fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option
             None if st.open.get(key).is_some_and(|o| o.proc.is_some()) => None,
             _ => {
                 let Some((recipe, cwd, title)) = made else { bail!("Its copy just ended. Ask again.") };
+                let _starting = Starting::of(&st);
                 Some((spawn(key, id, recipe, &cwd)?, title))
             }
         };
@@ -1901,6 +1945,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("the side conversation never got there: {:?}", state().open.get(key).map(|o| o.side.clone()));
+    }
+
+    /// The board is composed with the side conversations as they were while a copy's process is
+    /// being started, which is done under their lock and takes as long as the Mac does: here the
+    /// lock is held, as by one that never gets going, until the board has its list.
+    #[test]
+    fn a_copy_being_started_doesnt_hold_up_what_the_board_lists() {
+        let key = "test:side:starting";
+        let asked = |question: &str| {
+            let turns = vec![Turn { question: question.into(), at: 7, ..Default::default() }];
+            Open::new(Side { id: format!("{key}:1"), key: key.into(), turns, ..Default::default() }, String::new(), 7, None)
+        };
+        let mut st = state();
+        st.open.insert(key.into(), asked("Which port is it on?"));
+        let starting = Starting::of(&st);
+        let (tx, listed) = channel();
+        std::thread::spawn(move || tx.send(glances().remove(key)));
+        // Not a time limit: only how long a broken test hangs before it fails.
+        let listed = listed.recv_timeout(Duration::from_secs(60)).expect("it waited for the start");
+        assert_eq!(listed.map(|l| l.into_iter().map(|g| g.question).collect::<Vec<_>>()), Some(vec!["Which port is it on?".to_string()]));
+        // Once it's over, as they are.
+        st.open.insert(key.into(), asked("And the host?"));
+        drop(starting);
+        drop(st);
+        assert_eq!(glances()[key][0].question, "And the host?");
+        state().open.remove(key);
     }
 
     #[test]

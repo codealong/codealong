@@ -360,8 +360,9 @@ pub enum Msg {
     SetTheme(Theme),
     /// The board windows' zoom, already saved to config.toml.
     SetZoom(u32),
-    /// Sent every second while the perf log is on; how late it's read is the engine's lag.
-    Ping(Instant),
+    /// Sent every second while the perf log is on, to be run as it's read: how late that is is
+    /// the engine's lag (`perf::watch_engine`).
+    Ping(perf::Probe),
     /// A change to a todo or to the labels, with the version a phone edited when it sent one.
     /// The reply is the time of the board that shows it.
     Todo(TodoOp, Option<todos::Expected>, Sender<std::result::Result<i64, String>>),
@@ -464,20 +465,16 @@ pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
         in_memory: false,
     };
     let ping = tx.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        if perf::enabled() && ping.send(Msg::Ping(Instant::now())).is_err() {
-            return;
-        }
-    });
+    perf::watch_engine(move |probe| ping.send(Msg::Ping(probe)).is_ok());
     std::thread::Builder::new()
-        .name("codealong-engine".into())
+        .name(perf::ENGINE_THREAD.into())
         .spawn(move || {
             // Every change waits on this thread to reach the windows, and its own work is small
             // (a few percent of a core). In the utility class it waited behind the agents' builds:
             // at a load of 30 to 130 on ten cores, 15 to 40 s, while composing a board took 66 ms
             // (2026-10-20). Git, the heavy part, keeps to its own utility threads.
             crate::os::system::user_initiated_thread();
+            crate::detect::never_wait_for_shell();
             let back = tx.clone();
             // The engine's making is watched too: a panic in it (a thread it starts that the OS
             // has no room for) left the socket answering a board that never loads. There's no
@@ -1335,7 +1332,7 @@ impl Engine {
                     self.cfg.appearance.zoom = zoom;
                     self.publish_for("zoom");
                 }
-                Ok(Msg::Ping(sent)) => perf::lag("engine", sent.elapsed()),
+                Ok(Msg::Ping(probe)) => probe(),
                 Ok(Msg::Todo(op, expected, reply)) => {
                     let _ = reply.send(self.change_todos(op, expected));
                 }

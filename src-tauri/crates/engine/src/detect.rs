@@ -657,27 +657,78 @@ const SHELL_MISSES: &str = "codealong-not-found";
 /// What your shell said of each program it was asked about, and when.
 static SHELL_SAID: std::sync::Mutex<Vec<(String, bool, i64)>> = std::sync::Mutex::new(Vec::new());
 
+/// The programs your shell is being asked about behind a thread that doesn't wait for it.
+static SHELL_ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+thread_local! {
+    static WAITS_FOR_SHELL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// From here on, this thread goes by what your shell last said (`shell_finds`) and has it asked
+/// behind it: the engine's thread, which every change waits on, asks for each board whether an
+/// account's command line is there, and a login shell takes half a second at best.
+pub fn never_wait_for_shell() {
+    WAITS_FOR_SHELL.set(false);
+}
+
 /// Whether your shell runs `program`, as an interactive login shell's `command -v` finds it: it
 /// reads your .zshrc as a terminal does, so a node version manager's folder or an alias there
 /// counts where the PATH Codealong gives programs (`on_user_path`) has neither. Asked only once
 /// a quicker look has missed it, and kept ten minutes, since start.rs asks whenever it lists an
 /// account's places; `forget_shell` drops what was kept. A shell that doesn't start or answer in
 /// time counts as finding it: a command line said to be missing when it isn't takes starts away.
+/// So does one that hasn't answered yet, on a thread that doesn't wait (`never_wait_for_shell`).
 pub fn shell_finds(program: &str) -> bool {
-    let now = now_ms();
-    let kept = SHELL_SAID.lock().ok().and_then(|said| said.iter().find(|(p, _, at)| p == program && now - at < SHELL_SAID_MS).map(|(_, found, _)| *found));
-    if let Some(found) = kept {
-        return found;
+    shell_finds_by(program, WAITS_FOR_SHELL.get(), now_ms(), ask_shell)
+}
+
+/// `shell_finds` at `now`, with `ask` what asks the shell, waited for here only when `waits`.
+fn shell_finds_by(program: &str, waits: bool, now: i64, ask: impl FnOnce(&str) -> bool + Send + 'static) -> bool {
+    let kept = SHELL_SAID.lock().ok().and_then(|said| said.iter().find(|(p, _, _)| p == program).map(|(_, found, at)| (*found, *at)));
+    match kept {
+        Some((found, at)) if now - at < SHELL_SAID_MS => found,
+        _ if waits => {
+            let found = ask(program);
+            keep_said(program, found, now);
+            found
+        }
+        kept => {
+            ask_behind(program, now, ask);
+            kept.is_none_or(|(found, _)| found)
+        }
     }
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    // The answer is a word of its own, since startup files can print what they like.
-    let ask = format!("command -v {} >/dev/null 2>&1 || echo {SHELL_MISSES}", crate::util::sh_quote(program));
-    let found = crate::procs::run(&shell, &["-ilc", &ask], None, std::time::Duration::from_secs(4)).map_or(true, |out| !out.lines().any(|l| l.trim() == SHELL_MISSES));
+}
+
+/// Has the shell asked about `program` on a thread of its own, unless it's being asked already.
+fn ask_behind(program: &str, now: i64, ask: impl FnOnce(&str) -> bool + Send + 'static) {
+    let asked = || SHELL_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut asked = asked();
+        if asked.iter().any(|p| p == program) {
+            return;
+        }
+        asked.push(program.to_string());
+    }
+    let (of, program) = (program.to_string(), program.to_string());
+    crate::throttle::background("codealong-shell", move || ask(&of), move |found| {
+        keep_said(&program, found.unwrap_or(true), now);
+        asked().retain(|p| *p != program);
+    });
+}
+
+fn keep_said(program: &str, found: bool, now: i64) {
     if let Ok(mut said) = SHELL_SAID.lock() {
         said.retain(|(p, _, _)| p != program);
         said.push((program.to_string(), found, now));
     }
-    found
+}
+
+/// Asks your shell, waiting up to 4 s for it.
+fn ask_shell(program: &str) -> bool {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    // The answer is a word of its own, since startup files can print what they like.
+    let ask = format!("command -v {} >/dev/null 2>&1 || echo {SHELL_MISSES}", crate::util::sh_quote(program));
+    crate::procs::run(&shell, &["-ilc", &ask], None, std::time::Duration::from_secs(4)).map_or(true, |out| !out.lines().any(|l| l.trim() == SHELL_MISSES))
 }
 
 /// Drops what the shell said of programs, so the next `shell_finds` asks again: Settings ›
@@ -729,6 +780,42 @@ mod tests {
         forget_shell();
         assert!(shell_finds("codealong-test-slow-agent"));
         crate::procs::stand_in::set(None);
+    }
+
+    /// The engine's thread never waits for the shell: a program is taken for found until the
+    /// shell has said, and then as it last said while it's asked again. Here the shell answers
+    /// only once it's let, as one reading slow startup files would.
+    #[test]
+    fn a_thread_that_doesnt_wait_goes_by_what_the_shell_last_said() {
+        use std::sync::mpsc::channel;
+        let program = "codealong-test-slow-shell";
+        let asking = || !SHELL_ASKED.lock().unwrap().iter().all(|p| p != program);
+        let finds = |now: i64, says: bool| {
+            let (answer, answered) = channel::<()>();
+            let found = shell_finds_by(program, false, now, move |_| {
+                let _ = answered.recv();
+                says
+            });
+            (found, answer)
+        };
+        let settled = |answer: std::sync::mpsc::Sender<()>| {
+            answer.send(()).unwrap();
+            while asking() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let (found, first) = finds(1_000, false);
+        assert!(found, "nothing said yet");
+        // Asked once, however many boards ask meanwhile.
+        let (found, second) = finds(1_001, true);
+        assert!(found && second.send(()).is_err(), "it's being asked already");
+        settled(first);
+        assert!(!finds(2_000, true).0, "as the shell said");
+        assert!(!asking(), "and it's kept a while");
+        let (found, again) = finds(1_000 + SHELL_SAID_MS, true);
+        assert!(!found && asking(), "as it last said, while it's asked again");
+        settled(again);
+        assert!(finds(1_001 + SHELL_SAID_MS, false).0);
     }
 
     #[test]
