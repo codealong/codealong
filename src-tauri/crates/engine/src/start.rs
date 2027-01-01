@@ -12,7 +12,7 @@ use crate::config::{self, AccountCfg, Config};
 use crate::engine::Handle;
 use crate::harness::{Adapter, StartAsk};
 use crate::launch;
-use crate::model::{Board, Harness, Lane, Origin, Session, Usage};
+use crate::model::{Board, Harness, Lane, Origin};
 use crate::todos::PendingStart;
 use crate::util::{home, now_ms, tilde};
 
@@ -1622,7 +1622,7 @@ mod tests {
     use super::auto::{in_buffer, pace_pick_indexed, PaceCandidate};
     use super::groups::{pick_account, with_auto_model};
     use super::*;
-    use crate::model::{Meter, Severity};
+    use crate::model::{Meter, Session, Severity, Usage};
 
     #[test]
     fn a_checkout_made_inside_another_isnt_taken_for_it_until_its_listed() {
