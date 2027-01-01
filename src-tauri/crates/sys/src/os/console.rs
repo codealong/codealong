@@ -33,16 +33,23 @@ pub fn take(_console: Console) {}
 pub fn take(console: Console) {
     use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_UNKNOWN};
     use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    use windows_sys::Win32::System::Threading::{GetStartupInfoW, STARTF_USESTDHANDLES, STARTUPINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
     // A new console becomes its input and output, in place of the pipes or files it was given: those
-    // are put back. Not what isn't one: started from the taskbar, its output is a monitor's handle.
-    // SAFETY: asks for this process's own handles, and what kind each is, whatever it is.
-    let given = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| unsafe {
-        let handle = GetStdHandle(which);
-        (which, handle, GetFileType(handle) != FILE_TYPE_UNKNOWN)
-    });
+    // are put back, and nothing too where its starter gave it that, or it'd wait for a keyboard
+    // nobody has. Not what was never given for one: from the taskbar, its output is a monitor's handle.
+    // SAFETY: Windows fills in the startup info, and the rest asks for this process's own handles,
+    // and what kind each is, whatever it is.
+    let given = unsafe {
+        let mut startup: STARTUPINFOW = std::mem::zeroed();
+        GetStartupInfoW(&mut startup);
+        [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| {
+            let handle = GetStdHandle(which);
+            (which, handle, startup.dwFlags & STARTF_USESTDHANDLES != 0 || GetFileType(handle) != FILE_TYPE_UNKNOWN)
+        })
+    };
     if allocate(console) {
-        for (which, handle, _) in given.into_iter().filter(|(_, _, is_one)| *is_one) {
+        for (which, handle, _) in given.into_iter().filter(|(_, _, for_it)| *for_it) {
             // SAFETY: a handle this process was given, which nothing has closed.
             unsafe { SetStdHandle(which, handle) };
         }
