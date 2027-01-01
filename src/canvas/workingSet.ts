@@ -7,7 +7,7 @@
 // overlap-free rectangular packing layout that respects user-pinned positions.
 
 import { takesAll, type BoardDoc } from '../boards/model';
-import { duration, resetsPhrase } from '../format';
+import { resetsPhrase } from '../format';
 import { sessionDirectPrs, sessionPrs, type Placed } from '../lanes';
 import { prReady } from '../prStatus';
 import { runsOnce } from '../schedules';
@@ -238,7 +238,8 @@ export function actionOf(s: Session, prs: Pr[], timers: SessionTimer[], now: num
   return { tier: 'quiet', label: looksDone ? 'Done' : s.status === 'stopped' ? 'Stopped' : 'Idle', rank: 4 };
 }
 
-/** Strips timing tokens and trims raw noise into a crisp 1–2 line summary of what a session owns. */
+/** A crisp 1–2 line summary of what a session owns, its commands in backticks and its times to
+ *  fill in as the engine writes them: what shows it draws it with `Rich`. */
 export function summaryOf(s: Session, now: number): string {
   const note = s.insight?.note?.trim();
   if (note) return note;
@@ -248,11 +249,7 @@ export function summaryOf(s: Session, now: number): string {
   }
   if (s.signedOut) return `${s.account} sign-in expired — sign in to continue`;
   if (s.apiError?.said) return s.apiError.said;
-  const raw = sessionLine(s)
-    .replace(/\{for:(-?\d+)\}/g, (_, ts) => duration(Number(ts), now))
-    .replace(/\{ago:(-?\d+)\}/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const raw = sessionLine(s).replace(/\s+/g, ' ').trim();
   return raw || s.headline;
 }
 

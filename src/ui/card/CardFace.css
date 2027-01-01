@@ -147,6 +147,13 @@
   color: var(--ink-2);
   font: var(--type-meta);
 }
+/* A long command goes on to the second line and is cut there, not at the card's edge, and takes
+   no height of its lines, so two of them fit the card's room for two. */
+.ca-cv-summary .ca-ic {
+  line-height: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .ca-cv-foot {
   margin-top: auto;
   display: flex;

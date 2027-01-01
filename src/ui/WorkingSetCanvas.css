@@ -761,6 +761,10 @@
   user-select: text;
   -webkit-user-select: text;
 }
+.ca-ws-panel-row-note .ca-ic {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .ca-ws-panel-row-foot {
   display: flex;
