@@ -123,7 +123,15 @@ Paths are under `src-tauri/crates/engine/src/`, or `src-tauri/crates/core/src/` 
   2.1.292, 2026-10-07): `claude/held.rs` (module header). It expires after settings.json's
   `dialogExpiry` (`60s`, `5m`, `10m`, `never`; `CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS` wins), five
   minutes by default, except in a background job nobody is attached to, and the sender is
-  told it expired as it's told of a denial. A terminal session's transcript, where Codealong reads
+  told it expired as it's told of a denial. A session switched from Bypass to Auto with Shift+Tab,
+  no prompt since, held a message that claimed `bypass` ("The sending session's permission mode
+  class doesn't match this session's") and took one that claimed nothing (2.1.358 in tmux,
+  2027-01-01), while its transcript still said Bypass: a send goes by the mode Codealong switched
+  it to (`claude/mod.rs` `live_mode`), and one you switched in its terminal yourself nothing says,
+  so Codealong keeps the text of every message it sends on a socket for a day, for the panel to
+  show whole (`claude/held.rs` `note`). Nowhere else has it: the held line has the first line, and
+  the dialog eight lines of 72 characters with `…[29 lines, 3817 chars total`, counted as
+  JavaScript does. A terminal session's transcript, where Codealong reads
   its mode, is made only with its first prompt, a second or so after its registry entry, so a
   message sent a session just started goes by the mode it starts in (`claude/mode.rs`
   `starting_mode`, `claude/mod.rs` `live_mode`): without it a meeting's brief, sent 0.3 s before

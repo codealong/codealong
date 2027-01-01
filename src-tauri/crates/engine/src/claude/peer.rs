@@ -154,8 +154,8 @@ impl Own for Message {
     /// `bypass` only to a session that skips prompts and only for a sender that may (`deliver`),
     /// and a mode nothing says, or `plan`, may hold a message that claims nothing (mod.rs
     /// `holds_in`). Nor while a mode Codealong switched it to isn't in its transcript yet
-    /// (`SessionMode::expected`, written with its next prompt): `mode` is still the one it left,
-    /// whose class the message would claim.
+    /// (`SessionMode::expected`, written with its next prompt): `mode` is then the one its keys
+    /// should have led to, and were it in another, it would hold this message too.
     fn goes_past_a_held_message(&self, session: &crate::model::Session, bypasses: bool) -> bool {
         let mode = self.mode.as_deref();
         let switched = session.mode.as_ref().is_some_and(|m| m.expected);
@@ -175,10 +175,9 @@ impl Own for Message {
         let text = attachments::expand(d.text, Style::Path);
         peer_send(&self.socket, &self.session_id, &text, claim, d.agent)?;
         let held = skips && claim.is_none();
-        // Claude Code keeps only its first line where Codealong can read it.
-        if held {
-            super::held::note(&d.session.key, &peer_body(&text, d.agent));
-        }
+        // Claude Code keeps only its first line where Codealong can read it, and may hold one
+        // Codealong took it to let in: `mode` is the last its files have, not always the one it's in.
+        super::held::note(&d.session.key, &peer_body(&text, d.agent));
         Ok(Sent { message: peer_note(&title, d.untyped, d.busy(), held, d.from_agent()), opened: false, fell_back: d.untyped.is_some(), uncertain: false, queued: None, to_bot: false })
     }
 }
@@ -258,6 +257,23 @@ mod tests {
         let bypass = crate::claude::session_mode("bypassPermissions").unwrap();
         let switched = Session { mode: Some(crate::model::SessionMode { expected: true, ..bypass }), ..s };
         assert!(!socket(Some("default")).goes_past_a_held_message(&switched, false));
+        assert!(!socket(Some("bypassPermissions")).goes_past_a_held_message(&switched, true));
+    }
+
+    /// Codealong took it to let this one in, and Claude Code may hold it all the same (its mode
+    /// switched in its terminal since): the panel has all of it to show then.
+    #[test]
+    fn keeps_a_message_it_took_the_session_to_let_in() {
+        let dir = crate::fixtures::scratch("peer-kept");
+        let socket = dir.join("m.sock");
+        let _listener = crate::os::sock::UnixListener::bind(&socket).unwrap();
+        let account: AccountCfg = serde_json::from_value(json!({ "name": "claude", "harness": "claude", "home": "/h" })).unwrap();
+        let s = Session { live: true, title: "Fix the build".into(), ..Session::new(Harness::Claude, "claude", "peer-kept") };
+        let route = Message { socket: socket.to_string_lossy().into_owned(), session_id: "peer-kept".into(), mode: Some("bypassPermissions".into()) };
+        let text = "[Codealong · message from “Parser tests” (Codex on codex), not your user]\n\nThey pass.\n- 12 added";
+        route.deliver(&Delivery { session: &s, account: &account, text, agent: Some("Parser tests"), bypasses: true, now: false, untyped: None }).unwrap();
+        let held = crate::claude::Held { preview: "Codealong · message from Parser tests Codex on codex, not your user".into(), count: 1, at: crate::util::now_ms(), ..Default::default() };
+        assert_eq!(crate::claude::held::sent_text(&s.key, &held).as_deref(), Some(text));
     }
 
     /// What a Claude Code session's socket is written, byte for byte.

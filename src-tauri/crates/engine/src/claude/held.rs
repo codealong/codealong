@@ -15,8 +15,12 @@
 //! attached to). So which of several held messages its terminal shows can't be read from its
 //! files, and Codealong answers a held message only while it's the only one.
 //!
-//! The held line has only the start of the message. What Codealong sent itself, it keeps a day
-//! (`held.json`), so the panel can show all of it before you deliver it.
+//! The held line has only the start of the message, and the dialog its first eight lines, each cut
+//! at 72 characters (2.1.358). What Codealong sent itself, it keeps a day (`held.json`), so the
+//! panel can show all of it before you deliver it: every message, not only one it knew would be
+//! held, since the mode it goes by can be behind the session's. A session's transcript has the
+//! mode of its last prompt, and one switched since with Shift+Tab holds a message that claims the
+//! mode it left (2.1.358 in tmux, 2027-01-01).
 
 use std::path::{Path, PathBuf};
 
@@ -175,7 +179,7 @@ pub fn held_in(path: &Path) -> Option<Held> {
     found
 }
 
-/// What Codealong sent a session that it knew would be held, for the panel to show whole.
+/// What Codealong sent sessions on their sockets, for the panel to show whole should one be held.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Store {
@@ -190,15 +194,20 @@ struct Sent {
     text: String,
 }
 
-const WHAT: &str = "the messages Codealong sent that wait to be allowed";
-/// A held message waits for you hours at most: a day is plenty, and the file stays small.
+const WHAT: &str = "the messages Codealong sent that may wait to be allowed";
+/// A held message waits for you hours at most: a day is plenty.
 const KEEP_MS: i64 = crate::util::DAY_MS;
+/// The most text kept, the latest first: the file is written again with each message sent.
+const KEEP_BYTES: usize = 2 << 20;
 
 pub fn path() -> PathBuf {
+    if crate::os::in_tests() {
+        return std::env::temp_dir().join(format!("codealong-held-{}", std::process::id())).join("held.json");
+    }
     crate::config::support_dir().join("held.json")
 }
 
-/// Keeps what was sent to the session `key`, which its session will hold.
+/// Keeps what was sent to the session `key`, which may hold it.
 pub fn note(key: &str, text: &str) {
     note_in(&path(), key, text, crate::util::now_ms());
 }
@@ -207,6 +216,15 @@ fn note_in(path: &Path, key: &str, text: &str, now: i64) {
     let kept = crate::store::change(path, WHAT, |s: &mut Store| {
         s.sent.retain(|m| now - m.at < KEEP_MS);
         s.sent.push(Sent { key: key.to_string(), at: now, text: text.to_string() });
+        // The one just sent stays, whatever its length.
+        let mut room = KEEP_BYTES.saturating_sub(text.len());
+        let older = s.sent.iter().rev().skip(1).take_while(|m| {
+            let fits = m.text.len() <= room;
+            room = room.saturating_sub(m.text.len());
+            fits
+        });
+        let kept = older.count() + 1;
+        s.sent.drain(..s.sent.len() - kept);
         true
     });
     // Only the panel's view of the message is lost: it then shows the first line Claude Code kept.
@@ -216,7 +234,8 @@ fn note_in(path: &Path, key: &str, text: &str, now: i64) {
 }
 
 /// All of a held message, when Codealong sent it: the latest it sent the session `key` in the
-/// minute before Claude Code held it, whose first line is the one Claude Code kept.
+/// minute before Claude Code held it, whose first line is the one Claude Code kept. An agent's
+/// messages all start with the same byline, so of several, one as long as Claude Code says it is.
 pub fn sent_text(key: &str, held: &Held) -> Option<String> {
     sent_text_in(&path(), key, held)
 }
@@ -224,13 +243,28 @@ pub fn sent_text(key: &str, held: &Held) -> Option<String> {
 fn sent_text_in(path: &Path, key: &str, held: &Held) -> Option<String> {
     let store: Store = crate::store::read_or_default(path);
     let start = letters(held.preview.trim_end_matches('…'));
+    let size = held.more.as_deref().and_then(size_said);
     store
         .sent
         .into_iter()
         .filter(|m| m.key == key && m.at <= held.at + 10_000 && held.at - m.at <= 60_000)
         .filter(|m| start.is_empty() || letters(m.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")).starts_with(&start))
-        .max_by_key(|m| m.at)
+        .max_by_key(|m| (size == Some(size_of(&m.text)), m.at))
         .map(|m| m.text)
+}
+
+/// A message's lines and characters as Claude Code counts them (2.1.358): its characters as
+/// JavaScript does, an emoji being two.
+fn size_of(text: &str) -> (usize, usize) {
+    (text.split('\n').count(), text.encode_utf16().count())
+}
+
+/// The lines and characters Claude Code says a message has: `29 lines, 3242 characters`, or
+/// `…[29 lines, 3242 chars total — full body will be delivered on approve]` under the dialog's.
+fn size_said(s: &str) -> Option<(usize, usize)> {
+    let mut numbers = s.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok());
+    let size = (numbers.next()?, numbers.next()?);
+    numbers.next().is_none().then_some(size)
 }
 
 /// Letters and digits alone, lowercased: Claude Code's preview drops quotes, brackets and the
@@ -241,9 +275,9 @@ fn letters(s: &str) -> String {
 
 /// All of a held message read off the terminal screen, when Codealong sent it: matches saved
 /// entries for `key` within the retention window against EVERY visible preview line (byline AND
-/// body lines, in order), so two held messages from the same agent with identical bylines never
-/// collide. Returns `None` when ambiguous (two distinct saved bodies both match), falling back
-/// safely to the screen preview.
+/// body lines, in order), and of several that match, the one as long as the screen says, so two
+/// messages from the same agent with identical bylines never collide. Returns `None` when
+/// ambiguous (two distinct saved bodies both match), falling back safely to the screen preview.
 pub fn sent_text_by_preview(key: &str, preview_lines: &[String]) -> Option<String> {
     sent_text_by_preview_in(&path(), key, preview_lines, crate::util::now_ms())
 }
@@ -284,6 +318,11 @@ fn sent_text_by_preview_in(path: &Path, key: &str, preview_lines: &[String], now
         .collect();
     matched.sort();
     matched.dedup();
+    if let Some(size) = preview_lines.iter().filter(|l| is_truncation_note(l)).find_map(|l| size_said(l)) {
+        if matched.len() > 1 {
+            matched.retain(|m| size_of(m) == size);
+        }
+    }
     (matched.len() == 1).then(|| matched.remove(0))
 }
 
@@ -302,7 +341,7 @@ pub struct ScreenHeld {
 
 fn is_rule(line: &str) -> bool {
     let t = line.trim();
-    t.chars().count() >= 8 && t.chars().all(|c| matches!(c, '─' | '━' | '▔'))
+    t.chars().count() >= 8 && t.chars().all(|c| matches!(c, '─' | '━' | '▔' | '╌'))
 }
 
 fn strip_box(line: &str) -> &str {
@@ -622,6 +661,22 @@ esc to cancel
 ";
         assert_eq!(from_screen(lone_deliver), None);
 
+        // 2.1.358 rules the body off with dashes, which are no part of the message, and says how
+        // long the whole is, which tells two that start alike apart.
+        let long = |last: &str| format!("{byline}\n\n{}\n{last}", (0..9).map(|n| format!("Finding {n} of the sandbox review")).collect::<Vec<_>>().join("\n"));
+        let (kept, other) = (long("The last of it."), long("Another ending altogether."));
+        let (lines, chars) = size_of(&kept);
+        let dashed = format!(
+            "{rule}\n Held message from another session\n\n Another Claude session sent a message: from an unidentified session [verified pid 7] (peer claims name: Explore)\n\n Message body (this is what will be delivered):\n{dashes}\n │ Codealong · FYI from Explore how to build and test Northwinds local code s\n │\n │ Finding 0 of the sandbox review\n │ …[{lines} lines, {chars} chars total — full body will be delivered on approve]\n{dashes}\n Deliver by default: /config → Messaging\n ❯ Deny — drop it and tell the sender it was declined\n   Deliver this message to Claude\n\n ctrl+x a to always deliver › · esc to cancel\n",
+            rule = "─".repeat(50),
+            dashes = "╌".repeat(50),
+        );
+        let sh = from_screen(&dashed).expect("should parse a dialog ruled with dashes");
+        assert!(sh.preview.starts_with("Codealong · FYI") && !sh.preview.contains('╌'), "{}", sh.preview);
+        note_in(&path, "claude:claude-work2:s2", &kept, now - 9_000);
+        note_in(&path, "claude:claude-work2:s2", &other, now - 1_000);
+        assert_eq!(sent_text_by_preview_in(&path, "claude:claude-work2:s2", &sh.preview_lines, now).as_deref(), Some(kept.as_str()));
+
         // An old held dialog scrolled up above normal prompt output must NOT match.
         let stale = format!("{screen}\n❯ Fix the build\n✻ Working...\n");
         assert_eq!(from_screen(&stale), None);
@@ -670,9 +725,38 @@ esc to cancel
         // Not one sent long before, nor one whose first line isn't the one held.
         assert_eq!(sent_text_in(&path, "claude:claude2:abc", &Held { at: at + 120_000, ..held.clone() }), None);
         assert_eq!(sent_text_in(&path, "claude:claude2:abc", &Held { preview: "Something else".into(), ..held.clone() }), None);
+        // Of two an agent sent within the minute, whose bylines are the same, the one as long as
+        // Claude Code says, in JavaScript's characters: an emoji is two.
+        let byline = "[Codealong · message from “Review 1021” (Codex), not your user]";
+        let (long, short) = (format!("{byline}\n\nThe review is done 🙂.\n- One finding"), format!("{byline}\n\nStill at it."));
+        note_in(&path, "claude:claude2:two", &long, at - 1_000);
+        note_in(&path, "claude:claude2:two", &short, at - 500);
+        let by = |more: Option<&str>| sent_text_in(&path, "claude:claude2:two", &Held { preview: "Codealong · message from Review 1021 Codex, not your user".into(), more: more.map(String::from), at, count: 1, ..Default::default() });
+        assert_eq!(size_of(&long), (4, 101));
+        assert_eq!(by(Some("4 lines, 101 characters")).as_deref(), Some(long.as_str()));
+        // Where neither is, or it doesn't say, the latest.
+        assert_eq!(by(Some("9 lines, 900 characters")).as_deref(), Some(short.as_str()));
+        assert_eq!(by(None).as_deref(), Some(short.as_str()));
         // What's a day old goes as the next is kept.
         note_in(&path, "claude:claude2:new", "later", at + KEEP_MS + 1);
         let store: Store = crate::store::read_or_default(&path);
         assert_eq!(store.sent.iter().map(|m| m.key.as_str()).collect::<Vec<_>>(), vec!["claude:claude2:new"]);
+    }
+
+    /// Every message sent is kept, so the oldest go once they come to more than the file holds.
+    #[test]
+    fn keeps_only_so_much_of_what_it_sent() {
+        let path = crate::store::test_dir("held-room").join("held.json");
+        let keys = || crate::store::read_or_default::<Store>(&path).sent.into_iter().map(|m| m.key).collect::<Vec<_>>();
+        let third = "a".repeat(KEEP_BYTES / 3);
+        for (n, key) in ["one", "two", "three"].iter().enumerate() {
+            note_in(&path, key, &third, 1_000 + n as i64);
+        }
+        assert_eq!(keys(), ["one", "two", "three"]);
+        note_in(&path, "four", &third, 2_000);
+        assert_eq!(keys(), ["two", "three", "four"]);
+        // One longer than all of it is kept by itself.
+        note_in(&path, "five", &"a".repeat(KEEP_BYTES + 1), 3_000);
+        assert_eq!(keys(), ["five"]);
     }
 }
