@@ -585,19 +585,25 @@ fn limited(said: &str, limits: Limits) -> Option<Failure> {
 /// change whose connection was lost, or whose answer was cut off, may have been made.
 fn read<T>(ask: impl Fn() -> Result<T>, said: impl Fn(&T) -> &str) -> Result<T> {
     let answer = ask();
-    let words = match &answer {
-        Ok(printed) => said(printed).to_string(),
-        Err(e) => format!("{e:#}"),
-    };
+    let words = words_of(&answer, said);
     let why = if connection_lost(&words) {
         "connection was lost"
-    } else if words.lines().any(|l| l.trim_end().ends_with(CUT_OFF)) {
+    } else if cut_off(&words) {
         "answer was empty or cut off"
     } else {
         return answer;
     };
     eprintln!("GitHub's {why}, so it's asked again: {}", words.trim());
     ask()
+}
+
+/// What went wrong with a read, as `read` goes by it: what `said` finds in what was printed, or why
+/// nothing was.
+fn words_of<T>(answer: &Result<T>, said: impl Fn(&T) -> &str) -> String {
+    match answer {
+        Ok(printed) => said(printed).to_string(),
+        Err(e) => format!("{e:#}"),
+    }
 }
 
 /// All that `gh api graphql` says of an answer with no body, or whose body stopped partway: Go's
@@ -607,12 +613,66 @@ fn read<T>(ask: impl Fn() -> Result<T>, said: impl Fn(&T) -> &str) -> Result<T> 
 /// ends too soon, whoever's it was.
 const CUT_OFF: &str = "unexpected end of JSON input";
 
+/// What's said of an answer that was empty or stopped partway where `gh` printed it as it came and
+/// exited well, as it does with a REST one (`rest`).
+const UNSAID: &str = "gh said nothing of it";
+
+/// Whether a read's answer was empty or cut off, by what was said of it.
+fn cut_off(said: &str) -> bool {
+    said == UNSAID || said.lines().any(|l| l.trim_end().ends_with(CUT_OFF))
+}
+
 /// What a `gh` that failed printed on stderr, for `read`. Nothing for one GitHub turned down, by
 /// the status its answer begins with (`-i`): a refusal with no body has `CUT_OFF` for its only
 /// words, and would be turned down again.
 fn said_failing(o: &procs::Output) -> &str {
     let turned_down = o.out.starts_with("HTTP/") && o.out.split_whitespace().nth(1) != Some("200");
     if o.ok || turned_down { "" } else { &o.err }
+}
+
+/// A read outside the poll, whose failure is said where its answer would show: asked once more as the
+/// poll's are (`read`). One that was empty or cut off both times says `DIDNT_ANSWER`, with what `gh`
+/// said of it in `server.log`; any other failure is in `gh`'s words, for `gh_failed`.
+fn read_whole(ask: impl Fn() -> Result<procs::Output>, said: impl Fn(&procs::Output) -> &str) -> Result<String> {
+    let answer = read(ask, &said);
+    let words = words_of(&answer, &said);
+    if cut_off(&words) {
+        eprintln!("GitHub's answer was empty or cut off again: {}", words.trim());
+        return Err(anyhow!(DIDNT_ANSWER));
+    }
+    answer.and_then(answer_of)
+}
+
+/// GitHub's answer to the GraphQL `query` about PR `number` of `slug`, which changes nothing, or why
+/// there's none (`gh_failed`). Asked with its headers (`said_failing`).
+pub(crate) fn query_pr(query: &str, slug: &str, number: u64, timeout: Duration) -> Result<String> {
+    let (owner, name) = slug.split_once('/').ok_or_else(|| anyhow!("bad repo {slug}"))?;
+    let (query, owner, name, number) = (format!("query={query}"), format!("owner={owner}"), format!("name={name}"), format!("number={number}"));
+    let args = ["api", "graphql", "-i", "-f", &query, "-f", &owner, "-f", &name, "-F", &number];
+    read_whole(|| procs::run_output("gh", &args, None, timeout), |o| if o.ok && !is_json(answer_parts(&o.out).1) { UNSAID } else { said_failing(o) }).map_err(gh_failed)
+}
+
+/// GitHub's answer to a REST read, `gh api` with `args`, which `whole` tells from one that was cut
+/// off (`said_of_rest`).
+pub(crate) fn rest(args: &[&str], whole: impl Fn(&str) -> bool, timeout: Duration) -> Result<String> {
+    let args = [&["api"], args].concat();
+    read_whole(|| procs::run_output("gh", &args, None, timeout), |o| said_of_rest(o, &whole))
+}
+
+/// What's said of a REST read, for `read`. `gh` reads none of the answer and exits well whatever
+/// came, so one that isn't `whole` is `UNSAID`. A refusal's is the one it reads, so `CUT_OFF` is a
+/// refusal with nothing in it, which would be turned down again.
+fn said_of_rest(o: &procs::Output, whole: impl Fn(&str) -> bool) -> &str {
+    match o.ok {
+        true if !whole(&o.out) => UNSAID,
+        false if !cut_off(&o.err) => &o.err,
+        _ => "",
+    }
+}
+
+/// Whether an answer came whole: JSON that stops partway, or isn't there, doesn't parse.
+pub(crate) fn is_json(body: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(body).is_ok()
 }
 
 /// What a `gh` that couldn't reach GitHub says, beside a lost connection's words
@@ -1510,6 +1570,11 @@ mod tests {
         assert_eq!(pending_of(none).unwrap(), ("PR_1".into(), None));
     }
 
+    /// Whether `gh` was asked for your review of a PR (`your_review`).
+    fn asks_for_draft(args: &[&str]) -> bool {
+        args.iter().any(|a| a.strip_prefix("query=") == Some(DRAFT_QUERY))
+    }
+
     /// GitHub's answer to `DRAFT_QUERY` for a PR with a draft of yours (as it answered for a real
     /// one, 2026-10-10, cut down), or none, and the review you last submitted.
     fn draft_answer(draft: bool, latest: &str) -> String {
@@ -1580,7 +1645,7 @@ mod tests {
             let sent = sent.clone();
             procs::stand_in::set(Some(Box::new(move |_, args, input, _| {
                 let input: Value = input.map(|i| serde_json::from_str(i).unwrap()).unwrap_or(Value::Null);
-                let asked = input["query"] == DRAFT_QUERY;
+                let asked = asks_for_draft(args);
                 sent.lock().unwrap().push((args.iter().map(|a| a.to_string()).collect(), input));
                 Ok(if asked { draft_answer(draft, "null") } else { "{}".into() })
             })));
@@ -1632,11 +1697,9 @@ mod tests {
     fn editing_your_drafts_text_keeps_codealongs_marks() {
         let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
         let kept = sent.clone();
-        procs::stand_in::set(Some(Box::new(move |_, _, input, _| {
-            let input: Value = serde_json::from_str(input.unwrap()).unwrap();
-            let asked = input["query"] == DRAFT_QUERY;
-            kept.lock().unwrap().push(input);
-            Ok(if asked { draft_answer(true, "null") } else { "{}".into() })
+        procs::stand_in::set(Some(Box::new(move |_, args, input, _| {
+            kept.lock().unwrap().push(input.map(|i| serde_json::from_str(i).unwrap()).unwrap_or(Value::Null));
+            Ok(if asks_for_draft(args) { draft_answer(true, "null") } else { "{}".into() })
         })));
         let done = edit_draft("o/r", 7, " Shorter. ");
         procs::stand_in::set(None);
@@ -1994,6 +2057,101 @@ mod tests {
         assert_eq!(sent(&|| review_with("o/r", 7, Verdict::Approve, "", None).is_ok()), (1, false), "a review");
         assert_eq!(sent(&|| draft_review("PR_1", "abc", "Two problems.", &[]).is_ok()), (1, false), "a draft review");
         assert_eq!(sent(&|| request_review("o/r", 7, "ana").is_ok()), (1, false), "a review asked for again");
+        // One that reads your draft first: only the reading of it is asked for again.
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = asked.clone();
+        procs::stand_in::set(Some(Box::new(move |_, args, _, _| {
+            let reads = asks_for_draft(args);
+            log.borrow_mut().push(if reads { "read" } else { "change" });
+            if reads && log.borrow().len() > 1 { Ok(draft_answer(true, "null")) } else { Err(anyhow!("gh unexpected end of JSON input")) }
+        })));
+        let done = [edit_draft("o/r", 7, "Shorter."), review("o/r", 7, Verdict::Approve, "LGTM").map(|_| ())];
+        procs::stand_in::set(None);
+        assert!(done.iter().all(Result::is_err), "{done:?}");
+        assert_eq!(*asked.borrow(), ["read", "read", "change", "read", "change"]);
+    }
+
+    /// What a PR's details and an automatic review read of it came back empty or cut off as `gh`'s
+    /// raw words, or as a PR with no files and no comments: asked once more, and the second time
+    /// it's that GitHub didn't answer (2027-01-01).
+    #[test]
+    fn a_prs_details_cut_off_are_asked_for_once_more_then_said_as_github_not_answering() {
+        // How often GitHub is asked, its first answers `tries` and every one after them the last.
+        let asked = |read: &dyn Fn() -> Result<()>, tries: &[std::result::Result<&str, &str>]| {
+            let n = std::rc::Rc::new(std::cell::Cell::new(0));
+            let (count, tries) = (n.clone(), tries.iter().map(|t| t.map(String::from).map_err(String::from)).collect::<Vec<_>>());
+            procs::stand_in::set(Some(Box::new(move |_, _, _, _| {
+                count.set(count.get() + 1);
+                tries[(count.get() - 1).min(tries.len() - 1)].clone().map_err(|e| anyhow!("gh {e}"))
+            })));
+            let said = read().err().map(|e| e.to_string());
+            procs::stand_in::set(None);
+            (n.get(), said)
+        };
+        let second = Duration::from_secs(1);
+        let graph = || query_pr(DETAIL_QUERY, "o/r", 7, second).map(|_| ());
+        let yours = || your_review("o/r", 7).map(|_| ());
+        let files = || rest(&["repos/o/r/pulls/7/files"], is_json, second).map_err(gh_failed).map(|_| ());
+        let changed = || since("o/r", "abc", "def").map(|_| ());
+        let between = || changes_since("o/r", "abc", "def").map(|_| ());
+        let inline = || inline_discussion("o/r", 7).map(|_| ());
+        let draft = draft_answer(true, "null");
+        const CUT: std::result::Result<&str, &str> = Err("unexpected end of JSON input");
+        type Case<'a> = (&'a str, &'a dyn Fn() -> Result<()>, &'a [std::result::Result<&'a str, &'a str>], &'a str, &'a str);
+        let cases: [Case; 6] = [
+            ("its details", &graph, &[CUT, Ok(""), Ok("{\"data\":{\"rep")], "{}", "GitHub: gh gh: Not Found (HTTP 404)"),
+            ("your review", &yours, &[CUT, Ok("")], &draft, "GitHub: gh gh: Not Found (HTTP 404)"),
+            ("its files", &files, &[Ok(""), Ok("[{\"filename\":\"a")], "[]", "GitHub: gh gh: Not Found (HTTP 404)"),
+            ("what changed since your review", &changed, &[Ok(""), Ok("{\"status\":\"ah")], "{}", "GitHub: gh gh: Not Found (HTTP 404)"),
+            ("what changed since the last round", &between, &[Ok(""), Ok("{\"status\":\"ah")], "{}", "GitHub: gh gh: Not Found (HTTP 404)"),
+            // As `--slurp` prints no page, a second that came empty, and one that stopped partway.
+            ("its inline discussion", &inline, &[Ok("[]"), Ok("[[{\"id\":1}],]"), Ok("[[{\"id\":1]")], "[[]]", "GitHub inline discussion: gh gh: Not Found (HTTP 404)"),
+        ];
+        for (what, read, cuts, whole, refused) in cases {
+            for cut in cuts {
+                assert_eq!(asked(read, &[*cut, Ok(whole)]), (2, None), "{what}: {cut:?}");
+                assert_eq!(asked(read, &[*cut]), (2, Some(DIDNT_ANSWER.into())), "{what}: {cut:?}");
+            }
+            assert_eq!(asked(read, &[Ok(whole)]), (1, None), "{what}");
+            assert_eq!(asked(read, &[Err("gh: Not Found (HTTP 404)")]), (1, Some(refused.into())), "{what}");
+        }
+        assert_eq!(asked(&|| prmerge::merge_box("o/r", 7).map(|_| ()), &[CUT]), (2, Some(DIDNT_ANSWER.into())), "its merge box");
+        // Its diff isn't JSON: an empty one is all there is to tell, and a PR can change nothing.
+        let diff = || pr_diff("o/r", 7).map(|_| ());
+        assert_eq!(asked(&diff, &[Ok(""), Ok("diff --git a/a b/a\n")]), (2, None));
+        assert_eq!(asked(&diff, &[Ok("")]), (2, None));
+        assert_eq!(asked(&diff, &[Ok("diff --git a/a b/a\n")]), (1, None));
+    }
+
+    /// A refusal with nothing in it has the words of an answer cut off: it isn't asked again, and
+    /// it's said as it was. As `gh` 2.91.0 printed each for a server made to answer so.
+    #[test]
+    fn a_refusal_with_nothing_in_it_is_no_answer_cut_off() {
+        let asked = |out: &str, said: &dyn Fn(&procs::Output) -> bool| {
+            let n = std::cell::Cell::new(0);
+            let ask = || {
+                n.set(n.get() + 1);
+                Ok(procs::Output { ok: false, out: out.into(), err: "unexpected end of JSON input\n".into() })
+            };
+            let read = read_whole(ask, |o| if said(o) { CUT_OFF } else { "" });
+            (n.get(), gh_failed(read.unwrap_err()).to_string())
+        };
+        let refused = (1, "GitHub: gh unexpected end of JSON input".to_string());
+        let graph = |o: &procs::Output| cut_off(said_failing(o));
+        assert_eq!(asked("HTTP/2.0 403 Forbidden\nRetry-After: 60\r\n\r\n", &graph), refused);
+        assert_eq!(asked("HTTP/2.0 200 OK\nContent-Length: 0\r\n\r\n", &graph), (2, DIDNT_ANSWER.into()));
+        assert_eq!(asked("", &|o| cut_off(said_of_rest(o, is_json))), refused, "REST, which `gh` reads only to say why it was refused");
+    }
+
+    /// An empty diff isn't handed to a reviewer as the whole of a PR that changes files.
+    #[test]
+    fn a_diff_that_never_came_is_made_of_the_files_own() {
+        let file = file_of(&serde_json::json!({ "filename": "src/a.rs", "patch": "@@ -1 +1 @@\n-a\n+b" }));
+        let its_own = ("diff --git a/src/a.rs b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n".to_string(), false);
+        assert_eq!(diff_to_read(Some("diff --git a/x b/x\n".into()), std::slice::from_ref(&file)), ("diff --git a/x b/x\n".into(), true));
+        assert_eq!(diff_to_read(Some("\n".into()), std::slice::from_ref(&file)), its_own);
+        assert_eq!(diff_to_read(None, &[file]), its_own);
+        assert_eq!(diff_to_read(Some(String::new()), &[]), (String::new(), true), "a PR that changes nothing");
     }
 
     /// The pages of a repo's PRs are read so.

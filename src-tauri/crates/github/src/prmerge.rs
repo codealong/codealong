@@ -165,10 +165,7 @@ pub fn writes(permission: Option<&str>) -> bool {
 }
 
 pub fn merge_box(slug: &str, number: u64) -> Result<MergeBox> {
-    let (owner, name) = slug.split_once('/').ok_or_else(|| anyhow!("bad repo {slug}"))?;
-    let args = [format!("query={QUERY}"), format!("owner={owner}"), format!("name={name}"), format!("number={number}")];
-    let out = procs::run("gh", &["api", "graphql", "-f", &args[0], "-f", &args[1], "-f", &args[2], "-F", &args[3]], None, Duration::from_secs(30)).map_err(crate::gh_failed)?;
-    parse_box(&out)
+    parse_box(&crate::query_pr(QUERY, slug, number, Duration::from_secs(30))?)
 }
 
 pub fn parse_box(json: &str) -> Result<MergeBox> {

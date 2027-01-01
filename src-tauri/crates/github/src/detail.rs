@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 // ---- One PR, for its detail panel ----
 
-const DETAIL_QUERY: &str = r#"
+pub(super) const DETAIL_QUERY: &str = r#"
 query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
@@ -158,17 +158,12 @@ impl PrDetail {
 
 /// A PR's description, reviews and changed files, with their diffs. Two requests, in parallel.
 pub fn detail(slug: &str, number: u64) -> Result<PrDetail> {
-    let (owner, name) = slug.split_once('/').ok_or_else(|| anyhow!("bad repo {slug}"))?;
     let (graph, files) = std::thread::scope(|scope| {
-        let graph = scope.spawn(|| {
-            let args = [format!("query={DETAIL_QUERY}"), format!("owner={owner}"), format!("name={name}")];
-            let number_arg = format!("number={number}");
-            procs::run("gh", &["api", "graphql", "-f", &args[0], "-f", &args[1], "-f", &args[2], "-F", &number_arg], None, Duration::from_secs(30))
-        });
-        let files = scope.spawn(|| procs::run("gh", &["api", &format!("repos/{slug}/pulls/{number}/files?per_page=100")], None, Duration::from_secs(30)));
+        let graph = scope.spawn(|| crate::query_pr(DETAIL_QUERY, slug, number, Duration::from_secs(30)));
+        let files = scope.spawn(|| crate::rest(&[&format!("repos/{slug}/pulls/{number}/files?per_page=100")], crate::is_json, Duration::from_secs(30)));
         (graph.join(), files.join())
     });
-    let graph = graph.map_err(|_| anyhow!("GitHub request failed"))?.map_err(crate::gh_failed)?;
+    let graph = graph.map_err(|_| anyhow!("GitHub request failed"))??;
     let files = files.map_err(|_| anyhow!("GitHub request failed"))?.map_err(crate::gh_failed)?;
     parse_detail(&graph, &files)
 }
@@ -288,25 +283,40 @@ pub(super) fn file_of(f: &Value) -> PrFile {
 pub fn for_reading(pr: &codealong_model::PrItem) -> Result<(String, String, PrDetail)> {
     let (detail, diff, inline) = std::thread::scope(|scope| {
         let diff = scope.spawn(|| pr_diff(&pr.repo_slug, pr.number));
-        let inline = scope.spawn(|| procs::run("gh", &["api", &format!("repos/{}/pulls/{}/comments?per_page=100", pr.repo_slug, pr.number), "--paginate", "--slurp"], None, Duration::from_secs(60)));
+        let inline = scope.spawn(|| inline_discussion(&pr.repo_slug, pr.number));
         (detail(&pr.repo_slug, pr.number), diff.join(), inline.join())
     });
     let d = detail?;
     // An unread page must fail the review, not mark an author's missing reply as considered.
-    let inline = inline.map_err(|_| anyhow!("GitHub inline discussion request failed"))?.map_err(|e| anyhow!("GitHub inline discussion: {e}"))?;
-    let inline: Vec<Vec<Value>> = serde_json::from_str(&inline)?;
-    let (diff, whole) = match diff {
-        Ok(Ok(diff)) => (diff, true),
-        _ => (d.files.iter().filter_map(|f| f.patch.as_ref().map(|p| format!("diff --git a/{0} b/{0}\n{p}\n", f.path))).collect::<String>(), false),
-    };
+    let inline = inline.map_err(|_| anyhow!("GitHub inline discussion request failed"))??;
+    let (diff, whole) = diff_to_read(diff.ok().and_then(Result::ok), &d.files);
     Ok((reading_md(pr, &d, whole, &inline), diff, d))
+}
+
+/// A PR's diff, and whether it's the whole of it: one made of the `files`' own diffs isn't. An
+/// empty one of a PR that changes files never came.
+pub(super) fn diff_to_read(diff: Option<String>, files: &[PrFile]) -> (String, bool) {
+    match diff.filter(|d| !d.trim().is_empty() || files.is_empty()) {
+        Some(diff) => (diff, true),
+        None => (files.iter().filter_map(|f| f.patch.as_ref().map(|p| format!("diff --git a/{0} b/{0}\n{p}\n", f.path))).collect::<String>(), false),
+    }
+}
+
+/// A PR's inline discussion, every page of it, as `--slurp` lists them. A page that came back empty
+/// leaves a gap in the list, or no pages at all, where a PR nobody commented on has one with nothing
+/// in it.
+pub(super) fn inline_discussion(slug: &str, number: u64) -> Result<Vec<Vec<Value>>> {
+    let pages = |out: &str| serde_json::from_str::<Vec<Vec<serde::de::IgnoredAny>>>(out).is_ok_and(|pages| !pages.is_empty());
+    let out = crate::rest(&[&format!("repos/{slug}/pulls/{number}/comments?per_page=100"), "--paginate", "--slurp"], pages, Duration::from_secs(60))
+        .map_err(|e| if e.to_string() == crate::DIDNT_ANSWER { e } else { anyhow!("GitHub inline discussion: {e}") })?;
+    Ok(serde_json::from_str(&out)?)
 }
 
 /// What changed on a PR's branch from commit `since` to `head`, as a diff of each file GitHub
 /// shows a diff for (REST, no GraphQL points). None when `head` doesn't follow from `since`: the
 /// branch was rebased or force-pushed, so a diff between them would hold the base's changes too.
 pub fn changes_since(slug: &str, since: &str, head: &str) -> Result<Option<String>> {
-    let out = procs::run("gh", &["api", &format!("repos/{slug}/compare/{since}...{head}")], None, Duration::from_secs(60)).map_err(crate::gh_failed)?;
+    let out = crate::rest(&[&format!("repos/{slug}/compare/{since}...{head}")], crate::is_json, Duration::from_secs(60)).map_err(crate::gh_failed)?;
     changes_of(&out)
 }
 
@@ -347,7 +357,7 @@ pub struct Since {
 /// the files and the count of commits come whole on the first page all the same (checked
 /// 2026-10-20: 105 files and 74 commits, with one commit listed).
 pub fn since(slug: &str, from: &str, to: &str) -> Result<Since> {
-    let out = procs::run("gh", &["api", &format!("repos/{slug}/compare/{from}...{to}?per_page=1")], None, Duration::from_secs(60)).map_err(crate::gh_failed)?;
+    let out = crate::rest(&[&format!("repos/{slug}/compare/{from}...{to}?per_page=1")], crate::is_json, Duration::from_secs(60)).map_err(crate::gh_failed)?;
     since_of(&out)
 }
 
@@ -363,9 +373,12 @@ pub(super) fn since_of(out: &str) -> Result<Since> {
     Ok(Since { follows: true, commits, more_files: files.len() >= 300, files })
 }
 
-/// A PR's whole diff as `gh pr diff` gives it (REST, no GraphQL points).
+/// A PR's whole diff as `gh pr diff` gives it (REST, no GraphQL points). `gh` exits well with an
+/// empty one, so that's asked for once more, and believed the second time: a PR can change nothing.
 pub fn pr_diff(slug: &str, number: u64) -> Result<String> {
-    procs::run("gh", &["pr", "diff", &number.to_string(), "-R", slug], None, Duration::from_secs(60)).map_err(crate::gh_failed)
+    let number = number.to_string();
+    let ask = || procs::run("gh", &["pr", "diff", &number, "-R", slug], None, Duration::from_secs(60));
+    crate::read(ask, |diff| if diff.trim().is_empty() { crate::UNSAID } else { "" }).map_err(crate::gh_failed)
 }
 
 
