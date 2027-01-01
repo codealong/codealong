@@ -245,9 +245,9 @@ pub struct PrQuestion {
 }
 
 /// What a PR asks you that nothing has answered yet, with answers suggested, over its box
-/// (the engine's board/asked.rs), as the windows and your phone (`PrCard::asked`) have it: in the
-/// card of a bot of yours that asks you about it, else a teammate's agent's (`from`), else in the
-/// words of the agent that reviewed it for you (autoreview/questions.rs).
+/// (the engine's board/asked.rs), as the windows and your phone (`PrCard::asked`) have it: a
+/// teammate's agent's card (`from`), else in the words of the agent that reviewed it for you
+/// (autoreview/questions.rs).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -256,8 +256,7 @@ pub struct PrAsked {
     pub count: usize,
     /// Since when they wait.
     pub at: i64,
-    /// The reviewer's, with its suggested answers: none where a bot's card asks (`bot`), whose
-    /// questions are its own (`bots::Item::asks`).
+    /// The questions, with their suggested answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<PrQuestion>,
     /// Who suggests `questions`' answers, as `PrQuestions::agent`.
@@ -273,7 +272,7 @@ pub struct PrAsked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub from: Option<AskedBy>,
-    /// The bot of yours that asks you, or that has them to ask.
+    /// Legacy wire field kept for compatibility with earlier builds; no longer populated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub bot: Option<AskingBot>,

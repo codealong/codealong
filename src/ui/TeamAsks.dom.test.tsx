@@ -65,9 +65,6 @@ describe('what a teammate’s agent asks about a PR', () => {
     await s.press('Done');
     expect(s.words()).toHaveLength(0);
     expect(s.onDone).not.toHaveBeenCalled();
-    const seen = shown({ teamAsks: [ask(), { ...card, seenTo: true }] });
-    await seen.press('Done');
-    expect(seen.onDone).toHaveBeenCalledExactlyOnceWith('done');
   });
 
   it('brings one back, with why, when it couldn’t be put away', async () => {

@@ -345,15 +345,13 @@ impl Engine {
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));
         board.bots.iter_mut().for_each(|i| i.asks = self.bot_asks.get(&i.bot.id).cloned().unwrap_or_default());
         board.bots.iter_mut().for_each(|i| i.wrote = self.bot_wrote.get(&i.bot.id).copied());
-        board.bots.iter_mut().for_each(|i| i.asked_about = self.bot_asked.get(&i.bot.id).cloned().unwrap_or_default());
         perf::doing("bots moved between machines");
         crate::bots::home::carried(&crate::config::support_dir(), &mut board.bots);
         board.bots.iter_mut().for_each(|i| i.attached = self.seen.attached_to_bot(&i.bot.id));
         perf::doing("who has each PR");
         // Once the bots have what you put under them, and the PRs their primary sessions.
         board.pr_bots = crate::bots::owner::of_prs(&board, &crate::bots::handover::kept().hand_overs);
-        let Board { prs, bots, pr_bots, .. } = &mut board;
-        board::who_asks(prs, bots, |pr| pr_bots.get(pr).map(|b| b.id.clone()), &crate::pranswers::kept(), now);
+        board::who_asks(&mut board.prs, &crate::pranswers::kept());
         perf::doing("dashboards");
         // The dashboards each keeps, a click from its settings, while there are dashboards.
         if self.cfg.experimental.dashboards {

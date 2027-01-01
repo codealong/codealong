@@ -129,10 +129,9 @@ function reReviewPill(pr: PrFacts): PrPill | null {
 
 const isOpen = (state: PrState) => state !== 'merged' && state !== 'closed';
 
-/** What teammates' agents asked you that nothing's been done about here, in words or on a card: not
- *  a card a bot of yours has put to you itself. Once the last is answered or put away, the PR has
- *  nothing of theirs left. */
-export const openAsks = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => (pr.teamAsks ?? []).filter((a) => !a.seenTo);
+/** What teammates' agents asked you that nothing's been done about here, in words or on a card.
+ *  Once the last is answered or put away, the PR has nothing of theirs left. */
+export const openAsks = (pr: { teamAsks?: TeamAsk[] }): TeamAsk[] => pr.teamAsks ?? [];
 
 /** The ones that wait on you now: not one a bot of yours is still drafting a reply to (model
  *  `TeamAsk::waits`). */
@@ -176,15 +175,14 @@ export function questionPill(pr: PrFacts): PrPill | null {
   return reviewPillOf('attn', asks.length === 1 ? one : many, questionWords(asks), 'help');
 }
 
-/** The PR asks you something its review doesn't answer, over its box (PrAsked.tsx): a bot of yours
- *  puts it to you, a teammate's agent does, or the agent that reviewed it suggests answers. It goes before what the agent
- *  makes of the PR, which says nothing of it: one approved with it open is a decision nobody made. */
+/** The PR asks you something its review doesn't answer, over its box (PrAsked.tsx): a teammate's
+ *  agent's card, or questions the agent that reviewed it found with answers suggested. It goes
+ *  before what the agent makes of the PR, which says nothing of it: one approved with it open is a
+ *  decision nobody made. */
 export function askedPill(pr: PrFacts): PrPill | null {
   const a = pr.asked;
-  if (!a || !isOpen(pr.state)) return null;
+  if (!a || !isOpen(pr.state) || !a.questions?.length) return null;
   const n = plural(a.count, 'question');
-  if (a.bot?.preparing) return reviewPillOf('plain', 'Answers coming', `It asks you ${n}. ${a.bot.name} has ${a.count === 1 ? 'it' : 'them'}, to put to you with its answers`, 'robot');
-  if (a.bot) return reviewPillOf('attn', `${a.bot.name} asks you`, `${a.bot.name} asks you ${n} about it`, 'help');
   if (a.from) return reviewPillOf('attn', n, `${a.from.name} asks you ${n} about it, with answers to pick from`, 'help');
   return reviewPillOf('attn', 'Answers ready', `It asks you ${n}. The agent that reviewed it suggests answers`, 'help');
 }

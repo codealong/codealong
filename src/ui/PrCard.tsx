@@ -39,7 +39,7 @@ import * as menus from '../menus';
 import { asksYou } from '../prStatus';
 import { wentWords } from '../queue';
 import { errorText, type Report } from '../report';
-import type { Board, BotItem, Lane, ReviewsCfg, Session, TeamFile, Usage, Verdict } from '../types';
+import type { Board, Lane, ReviewsCfg, Session, TeamFile, Usage, Verdict } from '../types';
 import { cardZoom } from '../zoom';
 import { reloadKey, zoomKey } from './cardHost';
 import { PrBoxView, usePrBox } from './PrBox';
@@ -90,8 +90,6 @@ interface PrCardProps {
   zoom?: number;
   /** The board's apps: its changed files open in your editors (PrInspector.tsx `fileOpener`). */
   apps?: Board['apps'];
-  /** The board's bots, for the one that asks you about the PR. */
-  bots?: BotItem[];
   /** The repos' team files, for its Reviews tab (AgentReview.tsx). */
   teamFiles?: TeamFile[];
   /** The session it's shown in place of, and the way back to it, which says there how the PR
@@ -106,7 +104,7 @@ export interface CameFrom {
   title: string;
 }
 
-export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false, queue, notice, hotkeys, autoFocus, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, zoom, apps, bots, teamFiles, from }: PrCardProps) {
+export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false, queue, notice, hotkeys, autoFocus, onShowSession, onOpenSession, onShowLane, onLaneMenu, onSessionMenu, zoom, apps, teamFiles, from }: PrCardProps) {
   const { pr } = item;
   const { report } = can;
   // Where the window goes once the PR has left: back to the session it was shown from, else on.
@@ -118,7 +116,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
   const after = !settles ? undefined : from ? 'back' : leave ? 'on' : undefined;
   const back: PanelBackTo | undefined = from && { label: middleTruncate(from.title, 40), onBack: () => from.onBack() };
   const onSent = settles && leave ? (verdict: Verdict) => leave(LEFT[verdict]) : undefined;
-  const box = usePrBox(pr, { report, usage, now, bots, autoFocus, onSent, onFailed: can.failed, onAsksLeft: pr.reviewRequested || pr.waitsToMerge ? undefined : leave });
+  const box = usePrBox(pr, { report, usage, now, autoFocus, onSent, onFailed: can.failed, onAsksLeft: pr.reviewRequested || pr.waitsToMerge ? undefined : leave });
   const tabs = usePrTab(pr);
   // Whether GitHub didn't answer the PR's reads, which its details find and its box says.
   const [unanswered, setUnanswered] = useState(false);

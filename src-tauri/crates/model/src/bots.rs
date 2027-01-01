@@ -264,11 +264,6 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub asks: Vec<BotAsk>,
-    /// When it last asked you about each PR, or you last answered it on one, by the PR's key in
-    /// lower case (voice.rs `asked_about`): the engine's own, for whether what a PR asks you has
-    /// been put to you already (board/asked.rs).
-    #[serde(skip)]
-    pub asked_about: std::collections::BTreeMap<String, i64>,
     /// Sessions your user explicitly put under this bot (`SeenState::bot_helpers`), by key: the
     /// engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
     /// bot a session is attached to.

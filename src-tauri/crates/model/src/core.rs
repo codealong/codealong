@@ -325,11 +325,6 @@ pub struct TeamAsk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub draft: Option<AskDraft>,
-    /// A card a bot of yours has put to you since, in a card of its own (board/asked.rs): it doesn't
-    /// wait on you beside that, nor while what you answered there goes on the PR.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub seen_to: bool,
 }
 
 /// A bot of yours on a teammate's agent's question (`Bot::drafts_replies`): it has the question
@@ -363,10 +358,9 @@ pub struct AskDraft {
 }
 
 impl TeamAsk {
-    /// It waits on you now, and not on your bot's draft (`AskDraft::holds`) or on what you told your
-    /// bot of it (`seen_to`).
+    /// It waits on you now, and not on your bot's draft (`AskDraft::holds`).
     pub fn waits(&self) -> bool {
-        !self.seen_to && !self.draft.as_ref().is_some_and(|d| d.holds)
+        !self.draft.as_ref().is_some_and(|d| d.holds)
     }
 
     /// Since when it waits on you: since it was asked, or since your bot was done with it.

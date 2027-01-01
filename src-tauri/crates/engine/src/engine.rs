@@ -664,8 +664,6 @@ struct Engine {
     /// Each bot's open asks to you, oldest first, by the bot's id (bots/voice.rs `open_asks`),
     /// read again as its conversation changes (engine/watch.rs): puts the bot's session in Needs you.
     bot_asks: HashMap<String, Vec<crate::bots::voice::OpenAsk>>,
-    /// When each last asked you about each PR (voice.rs `asked_about`).
-    bot_asked: HashMap<String, std::collections::BTreeMap<String, i64>>,
     /// Each bot's sessions, by number, whose last turn you didn't start (bots/voice.rs `silent`),
     /// by the bot's id, read with its asks: what such a turn's last words ask isn't asked of you.
     bot_silent: HashMap<String, HashSet<u32>>,
@@ -882,7 +880,6 @@ impl Engine {
             schedule_runs: crate::schedules::Runs::default(),
             bots: crate::bots::File::default(),
             bot_asks: HashMap::new(),
-            bot_asked: HashMap::new(),
             bot_silent: HashMap::new(),
             bot_wrote: HashMap::new(),
             schedules_problem: None,
@@ -1895,7 +1892,6 @@ impl Engine {
         let bot_wrote: HashMap<_, _> = logs.iter().filter_map(|(id, log)| Some((id.clone(), voice::wrote(log)?))).collect();
         let changed = bot_asks != self.bot_asks || bot_wrote != self.bot_wrote;
         self.bot_silent = logs.iter().map(|(id, log)| (id.clone(), voice::silent(log))).collect();
-        self.bot_asked = logs.iter().map(|(id, log)| (id.clone(), voice::asked_about(log))).filter(|(_, prs)| !prs.is_empty()).collect();
         self.bot_asks = bot_asks;
         self.bot_wrote = bot_wrote;
         changed
