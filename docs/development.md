@@ -277,6 +277,14 @@ minutes on a quiet Mac, forty with twenty agents building. Now they run on GitHu
   stops the engine's (`stop`), so that a change that can't land doesn't hold a Mac. `main` keeps a
   cache of the engine's dependencies for each platform, built again after a landing that changes
   them or once there's a new stable Rust, which every run installs.
+- **An action that isn't GitHub's own is used at a commit,** with the release it is in a comment
+  beside it, the same one in every workflow (`src/workflows.test.ts`). To move one, take the commit
+  its new release's tag names, from the action's own repository (`git ls-remote
+  https://github.com/<owner>/<action> 'refs/tags/<tag>*'`; where there's a line ending `^{}`, that
+  one), read what changed since the old one, and have GitHub run it: `scripts/land.sh --check`,
+  and `gh workflow run release.yml --ref <branch>` for the installers. `dtolnay/rust-toolchain`'s
+  has to be in the history of its `master`, as its `v1` is: the commits of its other branches
+  (`stable`) are dropped in time. A workflow's token only reads, and a job that needs more says so.
 - **Macs are short, so the engine's own tests run on macOS after a change lands.** The queue's
   macOS job, `crates (macOS)`, builds the engine and runs every other crate's tests; the engine
   crate's 4,100, 12 of the job's 16 minutes, it leaves to `engine (Linux)`. And GitHub gives up on

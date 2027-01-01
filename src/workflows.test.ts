@@ -47,6 +47,23 @@ test("every workflow's setup-zig step leaves its cache off", () => {
 
 const workflow = (name: string) => workflows.find((w) => w.name === name)?.text ?? '';
 
+// An action that isn't GitHub's own is named by a commit, with the release it is beside it, so every
+// run has the code that was read when it was chosen; docs/development.md (*Keeping main working*)
+// has how to move one. rust-toolchain takes its toolchain from the name it's used at, which a commit
+// doesn't say.
+test('every action that isn’t GitHub’s own is at a commit, with its version beside it', () => {
+  const uses = workflows.flatMap(({ name, text }) =>
+    [...text.matchAll(/^\s*(?:- )?uses: (.*)$/gm)].map((m) => ({ name, uses: m[1] })),
+  );
+  const others = uses.filter((u) => !/^(actions\/|\.\/)/.test(u.uses));
+  expect(new Set(others.map((u) => u.uses.split('@')[0]))).toEqual(new Set(['dtolnay/rust-toolchain', 'mlugg/setup-zig', 'Swatinem/rust-cache']));
+  expect(others.filter((u) => !/^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d/.test(u.uses))).toEqual([]);
+  // One commit of each, whichever workflow it's in.
+  expect(new Set(others.map((u) => u.uses)).size).toBe(3);
+  const toolchains = workflows.flatMap(({ text }) => stepsUsing(text, 'dtolnay/rust-toolchain'));
+  expect(toolchains.filter((step) => !/^\s+toolchain: stable$/m.test(step))).toEqual([]);
+});
+
 test('the browser checks use the headless engine without GTK, WebKitGTK, or placeholder dist', () => {
   const checks = workflow('browser-checks.yml');
   expect(checks).not.toBe('');
@@ -63,6 +80,29 @@ function jobBlock(text: string, id: string): string {
   while (end < lines.length && !(lines[end].trim() && indentOf(lines[end]) <= 2)) end++;
   return lines.slice(start, end).join('\n');
 }
+
+// What a workflow's token may do is said in the workflow, and a job that needs more asks for it
+// itself: in release.yml, the job that makes the draft and the one that adds the installers to it.
+test('every workflow’s token may only read, but for the jobs that say otherwise', () => {
+  const writes: Record<string, string[]> = {};
+  for (const { name, text } of workflows) {
+    const lines = text.split('\n');
+    const own = lines.slice(lines.indexOf('permissions:') + 1);
+    const said = own.slice(0, own.findIndex((line) => !line.startsWith('  ')));
+    expect(lines, name).toContain('permissions:');
+    expect(said, name).toContain('  contents: read');
+    expect(said.filter((line) => !line.endsWith(': read')), name).toEqual([]);
+    const jobs = [...text.slice(text.indexOf('\njobs:\n')).matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]);
+    writes[name] = jobs.flatMap((job) => [...jobBlock(text, job).matchAll(/^      ([\w-]+): write$/gm)].map((m) => `${job} ${m[1]}`));
+  }
+  expect(writes).toEqual({
+    'browser-checks.yml': [],
+    'checks.yml': [],
+    'ci.yml': ['plan actions', 'stop actions'],
+    'homebrew.yml': [],
+    'release.yml': ['release contents', 'publish-installers contents'],
+  });
+});
 
 // The engine's jobs start beside `ui`, which is some two minutes off every landing that has both,
 // and a failed `ui` stops them, so that a change that can't land doesn't hold a macOS runner. It

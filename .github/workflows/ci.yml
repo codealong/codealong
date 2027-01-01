@@ -338,17 +338,19 @@ jobs:
       - if: needs.plan.outputs.engine != 'true'
         name: Placeholder dist for cache warm
         run: mkdir -p dist && printf '<!doctype html>' > dist/index.html
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
         id: rust
+        with:
+          toolchain: stable
       # Ghostty's terminal library (libghostty-vt) builds from Ghostty's source with Zig, the
       # version the pinned Ghostty asks for (docs/development.md). use-cache is off because
       # setup-zig saves a new run-id-keyed cache on every run, blowing past GitHub's 10 GiB cap
       # and evicting the Rust caches (which already hold libghostty-vt-sys's compiled output).
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
           use-cache: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> ../../target"
           # Which Rust it's of, for the plan to ask after.
@@ -431,13 +433,15 @@ jobs:
       - if: needs.plan.outputs.macos_tests != 'true'
         name: Placeholder dist for cache warm
         run: mkdir -p dist && printf '<!doctype html>' > dist/index.html
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
         id: rust
-      - uses: mlugg/setup-zig@v2
+        with:
+          toolchain: stable
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
           use-cache: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> ../../target"
           # Which Rust it's of, for the plan to ask after.
