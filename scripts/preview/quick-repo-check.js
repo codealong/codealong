@@ -98,18 +98,18 @@
       var row = more();
       check('the rest behind one row that says how many', rest < 2 ? !row : !!row && title(row) === rest + ' more' && trees.length === front + 2, trees.join(' | ') + ', ' + front + ' in front of ' + rest);
       if (row) row.click();
-      return wait(100).then(function () {
+      return until(function () { return !more(); }, 3000, 'the rest of its worktrees').then(function () {
         check('which lists them all', !more() && inside().length === repo.lanes.length + 1, inside().length + ' of ' + repo.lanes.length);
         // ← goes out to the repo, then folds its worktrees, and its arrow opens them again.
         key(filter(), { key: 'ArrowLeft' });
-        return wait(50);
+        return until(function () { return title(q('.ca-picker-opt.is-on')) === repo.repo; }, 3000, '← going out to the repo');
       }).then(function () {
         key(filter(), { key: 'ArrowLeft' });
-        return wait(50);
+        return until(function () { return inside().length === 0; }, 3000, '← folding its worktrees');
       }).then(function () {
-        check('← goes out to the repo and folds them', inside().length === 0 && title(q('.ca-picker-opt.is-on')) === repo.repo, titles().join(' | '));
+        check('← goes out to the repo and folds them', title(q('.ca-picker-opt.is-on')) === repo.repo, titles().join(' | '));
         q('.ca-picker-open', named(repo.repo)).click();
-        return wait(50);
+        return until(function () { return inside().length > 0; }, 3000, 'the arrow opening them');
       }).then(function () {
         check('the arrow on its line opens them, and picks nothing', inside().length > 1 && !!filter(), titles().join(' | '));
         var tree = named('New worktree');

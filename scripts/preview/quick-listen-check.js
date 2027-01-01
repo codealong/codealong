@@ -131,17 +131,17 @@
       });
     })
     .then(function () {
-      // The first repo the picker lists, after General chat and Another folder…; the worktree chip
-      // says where in it the session starts.
-      var row = all('.ca-picker-opt')[2];
-      if (!row) throw new Error('the picker lists no repo');
+      // The first repo the menu lists; the chip says where in it the session starts.
+      var row = q('.ca-picker-list .ca-picker-opt');
+      if (!row) throw new Error('the menu lists no repo');
       row.click();
       return until(function () { return !!treeChip(); }, 5000, 'the repo picked');
     })
     .then(function () {
-      var repo = chip().querySelector('span').textContent;
-      var at = treeChip().querySelector('span').textContent;
-      lane = board.lanes.filter(function (l) { return !l.startsChats && !l.device && l.repo === repo && (at === 'main' ? l.origin === 'main' : l.callsign === at); })[0];
+      var repo = quickBox.repo();
+      var at = quickBox.tree();
+      // A repo that's only a folder is said as its main checkout is: by its name alone.
+      lane = board.lanes.filter(function (l) { return !l.startsChats && !l.device && l.repo === repo && (at === 'main' ? l.origin === 'main' || l.callsign === repo : l.callsign === at); })[0];
       if (!lane) throw new Error('no worktree of the board’s is ' + repo + ' ' + at);
     })
     .then(function () {
