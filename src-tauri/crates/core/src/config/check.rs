@@ -474,14 +474,19 @@ mod tests {
         assert_eq!(unknown_name_warnings(old), Vec::<String>::new());
     }
 
-    /// Everything the README's annotated config.toml shows is a setting.
+    /// Everything the README's annotated config.toml shows is a setting, and names only accounts
+    /// and routing groups that it has, so a copy of the whole of it passes `config check`.
     #[test]
     fn every_setting_the_readme_shows_is_known() {
         let readme = std::fs::read_to_string(crate::fixtures::manifest_dir().join("../../../README.md")).unwrap();
         let shown = readme.split("<summary>An annotated <code>config.toml</code></summary>").nth(1).unwrap();
         let toml = shown.split("```toml\n").nth(1).unwrap().split("```").next().unwrap();
-        crate::config::from_text(toml).unwrap();
+        let cfg = crate::config::from_text(toml).unwrap();
         assert_eq!(unknown_name_warnings(toml), Vec::<String>::new());
+        assert_eq!((check_boundaries(&cfg), check_projects(&cfg.projects), check_browser(&cfg)), (Ok(()), Ok(()), Ok(())));
+        for p in &cfg.projects {
+            assert!(p.default.as_deref().is_none_or(|d| cfg.routing.groups.iter().any(|g| g.name == d)), "{}'s default is {:?}", p.name, p.default);
+        }
     }
 
     /// A profile is one boundary's, and one everyone else reaches is none's.
