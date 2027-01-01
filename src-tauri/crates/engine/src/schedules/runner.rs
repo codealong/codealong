@@ -1427,7 +1427,9 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
             // waits for it, so nothing it asked you is put away unanswered and no turn is cut
             // short, and one made a bot's of yours is told so first (`Track::adopted`). A bot's whose context has grown past the cap waits only for its turn: what it
             // asked you (`bot ask`, a reply that asks) goes on in its bot's conversation, which the
-            // next session reads, and could hold it there for days (`automate::in_turn`).
+            // next session reads, and could hold it there for days (`automate::in_turn`). One whose
+            // turn left something running in the background goes on past the cap till that ends, rather than
+            // be marked done under it: what's sent goes to it meanwhile (`holds_runs`).
             Some(k) if track.adopted || busy(board, &k) && (in_turn(board, &k) || !full(board, s, &k)) => Some(k),
             k => k.filter(|k| !stale(s, track, now) && !full(board, s, k)),
         },
@@ -2679,6 +2681,11 @@ mod tests {
         assert!(matches!(step_on(&bot, &on(Status::Working, over)), Step::Wait { key, needs_you: false } if key == "k"));
         assert!(matches!(step_on(&bot, &on(Status::Needs, over)), Step::Wait { key, needs_you: true } if key == "k"));
         assert!(full(&on(Status::Working, over), &bot, "k"), "past the cap all the same: the turn's end hands it over");
+        // Its turn over with a command left running in the background, it goes on with what's sent,
+        // rather than be marked done with that under it, or hold what's sent till it ends.
+        let mut left = on(Status::Working, over);
+        left.lanes[0].sessions[0].background = Some("gh run watch".into());
+        assert!(matches!(step_on(&bot, &left), Step::Send { key } if key == "k"), "{:?}", step_on(&bot, &left));
         // One of yours made a bot's hasn't written notes, so it's told what it is first, however full.
         let adopted = Track { adopted: true, ..track.clone() };
         assert!(matches!(step_in(&on(Status::Idle, over), &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
