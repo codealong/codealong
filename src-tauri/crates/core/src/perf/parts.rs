@@ -62,8 +62,8 @@ impl Parts {
 thread_local! {
     /// The work timed on this thread, if any.
     static TIMED: RefCell<Option<Parts>> = const { RefCell::new(None) };
-    /// How far a test has put this thread's clock on (`pass`).
-    static PASSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    /// Where a test has this thread's clock standing (`pass`).
+    static STANDS: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// What the engine's thread is on now, for its watcher: there's one engine in a process.
@@ -79,13 +79,14 @@ pub fn now_doing() -> Option<&'static str> {
 }
 
 fn clock() -> Instant {
-    Instant::now() + PASSED.get()
+    STANDS.get().unwrap_or_else(Instant::now)
 }
 
 /// Puts this thread's clock on by `by`, as something slow would: a test's stand-in for a wait.
+/// From the first on, the clock goes by these alone, however long the test itself takes.
 #[cfg(any(test, feature = "in-tests"))]
 pub fn pass(by: Duration) {
-    PASSED.set(PASSED.get() + by);
+    STANDS.set(Some(clock() + by));
 }
 
 /// The work timed on this thread goes on to `part`, by a name that says what's waited on if it's
@@ -154,13 +155,13 @@ mod tests {
     /// its work, however that ends.
     #[test]
     fn parts_are_timed_only_within_work() {
+        pass(Duration::ZERO);
         doing("usage");
         assert!(TIMED.with_borrow(Option::is_none));
         let timed = Timed::begin("compose");
         doing("usage");
         pass(Duration::from_secs(20));
-        let said = timed.over().expect("slow");
-        assert!(said.starts_with("slow compose, 20") && said.contains(": usage 20"), "{said}");
+        assert_eq!(timed.over().as_deref(), Some("slow compose, 20000 ms: usage 20000 ms"));
         let fell = std::panic::catch_unwind(|| {
             let _timed = Timed::begin("compose");
             doing("usage");

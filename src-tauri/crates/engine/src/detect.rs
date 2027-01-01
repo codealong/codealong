@@ -654,11 +654,16 @@ const SHELL_SAID_MS: i64 = 10 * 60 * 1000;
 /// What the shell prints for a program it doesn't find (`shell_finds`).
 const SHELL_MISSES: &str = "codealong-not-found";
 
-/// What your shell said of each program it was asked about, and when.
-static SHELL_SAID: std::sync::Mutex<Vec<(String, bool, i64)>> = std::sync::Mutex::new(Vec::new());
+/// What a shell said of the programs it was asked about.
+struct ShellSaid {
+    /// Each program, whether it was found, and when.
+    said: std::sync::Mutex<Vec<(String, bool, i64)>>,
+    /// The programs it's being asked about behind a thread that doesn't wait for it.
+    asked: std::sync::Mutex<Vec<String>>,
+}
 
-/// The programs your shell is being asked about behind a thread that doesn't wait for it.
-static SHELL_ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// What yours said.
+static YOUR_SHELL: ShellSaid = ShellSaid::new();
 
 thread_local! {
     static WAITS_FOR_SHELL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -679,47 +684,56 @@ pub fn never_wait_for_shell() {
 /// time counts as finding it: a command line said to be missing when it isn't takes starts away.
 /// So does one that hasn't answered yet, on a thread that doesn't wait (`never_wait_for_shell`).
 pub fn shell_finds(program: &str) -> bool {
-    shell_finds_by(program, WAITS_FOR_SHELL.get(), now_ms(), ask_shell)
+    YOUR_SHELL.finds(program, WAITS_FOR_SHELL.get(), now_ms(), ask_shell)
 }
 
-/// `shell_finds` at `now`, with `ask` what asks the shell, waited for here only when `waits`.
-fn shell_finds_by(program: &str, waits: bool, now: i64, ask: impl FnOnce(&str) -> bool + Send + 'static) -> bool {
-    let kept = SHELL_SAID.lock().ok().and_then(|said| said.iter().find(|(p, _, _)| p == program).map(|(_, found, at)| (*found, *at)));
-    match kept {
-        Some((found, at)) if now - at < SHELL_SAID_MS => found,
-        _ if waits => {
-            let found = ask(program);
-            keep_said(program, found, now);
-            found
-        }
-        kept => {
-            ask_behind(program, now, ask);
-            kept.is_none_or(|(found, _)| found)
+impl ShellSaid {
+    const fn new() -> ShellSaid {
+        ShellSaid { said: std::sync::Mutex::new(Vec::new()), asked: std::sync::Mutex::new(Vec::new()) }
+    }
+
+    /// `shell_finds` at `now`, with `ask` what asks the shell, waited for here only when `waits`.
+    fn finds(&'static self, program: &str, waits: bool, now: i64, ask: impl FnOnce(&str) -> bool + Send + 'static) -> bool {
+        let kept = self.said.lock().ok().and_then(|said| said.iter().find(|(p, _, _)| p == program).map(|(_, found, at)| (*found, *at)));
+        match kept {
+            Some((found, at)) if now - at < SHELL_SAID_MS => found,
+            _ if waits => {
+                let found = ask(program);
+                self.keep(program, found, now);
+                found
+            }
+            kept => {
+                self.ask_behind(program, now, ask);
+                kept.is_none_or(|(found, _)| found)
+            }
         }
     }
-}
 
-/// Has the shell asked about `program` on a thread of its own, unless it's being asked already.
-fn ask_behind(program: &str, now: i64, ask: impl FnOnce(&str) -> bool + Send + 'static) {
-    let asked = || SHELL_ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    {
-        let mut asked = asked();
-        if asked.iter().any(|p| p == program) {
-            return;
+    /// Has the shell asked about `program` on a thread of its own, unless it's being asked already.
+    fn ask_behind(&'static self, program: &str, now: i64, ask: impl FnOnce(&str) -> bool + Send + 'static) {
+        {
+            let mut asked = self.asked();
+            if asked.iter().any(|p| p == program) {
+                return;
+            }
+            asked.push(program.to_string());
         }
-        asked.push(program.to_string());
+        let (of, program) = (program.to_string(), program.to_string());
+        crate::throttle::background("codealong-shell", move || ask(&of), move |found| {
+            self.keep(&program, found.unwrap_or(true), now);
+            self.asked().retain(|p| *p != program);
+        });
     }
-    let (of, program) = (program.to_string(), program.to_string());
-    crate::throttle::background("codealong-shell", move || ask(&of), move |found| {
-        keep_said(&program, found.unwrap_or(true), now);
-        asked().retain(|p| *p != program);
-    });
-}
 
-fn keep_said(program: &str, found: bool, now: i64) {
-    if let Ok(mut said) = SHELL_SAID.lock() {
-        said.retain(|(p, _, _)| p != program);
-        said.push((program.to_string(), found, now));
+    fn asked(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn keep(&self, program: &str, found: bool, now: i64) {
+        if let Ok(mut said) = self.said.lock() {
+            said.retain(|(p, _, _)| p != program);
+            said.push((program.to_string(), found, now));
+        }
     }
 }
 
@@ -734,7 +748,7 @@ fn ask_shell(program: &str) -> bool {
 /// Drops what the shell said of programs, so the next `shell_finds` asks again: Settings ›
 /// Accounts reads the accounts afresh after an agent installed a command line.
 pub fn forget_shell() {
-    if let Ok(mut said) = SHELL_SAID.lock() {
+    if let Ok(mut said) = YOUR_SHELL.said.lock() {
         said.clear();
     }
 }
@@ -788,11 +802,12 @@ mod tests {
     #[test]
     fn a_thread_that_doesnt_wait_goes_by_what_the_shell_last_said() {
         use std::sync::mpsc::channel;
-        let program = "codealong-test-slow-shell";
-        let asking = || !SHELL_ASKED.lock().unwrap().iter().all(|p| p != program);
+        // Its own, which another test's `forget_shell` doesn't clear.
+        static SLOW_SHELL: ShellSaid = ShellSaid::new();
+        let asking = || !SLOW_SHELL.asked().is_empty();
         let finds = |now: i64, says: bool| {
             let (answer, answered) = channel::<()>();
-            let found = shell_finds_by(program, false, now, move |_| {
+            let found = SLOW_SHELL.finds("kestrel", false, now, move |_| {
                 let _ = answered.recv();
                 says
             });
