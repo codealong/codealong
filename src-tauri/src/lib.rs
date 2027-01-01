@@ -776,12 +776,54 @@ pub fn cli_main(args: &[String]) -> i32 {
     cli::main(args)
 }
 
+/// What a command line starts: one program is all four (main.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// `codealong --snapshot …`.
+    Snapshot,
+    /// The server, which launchd runs (serve.rs).
+    Server,
+    /// A subcommand of the `codealong` command, or one of its global flags.
+    Command,
+    /// Anything else: Finder and `open` pass arguments of their own, which must not turn into a
+    /// command line.
+    App,
+}
+
+impl Start {
+    pub fn of(args: &[String]) -> Start {
+        if args.iter().any(|a| a == "--snapshot") {
+            Start::Snapshot
+        } else if args.get(1).map(String::as_str) == Some("serve") && args.len() == 2 {
+            Start::Server
+        } else if is_cli(args) {
+            Start::Command
+        } else {
+            Start::App
+        }
+    }
+
+    /// The console it runs in on Windows: what's typed prints in its terminal, and the app and the
+    /// server, which nobody reads, have one that isn't seen.
+    fn console(self) -> os::console::Console {
+        match self {
+            Start::Snapshot | Start::Command => os::console::Console::AsStarted,
+            Start::Server | Start::App => os::console::Console::Unseen,
+        }
+    }
+}
+
+/// Before anything prints or starts a program (os/console.rs).
+pub fn take_console(start: Start) {
+    os::console::take(start.console());
+}
+
 /// Whether a command line is for the `codealong` command rather than the app (cli.rs `is_cli`).
 /// In a home that isn't yours (os/dirs.rs `home_is_yours`) every one is but a plain open: there a
 /// subcommand this build doesn't know, from a script written for a newer one, would start the app
 /// in a test's throwaway home, a second Codealong whose server job outlived the home. Run as the
 /// command, it's clap's error instead.
-pub fn is_cli(args: &[String]) -> bool {
+fn is_cli(args: &[String]) -> bool {
     is_cli_in(args, os::dirs::home_is_yours)
 }
 
@@ -818,6 +860,27 @@ mod tests {
         let plain = line(&["/Applications/Codealong.app/Contents/MacOS/codealong"]);
         assert!(!is_cli_in(&plain, || false) && !is_cli_in(&plain, || panic!("a plain open needn't ask")));
         assert!(is_cli_in(&line(&["codealong", "todo", "list"]), || panic!("a command needn't ask")));
+    }
+
+    /// A terminal window opened beside the app on Windows, for what the app prints. Each way out has
+    /// what it can't do without: Windows is told to open none, a shell waits only for a program
+    /// that isn't marked as windowed, and the app and the server have a console all the same, or
+    /// each git they run opens a window.
+    #[test]
+    fn windows_opens_a_terminal_for_nothing_but_the_command() {
+        use os::console::Console::{AsStarted, Unseen};
+        let console = |a: &[&str]| Start::of(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>()).console();
+        assert_eq!([console(&["codealong"]), console(&["codealong", "serve"])], [Unseen; 2]);
+        assert_eq!([console(&["codealong", "todo", "list"]), console(&["codealong", "--help"]), console(&["codealong", "--snapshot", "--table"])], [AsStarted; 3]);
+        let main = include_str!("main.rs");
+        assert!(!main.contains("windows_subsystem"), "no shell would wait for the command");
+        let takes = main.find("take_console(").expect("main.rs takes the console");
+        assert!(["snapshot_cli(", "serve_main(", "cli_main(", "run("].iter().all(|runs| main.find(runs).is_some_and(|at| takes < at)), "a console before anything runs");
+        assert!(include_str!("../build.rs").contains(r#"include_str!("app.manifest")"#) && include_str!("../build.rs").contains("app_manifest(APP_MANIFEST)"));
+        let manifest = include_str!("../app.manifest");
+        assert!(manifest.contains(r#"<consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>"#));
+        // What Tauri's own asks for, and the form Tauri writes it in (build.rs `APP_MANIFEST`).
+        assert!(manifest.contains(r#"name="Microsoft.Windows.Common-Controls""#) && manifest.starts_with("<assembly ") && manifest.is_ascii());
     }
 
     #[test]
