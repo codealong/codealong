@@ -26,9 +26,9 @@ It opens where you left it, at the size you left it, however Codealong last ende
 is gone, on the screen with the pointer. A window left in full screen comes back at the frame it
 had before. On Linux the window manager places it.
 
-**Seven views** of the current project, each in a window of its own if you like (⌘⇧N): Sessions
-(grouped by project, repo or worktree if you like), PRs, Todo, Schedules (every project's), Team
-(shared work and discussions for a project team, everywhere but Elsewhere: see *Project teams*), its
+**Eight views** of the current project, each in a window of its own if you like (⌘⇧N): Queue
+(everything that waits on you, whichever kind it is), Sessions (grouped by project, repo or
+worktree if you like), PRs, Todo, Schedules (every project's), Team (shared work and discussions for a project team, everywhere but Elsewhere: see *Project teams*), its
 boards, each shown as Map, Kanban or Canvas, and its dashboards (two experiments, off until
 Settings › Experimental turns them on: see *Boards* and *Dashboards*). The project switcher (⌘P) shows each project's key: ⌥⌘1 to ⌥⌘9 switch
 projects, ⌥⌘0 shows them all.

@@ -29,7 +29,7 @@
   <a href="https://github.com/codealong/codealong/releases/latest"><img src="https://img.shields.io/github/v/release/codealong/codealong?label=release&color=1f6feb" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="MIT + NO CLAUDE License (MITNC-1.0)" /></a>
   <a href="#what-works-with-each-agent"><img src="https://img.shields.io/badge/macOS_13%2B_%C2%B7_Linux-555" alt="macOS 13 or later, and Linux" /></a>
-  <a href="https://github.com/codealong/codealong/stargazers"><img src="https://img.shields.io/github/stars/codealong/codealong?style=flat&color=d4a72c" alt="Stars on GitHub" /></a>
+  <a href="https://github.com/codealong/codealong"><img src="https://img.shields.io/github/stars/codealong/codealong?style=flat&color=d4a72c" alt="Stars on GitHub" /></a>
 </p>
 
 <p align="center">
@@ -235,7 +235,7 @@ allowance goes unused. More in
 - **An app you can change.** Press **⌥⌘,** and a session opens on Codealong's own source, with a
   picture of every window: describe what to change, and it improves Codealong itself.
 
-If Codealong is useful to you, [star it](https://github.com/codealong/codealong/stargazers): it's
+If Codealong is useful to you, [star it](https://github.com/codealong/codealong): it's
 how other people who run agents find it.
 
 ## Get started
@@ -377,10 +377,11 @@ goes without; [the development notes](docs/development.md#windows) say what else
   </picture>
 </p>
 
-Seven views of your work, each in a window of its own if you like (⇧⌘N):
+Eight views of your work, each in a window of its own if you like (⇧⌘N):
 
 | View | What it shows |
 | --- | --- |
+| **Queue** | Everything that waits on you, whichever kind it is and whichever of your machines it's on: the sessions that need you, the PRs waiting on your review, yours ready to merge, todos due and finished turns, each open beside the list to answer and go on to the next. |
 | **Sessions** | Every agent session in one list, the ones that need you first, or grouped under each project, repo or worktree (its branch, its PR, how far it is from main), in groups you fold and put in your own order. Pin the ones you're watching. |
 | **PRs** | Every pull request in your repos, with its review, checks and the sessions that worked on it. Tabs for yours, others' and all of them, what needs you first in each: Review requested, Ready to merge, Needs work, plus Fixing and Working for PRs an agent is at work on. Group them by project, repo or worktree too. |
 | **Todo** | Work you mean to hand an agent, with notes, screenshots, labels and what each todo waits on, grouped by project, repo or worktree if you like, with a Mine and Team switch for a project team's shared todos. |
@@ -410,7 +411,7 @@ The Codealong mark shows the most urgent of them all at a glance: red for an err
 you're needed (a review request too), blue for finished work you haven't seen, green while agents
 work, and gray when all is quiet.
 
-The bottom bar shows each account's plan limits. Click an account to open the quick panel
+The bottom bar shows each account's plan limits. Click an account to open *New session* on it,
 with its default model selected. An account whose provider
 may train its models on what you send (Help improve Claude, ChatGPT's Improve the model for
 everyone, Cursor's Share Data, Antigravity's telemetry) has its chip in amber, and its card on hover
@@ -521,8 +522,10 @@ checks, comments and diffs.
 ### The quick panel: say what you want done
 
 Press **⌥⌘/** in any app. With nothing typed, it lists what needs you. Start typing and it finds
-sessions (by title, branch or PR, or by what was said in them), todos and pull requests. Or keep
-typing a prompt and start it, choosing:
+sessions (by title, branch or PR, or by what was said in them), todos and pull requests: with three
+words or fewer, **⏎** opens the first thing found. Four words or more, or anything with a file
+attached, is a prompt, and **⏎** starts it, or ⌘F sends it to another session or a bot. At the foot
+of the box, choose:
 
 - **the repo** (⌘T), which starts where new work goes in it, and **the worktree** in it (⌘B): a
   new one, one ready for new work, the main checkout, or one with work under way;
@@ -539,7 +542,11 @@ whose week resets soonest, so no week's allowance goes unused, until it's within
 question that isn't about any of your repos can go to a chat of its own. Type `/` to find your
 repos' skills by name.
 
-**Improve Codealong.** The button beside *New session*, or **⌥⌘,** in any app, opens the panel on
+**New session in the main window.** **⌘N**, or the + at the title bar's right end, opens *New session*
+in place of the selected session's panel, with the same choices at the foot of its box. What you
+write is the first message of the conversation, which carries on right there.
+
+**Improve Codealong.** The bulb at the title bar's right end, or **⌥⌘,** in any app, opens the panel on
 Codealong's own source with a picture of every Codealong window as it is: describe what to change,
 and the session improves Codealong itself. With Codealong's source in none of your projects, the
 panel offers to add one. In the installed app, it first offers to have an agent switch you to
@@ -547,10 +554,10 @@ Codealong Dev, a build of the source that runs what you change.
 
 **Optional suggestions.** Turn on a decision model (Settings › Decisions, with your own API key for
 [TypeSafe](https://typesafe.ai)'s Jev, OpenAI's or Google's, chosen per project) and the panel
-suggests where your prompt belongs: the agent already working on it, a free
-worktree, a new chat, or a todo for later, each with how likely it is. It warns you when a running
-agent may already be doing the same work, so two agents don't quietly race each other. Everything
-else works without it.
+suggests where else your prompt could go: the agent already working on it, a worktree of
+its own, a new chat, or a todo for later, each with how likely it is and a key to pick it.
+Suggestions never change what ⏎ does. It warns you when a running agent may already be doing the
+same work, so two agents don't quietly race each other. Everything else works without it.
 
 ### Every conversation, readable and answerable
 
@@ -568,9 +575,9 @@ through Claude Code's background service, started as a new turn in the Codex app
 OpenCode's service, or straight to the agent, for a session Codealong runs. Paste screenshots or files into it. From there you can also:
 
 - **stop** a turn (Esc twice or ⌘.), **send now** to slip a message into the running turn (⌃⏎),
-  **send and mark done** once the turn finishes cleanly (⌥⌘⏎), or turn on **Accept all** for a
-  session Codealong runs so it allows tool calls on its own (plans, questions and sign-in links
-  still wait on you);
+  **send and mark done** once the turn finishes cleanly (⌥⌘⏎), or turn on
+  **Dangerously accept all**, at the foot of the mode menu of a session Codealong runs, so it
+  allows tool calls on its own (plans, questions and sign-in links still wait on you);
 - **switch a session's model or effort** without starting over (a running Claude Code session, a
   Codex app thread, or any session run in Codealong);
 - **ask on the side**: `/side <question>` asks a throwaway copy of a Claude Code, Codex or Antigravity session,
@@ -745,11 +752,11 @@ session where it lives.**
 
 | Agent | Sees it | Sends prompts | Answers approvals | Starts sessions | Several accounts | Usage limits |
 | --- | :-: | --- | --- | --- | :-: | --- |
-| **Claude Code** in a terminal | ✓ | Types into its tab | ✓ | ✓ | ✓ | Weekly, per model |
-| **Claude Code** background jobs | ✓ | Its background service | ✓ | ✓ | ✓ | Weekly, per model |
+| **Claude Code** in a terminal | ✓ | Types into its tab | ✓ | ✓ | ✓ | Weekly, per model; 5-hour where the plan has it |
+| **Claude Code** background jobs | ✓ | Its background service | ✓ | ✓ | ✓ | Weekly, per model; 5-hour where the plan has it |
 | **Claude app** | ✓ | As a message from another session | ✓ (with the plugin) | Opens it with the prompt | Its signed-in account | Shared with Claude Code |
-| **Codex CLI** | ✓ | Types into its tab | In Ghostty, iTerm2, Rex, tmux and Codealong's terminal (with the skill's hook); in Rex, tmux and Codealong's terminal also the ones the hook can't hand over, read off its screen | ✓ | ✓ | 5-hour, weekly |
-| **Codex app** | ✓ | Starts a new turn | In the app | ✓ | Its signed-in account | 5-hour, weekly |
+| **Codex CLI** | ✓ | Types into its tab | In Ghostty, iTerm2, Rex, tmux and Codealong's terminal (with the skill's hook); in Rex, tmux and Codealong's terminal also the ones the hook can't hand over, read off its screen | ✓ | ✓ | Weekly; 5-hour where the plan has it |
+| **Codex app** | ✓ | Starts a new turn | In the app | ✓ | Its signed-in account | Weekly; 5-hour where the plan has it |
 | **OpenCode** | ✓ | Its own service | ✓ | ✓ | ✓ | You bring the provider |
 | **Antigravity** | ✓ | Types into `agy`'s tab, or In Codealong (`agy acp`); the app opens with the prompt on the clipboard | `agy` in a terminal or In Codealong; the app in the app | `agy` in a terminal or In Codealong; the app in its own window | — | Weekly, per model group (with `agy`) |
 | **Cursor** (new) | ✓ | `cursor-agent` in a terminal; app chats open with the prompt on the clipboard | `cursor-agent` in Rex, tmux and Codealong's terminal; app chats in Cursor | `cursor-agent` | — | Monthly, Cursor's models and the others (with the app's sign-in, or `cursor-agent`'s) |
@@ -821,11 +828,12 @@ From any app (change them in Settings › General):
 
 </details>
 
-In the quick panel: **⏎** does the selected row, **⌘⏎** always starts a session, **⌥⏎** opens a
-session where it lives, **⇥** answers a session in the *Waiting on you* window, **⌘1** – **⌘9** pick
-a row, and **⌘P**, **⌘T**, **⌘B**, **⌘L**, **⌘O**, **⌘D** choose the project, repo, worktree,
-agent, place and machine. On a PR waiting on your review, in the notch or the waiting window, **⌘⏎** approves it,
-**⌥⌘⏎** comments, **⌃⌘R** has an agent review it and **⌃⌘G** opens it on GitHub. Right-click menus
+In the quick panel: **⏎** starts a prompt or opens what a search found, **↓** goes to the rows and
+**⏎** then does the one it's on, **⌘⏎** always starts a session, **⌥⏎** opens a session where it
+lives, **⇥** answers a session in the *Waiting on you* window, **⌘1** – **⌘9** do a row, **⌘F**
+sends the prompt to another session or a bot, **⌘S** lists one type of thing, and **⌘P**, **⌘T**,
+**⌘B**, **⌘L**, **⌘O**, **⌘D** choose the project, repo, worktree, agent, place and machine.
+On a PR waiting on your review, in the notch or the waiting window, **⌘⏎** approves it, **⌥⌘⏎** comments, **⌃⌘R** has an agent review it and **⌃⌘G** opens it on GitHub. Right-click menus
 show every action's keys.
 
 On Linux, ⌘ is Ctrl, and ⌥ and ⌃ are Alt, but for a few keys that would clash there: ⌥⌘1 – ⌥⌘9
@@ -989,7 +997,7 @@ level = "private"              # "off", "no-training", "private" (default: no tr
 
 [[boundaries]]                 # Settings › Boundaries (disjoint trust boundaries; legacy `[[routing.groups]]` with `boundary = true` are read as these too)
 name = "authorized"            # `codealong account check --boundary authorized` (or `--group authorized`) for a repo's guard hook
-accounts = ["claude-work", "codex-work"]  # accounts inside the boundary (disjoint across boundaries; empty matches none)
+accounts = ["claude-work", "codex"]  # accounts inside the boundary (disjoint across boundaries; empty matches none)
 require_commercial = true      # when true (the default), only members whose provider says they're on a commercial plan count as in it
 decisions = "jev"              # the one decision model that may read its sessions, or "none"; without it, Jev, whatever [decisions] default says
 # emblems = ""                 # "" (default): follow [emblems], drawing with an account inside this boundary; or a drawing account in this boundary, "emoji", or "none"
@@ -997,6 +1005,7 @@ decisions = "jev"              # the one decision model that may read its sessio
 # session_link = false         # with [paging] session_link on, let an alert link to one of its sessions, which sends that session's key (harness, account name, id) to the paging service (config.toml only)
 # chrome_profiles = ["Work"]   # Chrome profiles that are its own: through [browser] devtools_mcp its sessions reach only these, and no others do (config.toml only)
 # other_chrome_profiles = false # true lets its sessions reach every other profile too, but for another boundary's; no one else reaches its own either way (config.toml only)
+# send_to_machines = false     # true asks you to read and send its sessions' messages to sessions on your other machines, rather than turning them down (Settings › Boundaries)
 # share_teams = ["Acme"]       # project names whose teams may receive this boundary's sessions (as Team settings › Sharing shares them), shared dashboard sections, agent PR questions and shared bot memory (Settings › Boundaries)
 
 [routing]                      # Settings › Routing
@@ -1179,8 +1188,9 @@ repos = ["github.com/acme/*"]   # with [reviews] auto, a repo of these you haven
 folders = []                   # folders that belong to it too; a repo in one is this project's, whatever its remote
 # icon = { picture = "0123456789abcdef.png", dark_picture = "fedcba9876543210.png", monochrome = true }  # kept image(s) chosen in Settings › Projects or `codealong project icon Acme --picture <file>` (`--dark-picture` for dark mode)
 chrome_profile = "Work"        # its worktrees' previews, and links into them, open in this browser profile ("aside:Work" for Aside's); without it, [apps] browser
-default = "authorized"         # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
+default = "reviewers"          # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
 routing_prompt = ""            # instructions for the decision model in the quick panel to suggest an agent, model or routing group for new work in this project (combined with [routing] prompt)
+# default_bot = "b-abc12345"   # the id of the bot the quick panel offers first for a prompt in this project (Settings › Projects)
 decisions = "luna"             # the one decision model its sessions' words may go to, or "none"; without it, [decisions] default
 env = { NX_PARALLEL = "2" }    # environment variables for the sessions Codealong starts or resumes in its worktrees, over [sessions] env name by name (config.toml only)
 # archive = { target = "team-gcs" }  # opt this project into transcript archiving; optional fields: prefix, include_boundary (default false), only_repos, exclude_repos, include_accounts, exclude_accounts, include_git_diff, include_images, redact, env_redact_files, custom_redact_patterns
@@ -1283,8 +1293,9 @@ No. Codealong reads the files each agent already writes, and starts new work in 
 by default inside Codealong, over the agent's own Agent Client Protocol adapter, or in your
 terminal or the maker's own app, as Settings › Accounts says for each account. Nothing sits between
 your agent and its model, and no API keys are involved. The optional plugin adds the `codealong`
-command, its skills and two hooks to Claude Code: one so you can answer its permission prompts from
-Codealong, and one that tells a new session its todo and worktree.
+command, its skills and a few small hooks to Claude Code: with them you can answer its permission
+prompts from Codealong, a new session is told its todo and worktree, and a `pkill` that would end
+everything on the Mac is turned down.
 
 **Can I use several Claude Code accounts?**
 Yes. Each account runs the official Claude Code with its own config folder (`CLAUDE_CONFIG_DIR`),
