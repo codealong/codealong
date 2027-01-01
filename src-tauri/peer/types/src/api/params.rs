@@ -523,10 +523,10 @@ pub struct Remove {
     pub seen: String,
 }
 
-/// `image-keep`: the image's name, and its bytes in base64.
+/// `image-keep` and `file-keep`: the file's name, and its bytes in base64.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
-pub struct ImageKeep {
+pub struct Keep {
     pub name: String,
     pub data: String,
 }

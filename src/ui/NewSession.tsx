@@ -33,6 +33,7 @@ import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, Board, DevicesView, Lane, Session, StartOptions, StartPlace } from '../types';
 import type { useNewSession } from '../useNewSession';
 import { useStartBox, useStartSettings } from '../useStartBox';
+import { AttachButton } from './AttachButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { incognitoFor } from './IncognitoBits';
 import { useMenuRoom } from './ModelMenu';
@@ -458,6 +459,7 @@ function NewSessionBox({ shown, project, board, devices, deviceLanes, onStart, o
         {!inSendTo && (
           <QuickBar
             look="reply"
+            lead={<AttachButton onAttached={addAttachments} onError={setError} />}
             {...box.bar}
             projectMenu={projectsMenu}
             pickProject={pickProject}

@@ -33,6 +33,7 @@ import { useSessionSkills } from '../useSkills';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
 import type { Attachment, DeviceView, Sent, Session, StartPlace } from '../types';
 import { bangCommand } from './RunButton';
+import { AttachButton } from './AttachButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { ModeControls, nextMode } from './ModeLabel';
 import { useSendHeld } from './QueuedMessages';
@@ -643,7 +644,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     return true;
   };
 
-  // A pasted or dropped screenshot or file goes into the attachment strip above the box; the
+  // A pasted, dropped or picked screenshot or file goes into the attachment strip above the box; the
   // agent gets it natively where the harness takes images, or as a path it can read.
   const addAttachments = (kept: Attachment[]) => {
     setAttached(mergeAttachments(attachedNow.current, kept));
@@ -975,6 +976,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
               in a narrow box, where the note gets only what's left between. */}
           {!saying?.attn && (
             <div className="ca-composer-tools ca-composer-who">
+              <AttachButton onAttached={addAttachments} onError={(why) => setNote({ text: why, error: true })} />
               {/* The mode it runs in now; a side conversation's copy has a mode of its own. */}
               {!aside && <ModeControls session={s} mode={mode} modes={modes} switchesMode={switchesMode} disabled={switching} onPickMode={switchMode} onSwitch={switchTo} onDone={() => box.current?.focus()} />}
               {!aside && (

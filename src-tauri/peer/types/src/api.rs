@@ -274,6 +274,12 @@ pub const IMAGE_KEEP: &str = "image-keep";
 /// The biggest image `image-keep` takes, and `image-read` answers: in base64, in a request or an
 /// answer, it stays well inside a line (`proto::MAX_LINE`).
 pub const IMAGE_MAX_BYTES: usize = 20 * 1024 * 1024;
+/// Keeps any other file you'll send a session or start one with, as `image-keep` keeps an image and
+/// answering as it does, with the file under `files/<hash>/<name>`. Machines before 2026-12-31
+/// refuse it as a request they don't know.
+pub const FILE_KEEP: &str = "file-keep";
+/// The biggest file `file-keep` takes: it goes in one line, as an image does.
+pub const FILE_MAX_BYTES: usize = IMAGE_MAX_BYTES;
 /// An image a prompt refers to (`path`, `images/<hash>.<ext>`), answering `Image`. Only images
 /// Codealong kept are read.
 pub const IMAGE_READ: &str = "image-read";
@@ -467,7 +473,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 115] = [
+pub const REQUESTS: [(&str, Reach); 116] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -586,6 +592,7 @@ pub const REQUESTS: [(&str, Reach); 115] = [
     (PR_ANSWER, Reach::Control),
     (PR_MERGE, Reach::Control),
     (IMAGE_KEEP, Reach::Control),
+    (FILE_KEEP, Reach::Control),
     (WORKTREE_REMOVE, Reach::Control),
     // Whoever signs in on the page is who the account is then, there.
     (ACCOUNT_SIGN_IN, Reach::Control),
@@ -1265,14 +1272,16 @@ pub struct Requeued {
     pub now: String,
 }
 
-/// An image kept for a prompt (`image-keep`).
+/// An image or another file kept for a prompt (`image-keep`, `file-keep`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Kept {
-    /// How a prompt refers to it: `![name](images/<hash>.<ext>)`, on a line of its own.
+    /// How a prompt refers to it: `![name](images/<hash>.<ext>)` or `[name](files/<hash>/<name>)`,
+    /// on a line of its own.
     pub reference: String,
-    /// `images/<hash>.<ext>`, named by its bytes, so the same image twice is kept once.
+    /// `images/<hash>.<ext>` or `files/<hash>/<name>`, named by its bytes, so the same one twice is
+    /// kept once.
     pub path: String,
 }
 

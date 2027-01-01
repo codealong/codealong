@@ -56,7 +56,7 @@ export const CODEALONG_REPO = 'https://github.com/codealong/codealong';
 /** Codealong's source among your other Macs' worktrees (the devices' lanes, each id `@<short>:…`),
  *  for the panel to go to when this Mac has none: a main checkout first, a shown one before a
  *  hidden one, a connected Mac's first. The pictures go there with the prompt (actions.rs
- *  `carry_images`). */
+ *  `carry_attachments`). */
 export function remoteImproveLane(lanes: Lane[]): Lane | null {
   const sources = lanes.filter((l) => l.codealong && !l.startsChats);
   const pick = (from: Lane[]) => from.find((l) => l.origin === 'main' && !l.hidden) ?? from.find((l) => !l.hidden) ?? from[0] ?? null;

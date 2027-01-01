@@ -29,6 +29,7 @@ import { AgentMenu } from './AgentMenu';
 import { AwayFoot } from './AwayBox';
 import { AwayLine } from './AwayLine';
 import { DeviceBadge } from './DeviceBadge';
+import { AttachButton } from './AttachButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
@@ -355,7 +356,7 @@ function useBotDraft(draftKey: string, box: RefObject<HTMLTextAreaElement | null
  *  model and effort they start on (AgentMenu.tsx), with its usage, the microphone and Send, which
  *  starts its session. Where they run and on what are the bot's own settings, which each of its
  *  sessions starts from, so a pick here is saved to it (bots.ts `setBot`), as its settings would.
- *  A pasted or dropped screenshot or file waits in the strip over the words, as in a session's
+ *  A pasted, dropped or picked screenshot or file waits in the strip over the words, as in a session's
  *  box, and goes with them as its reference (`images/…`), which the engine hands its session as
  *  it hands a session's. While nothing reaches the device it's on (`away`) it keeps what's written
  *  (AwayBox.tsx). */
@@ -439,6 +440,7 @@ function BotBox({ bot, device, away, usage, lanes, now, report, autoFocus }: { b
         {away && <AwayFoot away={away} drafted={!!message} who={<span className="ca-boxplace ca-botbox-who">{botHandle(bot)}</span>} on={device && <DeviceBadge device={device} now={now} />} box={box} onFailed={(why) => report.error(why)} />}
         {!away && <div className="ca-composer-footrow">
           <div className="ca-composer-tools ca-composer-who">
+            <AttachButton disabled={sending} onAttached={attach} onError={(why) => report.error(why)} />
             {!bot.id.startsWith('@') && <BoxMenu
               kind="place"
               sections={[{ key: 'places', options: places.map((p) => ({ id: p.id || OUT_OF_SIGHT, text: p.label, label: p.label, lead: <span className="ca-picker-check">{p.id === place.id ? <Icon name="check" size={14} /> : null}</span> })) }]}

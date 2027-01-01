@@ -323,6 +323,7 @@ export interface AppCommands {
   peek_ready: { args: { id: number; height: number }; result: void };
   peek_resize: { args: { width: number; height: number }; result: void };
   perf_mark: { args: { line: string }; result: void };
+  pick_files: { args: Record<string, never>; result: Array<string> };
   pick_folders: { args: Record<string, never>; result: Array<string> };
   pin_to_desktop: { args: { pin: DesktopPinned }; result: void };
   play_sound: { args: { name: string; volume: number }; result: void };

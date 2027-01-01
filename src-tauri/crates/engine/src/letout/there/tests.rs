@@ -199,11 +199,11 @@ fn a_picture_changed_since_you_were_asked_keeps_the_message_here() {
     let text = "It fails so:\n![error.png](images/0123456789abcdef.png)";
     let files = going(text, "Mini").unwrap();
     assert_eq!((files[0].file.name.as_str(), files[0].file.size), ("error.png", 9));
-    // A file that isn't a picture can't go there, so it's never held.
+    // What's in any other file isn't what you'd read on the card, so one is never held.
     let log = crate::attachments::files_dir().join("0123456789abcdef");
     std::fs::create_dir_all(&log).unwrap();
     std::fs::write(log.join("a.log"), "x").unwrap();
-    assert!(going("[a.log](files/0123456789abcdef/a.log)", "Mini").unwrap_err().contains("only images go to Mini"));
+    assert!(going("[a.log](files/0123456789abcdef/a.log)", "Mini").unwrap_err().contains("“a.log” is a file, and only images go to Mini"));
 
     let engine = Handle::for_tests_extracted(Board { lanes: vec![lane("/tmp/forms", vec![session(FROM)])], ..Default::default() });
     let mut a = ask("1", text, now_ms());

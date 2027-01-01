@@ -52,7 +52,7 @@ export function useQuickImprove(args: QuickImproveArgs) {
   // none of your projects (improve.ts), and a project can be made for it, after which the board
   // lists its worktrees and the panel moves onto them, once; or another of your Macs has it, and
   // the panel moves there once the board says this Mac has none, the pictures going with the
-  // prompt (actions.rs `carry_images`).
+  // prompt (actions.rs `carry_attachments`).
   const remoteSource = improve && !board?.improve?.laneId ? remoteImproveLane(devices?.lanes ?? []) : null;
   const improveNote = improve ? improveWords(board?.improve, !board || board.loading, remoteSource) : null;
   const improveSource = board?.improve?.source ?? null;

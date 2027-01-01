@@ -1468,8 +1468,12 @@ Mac that takes runs from here runs `!` on that Mac on ⏎ (with remote control o
 device takes a `!` as a message, going only the ways ⌥⏎ would. A message that opens with an image
 isn't a command, its `!` being the image's.
 
-The box at the bottom sends it a message where it runs, as the waiting window does; paste a
-screenshot or a file into it and the agent gets its path, and what you'd written to a session and
+The box at the bottom sends it a message where it runs, as the waiting window does. Attach
+screenshots and other files with the + at the left of its foot, or paste or drop them into it, and
+the agent gets their paths, on whichever machine the session runs (*Your other devices*). The
+windows that float over other apps (the notch, the peek, the quick panel, a session kept on the
+desktop) have no +, since choosing a file there would take the keyboard from them and close most of
+them: paste or drop there. What you'd written to a session and
 not sent stays with that session until you send it, in every window (the panel, the floating bar's
 peek, the waiting window) and across restarts. A session whose last reply asks you something (Jev's
 read) takes your answer there like any message. A Claude Code turn stopped before any reply takes
@@ -4676,8 +4680,8 @@ a worktree's or session's right-click menu, Start session on a todo*
 **New session** opens in Sessions' panel, in place of the selected row's: a session's panel before
 there's a session, with the cursor in its box. The box is the reply box the session will have, in its
 place, so sending moves nothing: the account, model and effort, the microphone and ↑ are at the right
-of its foot, as a session's are, and at the left, where a session has its mode and its place, is where
-it starts (the repo, the worktree and the machine), then incognito. Its menus are the quick panel's,
+of its foot, as a session's are, and at the left, after the + that attaches files, where a session has
+its mode and its place, is where it starts (the repo, the worktree and the machine), then incognito. Its menus are the quick panel's,
 with the same keys while the cursor is in it (⌘T, ⌘B, ⌘D, ⌘L, ⌘O and ⌘P): it starts in the worktree
 selected, or the one you asked for, on the account you clicked, or for the todo, and you change any of
 it there. Where it runs is in the account's menu, and said beside the account when that isn't its own
@@ -4970,8 +4974,8 @@ decisions = "jev"
     helper there, and the rest a boundary keeps on its machine, stays turned down either way.
     - *What you read is what goes*, once: the text as it's written rather than formatted, with any
       character you couldn't see spelled out, and the pictures with it. One that changed since asks
-      you again. Only pictures go to another machine, so a message with another file isn't held: its
-      agent is told. The card has that session's account, and whether a boundary there keeps it: the
+      you again. Only pictures leave a boundary with a message, since the card shows you what goes: one
+      with any other file isn't held, and its agent is told. The card has that session's account, and whether a boundary there keeps it: the
       one of the same name (each machine has its own), another, none, or not known, where that
       machine is away or has an older Codealong. A bot counts as in one only where its next session
       is sure to be too.
@@ -5464,8 +5468,8 @@ in its drawer) opens a shell on that Mac, in the folder the session works in the
 `run_in` says here, and a session running in Codealong's terminal there gets its switch between
 conversation and terminal here too. They're drawn and typed into as this Mac's are: keys, the
 mouse and selection, pastes, Copy and Copy all text, Send to the session, × to close one (a
-selection sent or added to the session's box goes as a code block however long, as a file kept
-here doesn't go to that Mac). Its screen comes from that Mac only while a window here shows it,
+selection sent or added to the session's box goes as a code block however long, which a
+Mac from before files went along with a message takes too). Its screen comes from that Mac only while a window here shows it,
 as what changed, at most ten times a second, in that Mac's colors; what's typed goes over the
 link. They stay in this window: there's no popping one out into a window of its own. The drawer
 shows only while that Mac has remote control on (“Let my linked devices act on sessions here” in
@@ -8910,9 +8914,10 @@ isn't connected. A page goes when its session or bot leaves that device's list, 
 device's when you unlink it. A conversation a boundary keeps from agents is never kept here,
 nor one on a device whose Codealong is from before it said which those are.
 
-The images you paste into a message or a start for another device go there with it, and
-the images in another device's conversations come from it as they show; any other file you attach
-stays on the Mac you attached it on, so a message with one for another device isn't sent. Devices
+The images and other files you attach to a message or a start for another device go there with it,
+up to 20 MB each, and its agent reads them there; the images in another device's conversations come
+from it as they show. A device whose Codealong is from before 2026-12-31 takes only images, so a
+message with any other file isn't sent to it, and you're told. Devices
 find each other on your tailnet when Tailscale runs, and reach linked devices
 anywhere through iroh; they talk directly, encrypted end to end, with no server of Codealong's in
 between. You link a device once: on your tailnet, both show the same six digits and you say yes on
