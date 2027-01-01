@@ -719,22 +719,23 @@ html.is-quick body {
 }
 .ca-quick-bar:is([data-tight='3'], [data-tight='4'], [data-tight='5']) .is-named {
   flex: 0 1 auto;
-  min-width: 52px;
+  min-width: 72px;
 }
 .ca-quick-bar[data-tight='5'] .ca-quick-run,
 .ca-quick-bar[data-tight='5'] .ca-quick-agent {
   flex: 0 1 auto;
   min-width: 0;
 }
+.ca-quick-bar[data-tight='5'] > .is-named {
+  flex-shrink: 1000;
+}
 .ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip > span:not(.ca-quick-chip-place) {
   flex: 0 1 auto;
   min-width: 0;
 }
-.ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip > span:first-of-type {
+.ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip > span:not(.ca-quick-chip-detail):not(.ca-quick-chip-place) {
   max-width: 140px;
-}
-.ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip-detail {
-  flex-shrink: 10;
+  flex-shrink: 1000;
 }
 /* The menus open under the foot, over the list, no taller than the card has room for. */
 .ca-quick-box .ca-picker {

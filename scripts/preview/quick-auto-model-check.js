@@ -43,8 +43,10 @@
   localStorage.setItem('codealong.quick.project', 'All projects');
   var bar = function () { return q('.ca-quick-bar'); };
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
+  var agentLabel = function () { var s = q('.ca-quick-agent .ca-quick-chip > span'); return s ? s.textContent : ''; };
   var detail = function () { return q('.ca-quick-agent .ca-quick-chip-detail'); };
   var picked = function () { return q('.ca-quick-agent .ca-quick-chip-picked'); };
+  var place = function () { return q('.ca-quick-agent .ca-quick-chip-place'); };
   var machineChip = function () { return all('.ca-quick-bar .ca-quick-chip').filter(function (c) { return /Machine \(⌘D\)/.test(c.title); })[0]; };
   var filter = function () { return q('.ca-picker-filter'); };
   var visible = function (el) {
@@ -58,23 +60,24 @@
     var r = b.getBoundingClientRect();
     return b.scrollWidth <= b.clientWidth + 1 && r.height <= 40;
   };
-  var pickAgent = function (query) {
+  var pickAgent = function (name) {
     key(window, { key: 'l', code: 'KeyL', metaKey: true });
     return until(function () { return !!filter(); }, 3000, 'agent menu')
       .then(function () {
-        type(filter(), query);
-        return wait(100);
+        type(filter(), name);
+        return until(function () {
+          var on = q('.ca-quick-agent .ca-picker-opt.is-on .ca-picker-title');
+          return !!on && on.textContent === name;
+        }, 3000, 'matching option ' + name);
       })
       .then(function () {
         key(filter(), { key: 'Enter', code: 'Enter' });
-        return until(function () { return !filter(); }, 3000, 'agent menu close');
-      })
-      .then(function () { return wait(100); });
+        return until(function () { return !filter() && agentLabel() === name && fitsOneLine(); }, 3000, 'agent chip showing ' + name);
+      });
   };
 
   say('quick auto model check: waiting for the panel');
-  until(function () { return calls('quick_ready').length > 0 && !!agentChip() && !agentChip().disabled && !!machineChip() && !!detail(); }, 30000, 'the quick bar')
-    .then(function () { return wait(200); })
+  until(function () { return calls('quick_ready').length > 0 && !!agentChip() && !agentChip().disabled && !!machineChip() && !!detail() && typeof bar().dataset.tight === 'string' && fitsOneLine(); }, 30000, 'the quick bar')
     .then(function () {
       var d = detail();
       var p = picked();
@@ -102,18 +105,18 @@
       return until(function () { return all('.ca-picker-foot [role="radio"]').length > 1; }, 3000, 'Runs in row')
         .then(function () {
           var bg = all('.ca-picker-foot [role="radio"]').filter(function (b) { return b.textContent === 'Background'; })[0];
-          if (bg) bg.click();
+          if (!bg) throw new Error('Background option missing in Runs in row');
+          bg.click();
           key(window, { key: 'Escape', code: 'Escape' });
-          return until(function () { return !filter(); }, 3000, 'menu close');
-        })
-        .then(function () { return wait(150); });
+          return until(function () { return !filter() && !!place() && /Background/.test(place().textContent) && fitsOneLine(); }, 3000, 'Background place on agent chip');
+        });
     })
     .then(function () {
       var d = detail();
       var dr = d.getBoundingClientRect();
       var tight = bar().dataset.tight;
-      note('crowded: tight=' + tight + ' chip="' + agentChip().textContent + '" detailW=' + Math.round(dr.width));
-      check('even at its tightest, the model stays visible on one line', visible(d) && dr.width > 40 && /Gemini Neon \(XHigh\)/.test(d.textContent) && fitsOneLine(), 'tight=' + tight + ' detailW=' + Math.round(dr.width) + ' scroll=' + bar().scrollWidth + '/' + bar().clientWidth);
+      note('crowded: tight=' + tight + ' chip="' + agentChip().textContent + '" detailW=' + Math.round(dr.width) + ' scroll=' + d.scrollWidth + '/' + d.clientWidth);
+      check('even at its tightest, the model stays whole and visible on one line', visible(d) && d.scrollWidth <= d.clientWidth && /Gemini Neon \(XHigh\)/.test(d.textContent) && fitsOneLine(), 'tight=' + tight + ' detail=' + Math.round(dr.width) + ' (' + d.scrollWidth + '/' + d.clientWidth + ') bar=' + bar().scrollWidth + '/' + bar().clientWidth);
     })
     .then(done)
     .catch(stopped);
