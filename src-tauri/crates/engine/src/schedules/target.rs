@@ -129,6 +129,20 @@ pub(crate) fn active_session_targets(file: &File, runs: &Runs, origins: &crate::
     keys
 }
 
+/// Configured `run.session` keys on unfinished `To::Session` schedules (excluding `track.thread`
+/// and move destinations). Used to decide whether a runtime `schedules.json` edit newly points at
+/// a session that isn't loaded yet, without rescanning when `schedule-runs.json` records a fresh
+/// replacement or copy in `track.thread`.
+pub(crate) fn configured_session_targets(file: &File, runs: &Runs, now: i64, zone: &dyn Zone) -> HashSet<String> {
+    file.schedules
+        .iter()
+        .filter(|s| s.run.to == To::Session && s.finished_at.is_none() && spent(s, runs.of.get(&s.id), now, zone).is_none())
+        .map(|s| s.run.session.trim())
+        .filter(|k| !k.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 /// The session `key` went on as `copy`, which takes its place (actions.rs `hand_over`): each
 /// schedule whose runs went to it, as its thread or as the session it sends to, goes to the copy
 /// from now on. Not left to `target`, which follows only a move to another account: a copy in the
@@ -206,7 +220,7 @@ pub(crate) fn replacement_lane<'a>(s: &Schedule, board: &'a Board) -> Option<&'a
         return nested;
     }
     // Sibling worktree named `<main>-*` / `<main>_*` / `<main>.*`, or a harness worktree whose
-    // folder uniquely matches one main checkout's name (mirrors `board::SeedIndex::removed_worktree`).
+    // folder uniquely matches one main checkout's name.
     let mains: Vec<(&Path, &str, &Lane)> = local()
         .filter(|l| l.origin == Origin::Main)
         .filter_map(|l| {
@@ -214,24 +228,7 @@ pub(crate) fn replacement_lane<'a>(s: &Schedule, board: &'a Board) -> Option<&'a
             Some((p.parent()?, p.file_name()?.to_str()?, l))
         })
         .collect();
-    fn named(d: &Path) -> Option<&str> {
-        d.file_name().and_then(|n| n.to_str())
-    }
-    let beside = |d: &Path| {
-        let (parent, name) = (d.parent()?, named(d)?);
-        let after = |main: &str| name.strip_prefix(main).and_then(|rest| rest.chars().next()).is_some_and(|c| matches!(c, '-' | '_' | '.'));
-        mains.iter().filter(|(p, main, _)| *p == parent && after(main)).max_by_key(|(_, main, _)| main.len()).map(|(_, _, l)| *l)
-    };
-    let alike = |d: &Path| {
-        let name = named(d)?;
-        let mut found = mains.iter().filter(|(_, main, _)| *main == name);
-        match (found.next(), found.next()) {
-            (Some((_, _, l)), None) => Some(*l),
-            _ => None,
-        }
-    };
-    let ancestors: Vec<&Path> = dir.ancestors().collect();
-    ancestors.iter().copied().find_map(beside).or_else(|| ancestors.into_iter().rev().find_map(alike))
+    crate::board::match_removed_worktree(&dir, &mains)
 }
 
 /// A run for a session that's no longer on the board (or locked in its app's archive): a new

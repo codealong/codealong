@@ -299,23 +299,8 @@ impl SeedIndex {
     /// the outermost such folder: one inside the worktree may be named as another repo is
     /// (`northwind-app/docs`, beside a repo called `docs`).
     pub fn removed_worktree(&self, cwd: &Path) -> Option<usize> {
-        let cwd: PathBuf = cwd.components().collect();
-        let named = |dir: &Path| dir.file_name().and_then(|n| n.to_str()).map(str::to_string);
-        let beside = |dir: &Path| {
-            let (parent, name) = (dir.parent()?, named(dir)?);
-            let after = |main: &str| name.strip_prefix(main).and_then(|rest| rest.chars().next()).is_some_and(|c| matches!(c, '-' | '_' | '.'));
-            self.mains.iter().filter(|(d, main, _)| d == parent && after(main)).max_by_key(|(_, main, _)| main.len()).map(|(_, _, i)| *i)
-        };
-        let alike = |dir: &Path| {
-            let name = named(dir)?;
-            let mut of = self.mains.iter().filter(|(_, main, _)| *main == name);
-            match (of.next(), of.next()) {
-                (Some((_, _, i)), None) => Some(*i),
-                _ => None,
-            }
-        };
-        let outermost: Vec<&Path> = cwd.ancestors().collect();
-        cwd.ancestors().find_map(beside).or_else(|| outermost.into_iter().rev().find_map(alike))
+        let mains: Vec<(&Path, &str, usize)> = self.mains.iter().map(|(d, m, i)| (d.as_path(), m.as_str(), *i)).collect();
+        match_removed_worktree(cwd, &mains)
     }
 
     /// What `best_seed` says for `cwd`.
@@ -347,6 +332,32 @@ impl SeedIndex {
             .or_else(|| self.under.get(Path::new("")))
             .copied()
     }
+}
+
+/// Matches `cwd` (a removed worktree's folder) against `mains` (`(parent_dir, main_name, value)`):
+/// prefers a sibling folder named `<main>-*` / `<main>_*` / `<main>.*` (longest `<main>` wins),
+/// else the outermost ancestor whose name uniquely matches one main checkout's name (a worktree a
+/// harness keeps under `~/.codex/worktrees/<hash>/<repo>`).
+pub(crate) fn match_removed_worktree<T: Copy>(cwd: &Path, mains: &[(&Path, &str, T)]) -> Option<T> {
+    let cwd: PathBuf = cwd.components().collect();
+    fn named(dir: &Path) -> Option<&str> {
+        dir.file_name().and_then(|n| n.to_str())
+    }
+    let beside = |dir: &Path| {
+        let (parent, name) = (dir.parent()?, named(dir)?);
+        let after = |main: &str| name.strip_prefix(main).and_then(|rest| rest.chars().next()).is_some_and(|c| matches!(c, '-' | '_' | '.'));
+        mains.iter().filter(|(d, main, _)| *d == parent && after(main)).max_by_key(|(_, main, _)| main.len()).map(|(_, _, v)| *v)
+    };
+    let alike = |dir: &Path| {
+        let name = named(dir)?;
+        let mut of = mains.iter().filter(|(_, main, _)| *main == name);
+        match (of.next(), of.next()) {
+            (Some((_, _, v)), None) => Some(*v),
+            _ => None,
+        }
+    };
+    let outermost: Vec<&Path> = cwd.ancestors().collect();
+    cwd.ancestors().find_map(beside).or_else(|| outermost.into_iter().rev().find_map(alike))
 }
 
 /// How many of a session's latest commands and edits in worktrees decide which one it's in.
