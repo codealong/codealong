@@ -62,13 +62,16 @@ interface BoxChipProps {
   open: boolean;
   /** Its menu opens under the box rather than over it. */
   down?: boolean;
+  /** In a form rather than a box's foot (Settings' groups), where it has a down arrow as the selects
+   *  around it do. A box's own have none (asked 2027-01-01). */
+  arrow?: boolean;
   onClick: () => void;
   /** Its menu, while it's `open`. */
   children?: ReactNode;
 }
 
 /** A quiet chip in a box's foot, and the menu it opens, which is placed against the box. */
-export function BoxChip({ kind, className, chipClassName, icon, label, detail, title, disabled, open, down = false, onClick, children }: BoxChipProps) {
+export function BoxChip({ kind, className, chipClassName, icon, label, detail, title, disabled, open, down = false, arrow = false, onClick, children }: BoxChipProps) {
   const chip = useRef<HTMLDivElement>(null);
   useMenuRoom(chip, open && !down);
   return (
@@ -77,14 +80,14 @@ export function BoxChip({ kind, className, chipClassName, icon, label, detail, t
         {icon}
         <span>{label}</span>
         {detail && <span className="ca-modelmenu-detail">{detail}</span>}
-        <Icon name="chevron-down" size={12} />
+        {arrow && <Icon name="chevron-down" size={12} />}
       </button>
       {open && children}
     </div>
   );
 }
 
-interface BoxMenuProps extends Pick<BoxChipProps, 'kind' | 'chipClassName' | 'label' | 'title' | 'disabled' | 'down'> {
+interface BoxMenuProps extends Pick<BoxChipProps, 'kind' | 'chipClassName' | 'label' | 'title' | 'disabled' | 'down' | 'arrow'> {
   sections: PickerSection[];
   value: string | null;
   icon?: string;
@@ -102,14 +105,14 @@ interface BoxMenuProps extends Pick<BoxChipProps, 'kind' | 'chipClassName' | 'la
 /** A quiet chip beside Send that opens its menu above the box, against the box's right edge, or
  *  under it (`down`): a box near the top of what scrolls (Settings), where the room above is cut
  *  off. */
-export function BoxMenu({ kind, sections, value, icon, iconSize = 14, chipClassName, label, detail, title, disabled, placeholder, foot, onStep, find, onPick, onDone, down }: BoxMenuProps) {
+export function BoxMenu({ kind, sections, value, icon, iconSize = 14, chipClassName, label, detail, title, disabled, placeholder, foot, onStep, find, onPick, onDone, down, arrow }: BoxMenuProps) {
   const [open, setOpen] = useState(false);
   const close = () => {
     setOpen(false);
     onDone();
   };
   return (
-    <BoxChip kind={kind} chipClassName={chipClassName} icon={icon && <Icon name={icon} size={iconSize} />} label={label} detail={detail} title={title} disabled={disabled} open={open} down={down} onClick={() => (open ? close() : setOpen(true))}>
+    <BoxChip kind={kind} chipClassName={chipClassName} icon={icon && <Icon name={icon} size={iconSize} />} label={label} detail={detail} title={title} disabled={disabled} open={open} down={down} arrow={arrow} onClick={() => (open ? close() : setOpen(true))}>
       <Picker
         className={cx(down ? 'is-down' : 'is-up', kind === 'model' && 'is-agents')}
         sections={sections}

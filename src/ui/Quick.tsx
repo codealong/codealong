@@ -50,6 +50,7 @@ import { calmerMachine, type Calmer } from '../machineLoad';
 import { useDeviceLanes, useObserve } from '../useDevices';
 import { usePerf } from '../perf';
 import { tildePath } from '../format';
+import { AttachButton } from './AttachButton';
 import { useRowAim } from './useRowAim';
 import { useRowDrag } from './useRowDrag';
 import {
@@ -866,6 +867,7 @@ export function Quick() {
           {!inSendTo && (
             <QuickBar
               look="panel"
+              lead={!listen && <AttachButton disabled={!!hearingHere} onAttached={addAttachments} onError={setError} />}
               {...box.bar}
               pickProject={pickProject}
               listen={listen}

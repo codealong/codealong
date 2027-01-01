@@ -89,8 +89,11 @@ describe('the + in a message box', () => {
     expect(plus(el)!.disabled).toBe(false);
   });
 
-  it('isn’t in a window that floats, which a dialog would close', async () => {
-    document.documentElement.classList.add('is-bar');
+  it('isn’t in the bar or its peek, which a dialog would close', async () => {
+    document.documentElement.className = 'is-bar';
+    expect(plus(await box())).toBeNull();
+    cleanup?.();
+    document.documentElement.className = 'is-peek';
     expect(plus(await box())).toBeNull();
   });
 });

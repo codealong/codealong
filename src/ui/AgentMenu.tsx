@@ -145,6 +145,8 @@ export interface AgentMenuProps {
   disabled?: boolean;
   /** Opens under the chip, where what scrolls cuts off the room above it (Settings). */
   down?: boolean;
+  /** In a form, as `BoxChip` has it. */
+  arrow?: boolean;
   onPick: (pick: AgentPick) => void;
   /** The menu closed, picked or not: a box takes the keyboard back. */
   onDone?: () => void;
@@ -174,7 +176,7 @@ function allModels(accounts: StartAccount[]): ModelOption[] {
   return accounts.flatMap((a) => a.models ?? []).filter((m, i, all) => all.findIndex((x) => x.id === m.id) === i);
 }
 
-export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account or model', icon, title, disabled, down, onPick, onDone }: AgentMenuProps) {
+export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account or model', icon, title, disabled, down, arrow, onPick, onDone }: AgentMenuProps) {
   const models = useMemo(() => allModels(accounts), [accounts]);
   const groups = auto?.groups;
   const autoGroup = auto?.group;
@@ -252,6 +254,7 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       }}
       onDone={onDone ?? (() => {})}
       down={down}
+      arrow={arrow}
     />
   );
 }

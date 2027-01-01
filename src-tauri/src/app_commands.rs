@@ -321,9 +321,11 @@ async fn pick_folders(window: tauri::Window) -> Result<Vec<String>, String> {
 
 /// Opens a native file picker attached to `window`, where you last were in one, for files to
 /// attach to what's being written there, and returns the paths of those picked, which the page
-/// keeps as it does dropped ones (`import_attachment`); empty when cancelled.
+/// keeps as it does dropped ones (`import_attachment`); empty when cancelled. The quick panel, which
+/// goes away as it loses the keyboard, stays up under its own (quick.rs `picking`).
 #[tauri::command]
 async fn pick_files(window: tauri::Window) -> Result<Vec<String>, String> {
+    let _held = (window.label() == quick::LABEL).then(|| quick::picking(window.app_handle()));
     let picked = os::dialog::pick(window, None, os::dialog::TO_ATTACH).await?;
     Ok(picked.iter().map(|p| p.to_string_lossy().into_owned()).collect())
 }

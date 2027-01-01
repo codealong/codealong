@@ -46,7 +46,7 @@ const OPENS = { panel: undefined, reply: 'is-up' } as const;
 
 export interface QuickBarProps {
   look: FootLook;
-  /** First at the left of a reply box's foot: the + that attaches files (AttachButton.tsx). */
+  /** First at the left of the foot: the + that attaches files (AttachButton.tsx). */
   lead?: ReactNode;
   appStart: AppStartChoice | null;
   destinations: { place: StartPlace | 'app'; label: string }[];
@@ -166,7 +166,6 @@ function ProjectButton({ current, icons, open = false, onPick }: { current: stri
     <button type="button" className="ca-quick-chip ca-quick-project" data-picker-trigger title={keysIn(`${current === ALL_PROJECTS ? 'Lists what’s in every project' : `Lists only what’s in ${projectLabel(current)}`}\nProject (⌘P)`)} aria-haspopup="dialog" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
       {icon}
       <span>{projectLabel(current)}</span>
-      <Icon name="chevron-down" size={11} />
     </button>
   );
 }
@@ -192,7 +191,6 @@ export function ListScope({ current, icons, open, onPick, onAll, types = null }:
         <button type="button" className="ca-quick-chip ca-quick-types" data-picker-trigger title={keysIn(`${type ? `Lists only ${typeWord(type.id)}` : 'Lists everything'}\nType (⌘S)`)} aria-haspopup="dialog" aria-expanded={types.open} onMouseDown={(e) => e.preventDefault()} onClick={types.onPick}>
           {type && <Icon name={type.icon} size={14} />}
           <span>{type?.label ?? EVERYTHING}</span>
-          <Icon name="chevron-down" size={11} />
         </button>
       )}
       <ProjectButton current={current} icons={icons} open={open} onPick={onPick} />
@@ -259,7 +257,6 @@ function FootChip({ look, agent = false, named = false, open, title, icon, label
         {icon}
         <span>{label}</span>
         {more}
-        {!quiet && <Icon name="chevron-down" size={11} />}
       </button>
       {open && children}
     </div>
@@ -350,6 +347,7 @@ function FootLine({ look, lead, bar, aside, where, agent, incognito, end }: { lo
   }
   return (
     <div ref={bar} className={cx('ca-quick-bar', aside && 'is-aside')}>
+      {lead}
       {where}
       <div className="ca-quick-run">
         {agent}

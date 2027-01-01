@@ -624,6 +624,10 @@ html.is-quick body {
   gap: 2px;
   padding: 0 var(--space-2) var(--space-2) 10px;
 }
+/* The + that attaches files, its icon in line with the words above. */
+.ca-quick-bar > .ca-composer-attach {
+  margin: 0 -2px 0 0;
+}
 .ca-quick-pick {
   position: relative;
   flex: none;

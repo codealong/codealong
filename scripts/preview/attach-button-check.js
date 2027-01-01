@@ -1,7 +1,8 @@
 // Checks the + at the left of a message box's foot (AttachButton.tsx): in the box of a session on
 // another device it's first there, its icon in line with the words above and level with what's beside
 // it; the files picked with it show in the strip over the words, the box keeping its foot on one
-// line, and go with the message as a paste's do. New session's box has it in the same place.
+// line, and go with the message as a paste's do. New session's box has it in the same place. The
+// foot's dropdowns are their words alone, with no down arrow (ModelMenu.tsx `BoxChip`).
 // @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/attach-button-check.js
 (function () {
   localStorage.setItem('codealong.sessionRows', 'two');
@@ -57,6 +58,9 @@
     })
     .then(function () {
       check('New session’s is where a session’s is', place() === at, place() + ' / ' + at);
+      // The down arrow's own line (icons.ts `chevron-down`); Send's has a button of its own.
+      var chips = all('button[data-picker-trigger]', field());
+      check('the dropdowns beside it have no down arrow', chips.length > 0 && !chips.some(function (c) { return !!q('path[d="M6 9l6 6l6 -6"]', c); }), chips.map(function (c) { return c.textContent; }).join(' | '));
     })
     .then(done, stopped);
 })();
