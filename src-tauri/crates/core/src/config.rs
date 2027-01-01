@@ -29,6 +29,8 @@ mod check;
 pub use check::*;
 mod edit;
 pub use edit::*;
+mod render;
+pub use render::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Config {
