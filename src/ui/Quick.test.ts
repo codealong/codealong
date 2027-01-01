@@ -278,6 +278,83 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(agent()).toBe('Auto');
   });
 
+  it('shows Auto’s and a routing group’s picked account and model in the bar, keeping the model as the bar tightens', async () => {
+    setPlatform(platform);
+    const ag = fx.startAccount({
+      name: 'antigravity',
+      harness: 'antigravity',
+      places: [{ place: 'codealong', label: 'Codealong' }, { place: 'terminal', label: 'Terminal' }, { place: 'background', label: 'Background' }],
+      chosen: 'codealong',
+      defaultModel: 'gemini-4-neon-xhigh',
+      models: [{ id: 'gemini-4-neon-xhigh', label: 'Gemini Neon (XHigh)' }],
+    });
+    const claude = fx.startAccount({
+      name: 'claude-work2',
+      places: [{ place: 'codealong', label: 'Codealong' }, { place: 'terminal', label: 'Terminal' }, { place: 'background', label: 'Background' }],
+      chosen: 'codealong',
+      defaultModel: 'opus[1m]',
+      models: [{ id: 'opus[1m]', label: 'Opus 5.6 (1M context)' }],
+    });
+    const groups = [
+      { name: 'personal', strategy: 'fallback' as const, members: [{ account: 'antigravity' }, { account: 'claude-work2' }] },
+      { name: 'authorized', strategy: 'fallback' as const, members: [{ account: 'claude-work2' }] },
+    ];
+    const options: StartOptions = { accounts: [ag, claude], groups, autoGroup: 'personal', codexProjects: [], claudeModels: [] };
+    await panel({ board: withMini(), devices: mini(), options });
+
+    const bar = () => document.querySelector<HTMLElement>('.ca-quick-bar')!;
+    const agent = () => document.querySelector('.ca-quick-agent .ca-quick-chip > span')?.textContent;
+    const detail = () => document.querySelector('.ca-quick-agent .ca-quick-chip-detail')?.textContent;
+    const picked = () => document.querySelector('.ca-quick-agent .ca-quick-chip-picked')?.textContent;
+    const machinePick = () => chip('Machine')?.closest('.ca-quick-pick');
+
+    // Auto (backed by the `personal` routing group) shows what it will pick, with the picked
+    // account wrapped so tight layouts can drop it while keeping the model.
+    expect([agent(), picked(), detail()]).toEqual(['Auto', 'antigravity · ', 'antigravity · Gemini Neon (XHigh)']);
+    expect([chip('Machine')?.classList.contains('is-quiet'), machinePick()?.classList.contains('is-named')]).toEqual([true, false]);
+
+    // Switching to a routing group shows its pick the same way.
+    await key('Cmd+L');
+    act(() => menuOption('authorized').click());
+    await settle();
+    expect([agent(), picked(), detail()]).toEqual(['authorized', 'claude-work2 · ', 'claude-work2 · Opus 5.6 1M']);
+
+    // Picking a direct account renders its model with no picked-account prefix.
+    await key('Cmd+L');
+    act(() => menuOption('Opus 5.6 1M').click());
+    await settle();
+    expect([agent(), picked(), detail()]).toEqual(['claude-work2', undefined, 'Opus 5.6 1M']);
+
+    // Switching to another machine marks its chip as named so it can shrink alongside repo/worktree.
+    await key('Cmd+D');
+    act(() => menuOption('Mac mini').click());
+    await settle();
+    expect([chip('Machine')?.classList.contains('is-quiet'), machinePick()?.classList.contains('is-named')]).toEqual([false, true]);
+
+    // When the bar overflows at every earlier step, useOneLine steps up to data-tight="5".
+    const el = bar();
+    const origClient = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    const origScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => 678 });
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => (Number(el.dataset.tight) >= 4 ? 678 : 740) });
+    try {
+      await key('Cmd+L');
+      act(() => menuOption('authorized').click());
+      await settle();
+      expect(el.dataset.tight).toBe('4');
+      Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => 800 });
+      await key('Cmd+L');
+      act(() => menuOption('Auto').click());
+      await settle();
+      expect(el.dataset.tight).toBe('5');
+    } finally {
+      if (origClient) Object.defineProperty(el, 'clientWidth', origClient);
+      else delete (el as unknown as Record<string, unknown>).clientWidth;
+      if (origScroll) Object.defineProperty(el, 'scrollWidth', origScroll);
+      else delete (el as unknown as Record<string, unknown>).scrollWidth;
+    }
+  });
+
   it('keeps an unavailable account selected and explains why it can’t start', async () => {
     setPlatform(platform);
     const unavailable = 'Install the command line in Settings › Accounts.';

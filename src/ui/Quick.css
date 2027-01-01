@@ -636,6 +636,7 @@ html.is-quick body {
   flex: none;
 }
 .ca-quick-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -700,13 +701,40 @@ html.is-quick body {
 .ca-quick-bar.is-aside :is(.ca-quick-pick, .ca-quick-incognito):not(:hover, :focus-within) {
   opacity: 0.4;
 }
-.ca-quick-bar:is([data-tight='1'], [data-tight='2'], [data-tight='3']) .ca-quick-chip-detail.is-effort,
-.ca-quick-bar:is([data-tight='2'], [data-tight='3']) .ca-quick-chip-detail {
+/* Progressive tightening when the foot is full (QuickBar.tsx `useOneLine`): first this machine is
+   its icon alone (keeping its accessible label), then the effort goes, then repo/worktree/machine
+   names cut, then Auto/routing group drops its picked account name so the model stays whole, and
+   last the agent chip itself shrinks with an ellipsis rather than losing the model. */
+.ca-quick-bar:is([data-tight='1'], [data-tight='2'], [data-tight='3'], [data-tight='4'], [data-tight='5']) .ca-quick-chip.is-quiet > span,
+.ca-quick-bar:is([data-tight='4'], [data-tight='5']) .ca-quick-chip-picked {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ca-quick-bar:is([data-tight='2'], [data-tight='3'], [data-tight='4'], [data-tight='5']) .ca-quick-chip-detail.is-effort {
   display: none;
 }
-.ca-quick-bar[data-tight='3'] .is-named {
+.ca-quick-bar:is([data-tight='3'], [data-tight='4'], [data-tight='5']) .is-named {
   flex: 0 1 auto;
-  min-width: 72px;
+  min-width: 52px;
+}
+.ca-quick-bar[data-tight='5'] .ca-quick-run,
+.ca-quick-bar[data-tight='5'] .ca-quick-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip > span:not(.ca-quick-chip-place) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip > span:first-of-type {
+  max-width: 140px;
+}
+.ca-quick-bar[data-tight='5'] .ca-quick-agent .ca-quick-chip-detail {
+  flex-shrink: 10;
 }
 /* The menus open under the foot, over the list, no taller than the card has room for. */
 .ca-quick-box .ca-picker {
