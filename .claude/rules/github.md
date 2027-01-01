@@ -83,6 +83,16 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   kept what `gh` said. `symptomsd`'s `TCP metrics` lines there have the bytes sent and resent. So the
   poll's reads are asked once more at once when their connection was lost (`github/lib.rs` `read`,
   `connection_lost`), and what `gh` said of one that failed in the end is in `server.log`.
+- `unexpected end of JSON input`, alone on stderr with exit 1, is `gh api graphql` on an answer
+  GitHub called JSON whose body was empty or stopped partway: `parseErrorResponse` (`gh` 2.91.0's
+  `pkg/cmd/api/api.go`) reads the body for `errors` and gives back Go's error, before any of the body
+  is printed, so which of the two it was isn't known. `gh` reads none of what it's asked with as JSON.
+  Tried on 2027-01-01 against a server made to answer so (`http_unix_socket` in a `gh` config of its
+  own): a 403 or a 502 called JSON with no body says the same, and only the status line `-i` prints
+  tells it from a 200; a body shorter than its `Content-Length` is `unexpected EOF` instead, one of a
+  lost connection's words; a 502 with no body that isn't JSON is `gh: HTTP 502`. Two polls had ended
+  so in a day by then. The poll's reads are asked once more for it too (`github/lib.rs` `CUT_OFF`), but
+  not one whose status says it was turned down.
 - `gh api graphql` exits 1 when any part of a query failed (a repo you can't see is `null` under
   its alias, with a `NOT_FOUND` error) and still prints the rest: `github/poll.rs` (`glance_some`).
   A PR number a repo doesn't have is `{"pullRequest": null}` under its alias, `NOT_FOUND` too.

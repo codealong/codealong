@@ -580,24 +580,39 @@ fn limited(said: &str, limits: Limits) -> Option<Failure> {
 /// GitHub's handshake after Go's ten seconds as the others get through in three to seven, and one
 /// that did put up the notice that GitHub didn't answer until the next poll, a minute later (five
 /// times or more on 2026-12-26). One GitHub turned down would be turned down again, and one that took
-/// `gh`'s whole time has waited long enough. Only for what changes nothing on GitHub: a change
-/// whose connection was lost may have been made.
+/// `gh`'s whole time has waited long enough. One whose answer came back with nothing in it, or
+/// stopped partway (`CUT_OFF`), is asked once more too. Only for what changes nothing on GitHub: a
+/// change whose connection was lost, or whose answer was cut off, may have been made.
 fn read<T>(ask: impl Fn() -> Result<T>, said: impl Fn(&T) -> &str) -> Result<T> {
     let answer = ask();
     let words = match &answer {
         Ok(printed) => said(printed).to_string(),
         Err(e) => format!("{e:#}"),
     };
-    if !connection_lost(&words) {
+    let why = if connection_lost(&words) {
+        "connection was lost"
+    } else if words.lines().any(|l| l.trim_end().ends_with(CUT_OFF)) {
+        "answer was empty or cut off"
+    } else {
         return answer;
-    }
-    eprintln!("GitHub's connection was lost, so it's asked again: {}", words.trim());
+    };
+    eprintln!("GitHub's {why}, so it's asked again: {}", words.trim());
     ask()
 }
 
-/// What a `gh` that failed printed on stderr, for `read`.
+/// All that `gh api graphql` says of an answer with no body, or whose body stopped partway: Go's
+/// words for JSON that ends too soon, of what GitHub sent and never of what it was asked
+/// (`parseErrorResponse` in `gh` 2.91.0's api.go). Seen twice in a day by 2027-01-01. Not one
+/// of `util::GO_CONNECTION_LOST`, which `agy` goes by too: a Go program says it of any JSON that
+/// ends too soon, whoever's it was.
+const CUT_OFF: &str = "unexpected end of JSON input";
+
+/// What a `gh` that failed printed on stderr, for `read`. Nothing for one GitHub turned down, by
+/// the status its answer begins with (`-i`): a refusal with no body has `CUT_OFF` for its only
+/// words, and would be turned down again.
 fn said_failing(o: &procs::Output) -> &str {
-    if o.ok { "" } else { &o.err }
+    let turned_down = o.out.starts_with("HTTP/") && o.out.split_whitespace().nth(1) != Some("200");
+    if o.ok || turned_down { "" } else { &o.err }
 }
 
 /// What a `gh` that couldn't reach GitHub says, beside a lost connection's words
@@ -1924,6 +1939,61 @@ mod tests {
             assert_eq!(asked(&[printed(false, turned_down)]), (1, false), "{turned_down}");
         }
         assert_eq!(asked(&[Err("gh timed out after 30s")]), (1, false), "it has waited long enough");
+    }
+
+    /// Twice in a day a poll's pull requests stayed as they were because GitHub's answer was empty
+    /// or cut off, which is all that `gh` says of it (by 2027-01-01). As `gh` 2.91.0 printed each of
+    /// these for a server made to answer so.
+    #[test]
+    fn a_read_whose_answer_was_cut_off_is_asked_once_more() {
+        const WORDS: &str = "unexpected end of JSON input\n";
+        // How often it's asked, when the first try fails having printed `out`.
+        let asked = |out: &str| {
+            let n = std::cell::Cell::new(0);
+            let ask = || {
+                n.set(n.get() + 1);
+                let first = n.get() == 1;
+                Ok(procs::Output { ok: !first, out: if first { out.into() } else { String::new() }, err: if first { WORDS.into() } else { String::new() } })
+            };
+            let answered = read(ask, said_failing).is_ok_and(|o| o.ok);
+            (n.get(), answered)
+        };
+        let status = |status: &str| format!("HTTP/2.0 {status}\nContent-Type: application/json; charset=utf-8\r\n\r\n");
+        assert_eq!(asked(&status("200 OK")), (2, true));
+        // A refusal with nothing in it has the same words, and would be a refusal again.
+        for turned_down in ["403 Forbidden", "429 Too Many Requests", "502 Bad Gateway"] {
+            assert_eq!(asked(&status(turned_down)), (1, false), "{turned_down}");
+        }
+        // The deployments' read is asked without its headers, and `procs::run` has only the words.
+        let n = std::cell::Cell::new(0);
+        let cut = || {
+            n.set(n.get() + 1);
+            Err::<String, _>(anyhow!("gh {}", WORDS.trim()))
+        };
+        assert!(read(cut, |_| "").is_err());
+        assert_eq!(n.get(), 2, "twice at most");
+    }
+
+    /// A change may have been made though its answer never came whole, so it's sent once.
+    #[test]
+    fn a_change_whose_answer_was_cut_off_isnt_sent_again() {
+        let sent = |change: &dyn Fn() -> bool| {
+            let n = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = n.clone();
+            procs::stand_in::set(Some(Box::new(move |_, _, _, _| {
+                count.set(count.get() + 1);
+                Err(anyhow!("gh unexpected end of JSON input"))
+            })));
+            let done = change();
+            procs::stand_in::set(None);
+            (n.get(), done)
+        };
+        let merge: prmerge::Op = serde_json::from_str(r#"{"op":"merge","method":"squash","head":"abc"}"#).unwrap();
+        assert_eq!(sent(&|| prmerge::act(7, "PR_1", &merge).is_ok()), (1, false), "a merge");
+        assert_eq!(sent(&|| comment("o/r", 7, "Looks good.").is_ok()), (1, false), "a comment");
+        assert_eq!(sent(&|| review_with("o/r", 7, Verdict::Approve, "", None).is_ok()), (1, false), "a review");
+        assert_eq!(sent(&|| draft_review("PR_1", "abc", "Two problems.", &[]).is_ok()), (1, false), "a draft review");
+        assert_eq!(sent(&|| request_review("o/r", 7, "ana").is_ok()), (1, false), "a review asked for again");
     }
 
     /// The pages of a repo's PRs are read so.
