@@ -58,10 +58,10 @@ pub trait Processes: Base {
         if command.is_empty() {
             bail!("{} didn't record that command, so Codealong can't tell which process runs it.", self.harness().word());
         }
-        let table = crate::hygiene::processes()?;
+        let table = crate::proctable::processes()?;
         let named = |pid: u32| crate::procs::environment(pid).is_some_and(|env| names_only(&env, self.harness(), &session.id));
         let shell = task_shell(&table, session.pid, command, |c| self.shell_script(c), named)?;
-        Ok(crate::hygiene::stopped(&crate::hygiene::end_tree(&table, shell)))
+        Ok(stopped(&crate::proctable::end_tree(&table, shell)))
     }
 
     /// The command a shell the harness runs a command in is running, by the shell's command line
@@ -82,5 +82,15 @@ pub trait Processes: Base {
     /// still says which session started it (`started_under`).
     fn session_var(&self) -> Option<&'static str> {
         None
+    }
+}
+
+/// What Stop on a background command says once `end_tree` has ended it, or failed to, under the
+/// command its list already names.
+pub fn stopped(left: &[u32]) -> String {
+    match left {
+        [] => "Stopped: it and what it started have ended, and its agent is told so.".to_string(),
+        [one] => format!("Asked it to stop, but one of its processes still runs ({one})."),
+        _ => format!("Asked it to stop, but {} of its processes still run ({}).", left.len(), left.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")),
     }
 }

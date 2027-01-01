@@ -75,6 +75,13 @@ pub fn tilde(p: &Path) -> String {
     tilde_in(p, &home())
 }
 
+/// A folder as config.toml and state.json compare it: resolved, without a trailing slash.
+pub fn folder_key(home: &str) -> String {
+    let p = expand(home.trim());
+    let p = dunce::canonicalize(&p).unwrap_or(p);
+    p.to_string_lossy().trim_end_matches('/').to_string()
+}
+
 /// `tilde`, with `home` as the home directory. What's under it is written with `/`, as `~/`
 /// is, on Windows too, which takes either.
 pub fn tilde_in(p: &Path, home: &Path) -> String {

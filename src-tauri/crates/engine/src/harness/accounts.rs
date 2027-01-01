@@ -185,3 +185,18 @@ pub struct Link {
     /// The page gives a code to hand back.
     pub paste: bool,
 }
+
+/// What finds a harness's accounts on this Mac: its files and commands (`Adapter::spec`).
+pub struct Spec {
+    pub harness: &'static str,
+    /// The command a terminal runs it with, when wrappers and aliases of it run other accounts.
+    pub program: Option<&'static str>,
+    /// The command a config.toml account gets for the harness's own folder.
+    pub default_command: Option<&'static str>,
+    /// The variable that moves its folder, and the folder's name under it when it's a parent.
+    pub var: Option<(&'static str, Option<&'static str>)>,
+    /// Its own folder.
+    pub default_dir: &'static str,
+    /// The name its own folder and siblings share: `~/.claude`, `~/.claude2`, `~/.claude-work`.
+    pub siblings: Option<&'static str>,
+}
