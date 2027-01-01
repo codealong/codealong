@@ -1602,10 +1602,10 @@ pub fn holds_runs(board: &Board, key: &str, passes: impl Fn(&crate::model::Sessi
 
 /// Whether a session shown at work, or stuck, is only waiting on what its turn left running
 /// (`Session::left_running`): what's sent starts a turn there at once, as what you'd type does
-/// (harness.rs `steerable`), and what it left goes on beside it. Not one whose adapter holds its turn
-/// open for them, which would queue it.
+/// (harness.rs `steerable`), and what it left goes on beside it. Not one Codealong runs whose adapter
+/// is in a turn all the same, behind which it would only queue (`acp::taking_turn`).
 fn turn_over(s: &crate::model::Session) -> bool {
-    s.left_running() && !(s.hosted && s.turn_open)
+    s.left_running() && !crate::acp::taking_turn(s)
 }
 
 /// Whether a run sending `text` goes into `session` past a message it holds for your OK, as
@@ -2305,8 +2305,8 @@ mod tests {
 
     /// A session whose turn is over takes a run though a command or agents it left running have it
     /// shown at work, or stuck once they've sat still: a hung `git fetch` held everything sent to a
-    /// bot, your own messages too (2026-12-31). One in its turn holds it back, as one does whose
-    /// adapter keeps its turn open for them, or that waits on you at a prompt meanwhile.
+    /// bot, your own messages too (2026-12-31). One in its turn holds it back, as one does that
+    /// Codealong runs while its adapter is in a turn, or that waits on you at a prompt meanwhile.
     #[test]
     fn what_a_turn_left_running_holds_no_run_back() {
         use crate::model::{Harness, Session};
@@ -2316,8 +2316,14 @@ mod tests {
         assert!(holds(working.clone()) && !holds(left.clone()));
         let stuck = |s: &Session| Session { status: Status::Needs, stalled_since: Some(1), excerpt: Some("Stuck".into()), ..s.clone() };
         assert!(holds(stuck(&working)) && !holds(stuck(&left)));
-        let hosted = Session { hosted: true, ..left.clone() };
-        assert!(!holds(hosted.clone()) && holds(Session { turn_open: true, ..hosted }));
+        // One Codealong runs, whose records have its turn open while the command goes on.
+        let account = "test-left-running";
+        let hosted = Session { hosted: true, turn_open: true, background: left.background.clone(), live: true, status: Status::Working, ..Session::new(Harness::Claude, account, "k") };
+        assert!(!holds(hosted.clone()));
+        crate::acp::with_held_running_for_test(account, &hosted.key, || {
+            assert!(holds(hosted.clone()), "its adapter is in a turn");
+            true
+        });
         assert!(holds(Session { status: Status::Needs, excerpt: Some("Bash · rm -rf build".into()), ..left }));
     }
 }

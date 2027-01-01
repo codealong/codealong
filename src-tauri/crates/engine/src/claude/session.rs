@@ -856,6 +856,10 @@ mod tests {
         assert_eq!((s.status, s.background.as_deref()), (Status::Working, Some(watch)));
         assert!(s.excerpt.as_deref().unwrap().starts_with("Waiting on `until [ -f"), "{:?}", s.excerpt);
         assert!(s.waits_in_background());
+        // What's sent to a bot goes in meanwhile, though its record has the turn open.
+        let hosted = Session { hosted: true, ..s.clone() };
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/r", vec![hosted.clone()])], ..Default::default() };
+        assert!(hosted.turn_open && !crate::schedules::holds_runs(&board, &hosted.key, |_| true));
         assert_eq!(s.tasks.iter().map(|t| (t.id.as_str(), t.command.as_str(), t.monitor)).collect::<Vec<_>>(), [("b7k2m9p4q", watch, true)]);
         assert_eq!(crate::insights::ask(&s, NOW).map(|(k, _)| k), Some(crate::insights::Kind::Background));
         let gone = claude_session(&a, Some(&r), Some(&t), 0, NOW, &Quiet::default()).unwrap();
