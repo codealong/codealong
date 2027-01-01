@@ -142,7 +142,7 @@ const API_SLUG: &str = "northwind/northwind-api";
 const ATLAS_SLUG: &str = "atlas-labs/atlas-core";
 const SITE_SLUG: &str = "kestrel-hq/kestrel-site";
 
-/// The settings `CONFIG` holds. Read, not checked as a saved config.toml is (`harness::parse_config`):
+/// The settings `CONFIG` holds. Read, not checked as a saved config.toml is (`settings::parse_config`):
 /// that asks the machine it runs on for its sounds and its terminals, and this Mac is made up.
 pub fn config() -> Config {
     config::load_text(CONFIG).expect("the fixture's config.toml parses")

@@ -83,7 +83,7 @@ pub trait Links: Base {
     /// (board.rs `sessions_with_page`): the same address, by default, whatever its query,
     /// fragment or trailing slash. A harness whose pages have more than one address says so.
     fn same_page(&self, made: &str, link: &str) -> bool {
-        crate::artifacts::same_address(made, link)
+        same_address(made, link)
     }
 
     /// Text a line of another harness's records has when it may name a session of this one that
@@ -113,4 +113,11 @@ pub enum Source<'a> {
     File(&'a Path),
     #[cfg(test)]
     Text(&'a str),
+}
+
+/// Whether two web addresses are of one page: the same but for a query, a fragment or a trailing
+/// slash.
+pub fn same_address(a: &str, b: &str) -> bool {
+    let page = |u: &str| u.split(['?', '#']).next().unwrap_or(u).trim_end_matches('/').to_string();
+    page(a) == page(b)
 }

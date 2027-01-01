@@ -1091,7 +1091,7 @@ impl Handle {
         let name = harness::session_name(name)?;
         let cfg = config::current()?;
         let (board, archived) = self.snapshot();
-        let (session, account) = harness::find_with(&board, &archived, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned()))?;
+        let (session, account) = crate::archived::find_with(&board, &archived, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned()))?;
         let changed = harness::adapter(session.harness).rename(&harness::Ctx::of(&account), &session, &name)?;
         let (tx, rx) = channel();
         if self.tx.send(Msg::Reread(changed, tx)).is_err() {
@@ -1142,15 +1142,15 @@ impl Handle {
     /// Saves every setting to config.toml, in place. The watcher sees the change and reloads;
     /// the theme is published at once, as the theme buttons do.
     pub fn save_config(&self, cfg: &config::Config) -> Result<()> {
-        config::save_with(cfg, crate::harness::check_config)?;
+        config::save_with(cfg, crate::settings::check_config)?;
         let _ = self.tx.send(Msg::SetTheme(cfg.appearance.theme));
         Ok(())
     }
 
     /// Saves config.toml as typed in Settings, once it parses.
     pub fn save_config_text(&self, text: &str) -> Result<()> {
-        config::save_text_with(text, crate::harness::check_config)?;
-        if let Ok(cfg) = crate::harness::parse_config(text) {
+        config::save_text_with(text, crate::settings::check_config)?;
+        if let Ok(cfg) = crate::settings::parse_config(text) {
             let _ = self.tx.send(Msg::SetTheme(cfg.appearance.theme));
         }
         Ok(())

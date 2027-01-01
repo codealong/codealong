@@ -45,7 +45,7 @@ pub trait Resuming: Base {
 
     /// The way its app goes on with a session that isn't running (`resumes_in` its app): the app
     /// opens it, and takes the prompt the way it takes one, when there is one.
-    fn app_way(&self) -> Option<crate::send::Route> {
+    fn app_way(&self) -> Option<super::sending::Route> {
         None
     }
 

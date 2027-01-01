@@ -1539,23 +1539,15 @@ describe('the engine', { timeout: 300_000 }, () => {
     }
     const allowed: Record<string, number> = {
       'harness -> antigravity': 1,
-      'harness -> archived': 1,
-      'harness -> artifacts': 1,
       'harness -> aside': 1,
       'harness -> board': 4,
-      'harness -> bots': 1,
       'harness -> chrome': 1,
       'harness -> claude': 1,
       'harness -> codex': 1,
       'harness -> cursor': 1,
       'harness -> engine': 1,
       'harness -> opencode': 1,
-      'harness -> send': 2,
-      'harness -> settings': 1,
       'harness -> state': 2,
-      'harness -> transcript': 2,
-      'harness -> turns': 3,
-      'harness -> usage': 1,
     };
     expect(drift(found, allowed, 'The harness interface names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down, or hand in what it has to call, rather than naming an engine module.')).toEqual([]);
   });

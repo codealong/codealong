@@ -344,7 +344,7 @@ pub mod chrome;
 pub use chrome::Chrome;
 pub mod command_line;
 pub use command_line::CommandLine;
-mod conversation;
+pub mod conversation;
 pub use conversation::Conversation;
 mod forks;
 pub use forks::Forks;
@@ -374,9 +374,9 @@ pub mod schedules;
 pub use schedules::Schedules;
 mod retention;
 pub use retention::{Asked, Itself, Past, Retention, Way};
-mod search;
+pub mod search;
 pub use search::Search;
-mod sending;
+pub mod sending;
 pub use sending::Sending;
 pub mod sides;
 pub use sides::Sides;
@@ -533,16 +533,6 @@ pub fn check_routing(cfg: &Config) -> std::result::Result<(), String> {
     crate::config::check_routing_with(cfg, efforts_of)
 }
 
-/// Validates the whole config using each account's harness adapter for routing effort levels.
-pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
-    crate::settings::check_with(cfg, efforts_of)
-}
-
-/// Parses and validates `config.toml` text using the harness adapters for routing effort levels.
-pub fn parse_config(text: &str) -> Result<Config> {
-    crate::config::parse_with(text, check_config)
-}
-
 /// Harness callbacks supplied to `board::compose_with` so it avoids direct `crate::harness` calls.
 pub fn board_hooks() -> crate::board::HarnessHooks {
     crate::board::HarnessHooks {
@@ -607,7 +597,7 @@ pub struct StartAsk<'a> {
     pub images_dir: &'a Path,
     pub files_dir: &'a Path,
     /// Codealong's own tools, for a bot's session, where the harness takes a server per session.
-    pub tools: Option<&'a crate::bots::tools::BotTools>,
+    pub tools: Option<&'a codealong_model::bots::BotTools>,
     /// The name a schedule's or a bot's session goes by from its start, for a harness whose
     /// command line takes one. Any other gets it from the schedule half a minute after its first
     /// prompt (schedules/runner.rs `run_name`), going by the title its harness gave it until then.
@@ -728,13 +718,6 @@ pub fn account_of<'a>(cfg: &'a Config, s: &Session) -> Option<Cow<'a, AccountCfg
 /// A session on the board with its account, for an adapter.
 pub fn find<'a>(board: &'a crate::model::Board, cfg: &'a Config, key: &str) -> Result<(&'a Session, Cow<'a, AccountCfg>)> {
     let (_, s) = board.session(key).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."))?;
-    let account = account_of(cfg, s).ok_or_else(|| anyhow::anyhow!("There's no account named {} in config.toml.", s.account))?;
-    Ok((s, account))
-}
-
-/// Like `find`, falling back to the on-demand archived session index when `key` is archived.
-pub fn find_with<'a>(board: &'a crate::model::Board, archived: &'a crate::archived::ArchivedIndex, cfg: &'a Config, key: &str) -> Result<(&'a Session, Cow<'a, AccountCfg>)> {
-    let (_, s) = board.session(key).or_else(|| archived.get(key)).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."))?;
     let account = account_of(cfg, s).ok_or_else(|| anyhow::anyhow!("There's no account named {} in config.toml.", s.account))?;
     Ok((s, account))
 }

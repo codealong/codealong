@@ -220,7 +220,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, leave: Leave, stop: b
 
 pub(super) fn finish_with_cfg(engine: &Handle, cfg: &config::Config, c: &Call, key: &str, leave: Leave, stop: bool, helpers: Helpers, by: Option<&str>) -> Result<Value, String> {
     let (board, archived_idx) = engine.snapshot();
-    let (s, account) = harness::find_with(&board, &archived_idx, cfg, key).map_err(words)?;
+    let (s, account) = crate::archived::find_with(&board, &archived_idx, cfg, key).map_err(words)?;
     // The worktree made for it stays a few days (worktree_sweep.rs), unless it's archived or
     // config.toml says to remove it as it's done.
     let leaves = leave.keeps(cfg);
@@ -1003,7 +1003,7 @@ pub(super) fn stopping<T, E: std::fmt::Display>(s: &crate::model::Session, who: 
 pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<String, String> {
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
-    let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
+    let (s, account) = crate::archived::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     // As Mark as done: the worktree made for it stays a few days, which its harness's own exit would
     // remove at once when clean, so it hangs up instead.
     let leaves = Leave::Done.keeps(&cfg);
@@ -1058,7 +1058,7 @@ pub fn clean_up_archived(engine: &Handle, key: &str, who: &str) -> Option<String
     let cfg = cfg().ok()?;
     // As it is now: cleaning up the ones before it can take minutes.
     let (board, archived_idx) = engine.snapshot();
-    let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).ok()?;
+    let (s, account) = crate::archived::find_with(&board, &archived_idx, &cfg, key).ok()?;
     if let Err(why) = cleans_up(s) {
         return Some(why.into());
     }

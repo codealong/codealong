@@ -96,7 +96,7 @@ pub(crate) fn note(engine: &Handle, key: &str, continues: Option<&str>) {
 fn files_of(engine: &Handle, key: &str) -> Vec<PathBuf> {
     let (board, archived) = engine.snapshot();
     let Ok(cfg) = crate::config::current() else { return Vec::new() };
-    let Ok((s, account)) = harness::find_with(&board, &archived, &cfg, key) else { return Vec::new() };
+    let Ok((s, account)) = crate::archived::find_with(&board, &archived, &cfg, key) else { return Vec::new() };
     let adapter = harness::adapter(s.harness);
     let database = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| adapter.databases().contains(&n));
     let mut files: Vec<PathBuf> = adapter.records(&account, s).into_iter().filter(|p| !database(p) && p.is_file()).collect();

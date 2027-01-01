@@ -257,7 +257,7 @@ fn open_with_home_and_restore(
                         bail!("“{}” runs in {}; open it there instead of resuming it in a terminal.", s.title, app.name);
                     }
                     let account = match archived {
-                        Some(a) => harness::find_with(board, a, cfg, key)?.1,
+                        Some(a) => crate::archived::find_with(board, a, cfg, key)?.1,
                         None => harness::find(board, cfg, key)?.1,
                     };
                     let cmd = harness::adapter(s.harness).resume_typed(&account, s).ok_or_else(|| anyhow!("This session can't be resumed in a terminal."))?;
@@ -451,7 +451,7 @@ mod tests {
         let opened = open_with(&board, Some(&archived), &config::Config::default(), "/r", "s|claude:claude:arch-1|hosted").unwrap();
         assert_eq!(opened.as_deref(), Some("claude:claude:arch-1"));
 
-        // Resume resolves the archived session's account via `harness::find_with` (not failing "That session is gone.").
+        // Resume resolves the archived session's account via `archived::find_with` (not failing "That session is gone.").
         let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None, effort: None };
         let cfg = config::Config { accounts: vec![off], ..config::Config::default() };
         let err = open_with(&board, Some(&archived), &cfg, "/r", "s|claude:claude:arch-1|resume").unwrap_err().to_string();

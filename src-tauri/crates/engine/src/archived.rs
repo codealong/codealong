@@ -13,6 +13,8 @@ use std::hash::Hasher;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::{AccountCfg, Config};
+use crate::harness::account_of;
 use crate::model::{clone_lane_header, Board, Lane, Session};
 
 const DEFAULT_LIMIT: usize = 50;
@@ -1053,6 +1055,13 @@ fn format_cursor(last_activity: i64, key: &str) -> String {
 fn parse_cursor(cursor: &str) -> Option<(i64, String)> {
     let (at, key) = cursor.split_once(':')?;
     Some((at.parse().ok()?, key.to_string()))
+}
+
+/// Like `harness::find`, falling back to the on-demand archived session index when `key` is archived.
+pub fn find_with<'a>(board: &'a Board, archived: &'a ArchivedIndex, cfg: &'a Config, key: &str) -> anyhow::Result<(&'a Session, Cow<'a, AccountCfg>)> {
+    let (_, s) = board.session(key).or_else(|| archived.get(key)).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."))?;
+    let account = account_of(cfg, s).ok_or_else(|| anyhow::anyhow!("There's no account named {} in config.toml.", s.account))?;
+    Ok((s, account))
 }
 
 #[cfg(test)]

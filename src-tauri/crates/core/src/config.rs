@@ -1361,7 +1361,7 @@ pub fn editor_profiles() -> Vec<Profile> {
 
 /// The settings in `text`, or why they can't be saved, as `check` says: what a save must pass
 /// asks the harnesses and the Mac (settings.rs `check_with`), so callers hand it in; most use
-/// `harness::parse_config`.
+/// `settings::parse_config`.
 pub fn parse_with(text: &str, check: impl Fn(&Config) -> std::result::Result<(), String>) -> Result<Config> {
     let cfg: Config = from_text(text).map_err(|e| anyhow!("{}", e.to_string().trim()))?;
     check(&cfg).map_err(anyhow::Error::msg)?;

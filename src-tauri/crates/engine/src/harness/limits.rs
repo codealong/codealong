@@ -7,7 +7,7 @@ use anyhow::{bail, Result};
 
 use super::Base;
 use crate::config::AccountCfg;
-use crate::model::Usage;
+use crate::model::{Harness, Usage};
 
 /// An account's plan limits: its usage, and the resets its provider grants.
 pub trait Limits: Base {
@@ -25,7 +25,7 @@ pub trait Limits: Base {
 
     /// Reads an account's plan usage where `polls_usage` says it is. It can take seconds.
     fn read_usage(&self, account: &AccountCfg, _now: i64) -> Usage {
-        crate::usage::loading(account)
+        loading(account)
     }
 
     /// The limit resets the account holds, as its provider says now (resets.rs). It can take
@@ -52,4 +52,22 @@ pub enum Outcome {
     NoCredit,
     /// The same attempt had already gone through.
     AlreadyRedeemed,
+}
+
+pub fn loading(account: &AccountCfg) -> Usage {
+    Usage {
+        account: account.name.clone(),
+        harness: Harness::from_config(&account.harness),
+        plan: None,
+        meters: Vec::new(),
+        as_of: None,
+        error: None,
+        needs_sign_in: false,
+        loading: true,
+        no_limits: false,
+        preferred: false,
+        rate_limited: false,
+        extra_usable: None,
+        signed_in_as: None,
+    }
 }
