@@ -9,6 +9,20 @@ use anyhow::{bail, Result};
 
 use super::{Base, CommandLine, FolderUse};
 use crate::config::{AccountCfg, Config};
+use crate::model::{DefaultModeOption, SecondaryMode};
+
+/// What a harness reports about an account's default permission mode (`Accounts::default_mode_info`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DefaultModeInfo {
+    /// Active default mode id (matches one of `options`), or `None` when unreadable/unsupported.
+    pub current: Option<String>,
+    /// Selectable permission modes for this account, in display order; empty when not editable.
+    pub options: Vec<DefaultModeOption>,
+    /// Native config file where default mode is read/written (e.g. `<home>/settings.json`).
+    pub source: Option<PathBuf>,
+    /// Optional read-only secondary mode kept by another program (Cursor desktop app).
+    pub secondary: Option<SecondaryMode>,
+}
 
 /// Its accounts: finding them on this Mac, whether it's installed and signed in, and setting up a
 /// new one.
@@ -103,6 +117,52 @@ pub trait Accounts: Base {
     /// file) for this account, opened by Settings › Accounts' Open settings button.
     fn settings_path(&self, _account: &AccountCfg) -> Option<PathBuf> {
         None
+    }
+
+    /// Selectable default permission modes supported by this harness (used by fixture/test data
+    /// without naming harness modules directly).
+    fn default_mode_options(&self) -> Vec<DefaultModeOption> {
+        Vec::new()
+    }
+
+    /// Default permission mode state and selectable options for `account` (`account_defaults.rs`).
+    fn default_mode_info(&self, _account: &AccountCfg, _home: &Path) -> DefaultModeInfo {
+        DefaultModeInfo::default()
+    }
+
+    /// Writes `mode` as the default permission mode in the harness's native settings file and
+    /// returns the path written.
+    fn set_default_mode(&self, account: &AccountCfg, _mode: &str) -> Result<PathBuf> {
+        bail!("{} doesn’t support changing its default mode from Codealong.", account.name)
+    }
+
+    /// Native settings file where `account`'s default model is written when editable, else `None`.
+    fn default_model_source(&self, _account: &AccountCfg) -> Option<PathBuf> {
+        None
+    }
+
+    /// Writes `model` (or clears it when `None`) as the default model in the harness's native
+    /// settings file and returns the path written.
+    fn set_default_model(&self, account: &AccountCfg, _model: Option<&str>) -> Result<PathBuf> {
+        bail!("{} doesn’t support changing its default model from Codealong.", account.name)
+    }
+
+    /// Optional extra note beside one model option in the default-model picker (e.g. `"Takes no
+    /// effort"` for Haiku).
+    fn default_model_detail(&self, _account: &AccountCfg, _model: &codealong_peer::api::ModelOption) -> Option<String> {
+        None
+    }
+
+    /// Optional friendly label for a saved default model id when `models()` doesn't list it
+    /// (for example Cursor CLI's saved `displayNameShort` without Cursor desktop installed).
+    fn default_model_label(&self, _account: &AccountCfg, _id: &str) -> Option<String> {
+        None
+    }
+
+    /// Local config files whose changes alter `account`'s defaults reading (used for cheap
+    /// mtime/size stamp invalidation).
+    fn defaults_watch_paths(&self, account: &AccountCfg) -> Vec<PathBuf> {
+        self.settings_path(account).into_iter().collect()
     }
 
     /// The folders an account's sessions worked in since `since`, for the projects a first run

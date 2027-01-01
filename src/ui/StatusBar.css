@@ -132,6 +132,13 @@
   display: inline-flex;
   color: var(--brand);
 }
+/* New sessions on this account skip permission prompts (Bypass / Full Access / Always proceed):
+   a quiet red bolt beside its name without tinting the chip (tint means attention/sign-in). */
+.ca-uchip-skips {
+  display: inline-flex;
+  margin-left: -5px;
+  color: var(--alert);
+}
 .ca-uchip-name {
   font: var(--type-code-heading);
   color: var(--ink);
@@ -330,10 +337,21 @@ body:has(.ca-scrim) .ca-statusbar-toast {
   margin-top: 2px;
 }
 /* With buttons (what to do about training, a reset to use), the card takes the pointer, and its
-   words wrap. */
+   words wrap. With account defaults, widen slightly so mode/effort controls and model meter
+   labels stay on one line. */
 .ca-usage-popover.has-buttons {
   width: 340px;
   pointer-events: auto;
+}
+.ca-usage-popover.has-defaults {
+  width: 380px;
+  pointer-events: auto;
+}
+.ca-usage-popover.has-defaults .ca-ucard-meters {
+  grid-template-columns: auto minmax(48px, 1fr) auto auto;
+}
+.ca-usage-popover.has-defaults .ca-meter-label {
+  white-space: nowrap;
 }
 .ca-resets {
   display: grid;

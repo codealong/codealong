@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getConfig, saveConfig } from '../api';
 import { errorText } from '../report';
-import type { BotItem, Config, ConfigView, DevicesView, Lane, Mcp, SignIn, TeamFile, Theme, Training, Usage } from '../types';
+import type { AccountDefaults, BotItem, Config, ConfigView, DevicesView, Lane, Mcp, SignIn, TeamFile, Theme, Training, Usage } from '../types';
 import { AccountsSection } from './AccountsSection';
 import { AgentsSection } from './AgentsSection';
 import { DecisionsPane } from './DecisionsPane';
@@ -60,6 +60,8 @@ interface SettingsDialogProps {
   training?: Training[];
   /** The MCP servers each account's agents have (mcp.rs), for Accounts. */
   mcp?: Mcp[];
+  /** Default mode, model, effort and start place per account (`account_defaults.rs`). */
+  accountDefaults?: AccountDefaults[];
   /** Where each commercial boundary member's sign-in stands (signin.rs), for Boundaries. */
   signIns?: SignIn[];
   /** The terminal's and editor's names, for copy. */
@@ -80,7 +82,7 @@ interface SettingsDialogProps {
   teamFiles: TeamFile[];
 }
 
-export function SettingsDialog({ section, onSection, focus, usage, training, mcp, signIns, apps, theme, onPickTheme, now, onClose, onOpenConfig, lanes, bots, devices, teamFiles }: SettingsDialogProps) {
+export function SettingsDialog({ section, onSection, focus, usage, training, mcp, accountDefaults, signIns, apps, theme, onPickTheme, now, onClose, onOpenConfig, lanes, bots, devices, teamFiles }: SettingsDialogProps) {
   const [view, setView] = useState<ConfigView | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What you've typed in the config.toml section, kept while you look at another section.
@@ -157,6 +159,7 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
           usage={usage}
           training={training}
           mcp={mcp}
+          accountDefaults={accountDefaults}
           terminal={apps.terminal}
           editor={apps.editor}
           cfg={cfg}

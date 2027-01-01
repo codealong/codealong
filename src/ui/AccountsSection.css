@@ -107,3 +107,38 @@
   font: var(--type-meta-strong);
   color: var(--ink);
 }
+
+/* Default mode and model rows mirrored in Settings › Accounts. */
+.ca-kv dd.ca-acct-default-wrap {
+  display: grid;
+  gap: 3px;
+  overflow: visible;
+  white-space: normal;
+}
+.ca-acct-default {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ca-acct-default .ca-mode {
+  font: inherit;
+  color: inherit;
+}
+.ca-acct-default .ca-mode.is-skips,
+.ca-acct-default .ca-mode.is-skips .ca-icon {
+  color: var(--alert);
+}
+.ca-acct-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+}
+.ca-acct-model-select {
+  max-width: 320px;
+}
+.ca-acct-model-select select {
+  width: 100%;
+  font: var(--type-meta-strong);
+}

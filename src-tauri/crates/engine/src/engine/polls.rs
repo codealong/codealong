@@ -126,6 +126,70 @@ impl Engine {
         });
     }
 
+    /// Applies a finished background read of all accounts' defaults.
+    pub(super) fn on_account_defaults_read(&mut self, list: Option<Vec<crate::model::AccountDefaults>>) {
+        let changed = self.account_defaults.on_read(list);
+        self.dirty_if(changed, "account defaults");
+    }
+
+    /// Applies one account's updated defaults right after `set_account_default` writes a file.
+    pub(super) fn on_account_defaults_one(&mut self, asked_as: &str, d: crate::model::AccountDefaults) {
+        let changed = self.account_defaults.on_changed(asked_as, d);
+        self.defaults_stamp = crate::account_defaults::stamp(&self.cfg.accounts);
+        self.dirty_if(changed, "account defaults");
+    }
+
+    /// Forces a fresh background read of every enabled account's defaults (after config reload or
+    /// explicit refresh).
+    pub(super) fn refresh_account_defaults(&mut self) {
+        for a in &self.cfg.accounts {
+            if !a.disabled {
+                self.account_defaults.reread(&a.name);
+            }
+        }
+        self.read_account_defaults();
+    }
+
+    /// Reads per-account defaults off the engine thread when due (`AccountPoll::due`), or when
+    /// any watched native settings file changed on disk since the last check.
+    pub(super) fn read_account_defaults(&mut self) {
+        if self.passing {
+            return;
+        }
+        if !self.account_defaults.reading() {
+            let next = crate::account_defaults::stamp(&self.cfg.accounts);
+            if !self.defaults_stamp.is_empty() && next != self.defaults_stamp {
+                for a in &self.cfg.accounts {
+                    if !a.disabled && self.defaults_stamp.get(&a.name) != next.get(&a.name) {
+                        self.account_defaults.reread(&a.name);
+                    }
+                }
+            }
+            self.defaults_stamp = next;
+        }
+        let asks = self.account_defaults.due(&self.cfg.accounts, Instant::now());
+        if asks.is_empty() {
+            return;
+        }
+        let cfg = self.cfg.clone();
+        let ran: Vec<String> = self
+            .published
+            .read()
+            .map(|p| p.board.lanes.iter().flat_map(|l| &l.sessions).filter_map(|s| s.model.clone()).collect())
+            .unwrap_or_default();
+        let tx = self.tx.clone();
+        throttle::background(
+            "codealong-account-defaults",
+            move || {
+                let refs: Vec<&str> = ran.iter().map(String::as_str).collect();
+                crate::account_defaults::read_all(&cfg, &asks, &crate::util::home(), &refs)
+            },
+            move |list| {
+                let _ = tx.send(Msg::AccountDefaultsRead(list));
+            },
+        );
+    }
+
     /// Reads the limit resets of the accounts that are due (`ResetPoll::due`), on a background
     /// thread.
     pub(super) fn read_resets(&mut self) {

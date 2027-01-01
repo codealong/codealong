@@ -234,6 +234,7 @@ impl Engine {
         board.sign_ins = self.sign_ins.list(&self.cfg);
         usage::with_sign_ins(&mut board.usage, &board.sign_ins);
         board.mcp = self.mcp.list(&self.cfg.accounts);
+        board.account_defaults = self.account_defaults.list(&self.cfg.accounts);
         for s in board.lanes.iter().flat_map(|l| &l.sessions) {
             if let Some(of) = sides.get_mut(&s.key) {
                 board::settle_sides(s, of, self.seen.seen_at(&s.key));
@@ -535,11 +536,13 @@ impl Engine {
                 self.local_privacy.reread(name);
                 self.resets.reread(name);
                 self.mcp.reread(name);
+                self.account_defaults.reread(name);
             }
             self.read_training();
             self.read_local_privacy();
             self.read_resets();
             self.read_mcp();
+            self.read_account_defaults();
         }
     }
 }

@@ -71,6 +71,11 @@ pub struct Board {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub mcp: Vec<crate::mcp::Mcp>,
+    /// Default mode, model, effort and start place for each configured account
+    /// (`account_defaults.rs`), in config order. This Mac's own: not sent to other devices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub account_defaults: Vec<crate::core::AccountDefaults>,
     /// The side conversations asked here (side.rs `glances`), kept and open, by the key of the
     /// session or PR they're about, the latest started first. This Mac's own: not sent to other
     /// devices.
@@ -329,6 +334,7 @@ impl Board {
             cli_versions: self.cli_versions.clone(),
             sign_ins: self.sign_ins.clone(),
             mcp: self.mcp.clone(),
+            account_defaults: self.account_defaults.clone(),
             sides: self.sides.clone(),
             starting: self.starting.clone(),
             terminals: self.terminals.clone(),

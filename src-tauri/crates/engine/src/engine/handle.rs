@@ -1127,7 +1127,32 @@ impl Handle {
     /// PATH misses.
     pub fn accounts_as_kept(&self) -> Result<Vec<AccountInfo>> {
         let cfg = config::current()?;
-        Ok(usage::describe_all(&cfg.accounts))
+        let ran: Vec<String> = self
+            .published
+            .read()
+            .map(|p| p.board.lanes.iter().flat_map(|l| &l.sessions).filter_map(|s| s.model.clone()).collect())
+            .unwrap_or_default();
+        let refs: Vec<&str> = ran.iter().map(String::as_str).collect();
+        let mut list = usage::describe_all(&cfg.accounts);
+        crate::account_defaults::attach(&cfg, &mut list, &crate::util::home(), &refs);
+        Ok(list)
+    }
+
+    /// Saves one default setting (mode, model, effort, or start place) for `name`, updates the
+    /// cached defaults on the board immediately, and returns the refreshed reading plus where it
+    /// was saved.
+    pub fn set_account_default(&self, name: &str, change: crate::model::AccountDefaultChange) -> Result<crate::model::AccountDefaultSaved> {
+        let cfg = config::current()?;
+        let account = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?.clone();
+        let ran: Vec<String> = self
+            .published
+            .read()
+            .map(|p| p.board.lanes.iter().flat_map(|l| &l.sessions).filter_map(|s| s.model.clone()).collect())
+            .unwrap_or_default();
+        let refs: Vec<&str> = ran.iter().map(String::as_str).collect();
+        let saved = crate::account_defaults::apply(&cfg, name, change, &crate::util::home(), &refs)?;
+        let _ = self.tx.send(Msg::AccountDefaultsOne(crate::accountpoll::identity(&account), saved.defaults.clone()));
+        Ok(saved)
     }
 
     /// Saves the account list to config.toml. The watcher sees the change and reloads.

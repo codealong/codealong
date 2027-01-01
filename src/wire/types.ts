@@ -60,6 +60,12 @@ chrome_profile?: string | null,
  */
 effort?: string | null, };
 
+export type AccountDefaultChange = { "field": "mode", "value": string } | { "field": "model", "value": string | null } | { "field": "effort", "value": string | null } | { "field": "start", "value": Place | null };
+
+export type AccountDefaultSaved = { defaults: AccountDefaults, savedTo: string, };
+
+export type AccountDefaults = { account: string, mode?: string | null, modeSkips: boolean, modes: Array<DefaultModeOption>, modeSource?: string | null, secondaryMode?: SecondaryMode | null, model?: string | null, modelLabel?: string | null, models: Array<DefaultModelOption>, modelSource?: string | null, effort?: string | null, harnessEffort?: string | null, nativeEffort?: string | null, start?: Place | null, startPlaces: Array<Place>, settingsPath?: string | null, };
+
 export type AccountInfo = { name: string, harness: Harness, home: string, command: string | null, 
 /**
  * Where its sessions start unless you pick another (config.toml's `start`).
@@ -121,7 +127,12 @@ signInNote: string | null,
  * Its command line's program when it isn't on this Mac (`Adapter::missing_cli`): Settings
  * offers a session that installs it.
  */
-missingCli?: string | null, };
+missingCli?: string | null, 
+/**
+ * Default mode, model, effort and start place for new sessions on this account
+ * (`account_defaults.rs`), mirrored from the harness's native config and `config.toml`.
+ */
+defaults?: AccountDefaults | null, };
 
 export type AccountPlan = { account: string, 
 /**
@@ -1360,6 +1371,11 @@ signIns?: Array<SignIn>,
  * config order. This Mac's own: not sent to other devices.
  */
 mcp?: Array<Mcp>, 
+/**
+ * Default mode, model, effort and start place for each configured account
+ * (`account_defaults.rs`), in config order. This Mac's own: not sent to other devices.
+ */
+accountDefaults?: Array<AccountDefaults>, 
 /**
  * The side conversations asked here (side.rs `glances`), kept and open, by the key of the
  * session or PR they're about, the latest started first. This Mac's own: not sent to other
@@ -3139,6 +3155,20 @@ prompts: boolean,
  * is there without one, as `jev` on `jev-preview` (`decisions::models`).
  */
 models?: Array<DecisionModelCfg>, };
+
+export type DefaultModeOption = { id: string, kind: ModeKind, label: string, detail: string, 
+/**
+ * Optional icon name when two options share a `ModeKind` (e.g. `"lock"` for Strict alongside
+ * Request review).
+ */
+icon?: string, };
+
+export type DefaultModelOption = { id: string, label: string, detail?: string, 
+/**
+ * Reasoning effort levels this model supports when restricted (empty means all harness
+ * levels apply, or none when the harness has no levels).
+ */
+efforts?: Array<string>, };
 
 export type DeployState = "waiting" | "deploying" | "deployed" | "failed";
 
@@ -7462,6 +7492,8 @@ export type SearchCfg = {
  * off. The board goes back 14 days, so that's the most.
  */
 days: number, };
+
+export type SecondaryMode = { surface: string, kind: ModeKind, label: string, hint: string, };
 
 export type Sent = { 
 /**

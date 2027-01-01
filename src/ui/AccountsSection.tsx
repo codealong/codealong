@@ -10,15 +10,17 @@
 // ones only they have are listed to add here (AccountDevices.tsx).
 
 import { useEffect, useState } from 'react';
+import { defaultsOf } from '../accountDefaults';
 import { installCliTask } from '../agentTasks';
-import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, fixPrivacy, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setHarnessEffort, setupChrome, signIn } from '../api';
+import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, fixPrivacy, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setAccountDefault, setHarnessEffort, setupChrome, signIn } from '../api';
 import { accountMacs } from '../deviceAccounts';
 import { agoPhrase } from '../format';
 import { ACCOUNT_HARNESSES, EFFORT_HARNESSES, HARNESS_EFFORTS, HARNESS_WORD } from '../harness';
 import { effortDefaultLabel, effortLabel } from '../start';
 import { afterFix, canFix, fixButtonLabel, fixUrl, flagged, trainingOf, trainingTag } from '../training';
-import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, Config, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
+import type { AccountCfg, AccountDefaults, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, Config, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
 import { useDevices } from '../useDevices';
+import { AccountDefaultsRows, AccountModeField, AccountModelField } from './AccountDefaults';
 import { AccountOnMacs, OnOtherMacs } from './AccountDevices';
 import { AccountPrivacyRow, PrivacyLevelCard } from './AccountPrivacy';
 import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
@@ -44,6 +46,10 @@ interface Draft {
   chromeProfile: string;
   /** Per-account default effort override; null inherits the harness default, else the account's own. */
   effort: string | null;
+  /** Native default permission mode id when editing an existing account; null if unsupported/unset. */
+  mode: string | null;
+  /** Native default model id when editing an existing account; null for harness default. */
+  model: string | null;
   /** A new account: the account whose settings, instructions and skills it starts with; null
    *  for an empty folder. */
   copyFrom: string | null;
@@ -253,7 +259,7 @@ export function suggestAccount(harness: Harness, taken: AccountCfg[], wanted?: s
   const nameFor = (i: number) => (i === 1 ? harness : `${harness}${i}`);
   while (!free(nameFor(n))) n++;
   const name = wanted && free(wanted) ? wanted : nameFor(n);
-  return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', effort: null, ...defaultsFor(harness, name) };
+  return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', effort: null, mode: null, model: null, ...defaultsFor(harness, name) };
 }
 
 /** Where an account's pages open, as its card says: the browser profile by the name its picker
@@ -532,12 +538,58 @@ function toCfg(a: AccountCfg): AccountCfg {
   return { name: a.name, harness: a.harness, home: a.home, command: a.command, start: a.start ?? null, acp: a.acp ?? null, monthly: a.monthly ?? null, per_token: a.per_token ?? false, disabled: a.disabled ?? false, usage_cap: a.usage_cap ?? null, chrome_profile: a.chrome_profile ?? null, effort: a.effort ?? null };
 }
 
+/** Builds the `AccountCfg` entry for an edited or added account draft. */
+function draftToAccountCfg(draft: Draft, was: AccountInfo | undefined): AccountCfg {
+  const places = was && was.harness === draft.harness && was.home.trim() === draft.home.trim() ? accountStartPlaces(was) : startPlaces(draft.harness, draft.home);
+  // A place the folder or harness no longer offers falls back to the usual one.
+  const start = draft.start && places.includes(draft.start) ? draft.start : null;
+  return {
+    name: draft.name.trim(),
+    harness: draft.harness,
+    home: draft.home.trim(),
+    command: draft.command.trim() || null,
+    start,
+    acp: was?.acp ?? null,
+    monthly: draft.perToken ? null : monthlyOf(draft.monthly),
+    per_token: draft.perToken,
+    disabled: was?.disabled ?? false,
+    usage_cap: usageCapOf(draft.usageCap),
+    chrome_profile: draft.chromeProfile.trim() || null,
+    effort: validEffortOf(draft.harness, draft.effort),
+  };
+}
+
+/** Resolves an account's live defaults: the board's live copy takes precedence over the older
+ *  `get_accounts` snapshot. */
+function liveDefaultsOf(boardDefaults: AccountDefaults[] | undefined, acct: Pick<AccountInfo, 'name' | 'defaults'> | undefined): AccountDefaults | null | undefined {
+  if (!acct) return undefined;
+  return defaultsOf(boardDefaults, acct.name) ?? acct.defaults;
+}
+
+/** Writes changed native mode/model defaults for an edited account to its harness settings file. */
+async function saveNativeDefaults(name: string, prev: AccountDefaults | null | undefined, mode: string | null, model: string | null): Promise<string | null> {
+  if (!prev) return null;
+  try {
+    if (mode && prev.modes.length > 0 && mode !== (prev.mode ?? null)) {
+      await setAccountDefault(name, { field: 'mode', value: mode });
+    }
+    if (prev.modelSource && model !== (prev.model ?? null)) {
+      await setAccountDefault(name, { field: 'model', value: model });
+    }
+    return null;
+  } catch (e) {
+    return String(e);
+  }
+}
+
 interface AccountsSectionProps {
   /** The account to scroll to, from a click on its chip. */
   focus: string | null;
   usage: Usage[];
   training?: Training[];
   mcp?: Mcp[];
+  /** Live per-account defaults from the board, kept in sync with bottom bar edits. */
+  accountDefaults?: AccountDefaults[];
   terminal: string;
   editor?: string;
   cfg?: Config | null;
@@ -547,7 +599,7 @@ interface AccountsSectionProps {
   onSaved: () => void;
 }
 
-export function AccountsSection({ focus, usage, training, mcp, terminal, editor = 'your editor', cfg = null, cfgDisabled = false, now, onSaved }: AccountsSectionProps) {
+export function AccountsSection({ focus, usage, training, mcp, accountDefaults, terminal, editor = 'your editor', cfg = null, cfgDisabled = false, now, onSaved }: AccountsSectionProps) {
   const [accounts, setAccounts] = useState<AccountInfo[] | null>(null);
   const [found, setFound] = useState<FoundAccount[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -646,6 +698,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
   };
 
   const startEdit = (a: AccountInfo) => {
+    const def = liveDefaultsOf(accountDefaults, a);
     setError(null);
     setRemoving(null);
     setDraft({
@@ -660,6 +713,8 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
       usageCap: a.usage_cap != null ? String(a.usage_cap) : '',
       chromeProfile: a.chrome_profile ?? '',
       effort: a.effort ?? null,
+      mode: def?.mode ?? null,
+      model: def?.model ?? null,
       copyFrom: null,
       touched: { home: true, command: true },
     });
@@ -668,42 +723,34 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
   const submit = async () => {
     if (!draft || !accounts) return;
     const was = accounts.find((a) => a.name === draft.original);
-    const places = was && was.harness === draft.harness && was.home.trim() === draft.home.trim() ? accountStartPlaces(was) : startPlaces(draft.harness, draft.home);
-    // A place the folder or harness no longer offers falls back to the usual one.
-    const start = draft.start && places.includes(draft.start) ? draft.start : null;
-    const entry: AccountCfg = {
-      name: draft.name.trim(),
-      harness: draft.harness,
-      home: draft.home.trim(),
-      command: draft.command.trim() || null,
-      start,
-      acp: was?.acp ?? null,
-      monthly: draft.perToken ? null : monthlyOf(draft.monthly),
-      per_token: draft.perToken,
-      disabled: was?.disabled ?? false,
-      usage_cap: usageCapOf(draft.usageCap),
-      chrome_profile: draft.chromeProfile.trim() || null,
-      effort: validEffortOf(draft.harness, draft.effort),
-    };
+    const entry = draftToAccountCfg(draft, was);
     const next = draft.original ? accounts.map((a) => (a.name === draft.original ? entry : a)) : [...accounts, entry];
-    if (await save(next)) {
-      setDraft(null);
-      if (draft.original) return;
-      // Before Codealong goes in, which writes the settings file the copy would bring. One that
-      // fails leaves it out, so adding the account again copies the rest, the settings with it.
-      let copied = true;
-      if (draft.copyFrom) {
-        try {
-          await copyAccountSettings(draft.copyFrom, entry.name);
-        } catch (e) {
-          copied = false;
-          setError(`${entry.name} is added, but not all of ${draft.copyFrom}’s settings copied: ${String(e)}. Remove it and add it again to copy the rest; Codealong goes into it then.`);
-        }
+    if (!(await save(next))) return;
+    if (draft.original) {
+      const err = await saveNativeDefaults(entry.name, liveDefaultsOf(accountDefaults, was), draft.mode, draft.model);
+      if (err) {
+        setError(err);
+        return;
       }
-      if (copied) await installSkill(entry.name);
-      // The list was read before the copy or the plugin made the folder.
+      setDraft(null);
       void load();
+      return;
     }
+    setDraft(null);
+    // Before Codealong goes in, which writes the settings file the copy would bring. One that
+    // fails leaves it out, so adding the account again copies the rest, the settings with it.
+    let copied = true;
+    if (draft.copyFrom) {
+      try {
+        await copyAccountSettings(draft.copyFrom, entry.name);
+      } catch (e) {
+        copied = false;
+        setError(`${entry.name} is added, but not all of ${draft.copyFrom}’s settings copied: ${String(e)}. Remove it and add it again to copy the rest; Codealong goes into it then.`);
+      }
+    }
+    if (copied) await installSkill(entry.name);
+    // The list was read before the copy or the plugin made the folder.
+    void load();
   };
 
   const skillBox = (label: string) => (
@@ -759,6 +806,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
   // The account being edited, as the engine describes it: a new one isn't read yet, so whether
   // its harness makes pages is known once it's added.
   const draftEdits = draft?.original ? accounts?.find((a) => a.name === draft.original) : undefined;
+  const draftDefaults = liveDefaultsOf(accountDefaults, draftEdits);
   const draftPlaces = draft
     ? draftEdits && draftEdits.harness === draft.harness && draftEdits.home.trim() === draft.home.trim()
       ? accountStartPlaces(draftEdits)
@@ -823,6 +871,8 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
           <small>{draft.copyFrom ? `What you set up in ${draft.copyFrom} goes into the new folder: its settings and plugins, instructions, skills, commands, agents and MCP servers. Nothing already there is replaced, and its sign-in (an API key too), sessions and history stay with it.` : 'The new account starts with an empty folder.'}</small>
         </div>
       )}
+      {draftEdits && <AccountModeField defaults={draftDefaults} value={draft.mode} onChange={(mode) => setDraft({ ...draft, mode })} />}
+      {draftEdits && <AccountModelField harness={draft.harness} defaults={draftDefaults} value={draft.model} onChange={(model) => setDraft({ ...draft, model })} />}
       {draftPlaces.length > 1 && (
         <div className="ca-field">
           <span id="ca-acct-start">New sessions start in</span>
@@ -952,6 +1002,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
               <dd className="ca-code">{a.home}</dd>
               <dt>Command</dt>
               <dd className="ca-code">{commandOf(a)}</dd>
+              <AccountDefaultsRows defaults={liveDefaultsOf(accountDefaults, a)} />
               {accountStartPlaces(a).length > 1 && (
                 <>
                   <dt>Starts in</dt>

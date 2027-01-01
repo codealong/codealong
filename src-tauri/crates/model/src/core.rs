@@ -222,6 +222,126 @@ pub struct AccountInfo {
     /// offers a session that installs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_cli: Option<String>,
+    /// Default mode, model, effort and start place for new sessions on this account
+    /// (`account_defaults.rs`), mirrored from the harness's native config and `config.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub defaults: Option<AccountDefaults>,
+}
+
+/// One selectable default permission mode for an account (`AccountDefaults::modes`).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultModeOption {
+    pub id: String,
+    pub kind: codealong_peer_types::model::ModeKind,
+    pub label: String,
+    pub detail: String,
+    /// Optional icon name when two options share a `ModeKind` (e.g. `"lock"` for Strict alongside
+    /// Request review).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub icon: Option<String>,
+}
+
+/// One selectable default model for an account (`AccountDefaults::models`).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultModelOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub detail: Option<String>,
+    /// Reasoning effort levels this model supports when restricted (empty means all harness
+    /// levels apply, or none when the harness has no levels).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub efforts: Vec<String>,
+}
+
+/// Read-only permission mode kept by another program Codealong doesn't write (Cursor desktop app).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SecondaryMode {
+    pub surface: String,
+    pub kind: codealong_peer_types::model::ModeKind,
+    pub label: String,
+    pub hint: String,
+}
+
+/// Default settings for new sessions on one configured account: default permission mode,
+/// default model, default effort, and where new sessions start (`account_defaults.rs`).
+/// This machine's own: not sent to other devices.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountDefaults {
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub mode_skips: bool,
+    #[serde(default)]
+    pub modes: Vec<DefaultModeOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub mode_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub secondary_mode: Option<SecondaryMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub model_label: Option<String>,
+    #[serde(default)]
+    pub models: Vec<DefaultModelOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub model_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub harness_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub native_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub start: Option<codealong_peer_types::api::Place>,
+    #[serde(default)]
+    pub start_places: Vec<codealong_peer_types::api::Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub settings_path: Option<String>,
+}
+
+/// One default field changed on an account (`set_account_default`).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+pub enum AccountDefaultChange {
+    Mode(String),
+    Model(Option<String>),
+    Effort(Option<String>),
+    Start(Option<codealong_peer_types::api::Place>),
+}
+
+/// Result of saving an account default: the refreshed reading and the file path written.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountDefaultSaved {
+    pub defaults: AccountDefaults,
+    pub saved_to: String,
 }
 
 /// Something in the background that isn't working: a file that doesn't read, GitHub not

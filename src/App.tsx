@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { showContextMenu } from './contextMenu';
 import type { BoardRow, Filter } from './lanes';
-import { openUrl, orderAccounts, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
+import { openAccountSettings, openUrl, orderAccounts, setAccountDefault, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
 import { seenAhead } from './ahead';
@@ -1134,6 +1134,11 @@ export function App() {
         onFixPrivacy={fixAccountPrivacy}
         resets={board?.resets} onUseReset={resetLimits} onLetExpire={letExpire}
         cliVersions={board?.cliVersions} onUpdateCli={updateCommandLine}
+        defaults={board?.accountDefaults}
+        terminal={board?.apps.terminal}
+        onSaveDefault={(account, change) => setAccountDefault(account, change)}
+        onOpenSettings={(account) => openSettings('accounts', account)}
+        onOpenAccountSettings={(account) => openAccountSettings(account).catch((e: unknown) => setToast(String(e)))}
         onOpenUrl={(url) => openUrl(url).catch((e: unknown) => setToast(String(e)))}
         onReorder={(accounts) =>
           orderAccounts(accounts).catch((e: unknown) => {

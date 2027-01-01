@@ -879,6 +879,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
         cli_versions: Vec::new(),
         sign_ins: Vec::new(),
         mcp: Vec::new(),
+        account_defaults: Vec::new(),
         sides: Default::default(),
         starting: Default::default(),
         terminals: Default::default(),

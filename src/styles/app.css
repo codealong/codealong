@@ -25,6 +25,7 @@
 @import '../App.css';
 @import '../ui/Inspector.css';
 @import '../ui/StatusBar.css';
+@import '../ui/AccountDefaults.css';
 @import '../ui/LoadTag.css';
 @import '../ui/MachineChip.css';
 @import '../ui/Toasts.css';

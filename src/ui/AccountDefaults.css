@@ -1,0 +1,329 @@
+/* Editable per-account defaults in the bottom status bar's hover card (`AccountDefaults.tsx`,
+   `StatusBar.tsx`) and mirrored rows/fields in Settings › Accounts (`AccountsSection.tsx`). */
+
+/* The defaults sit after whatever the account has to say (privacy, resets, an update), so they
+   and the foot stay the same distance over the chip whatever is above them. */
+.ca-defaults {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 2px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ca-defaults-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  height: 14px;
+}
+.ca-defaults-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font: var(--type-caption);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ca-defaults-status.is-saved {
+  color: var(--ink-2);
+  animation: ca-defaults-in var(--dur-base) ease-out;
+}
+.ca-defaults-status.is-saved > .ca-icon {
+  color: var(--pr-open);
+}
+.ca-defaults-status.is-error {
+  color: var(--alert);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-defaults-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-defaults-status .ca-linkbtn {
+  margin-left: var(--space-1);
+  font: var(--type-caption-strong);
+  color: var(--ink-2);
+}
+.ca-defaults-status .ca-linkbtn:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@keyframes ca-defaults-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.ca-defaults-label {
+  font: var(--type-meta);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ca-defaults-quiet {
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+
+/* Segmented controls inside the hover card fill their column cleanly. */
+.ca-defaults .ca-segctl {
+  display: flex;
+}
+.ca-defaults .ca-segctl button {
+  flex: 1 1 auto;
+  justify-content: center;
+  height: 22px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+.ca-defaults .ca-segctl button:not(.is-on):hover {
+  color: var(--ink);
+}
+.ca-defaults .ca-segctl button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  position: relative;
+}
+
+/* Mode segmented radio group: in compact mode (hover card), inactive modes show icons only and
+   the active one widens to show its label; in full mode (Settings), every option shows both. */
+.ca-modeseg {
+  justify-self: start;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+.ca-modeseg button {
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.ca-modeseg.is-compact {
+  justify-self: stretch;
+  flex-wrap: nowrap;
+}
+.ca-modeseg.is-compact button {
+  flex: none;
+  width: 26px;
+  padding: 0;
+  gap: 5px;
+  color: var(--ink-3);
+}
+.ca-modeseg.is-compact button.is-on {
+  flex: 1;
+  width: auto;
+  padding: 0 6px;
+  color: var(--ink);
+}
+.ca-modeseg.is-compact button.is-on .ca-icon {
+  color: var(--ink-2);
+}
+.ca-modeseg-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-modeseg button.is-skips:not(.is-on):hover {
+  color: var(--alert);
+}
+.ca-modeseg button.is-skips.is-on {
+  background: var(--alert-tint);
+  color: var(--alert);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alert-solid) 45%, transparent);
+}
+.ca-modeseg button.is-skips.is-on .ca-icon {
+  color: var(--alert);
+}
+
+/* Mode description previewed on hover, plus read-only secondary mode (Cursor desktop app). */
+.ca-defaults-mode {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.ca-defaults-row-top {
+  align-self: start;
+  padding-top: 5px;
+}
+.ca-defaults-said {
+  min-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-defaults-said strong {
+  margin-right: 5px;
+  font: var(--type-caption-strong);
+  color: var(--ink);
+}
+.ca-defaults-said.is-skips,
+.ca-defaults-said.is-skips strong {
+  color: var(--alert);
+}
+.ca-defaults-elsewhere {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font: var(--type-caption);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ca-defaults-elsewhere .ca-icon {
+  color: var(--ink-3);
+}
+.ca-defaults-elsewhere b {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: var(--type-caption-strong);
+  color: var(--ink-2);
+}
+.ca-defaults-elsewhere b.is-skips,
+.ca-defaults-elsewhere b.is-skips .ca-icon {
+  color: var(--alert);
+}
+
+/* Default model picker button inside the hover card. */
+.ca-defaults-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 7px 0 9px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-defaults-model > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-defaults-model > .ca-icon {
+  color: var(--ink-3);
+  transition: transform var(--dur-fast) ease-out;
+}
+.ca-defaults-model:hover {
+  border-color: var(--line-strong);
+}
+.ca-defaults-model[aria-expanded='true'] {
+  border-color: var(--ink);
+}
+.ca-defaults-model[aria-expanded='true'] > .ca-icon {
+  transform: rotate(180deg);
+}
+.ca-defaults-model:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* Portal model dropdown over the hover card, capped in height with smooth scrolling. Compound
+   selector beats `.ca-picker`'s `position: absolute; z-index: var(--z-picker)` imported later. */
+.ca-picker.ca-defaults-menu {
+  position: fixed;
+  width: auto;
+  overflow-y: auto;
+  z-index: var(--z-popover);
+}
+.ca-defaults-menu .ca-picker-opt {
+  min-height: 28px;
+  font: var(--type-meta);
+}
+.ca-defaults-menu .ca-picker-opt:hover {
+  background: var(--surface-selected);
+}
+.ca-defaults-menu .ca-picker-opt.is-chosen .ca-picker-title {
+  font: var(--type-heading-xs);
+}
+.ca-defaults-menu .ca-picker-detail {
+  font: var(--type-caption);
+}
+
+/* Inline effort steps inside the hover card: fixed step width so segments don't shift on hover. */
+.ca-defaults .ca-effort {
+  gap: 6px;
+  height: 24px;
+}
+.ca-defaults .ca-effort-own {
+  margin-left: -1px;
+}
+.ca-defaults .ca-effort-said {
+  flex: none;
+}
+.ca-defaults .ca-effort-steps {
+  flex: none;
+}
+.ca-defaults .ca-effort-step {
+  flex: none;
+  width: 21px;
+}
+.ca-defaults .ca-effort.is-long .ca-effort-step {
+  width: 15px;
+}
+.ca-effort-from {
+  flex: none;
+  margin-left: auto;
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-effort-from.is-own {
+  color: var(--ink-2);
+}
+
+/* Card footer with Usage timestamp / CLI version on left and quick Settings links on right. */
+.ca-defaults-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  white-space: nowrap;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font: var(--type-caption);
+  color: var(--ink-3);
+}
+.ca-defaults-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-defaults-links {
+  display: inline-flex;
+  flex: none;
+  gap: 10px;
+}
+.ca-defaults-foot .ca-linkbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: var(--type-caption-strong);
+  color: var(--ink-2);
+}
+.ca-defaults-foot .ca-linkbtn:hover {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ca-defaults-status.is-saved {
+    animation: none;
+  }
+  .ca-defaults-model > .ca-icon {
+    transition: none;
+  }
+}
