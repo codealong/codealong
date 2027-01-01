@@ -1159,6 +1159,10 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([offered().some((o) => o.startsWith('- ')), highlighted()]).toEqual([false, 'app / main']);
     await key('Cmd+B');
     expect([offered().slice(0, 4), highlighted(), document.activeElement === document.querySelector('.ca-picker-filter')]).toEqual([['app / main', '- main', '- New worktree', '- spare'], 'main', true]);
+    // So is main, picked over the spare that new work would go in.
+    act(() => menuOption('app / main').click());
+    expect(chipSays('Repo')).toBe('app');
+    await key('Cmd+B');
     expect([await key('Cmd+B'), menu()]).toEqual([[true, []], null]);
     // A new worktree of another repo, in one go, and that repo by itself is its main checkout again.
     await key('Cmd+T');

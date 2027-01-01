@@ -120,10 +120,10 @@
     })
     .then(function () {
       chip().click();
-      return until(function () { return !!named(lane.repo); }, 5000, lane.repo + ' in the menu');
+      return until(function () { return !!quickBox.line(lane.repo); }, 5000, lane.repo + ' in the menu');
     })
     .then(function () {
-      named(lane.repo).click();
+      quickBox.line(lane.repo).click();
       return wait(2500);
     })
     .then(function () {
