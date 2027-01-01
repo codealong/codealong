@@ -65,6 +65,7 @@ mod pointer;
 mod quick;
 mod screens;
 mod sentfiles;
+mod startup;
 mod updates;
 mod view;
 mod waiting;
@@ -475,8 +476,10 @@ pub fn run() {
     // Before Tauri builds NSApplication and its WKWebViews, keep macOS overlay scrollbars on
     // when System Settings is on Automatic so a connected wheel mouse doesn't add 17px tracks.
     os::windows::prefer_overlay_scrollbars();
+    // What the main window's page asks while `setup` runs waits for the end of it (startup.rs).
+    let startup = startup::Startup::default();
     tauri::Builder::default()
-        .setup(move |app| {
+        .setup(startup.setup(move |app| {
             crate::os::system::no_app_nap();
             // Set before the page loads, so a window never opens in the wrong theme.
             let theme = config::theme();
@@ -690,7 +693,7 @@ pub fn run() {
             held::watch(app.handle());
             watch_main_thread(app.handle().clone());
             Ok(())
-        })
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| {
             // Only the keys held to talk do anything as they come up (dictation.rs).
@@ -721,7 +724,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("codealong-page", |_, request, responder| filepage::serve(request, responder))
         // A window's command is the app's own when it's one of these, and the server's when it's
         // one of its calls (calls.rs), which `forward` hands it.
-        .invoke_handler({
+        .invoke_handler(startup.commands({
             // Given where its type is known: Tauri's handler is a closure that can't say it itself.
             fn handler(f: impl Fn(tauri::ipc::Invoke) -> bool) -> impl Fn(tauri::ipc::Invoke) -> bool {
                 f
@@ -738,7 +741,7 @@ pub fn run() {
                 }
                 local(invoke)
             }
-        })
+        }))
         .build(tauri::generate_context!())
         .expect("error while running Codealong")
         .run(|app, event| {
