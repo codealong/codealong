@@ -112,7 +112,7 @@
       return wait(100);
     })
     .then(function () {
-      var row = all('.ca-picker-opt').filter(function (o) { var t = o.querySelector('.ca-picker-title').textContent; return t === found.main.repo || t === found.main.project + ' · ' + found.main.repo; })[0];
+      var row = all('.ca-picker-opt').filter(function (o) { var t = o.querySelector('.ca-picker-title').textContent; return t === found.main.repo; })[0];
       if (!row) throw new Error('no row for ' + found.main.repo + ' in the repo menu');
       row.click();
       return until(function () { return !filter(); }, 3000, 'the menu closed');

@@ -219,8 +219,9 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(does('Cmd+L', { picker: 'agent' })).toEqual(['arrows step the effort', 'toggle agent menu']);
     expect(does('Cmd+L', { picker: 'agent', stepsPlace: true })).toEqual(['arrows step the effort']);
     expect(does('Cmd+O', { picker: 'agent', stepsPlace: true })).toEqual(['arrows step the place', 'toggle agent menu']);
-    // From another menu, ⌘O goes to the agent's.
+    // From another menu, ⌘O goes to the agent's, and ⌘P to the projects'.
     expect(does('Cmd+O', { picker: 'repo' })).toEqual(['arrows step the place', 'toggle agent menu']);
+    expect(does('Cmd+P', { picker: 'repo' })).toEqual(['arrows step the effort', 'toggle project menu']);
   });
 
   it('leaves a menu’s key alone where it has nothing to pick: no repo, no other machine, one place to run in', () => {

@@ -4267,7 +4267,7 @@ suggestions are in. The box's menus open over the list, the panel growing to hol
 but for one the list has moved under a pointer that stayed put in the last half second (as
 suggestions and what was said come in): that one is selected by the click, and a second click does it. The
 project it lists is at the head of the list, whatever it lists: a click there (or ⌘P) opens the
-project menu, as the foot of the repo menu does in that menu's place, which narrows everything to one project or to General chat,
+project menu, which narrows everything to one project or to General chat,
 and the × beside it (⌥⌘0) goes back to all of them. Beside the project, *Everything* (⌘S) keeps the list to one
 type of thing: sessions, bots, PRs, todos, schedules, dashboards or boards, those there are any of,
 with how many. With nothing typed it's then all there is of the type that isn't over (sessions and bots
@@ -4285,7 +4285,7 @@ it in the waiting window while that lists the machine's sessions (connected, wit
 in_bar` on), else shows it in Codealong too. Send to lists this machine's sessions only.
 ⌥⌘' (`[shortcuts] chat`) opens the same
 panel on General chat (below), so what you type starts a chat of its own, in a folder of its own
-among Codealong's chats, rather than in a worktree; it finds sessions as ⌥⌘/ does, and the picker
+among Codealong's chats, rather than in a worktree; it finds sessions as ⌥⌘/ does, and the repo menu
 (⌘T) still goes to a repo. It's on General chat for that open alone: the next opens on the project
 you were on. Pressed with the panel up on a project, it goes to General chat, its project menu closed if it was open, and pressed there it puts the panel away. With voice on, ⌥⌘= (`[shortcuts] listen`) opens it set
 to listen to a meeting instead (*Voice*, Listen now). The shortcuts are yours to change in
@@ -4515,27 +4515,33 @@ app thread.
 
 ### New session
 
-At the foot of the panel's box, pick the repo (⌘T) and the worktree in it (⌘B). A session starts
+At the foot of the panel's box, one chip says where a session starts, and its menu picks the repo (⌘T)
+and the worktree in it (⌘B). On a repo's main checkout the chip says the repo alone, and anywhere else
+the worktree after it (`northwind-app / spare`, `northwind-app / new worktree`). A session starts
 at whatever's selected in Codealong: a worktree, a session's, a PR's, or for a PR with none here
 its repo's main checkout; with nothing selected, the repo of a pinned worktree, else the latest as
 the panel opened, which stays put while it's up wherever your agents go to work.
-Picking another project (⌘P) moves it to that project's first repo, as its repo menu lists them,
-unless where it starts is in that project too (All projects has every repo), so the repo menu
-lists the new project's repos first; Improve Codealong goes with it. The repo menu lists each repo once (by its project's picture, and after its name where it lists several), ones with
-a pinned worktree first, with where a session would start in it under its name, and the other projects' repos a row away
-(*3 more, in your other projects*) or by typing; one of those picked takes the panel to its project, for this open alone. A worktree's name or branch typed there, where it names no repo,
-lists the worktrees it names, in any project. A repo picked starts where new work goes in it: its main checkout
+Picking another project (⌘P) moves it to that project's first repo, as the menu lists them,
+unless where it starts is in that project too (All projects has every repo), so the menu
+lists the new project's repos first; Improve Codealong goes with it. The menu lists each repo once, by
+its project's picture (and its project at the end of the line, where there are several), ones with
+a pinned worktree first, and the other projects' repos a row away
+(*3 more, in your other projects*) or by typing; one of those picked takes the panel to its project, for
+this open alone. A worktree's name or branch typed there finds it in any project (`northwind-app /
+checkout`), and so does *new* a new worktree, with a repo's name before it for another repo's. General
+chat and Another folder… stay in sight under the list. A repo picked starts where new work goes in it: its main checkout
 when that holds no work, else a reusable worktree ready for new work, else the main checkout
 anyway; never another worktree with work under way. Where the account and place move a session
 into a worktree of its own before it changes anything, it starts in the main checkout whatever
 work is under way there, as it joins none of it: Claude Code's background jobs do (Background on
 a Claude Code account), unless `worktree.bgIsolation` is `none` in the account's or the repo's
 settings. The repo picked follows the place: pick another and where it starts in the repo changes
-with it. The worktree menu lists that repo's
-worktrees: the main checkout (*main*) first, then *New worktree* (where the account or Codealong
-makes one, below), the reusable ones ready for new work and the ones you pinned; the reusable ones with
-work under way and the rest, each kept for the one piece of work it was made for, fold away
-under *N more*, which opens on a click or ⏎ and while what you type matches one of them. Then
+with it. A repo's worktrees are folded inside it: →, or the arrow at the end of its line, opens them and
+← closes them. ⌘B opens the menu with the worktrees of the repo it starts in listed, as they are
+anyway where it starts in another than main. They're the main checkout (*main*) first, then *New worktree* (where the
+account or Codealong makes one, below), the reusable ones ready for new work and the ones you pinned; the
+reusable ones with work under way and the rest, each kept for the one piece of work it was made for, are
+behind *N more*, which opens on a click or ⏎. Then
 pick the account and model in one menu (⌘L; *The agent menu*, below), and where it runs, a row under
 the effort (⌘O opens the same menu where there's more than one place to run; the chip says the
 place after the account and model when it isn't the account's own, its tooltip whichever it is, and each place says what it is on hover). Each account has a place its sessions start in, its `start` in config.toml (Settings
@@ -4683,7 +4689,7 @@ a worktree's or session's right-click menu, Start session on a todo*
 there's a session, with the cursor in its box. The box is the reply box the session will have, in its
 place, so sending moves nothing: the account, model and effort, the microphone and ↑ are at the right
 of its foot, as a session's are, and at the left, after the + that attaches files, where a session has
-its mode and its place, is where it starts (the repo, the worktree and the machine), then incognito. Its menus are the quick panel's,
+its mode and its place, is where it starts (the repo with the worktree in it, and the machine), then incognito. Its menus are the quick panel's,
 with the same keys while the cursor is in it (⌘T, ⌘B, ⌘D, ⌘L, ⌘O and ⌘P): it starts in the worktree
 selected, or the one you asked for, on the account you clicked, or for the todo, and you change any of
 it there. Where it runs is in the account's menu, and said beside the account when that isn't its own
@@ -5100,7 +5106,7 @@ it would have. Folded, a file let go on the chip opens the panel again with the 
 
 #### Chats
 
-**General chat**, first in the repo picker, starts a chat for a question that belongs to none of
+**General chat**, under the repos in the repo menu, starts a chat for a question that belongs to none of
 your repos, as the speech bubble at the title bar's right end and ⌥⌘' do: the session gets a folder of its own under `~/Library/Application
 Support/Codealong/chats` (trusted once for Claude Code, for all of them, and each one for Codex and
 `agy`, which trust a folder only by itself), and no new worktree. The
@@ -5117,8 +5123,8 @@ The quick panel's project picker (⌘P) has **General chat** too, after All proj
 the panel lists your chats (Codealong's, and the Claude app's and the Codex app's, which keep
 theirs in folders of their own too) where a project's sessions would be, with what they wait on
 you for counted beside it in the menu and the chat shortcut (⌥⌘') beside that, as ⌥⌘0 is beside
-All projects and ⌥⌘1 to ⌥⌘9 beside the projects, and the repo picker is on General chat, with every
-project's repos under it, one of which picked goes to its project.
+All projects and ⌥⌘1 to ⌥⌘9 beside the projects, and the repo menu is on General chat, with every
+project's repos over it, one of which picked goes to its project.
 Jev isn't asked where a prompt goes, as there's no worktree to weigh, so ⏎ on what you type starts
 the chat (Send to still sends it to a session). A search still finds sessions in every project,
 after the chats. Picked in the menu, the panel stays on General chat until another project is
@@ -5127,8 +5133,8 @@ project you're on.
 
 #### A folder that isn't listed
 
-The worktree picker takes a folder's path too, for a new project or a folder Codealong doesn't list:
-type one from `~/` or `/`, or pick **Another folder…**, after General chat, which puts the folder
+The repo menu takes a folder's path too, for a new project or a folder Codealong doesn't list:
+type one from `~/` or `/`, or pick **Another folder…**, beside General chat, which puts the folder
 most of your repos are in into the filter to type a name after. The folders in it whose names
 start with what's typed are listed to go on from (a click or ⏎ puts one in the filter), ahead of
 making a folder of a name only half typed. The folder itself is offered as a project of its own,

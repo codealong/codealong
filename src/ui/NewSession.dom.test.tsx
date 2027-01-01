@@ -193,7 +193,7 @@ describe('New session’s box as a reply box', () => {
     await show({ agent: 'northwind|opus', effort: 'high', place: 'codealong' });
     const foot = q('.ca-newsess .ca-composer > .ca-composer-field > .ca-composer-footrow')!;
     const said = (s: string) => Array.from(foot.querySelectorAll(`${s} [data-picker-trigger]`), (c) => c.textContent);
-    expect([said('.ca-composer-who'), said('.ca-composer-buttons')]).toEqual([['app', 'main', 'This machine'], ['northwindOpus · high']]);
+    expect([said('.ca-composer-who'), said('.ca-composer-buttons')]).toEqual([['app', 'This machine'], ['northwindOpus · high']]);
     const send = foot.querySelector<HTMLButtonElement>('.ca-composer-buttons > .ca-composer-send:last-child')!;
     expect([send.getAttribute('aria-label'), send.disabled]).toEqual(['Start', true]);
     await write(PROMPT);

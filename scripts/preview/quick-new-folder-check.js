@@ -48,8 +48,7 @@
       var o = named('Another folder…');
       var titles = options().map(function (x) { return x.querySelector('.ca-picker-title').textContent; });
       check('the menu offers another folder', !!o, titles.slice(0, 3).join(' | '));
-      check('after General chat, ahead of the repos', titles.indexOf('Another folder…') === (titles[0] === 'General chat' ? 1 : 0), titles.slice(0, 3).join(' | '));
-      check('the filter says it takes a path', /folder’s path/.test(filter().placeholder), filter().placeholder);
+      check('in sight under the repos, and says it takes a path', !!o.closest('.ca-picker-apart') && /type its path/.test(o.title), o.title);
       o.click();
       return wait(100);
     })

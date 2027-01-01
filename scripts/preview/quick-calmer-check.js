@@ -46,7 +46,7 @@
   var note = function () { return q('.ca-quick-calmer'); };
   var chip = function (title) { return all('.ca-quick-bar .ca-quick-chip').filter(function (c) { return (c.title || '').indexOf(title) >= 0; })[0]; };
   var machine = function () { var c = chip('Machine'); return c ? c.textContent.trim() : ''; };
-  var repo = function () { var c = chip('Repo'); return c ? c.textContent.trim() : ''; };
+  var repo = quickBox.repo;
   var press = function (k, mods) { key(input(), Object.assign({ key: k }, mods)); };
   // ⇧⌘D, Ctrl+Shift+D on Linux (PREVIEW_PLATFORM=linux).
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);

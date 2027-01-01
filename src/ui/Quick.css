@@ -281,13 +281,6 @@ html.is-quick body {
   font: var(--type-code-sm);
   color: var(--ink-3);
 }
-/* The repo menu's foot is its whole width, with the way back to all projects at its end. */
-.ca-picker-foot > .ca-picker-foot-row:has(.ca-quick-foot-all) {
-  flex: 1;
-}
-.ca-quick-foot-all {
-  margin-left: auto;
-}
 /* Whether searches list archived sessions, at the end of Sessions' heading: a box of the usual
    kind, in the heading's quieter type. */
 .ca-quick-glabel .ca-quick-archived {
@@ -676,6 +669,29 @@ html.is-quick body {
 /* A name too long for the longest line is cut only where it leaves no room for the rest. */
 .ca-quick-pick.is-named .ca-quick-chip > span {
   max-width: 260px;
+}
+/* A repo and the worktree in it, as one place (pickerOptions.tsx `RepoAt`): the worktree after a
+   slash, lighter, each name cut in its own share of the room. */
+.ca-quick-pick.is-named .ca-quick-chip > span:has(> .ca-quick-at) {
+  max-width: 400px;
+}
+.ca-quick-at {
+  display: flex;
+  min-width: 0;
+}
+.ca-quick-at > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-quick-at > i {
+  flex: none;
+  margin: 0 var(--space-1);
+  color: var(--ink-3);
+  font-style: normal;
+}
+.ca-quick-chip .ca-quick-at > :not(:first-child) {
+  font: var(--type-meta);
 }
 /* Where it runs, after the account and model, when that isn't the account's own place. */
 .ca-quick-chip-place {

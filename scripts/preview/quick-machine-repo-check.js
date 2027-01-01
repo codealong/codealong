@@ -37,7 +37,7 @@
   var thumbs = function () { return all('.ca-quick-attached .ca-imgthumb'); };
   var chip = function (title) { return all('.ca-quick-bar .ca-quick-chip').filter(function (c) { return (c.title || '').indexOf(title) >= 0; })[0]; };
   var machine = function () { var c = chip('Machine'); return c ? c.textContent.trim() : ''; };
-  var repo = function () { var c = chip('Repo'); return c ? c.textContent.trim() : ''; };
+  var repo = quickBox.repo;
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);
   var toMachine = async function (named) {
     key(input(), { key: 'd', code: 'KeyD', metaKey: !linux, ctrlKey: linux });

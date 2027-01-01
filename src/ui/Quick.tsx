@@ -18,8 +18,8 @@
 // starts. What Jev suggests never changes which. ⏎ on a session or a PR shows it in Codealong,
 // with its conversation or its details, and ⌥⏎ opens it where it lives (a PR on GitHub); ⌥⏎ on a
 // todo shows it in Codealong. ⌘1 to ⌘9 do a row, ⌘P picks the project and ⌥⌘1 to ⌥⌘9 switch
-// to one (⌥⌘0 to all of them), ⌘D picks the Mac (with others linked), ⌘T the repo, ⌘B the
-// worktree in it (a new one, one ready for new work, the main checkout, or one with work), ⌘L
+// to one (⌥⌘0 to all of them), ⌘D picks the Mac (with others linked), ⌘T the repo, and ⌘B the
+// worktree in it, in the same menu (a new one, one ready for new work, the main checkout, or one with work), ⌘L
 // the agent, whose menu has the effort under its models (← → there), and ⌘O where it opens
 // (with more than one place), ↑ in the empty input brings back the last draft and earlier
 // prompts, and Escape closes. (⌘M is the Window menu's Minimize, which may take the key before
@@ -822,7 +822,6 @@ export function Quick() {
   const showChoice = !startPicks.appName && opensNothing(placeNow) ? { on: showOn, onFlip: flipShow } : null;
   const shortcut = shortcutLabel(listen ? board?.listenShortcut : improve ? board?.improveShortcut : asChat ? board?.chatShortcut : board?.quickShortcut);
 
-  const projectsMenu = <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />;
   const page = (
     <div
       ref={root}
@@ -868,7 +867,6 @@ export function Quick() {
             <QuickBar
               look="panel"
               {...box.bar}
-              projectMenu={projectsMenu}
               pickProject={pickProject}
               listen={listen}
               picker={picker}
@@ -953,7 +951,7 @@ export function Quick() {
               )}
             </div>
           </div>
-          {picker === 'project' && projectsMenu}
+          {picker === 'project' && <ProjectMenu projects={projects} counts={counts} chatShortcut={board?.chatShortcut} current={current} onPick={pickProject} onClose={closePicker} />}
           {picker === 'type' && <TypesMenu howMany={howMany} now={type} onPick={pickType} onClose={closePicker} />}
           {listen && <ListenRow problem={listenProblem} title={listenRow.title} why={listenProblem ?? [macSays(hearing?.status, listenAsk), listenRow.why, attached.length > 0 && 'Files attached aren’t passed on.'].filter(Boolean).join(' ')} onClick={listenToIt} />}
         </div>

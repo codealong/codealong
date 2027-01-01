@@ -337,7 +337,7 @@
   window.newSession = {
     panel: function () { return q('.ca-newsess'); },
     chip: function (key) { return all('.ca-newsess .ca-composer-footrow [data-picker-trigger]').filter(function (c) { return c.title.indexOf(key) >= 0; })[0]; },
-    startsIn: function (path) { var c = window.newSession.chip('Worktree (⌘B)'); return !!c && c.title.split('\n')[0] === path.replace(/^\/Users\/[^/]+/, '~'); },
+    startsIn: function (path) { var c = window.newSession.chip('Worktree (⌘B)'); return !!c && c.title.split('\n')[1] === path.replace(/^\/Users\/[^/]+/, '~'); },
     agent: function () { var c = window.newSession.chip('(⌘L)'); return c ? q('span', c).textContent : ''; },
     close: function () { q('.ca-newsess [aria-label="Close"]').click(); },
   };
@@ -351,6 +351,10 @@
       var at = q('.ca-quick-scope .ca-quick-project');
       return at ? at.textContent : '';
     },
+    // Its chip for where a session starts: the repo, and the worktree in it, `main` where it says none.
+    at: function () { return all('.ca-quick-chip').filter(function (b) { return /(^|\n)Repo \(/.test(b.title); })[0]; },
+    repo: function () { var c = window.quickBox.at(); return c ? q('span', c).textContent.split(' / ')[0] : null; },
+    tree: function () { var c = window.quickBox.at(); return c && /Worktree \(/.test(c.title) ? q('span', c).textContent.split(' / ')[1] || 'main' : null; },
     place: function () { var c = q('.ca-quick-agent .ca-quick-chip'); var m = c && /, in (.+)\n/.exec(c.title); return m ? m[1] : ''; },
   };
 })();

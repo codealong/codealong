@@ -239,6 +239,16 @@ async function write(text: string, caret = text.length): Promise<void> {
   await settle();
 }
 
+/** Types `text` into the filter of the menu that's open. */
+async function typeInMenu(text: string): Promise<void> {
+  const el = document.querySelector<HTMLInputElement>('.ca-picker-filter')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+}
+
 /** Lets `ms` go by, for what waits on typing to pause. */
 const pause = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
@@ -249,7 +259,7 @@ async function key(chord: string): Promise<[boolean, string[]]> {
   return [taken, did()];
 }
 
-const MENUS = { type: 'Type', project: 'Project', device: 'Machine', repo: 'Repo, a worktree by name, or a folder’s path', worktree: 'Worktree or branch', agent: 'Account or model' };
+const MENUS = { type: 'Type', project: 'Project', device: 'Machine', repo: 'Repo or worktree', worktree: 'Repo or worktree', agent: 'Account or model' };
 
 describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in it, as %s presses them', (platform) => {
   it('lists what waits on you and a todo ready to start, the first selected and the keyboard in the box', async () => {
@@ -632,11 +642,13 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
       await key('Cmd+B');
       act(() => menuOption('New worktree').click());
       await pickAtlas();
-      expect([underBox(), chipSays('Worktree')], chosen).toEqual(['Choose an existing local worktree for Atlas Desktop.', 'New worktree']);
+      expect([underBox(), chipSays('Repo')], chosen).toEqual(['Choose an existing local worktree for Atlas Desktop.', 'app / new worktree']);
       expect(await key('Cmd+Enter'), chosen).toEqual([true, []]);
       expect([box().value, destination()]).toEqual([PROMPT, 'Atlas Desktop']);
+      // An app works in the folder it's given, so the repo's one checkout is all there is to pick.
       await key('Cmd+B');
-      act(() => menuOption('main').click());
+      expect(menuOption('New worktree'), chosen).toBeUndefined();
+      act(() => menuOption('app').click());
       engine.answer('start_in_app', null);
       expect(await key('Cmd+Enter'), chosen).toEqual([true, [HIDE, atlasStart()]]);
     }
@@ -972,7 +984,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([await key('Cmd+T'), how(), menu()]).toEqual([[true, []], [], MENUS.repo]);
   });
 
-  it('says the project it lists at the head of the list, which changes it and goes back to all of them, as the repo menu’s foot does', async () => {
+  it('says the project it lists at the head of the list, which changes it and goes back to all of them', async () => {
     setPlatform(platform);
     await panel();
     const press = (selector: string) => act(() => document.querySelector<HTMLButtonElement>(selector)!.click());
@@ -984,18 +996,11 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect([project(), menu(), rows()]).toEqual(['Atlas', null, [CEDAR]]);
     press(all);
     expect([project(), rows()]).toEqual(['All projects', LISTED]);
+    // From the repo menu too, which is where a session starts and not what's listed.
     await key('Cmd+T');
-    // From there the projects open in the repo menu's place, as ⌘P does while it's open.
-    const inItsPlace = () => !!document.querySelector('.ca-quick-pick.is-named .ca-picker-filter');
-    press('.ca-picker-foot .ca-quick-chip');
-    expect([menu(), inItsPlace()]).toEqual([MENUS.project, true]);
-    expect([await key('Cmd+P'), menu()]).toEqual([[true, []], null]);
-    await key('Cmd+T');
-    expect([await key('Cmd+P'), menu(), inItsPlace()]).toEqual([[true, []], MENUS.project, true]);
+    expect([await key('Cmd+P'), menu(), document.querySelectorAll('.ca-picker').length]).toEqual([[true, []], MENUS.project, 1]);
     act(() => menuOption('Atlas').click());
-    await key('Cmd+T');
-    press('.ca-picker-foot .ca-linkbtn');
-    expect([project(), menu()]).toEqual(['All projects', null]);
+    expect([project(), menu()]).toEqual(['Atlas', null]);
     // It stays by a note that there's no skill of the project's by that name.
     await open({ project: 'Atlas' });
     await write('/zebra');
@@ -1128,6 +1133,54 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Cmd+1')).toEqual([true, shows({ kind: 'board', board: 'b-1', project: 'Northwind', layout: 'canvas' })]);
   });
 
+  it('picks the repo and the worktree in it from one menu, its chip saying the worktree only off main', async () => {
+    setPlatform(platform);
+    const on = board();
+    const app = { ...on.lanes[0], reuse: 'open' as const };
+    const tree = (name: string, reuse?: 'free') => fx.lane({ id: `/r/northwind/${name}`, project: app.project, repo: app.repo, repoSlug: app.repoSlug, callsign: name, branch: name, origin: 'other', reuse });
+    const account = fx.startAccount({ name: 'northwind', places: [{ place: 'terminal', label: 'Ghostty' }], chosen: 'terminal', worktree: true });
+    await panel({ board: { ...on, lanes: [app, tree('spare', 'free'), ...on.lanes.slice(1)] }, options: { ...OPTIONS, accounts: [account] } });
+    const offered = () => Array.from(document.querySelectorAll('.ca-picker-list .ca-picker-opt'), (el) => `${el.classList.contains('is-under') ? '- ' : ''}${el.querySelector('.ca-picker-title')!.textContent}`);
+    const highlighted = () => document.querySelector('.ca-picker-opt.is-on .ca-picker-title')?.textContent;
+    const specs = () => engine.sent('start_from_quick').map((a) => a.spec as { laneId: string; worktree: boolean });
+    engine.answer('start_from_quick', null);
+    // Work is under way on main, so it starts in the spare, which the chip says and the menu opens on.
+    expect(chipSays('Repo')).toBe('app / spare');
+    await key('Cmd+T');
+    expect([offered().slice(0, 4), highlighted()]).toEqual([['app', '- main', '- New worktree', '- spare'], 'spare']);
+    act(() => menuOption('main').click());
+    expect([chipSays('Repo'), chip('Repo')!.title.split('\n')[0]]).toEqual(['app', 'app, in Northwind']);
+    // On main the repo's worktrees are folded, and ⌘B lists them, from the menu that's up too.
+    await key('Cmd+T');
+    expect([offered().some((o) => o.startsWith('- ')), highlighted()]).toEqual([false, 'app']);
+    await key('Cmd+B');
+    expect([offered().slice(0, 4), highlighted(), document.activeElement === document.querySelector('.ca-picker-filter')]).toEqual([['app', '- main', '- New worktree', '- spare'], 'main', true]);
+    expect([await key('Cmd+B'), menu()]).toEqual([[true, []], null]);
+    // A new worktree of another repo, in one go, and that repo by itself is its main checkout again.
+    await key('Cmd+T');
+    await typeInMenu('site new');
+    await key('Enter');
+    expect([chipSays('Repo'), project()]).toEqual(['site / new worktree', 'All projects']);
+    await write(PROMPT);
+    await key('Cmd+Enter');
+    await open({}, { ...on, lanes: [app, ...on.lanes.slice(1)] });
+    await write(PROMPT);
+    await key('Cmd+T');
+    await typeInMenu('site');
+    await key('Enter');
+    expect(chipSays('Repo')).toBe('site');
+    await key('Cmd+Enter');
+    const site = on.lanes.find((l) => l.repo === 'site')!.id;
+    expect(specs()).toMatchObject([{ laneId: site, worktree: true }, { laneId: site, worktree: false }]);
+    // What was typed in the menu goes with it.
+    await key('Cmd+T');
+    await typeInMenu('zz');
+    expect(offered()).toEqual([]);
+    await key('Esc');
+    await key('Cmd+T');
+    expect(offered()).toContain('site');
+  });
+
   it('lists every project’s repos in the repo menu, on General chat too, and goes to the project of the one picked for this open alone', async () => {
     setPlatform(platform);
     await panel();
@@ -1135,15 +1188,15 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await key('Cmd+T');
     const offered = () => Array.from(document.querySelectorAll('.ca-picker-title'), (el) => el.textContent);
     // Atlas's own, then the way to the rest.
-    expect(offered().slice(-2)).toEqual(['site', '1 more, in your other projects']);
+    expect(offered().slice(0, 2)).toEqual(['site', '1 more, in your other projects']);
     act(() => menuOption('1 more, in your other projects').click());
-    act(() => menuOption('Northwind · app').click());
+    act(() => menuOption('app').click());
     expect([project(), chipSays('Repo'), menu()]).toEqual(['Northwind', 'app', null]);
     await open({ chat: true }, board());
     expect(project()).toBe('General chat');
     await key('Cmd+T');
-    expect(offered().slice(-2).sort()).toEqual(['Atlas · site', 'Northwind · app']);
-    act(() => menuOption('Atlas · site').click());
+    expect(offered().slice(0, 2).sort()).toEqual(['app', 'site']);
+    act(() => menuOption('site').click());
     expect([project(), chipSays('Repo')]).toEqual(['Atlas', 'site']);
     await open({}, board());
     expect(project()).toBe('All projects');

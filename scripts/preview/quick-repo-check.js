@@ -1,27 +1,27 @@
-// Checks where the quick panel starts a session: a repo, then a worktree in it (quick.ts
-// `repoChoices`, `repoWorktrees`, `startLaneIn`; Quick.tsx). ⌘T's menu lists General chat and
-// Another folder…, then each repo once and no worktree, until what's typed names no repo, when it
-// lists the worktrees it names, a pick of one starting there. A repo picked starts where new work
-// goes in it: a reusable worktree ready for it, else its main checkout. ⌘B's menu lists that
-// repo's worktrees, its main checkout first, then New worktree, the ones ready for new work and
-// the pinned ones, and the rest behind one row that says how many, which opens them under Work
-// under way and Other worktrees; New worktree, where the account makes one, and main each say so
-// on the chip and on Start's tooltip, and a start with New worktree goes from the main checkout.
+// Checks where the quick panel starts a session: a repo, and the worktree in it, from one menu
+// (RepoMenu.tsx; quick.ts `repoChoices`, `repoWorktrees`, `startLaneIn`). ⌘T lists each repo once,
+// a line each, with General chat and Another folder… in sight under them; what's typed finds the
+// worktrees it names too, a pick of one starting there. A repo picked starts where new work goes in
+// it: a reusable worktree ready for it, else its main checkout. ⌘B opens the same menu with that
+// repo's worktrees under it, its main checkout first, then New worktree, the ones ready for new work
+// and the pinned ones, and the rest behind one row that says how many, as → and the arrow on a
+// repo's line do; New worktree, where the account makes one, says so on the chip and on Start's
+// tooltip, and a start with it goes from the main checkout. On main the chip says the repo alone.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-repo-check.js
 // The board needs a repo with its main checkout and a worktree that isn't reusable.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };
-  var chipFor = function (keys) { return function () { return all('.ca-quick-chip').filter(function (b) { return b.title.indexOf(keys) >= 0; })[0]; }; };
-  var repoChip = chipFor('Repo (⌘T)');
-  var treeChip = chipFor('Worktree (⌘B)');
-  var said = function (chip) { var c = chip(); return c ? c.querySelector('span').textContent : null; };
+  var repoChip = quickBox.at;
+  var chipSays = function () { return q('span', repoChip()).textContent; };
   var filter = function () { return q('.ca-picker-filter'); };
   var options = function () { return all('.ca-picker-opt'); };
-  var titles = function () { return options().map(function (o) { return o.querySelector('.ca-picker-title').textContent; }); };
+  var title = function (o) { return o.querySelector('.ca-picker-title').textContent; };
+  var listed = function () { return all('.ca-picker-list .ca-picker-opt'); };
+  var titles = function () { return listed().map(title); };
+  var inside = function () { return all('.ca-picker-list .ca-picker-opt.is-under'); };
   var named = function (title) { return options().filter(function (o) { return o.querySelector('.ca-picker-title').textContent === title; })[0]; };
-  var more = function () { return options().filter(function (o) { return !!o.querySelector('.ca-picker-more'); })[0]; };
-  var heads = function () { return all('.ca-picker-head').map(function (h) { return h.textContent; }); };
+  var more = function () { return inside().filter(function (o) { return !!o.querySelector('.ca-picker-more'); })[0]; };
   var startTitle = function () { return quickBox.does().split(' · ')[0]; };
   var press = function (letter) { key(input(), { key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true }); };
   var closed = function () { return until(function () { return !filter(); }, 3000, 'the menu closed'); };
@@ -41,17 +41,15 @@
       repo = lanes.filter(function (l) { return l.origin === 'main' && of(l).some(function (w) { return w.origin !== 'main' && !w.reuse && pinned.indexOf(w.id) < 0; }); })[0];
       if (!repo) throw new Error('no repo on the board with its main checkout and a worktree kept for one piece of work');
       repo = { project: repo.project, repo: repo.repo, lanes: of(repo) };
-      check('no New worktree box under the panel', !q('.ca-quick-newtree'));
       press('t');
       return opened();
     })
     .then(function () {
-      var listed = titles();
-      check('General chat and Another folder… first', listed[0] === 'General chat' && listed[1] === 'Another folder…', listed.slice(0, 2).join(' | '));
-      var repos = listed.slice(2);
-      var once = repos.filter(function (t, i) { return repos.indexOf(t) === i; });
-      check('then each repo once', heads().every(function (h) { return h !== 'Worktrees'; }) && repos.length > 0 && once.length === repos.length, repos.length + ' rows, ' + once.length + ' names');
-      check('no worktree but a repo’s main checkout is listed', !listed.some(function (t) { return /\(main checkout\)$/.test(t); }), listed.join(' | '));
+      check('General chat and Another folder… are in sight under the list', all('.ca-picker-apart .ca-picker-opt').map(title).join(' | ') === 'General chat | Another folder…', all('.ca-picker-apart .ca-picker-opt').map(title).join(' | '));
+      var repos = listed().filter(function (o) { return !o.classList.contains('is-under') && !o.querySelector('.ca-picker-more'); });
+      var keys = repos.map(function (o) { return title(o) + ' of ' + ((o.querySelector('.ca-picker-detail') || {}).textContent || ''); });
+      check('each repo is listed once', repos.length > 0 && keys.every(function (k, i) { return keys.indexOf(k) === i; }), keys.join(' | '));
+      check('on a line of its own', repos.every(function (o) { return o.getBoundingClientRect().height <= 32; }), repos.map(function (o) { return o.getBoundingClientRect().height; }).join(' '));
       // A worktree's name that names no repo.
       var buried = repo.lanes.filter(function (l) { return l.origin !== 'main' && !l.reuse && pinned.indexOf(l.id) < 0; });
       var hidden = buried.filter(function (l) { return !lanes.some(function (r) { return (r.repo + ' ' + r.project).toLowerCase().indexOf(l.callsign.toLowerCase()) >= 0; }); })[0];
@@ -61,11 +59,11 @@
       }
       type(filter(), hidden.callsign);
       return wait(100).then(function () {
-        check('a worktree’s name lists it under Worktrees', heads().indexOf('Worktrees') >= 0 && !!named(hidden.callsign), heads().join(' | ') + ': ' + titles().join(' | '));
+        check('a worktree’s name finds it, after its repo', title(options()[0]) === hidden.repo + ' / ' + hidden.callsign, titles().join(' | '));
         key(filter(), { key: 'Enter' });
         return closed();
       }).then(function () {
-        check('and ⏎ starts there', said(repoChip) === hidden.repo && said(treeChip) === hidden.callsign, said(repoChip) + ' / ' + said(treeChip));
+        check('and ⏎ starts there', chipSays() === hidden.repo + ' / ' + hidden.callsign, chipSays());
         return null;
       });
     })
@@ -78,29 +76,42 @@
       return wait(100);
     })
     .then(function () {
-      // Named after its project too, where the panel lists several.
-      var row = options().filter(function (o) { var t = o.querySelector('.ca-picker-title').textContent; return t === repo.repo || t === repo.project + ' · ' + repo.repo; })[0];
+      var row = named(repo.repo);
       check('the repo is a row of its own', !!row, titles().join(' | '));
       row.click();
       return closed();
     })
     .then(function () {
       var ready = repo.lanes.filter(function (l) { return l.origin !== 'main' && (l.reuse === 'free' || l.reuse === 'landed'); }).map(function (l) { return l.callsign; });
-      var at = said(treeChip);
-      check('a repo picked starts where new work goes in it', said(repoChip) === repo.repo && (at === 'main' || ready.indexOf(at) >= 0), said(repoChip) + ' / ' + at + ' (ready: ' + ready.join(', ') + ')');
+      var at = quickBox.tree();
+      check('a repo picked starts where new work goes in it', quickBox.repo() === repo.repo && (at === 'main' || ready.indexOf(at) >= 0), chipSays() + ' (ready: ' + ready.join(', ') + ')');
       press('b');
       return opened();
     })
     .then(function () {
-      var listed = titles();
-      check('⌘B lists the repo’s worktrees, main first, then New worktree', listed[0] === 'main' && listed[1] === 'New worktree', listed.join(' | '));
+      var trees = inside().map(title);
+      check('⌘B lists the repo’s worktrees under it, main first, then New worktree', trees[0] === 'main' && trees[1] === 'New worktree' && inside()[0].previousElementSibling === named(repo.repo), titles().join(' | '));
+      check('each under the repo’s name', Math.abs(q('.ca-picker-title', inside()[0]).getBoundingClientRect().left - q('.ca-picker-title', named(repo.repo)).getBoundingClientRect().left) < 1);
+      check('on the one picked', title(q('.ca-picker-opt.is-on')) === quickBox.tree(), title(q('.ca-picker-opt.is-on')));
       var front = repo.lanes.filter(function (l) { return l.origin === 'main' || l.reuse === 'free' || l.reuse === 'landed' || pinned.indexOf(l.id) >= 0; }).length;
       var rest = repo.lanes.length - front;
       var row = more();
-      check('the rest behind one row that says how many', !!row && row.textContent === rest + ' more' && listed.length === front + 2, (row && row.textContent) + ', ' + listed.length + ' rows, ' + front + ' in front');
-      row.click();
+      check('the rest behind one row that says how many', rest < 2 ? !row : !!row && title(row) === rest + ' more' && trees.length === front + 2, trees.join(' | ') + ', ' + front + ' in front of ' + rest);
+      if (row) row.click();
       return wait(100).then(function () {
-        check('which opens them under their headings', !more() && heads().every(function (h) { return h === 'Work under way' || h === 'Other worktrees'; }) && heads().length > 0, heads().join(' | '));
+        check('which lists them all', !more() && inside().length === repo.lanes.length + 1, inside().length + ' of ' + repo.lanes.length);
+        // ← goes out to the repo, then folds its worktrees, and its arrow opens them again.
+        key(filter(), { key: 'ArrowLeft' });
+        return wait(50);
+      }).then(function () {
+        key(filter(), { key: 'ArrowLeft' });
+        return wait(50);
+      }).then(function () {
+        check('← goes out to the repo and folds them', inside().length === 0 && title(q('.ca-picker-opt.is-on')) === repo.repo, titles().join(' | '));
+        q('.ca-picker-open', named(repo.repo)).click();
+        return wait(50);
+      }).then(function () {
+        check('the arrow on its line opens them, and picks nothing', inside().length > 1 && !!filter(), titles().join(' | '));
         var tree = named('New worktree');
         if (tree.disabled) {
           note('the account picked makes no worktree here (' + tree.title + '): New worktree not picked');
@@ -108,7 +119,7 @@
         }
         tree.click();
         return closed().then(function () {
-          check('New worktree says so on the chip', said(treeChip) === 'New worktree', said(treeChip));
+          check('New worktree says so on the chip', chipSays() === repo.repo + ' / new worktree', chipSays());
           check('and Start says so', startTitle() === 'Start in a new worktree of ' + repo.repo, startTitle());
           type(input(), 'Tidy the release notes');
           key(input(), { key: 'Enter', metaKey: true });
@@ -128,7 +139,7 @@
     })
     .then(function () {
       var callsign = repo.lanes.filter(function (l) { return l.origin === 'main'; })[0].callsign;
-      check('main says so on the chip', said(treeChip) === 'main', said(treeChip));
+      check('on main the chip says the repo alone', chipSays() === repo.repo, chipSays());
       check('and Start names the checkout', startTitle() === 'Start in ' + callsign + ' (main)', startTitle());
       done();
     })

@@ -7,7 +7,7 @@
 // other thing; ⇥ answers a session or reviews a PR in the waiting window, and finishes a skill's
 // name. ↑ in the empty box walks back through the draft and earlier prompts. ⌘1 to ⌘9 do a row; ⌘S
 // picks the type of thing the list shows, which Escape goes back from, and ⌘P the project, ⌥⌘1 to
-// ⌥⌘9 switching to one; ⌘D the machine, ⌘T the repo, ⌘B the worktree, ⌘L the agent and ⌘O where it
+// ⌥⌘9 switching to one; ⌘D the machine, ⌘T the repo, ⌘B the worktree in it, ⌘L the agent and ⌘O where it
 // runs; ⌘F is Send to and back, ⇧⌘A lists archived sessions in a search, ⇧⌘D takes a calmer
 // machine, and Escape, ⌘Q and ⌘H put the panel away.
 
@@ -26,9 +26,9 @@ import type { Attachment, Lane, ProjectSummary, Session } from './types';
 import { dialogUp } from './ui/focusTrap';
 import { projectForDigit } from './ui/ProjectSwitcher';
 
-/** The panel's menus, by what each picks. The projects' opens where it's asked for: at the head of the
- *  list, or in the repo menu's place, from its foot (`repo-project`). */
-export type PickerKind = 'type' | 'project' | 'repo-project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
+/** The panel's menus, by what each picks. The worktrees are the repo menu's, opened with those of the
+ *  repo a session starts in listed (`worktree`). */
+export type PickerKind = 'type' | 'project' | 'device' | 'repo' | 'worktree' | 'agent' | 'start';
 
 /** What the box's keys read and do, as the panel has it. */
 export interface QuickBoxKeys {
@@ -233,7 +233,7 @@ export function onMenuKey(k: string, { inSendTo, listen, repoNow, macs, places, 
   if (k !== 'p' && !startMenu) return false;
   // ⌘O opens the agent menu too, its ← → stepping where it runs, a row under its lines
   // (AgentMenu.tsx `AgentFoot`); with the menu up, ⌘O and ⌘L switch which row they step.
-  const kind = k === 'p' ? (picker === 'repo' || picker === 'repo-project' ? 'repo-project' : 'project') : k === 'd' ? 'device' : k === 't' ? 'repo' : k === 'b' ? 'worktree' : 'agent';
+  const kind = k === 'p' ? 'project' : k === 'd' ? 'device' : k === 't' ? 'repo' : k === 'b' ? 'worktree' : 'agent';
   const forPlace = k === 'o';
   if (kind === 'agent' && picker === 'agent' && forPlace !== stepsPlace) setStepsPlace(forPlace);
   else {

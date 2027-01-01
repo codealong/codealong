@@ -725,7 +725,7 @@ function worktreeForStart(picks: StartPicks, account: StartAccount | undefined, 
   return { makesWorktree: !!maker, codealongMakesWorktree: maker === 'codealong', inNewWorktree: !!maker && picks.newWorktree, isolatesIn: place?.isolatesIn ?? [] };
 }
 
-/** What the worktree menu's New worktree says of itself, on hover. */
+/** What the repo menu's New worktree says of itself, on hover. */
 export function newWorktreeTitle(makesWorktree: boolean, place: StartPlace | null, harness: Harness | null, byCodealong = false): string {
   const who = harness ? HARNESS_WORD[harness] : 'It';
   if (makesWorktree) {
@@ -734,14 +734,9 @@ export function newWorktreeTitle(makesWorktree: boolean, place: StartPlace | nul
   return place && placeMakesWorktree(place) ? `${who} can’t start in a new worktree from here.` : 'The app has its own worktree choice; pick it there before you send.';
 }
 
-/** What New worktree says under its name: who makes it from which checkout (`from`), or why it
- *  can't be made from here. */
-export function newWorktreeDetail(makesWorktree: boolean, place: StartPlace | null, harness: Harness | null, from: string, byCodealong = false): string {
-  const who = harness ? HARNESS_WORD[harness] : 'It';
-  if (makesWorktree) {
-    return `${byCodealong ? 'Codealong' : who} makes one from ${from}`;
-  }
-  return place && placeMakesWorktree(place) ? `${who} can’t make one` : 'The app has its own choice';
+/** Why New worktree can't be made from here, said beside it. */
+export function noWorktreeWhy(place: StartPlace | null, harness: Harness | null): string {
+  return place && placeMakesWorktree(place) ? `${harness ? HARNESS_WORD[harness] : 'It'} can’t make one` : 'The app has its own choice';
 }
 
 /** The effort one step along from `effort` (null is the account's own), among `efforts`, kept

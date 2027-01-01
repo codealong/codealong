@@ -692,7 +692,7 @@ export function pickInProject(laneId: string | null, shown: Lane | null, lanes: 
   return to === undefined ? laneId : to === null ? null : `${repoPrefix}${to}`;
 }
 
-/** A repo's worktrees as its worktree menu lists them. First the main checkout, the one you
+/** A repo's worktrees as the repo menu lists them inside it. First the main checkout, the one you
  *  know the repo by (asked 2026-11-13), then where else a new session starts on new work: a new
  *  worktree made from `from`, the reusable worktrees ready for it (free before landed), and the
  *  ones you pinned. Then, folded away, the ones a new session would join other work in: reusable

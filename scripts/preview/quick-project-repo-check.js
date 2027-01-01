@@ -9,9 +9,9 @@
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };
-  var repoChip = function () { return all('.ca-quick-chip').filter(function (b) { return b.title.indexOf('Repo (⌘T)') >= 0; })[0]; };
+  var repoChip = quickBox.at;
   var said = function (el) { return el ? el.textContent.trim() : null; };
-  var repoSaid = function () { var c = repoChip(); return c ? said(c.querySelector('span')) : null; };
+  var repoSaid = quickBox.repo;
   var filter = function () { return q('.ca-picker-filter'); };
   var options = function () { return all('.ca-picker-opt'); };
   var titles = function () { return options().map(function (o) { return said(o.querySelector('.ca-picker-title')); }); };
@@ -65,7 +65,7 @@
       return wait(100);
     })
     .then(function () {
-      var row = named(from.repo) || named(from.project + ' · ' + from.repo);
+      var row = named(from.repo);
       if (!row) throw new Error('no row for ' + from.repo + ': ' + titles().join(' | '));
       row.click();
       return closed();
@@ -81,7 +81,7 @@
       return opened();
     })
     .then(function () {
-      var repos = titles().filter(function (t) { return t !== 'General chat' && t !== 'Another folder…' && !/in your other projects$/.test(t); });
+      var repos = all('.ca-picker-list .ca-picker-opt:not(.is-under) .ca-picker-title').map(said).filter(function (t) { return !/in your other projects$/.test(t); });
       check('⌘T lists ' + to + '’s repos, the others’ folded away', repos.length > 0 && repos.every(function (t) { return reposOf[to].indexOf(t) >= 0; }), repos.join(' | '));
       press('t');
       return closed();
@@ -116,7 +116,7 @@
       return wait(100);
     })
     .then(function () {
-      var row = named(left.repo) || named(left.project + ' · ' + left.repo);
+      var row = named(left.repo);
       if (!row) throw new Error('no row for ' + left.repo + ': ' + titles().join(' | '));
       row.click();
       return closed();

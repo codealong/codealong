@@ -121,8 +121,8 @@
   font: var(--type-meta);
   color: var(--ink-3);
 }
-/* An agent menu: an account's models a line each, what's said beside a name at the line's end, so
-   the names read down one edge and a dozen show at once. */
+/* An option a line, in the repo menu (RepoMenu.tsx) and an agent menu, an account's models: what's
+   said beside a name is at the line's end, so the names read down one edge and a dozen show at once. */
 .ca-picker.is-agents {
   width: 480px;
   max-height: 460px;
@@ -132,19 +132,51 @@
   /* Clear of the heading that stays over it. */
   scroll-margin-top: 30px;
 }
-.ca-picker.is-agents .ca-picker-label {
+.ca-picker:is(.is-agents, .is-lines) .ca-picker-label {
   flex-direction: row;
   align-items: baseline;
   gap: var(--space-3);
 }
-.ca-picker.is-agents .ca-picker-title {
+.ca-picker:is(.is-agents, .is-lines) .ca-picker-title {
   flex: 0 1 auto;
 }
-.ca-picker.is-agents .ca-picker-detail {
+.ca-picker:is(.is-agents, .is-lines) .ca-picker-detail {
   flex: 0 1000 auto;
   min-width: 40px;
   margin-left: auto;
   text-align: right;
+}
+.ca-picker.is-lines .ca-picker-detail {
+  font: var(--type-meta);
+}
+/* What's inside an option, under it: quieter, each name under its own. Its arrow, which opens it,
+   shows while it's highlighted or open, and every line keeps its room. */
+.ca-picker-opt.is-under {
+  min-height: 28px;
+  padding-left: 30px;
+}
+.ca-picker-opt.is-under:not(.is-chosen, :disabled) {
+  color: var(--ink-2);
+}
+.ca-picker-opt.is-under + .ca-picker-opt:not(.is-under) {
+  margin-top: var(--space-1);
+}
+.ca-picker-open {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -4px -2px -2px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-3);
+}
+.ca-picker-opt:not(.is-on, [aria-expanded='true']) > .ca-picker-open {
+  visibility: hidden;
+}
+.ca-picker-open:not(:empty):hover {
+  background: var(--neutral-tint);
+  color: var(--ink);
 }
 /* The account stays over its models while they scroll under it. */
 .ca-picker.is-agents .ca-picker-head {
@@ -162,6 +194,20 @@
   gap: var(--space-2);
   padding: 8px 12px;
   border-top: 1px solid var(--line);
+}
+/* Options that stay in sight under the list, side by side (`PickerSection.apart`), their names
+   alone. */
+.ca-picker-apart {
+  gap: var(--space-1);
+  padding: 4px;
+}
+.ca-picker-apart > .ca-picker-opt {
+  width: auto;
+  min-width: 0;
+  color: var(--ink-2);
+}
+.ca-picker-apart :is(.ca-picker-detail, .ca-picker-open) {
+  display: none;
 }
 .ca-picker-foot-label {
   font: var(--type-meta);
