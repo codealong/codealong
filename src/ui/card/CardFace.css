@@ -115,26 +115,13 @@
   color: var(--ink-3);
 }
 .ca-cv-shelve {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 18px;
   height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--ink-3);
   opacity: 0;
-  cursor: pointer;
 }
 .ca-cv-card:hover .ca-cv-shelve,
 .ca-cv-shelve:focus-visible {
   opacity: 1;
-}
-.ca-cv-shelve:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 .ca-cv-summary {
   flex: none;

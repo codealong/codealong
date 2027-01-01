@@ -253,22 +253,14 @@
   height: 28px;
   min-width: 28px;
   padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink-2);
   font: var(--type-meta-strong);
-  cursor: pointer;
 }
 .ca-cv-tool.is-wide {
   padding: 0 9px 0 7px;
 }
-.ca-cv-tool:hover,
-.ca-cv-zoom:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-cv-tool.is-on {
+.ca-cv-tool.is-on,
+.ca-cv-tool.is-on:hover:not(:disabled) {
   background: var(--fill-strong);
   color: var(--on-fill-strong);
 }

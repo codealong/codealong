@@ -86,7 +86,7 @@ function HeadButton({ action: a, words = false, className }: { action: Pick<Stri
   const title = keys && !a.title.includes(keysSaid(keys)) ? `${a.title} (${keysSaid(keys)})` : a.title;
   const run = a.run ?? (a.menu && drop(a.menu));
   return (
-    <button type="button" className={cx('ca-hotkey', words ? 'is-pill' : 'is-act', className)} title={title} disabled={!run} onClick={(e) => run?.(e.currentTarget)}>
+    <button type="button" className={cx('ca-quiet', 'ca-hotkey', words ? 'is-pill' : 'is-act', className)} title={title} disabled={!run} onClick={(e) => run?.(e.currentTarget)}>
       {a.headIcon && (words ? <Icon name={a.headIcon} size={15} stroke={2} /> : <HeadIcon name={a.headIcon} />)}
       <span className={words ? undefined : 'ca-sr'}>{a.hint ? `${a.label} · ${a.hint}` : a.label}</span>
       {keys && <kbd>{keysSaid(keys)}</kbd>}
@@ -100,7 +100,7 @@ function HeadSplit({ action: a, menu }: { action: StripAction; menu: MenuSpec })
   return (
     <span className="ca-hotkey-split is-act">
       <HeadButton action={a} className="is-split-main" />
-      <button type="button" className="ca-hotkey is-split-more" title={more} aria-label={more} aria-haspopup="menu" onClick={(e) => drop(menu)(e.currentTarget)}>
+      <button type="button" className="ca-quiet ca-hotkey is-split-more" title={more} aria-label={more} aria-haspopup="menu" onClick={(e) => drop(menu)(e.currentTarget)}>
         <Icon name="chevron-down" size={10} stroke={2.25} />
       </button>
     </span>
@@ -143,7 +143,7 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
           </span>
         )}
         {onMenu && (
-          <button type="button" className="ca-hotkey is-act is-more" aria-label="More" aria-haspopup="menu" title={menuTitle} onClick={(e) => onMenu(below(e.currentTarget))}>
+          <button type="button" className="ca-quiet ca-hotkey is-act is-more" aria-label="More" aria-haspopup="menu" title={menuTitle} onClick={(e) => onMenu(below(e.currentTarget))}>
             <HeadIcon name="dots" />
           </button>
         )}
@@ -151,14 +151,14 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
           <HeadAction key={a.label} action={a} />
         ))}
         {past && (
-          <button type="button" className="ca-hotkey is-act is-back" title={past.title} disabled={!past.run} onClick={past.run}>
+          <button type="button" className="ca-quiet ca-hotkey is-act is-back" title={past.title} disabled={!past.run} onClick={past.run}>
             <HeadIcon name="chevron-left" />
             <span className="ca-sr">Back</span>
             <kbd>{keysSaid(past.keys)}</kbd>
           </button>
         )}
         {next && (
-          <button type="button" className="ca-hotkey is-act is-next" title={next.title} disabled={!next.run} onClick={next.run}>
+          <button type="button" className="ca-quiet ca-hotkey is-act is-next" title={next.title} disabled={!next.run} onClick={next.run}>
             <span>
               Next
               {!!next.left && <b>{next.left}</b>}
@@ -167,7 +167,7 @@ export function PanelHead({ mark, name, under, onMenu, menuTitle = 'More', actio
           </button>
         )}
         {onClose && (
-          <button type="button" className="ca-hotkey is-act" aria-label="Close" title={closeTitle} onClick={onClose}>
+          <button type="button" className="ca-quiet ca-hotkey is-act" aria-label="Close" title={closeTitle} onClick={onClose}>
             <HeadIcon name="x" />
           </button>
         )}

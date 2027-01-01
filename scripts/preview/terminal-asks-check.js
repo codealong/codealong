@@ -76,7 +76,7 @@
       return until(function () { return drawer() && drawer().classList.contains('is-open'); }, 3000);
     })
     .then(function () {
-      var fold = document.querySelector('.ca-sessinsp .ca-termdrawer-act[aria-label="Fold the terminals"]');
+      var fold = document.querySelector('.ca-sessinsp [aria-label="Fold the terminals"]');
       if (fold) fold.click();
       return until(function () { return drawer() && !drawer().classList.contains('is-open'); }, 3000);
     })
@@ -111,7 +111,7 @@
       check('the keyboard stays in the box, though the terminal had it before', document.activeElement === document.querySelector('.ca-sessinsp textarea'), document.activeElement && document.activeElement.className);
       if (window.__terminal_screenshot) return;
       // Folded while it goes on asking the same, it stays folded.
-      document.querySelector('.ca-sessinsp .ca-termdrawer-act[aria-label="Fold the terminals"]').click();
+      document.querySelector('.ca-sessinsp [aria-label="Fold the terminals"]').click();
       return window.__pushSides()
         .then(function () { return wait(300); })
         .then(function () {

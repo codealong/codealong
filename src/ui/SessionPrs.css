@@ -72,23 +72,13 @@
 /* Opens it on GitHub: in the age's place while the row is pointed at. */
 .ca-prscard-open {
   position: absolute;
-  top: 3px;
-  right: var(--space-1);
-  display: inline-flex;
-  padding: 4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--ink-2);
+  top: 2px;
+  right: 3px;
   opacity: 0;
-  cursor: pointer;
 }
 .ca-prscard-row:hover .ca-prscard-open,
 .ca-prscard-open:focus-visible {
   opacity: 1;
-}
-.ca-prscard-open:hover {
-  background: var(--surface-selected);
 }
 .ca-prscard-row:hover:has(.ca-prscard-open) .ca-prscard-age {
   visibility: hidden;

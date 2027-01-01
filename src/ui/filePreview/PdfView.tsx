@@ -409,7 +409,7 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
       >
         <span className="ca-fileview-zoom">
           <Button variant="ghost" size="sm" icon="zoom-out" aria-label="Zoom out" title={keysIn('Zoom out (⌘-scroll or pinch)')} disabled={times <= ZOOM_STEPS[0] + 0.001} onClick={() => setZoom(stepZoom(times, -1))} />
-          <button type="button" className="ca-fileview-zoompct" title={zoom === 'fit' ? 'Fitted to width; click for 100%' : 'Fit to width'} onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}>
+          <button type="button" className="ca-quiet ca-fileview-zoompct" title={zoom === 'fit' ? 'Fitted to width; click for 100%' : 'Fit to width'} onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}>
             {zoom === 'fit' ? 'Fit' : `${Math.round(zoom * 100)}%`}
           </button>
           <Button variant="ghost" size="sm" icon="zoom-in" aria-label="Zoom in" title={keysIn('Zoom in (⌘-scroll or pinch)')} disabled={times >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001} onClick={() => setZoom(stepZoom(times, 1))} />

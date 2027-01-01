@@ -29,21 +29,20 @@
   padding: 0 10px;
   box-sizing: border-box;
   border-radius: var(--radius-pill);
+  font: var(--type-meta-strong);
+}
+.ca-load.is-bar:not(.is-quiet) {
   background: var(--alert-tint);
   color: var(--alert);
-  font: var(--type-meta-strong);
 }
 /* Otherwise a gauge alone, amber while the machine is busy or its disk getting full. */
 .ca-load.is-bar.is-quiet {
   width: 22px;
   padding: 0;
   justify-content: center;
-  background: none;
-  color: var(--ink-3);
 }
-.ca-load.is-bar.is-quiet:hover {
-  background: var(--neutral-tint);
-  color: var(--ink-2);
+.ca-load.is-quiet {
+  color: var(--ink-3);
 }
 .ca-load.is-bar.is-quiet.is-busy {
   color: var(--attn);

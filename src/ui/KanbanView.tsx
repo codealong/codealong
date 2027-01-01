@@ -20,7 +20,7 @@ import { bySession } from '../lanes';
 import { CardFace } from './card/CardFace';
 import { SessionLine } from './card/CardPopover';
 import type { CardData } from './card/data';
-import { cx, Icon, Row } from './primitives';
+import { cx, Icon, IconButton, Row } from './primitives';
 import { TodoGlyph } from './TodoBits';
 import { useRowDrag } from './useRowDrag';
 import { cmd } from '../platform';
@@ -154,9 +154,7 @@ export function KanbanView(props: KanbanViewProps) {
           <Column key={col.id} column={col} props={props} drag={drag} target={target} onFold={columnFolds(col) ? () => onFold(col) : undefined} todos={todos} />
         ),
       )}
-      <button type="button" className="ca-kb-add" title="Add a column" aria-label="Add a column" onClick={props.onAddColumn}>
-        <Icon name="plus" size={14} />
-      </button>
+      <IconButton className="ca-kb-add" icon="plus" label="Add a column" onClick={props.onAddColumn} />
       {drag.ghost}
     </div>
   );

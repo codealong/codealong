@@ -123,7 +123,7 @@ function Dots({ n }: { n: number }) {
 function Lights({ works, shownKey, mark, onList }: { works: BarItem[]; shownKey: string | null; mark: (row: NotchRow) => MarkProps; onList: LineActs['works'] }) {
   if (!lightsOf(works.length).alone) {
     return (
-      <button type="button" className={cx('ca-line-close', works.some((i) => i.key === shownKey) && 'is-shown')} title={`${works.length} working:\n${titles(works)}`} onClick={(e) => onList(works, e)} onContextMenu={(e) => onList(works, e)}>
+      <button type="button" className={cx('ca-quiet', 'ca-line-close', works.some((i) => i.key === shownKey) && 'is-shown')} title={`${works.length} working:\n${titles(works)}`} onClick={(e) => onList(works, e)} onContextMenu={(e) => onList(works, e)}>
         <Dots n={works.length} />
       </button>
     );

@@ -3,7 +3,7 @@
 
 import type { DeviceView, Lane, Session } from '../types';
 import type { useStartPicks } from '../useStartChoice';
-import { Chip, cx, Icon } from './primitives';
+import { Chip, cx, Icon, IconButton } from './primitives';
 
 /** What an incognito session is kept from, and what isn't promised: the engine's incognito.rs has
  *  the rule. */
@@ -45,20 +45,19 @@ export function incognitoFor(picks: Picks, device: DeviceView | null, listen: bo
 export function IncognitoToggle({ on, onFlip, refocus, size }: { on: boolean; onFlip: () => void; refocus: () => void; size: number }) {
   return (
     <div className="ca-quick-pick">
-      <button
-        type="button"
+      <IconButton
         className="ca-quick-tool ca-quick-incognito"
+        icon="spy"
+        iconSize={size}
+        label="Incognito"
         aria-pressed={on}
-        aria-label="Incognito"
         title={`${INCOGNITO_WORDS}\nClick to ${on ? 'start it as any other' : 'start it incognito'}`}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           onFlip();
           refocus();
         }}
-      >
-        <Icon name="spy" size={size} />
-      </button>
+      />
     </div>
   );
 }

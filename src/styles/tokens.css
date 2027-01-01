@@ -34,6 +34,7 @@
   --glass-ink-3: rgba(0, 0, 0, 0.66);
   --notch: #000000;
   --surface-hover: #f6f7f5;
+  --control-hover: rgba(20, 24, 23, 0.08);
   --surface-selected: #e2e6e1;
   --nav-hover: #e2e6e1;
   --nav-selected: #ffffff;
@@ -231,6 +232,7 @@
     --glass-ink-3: rgba(255, 255, 255, 0.66);
     --notch: #000000;
     --surface-hover: #1a1d1f;
+    --control-hover: rgba(255, 255, 255, 0.065);
     --surface-selected: #262b2d;
     --nav-hover: #1a1d1f;
     --nav-selected: #262b2d;
@@ -361,6 +363,7 @@
   --glass-ink-3: rgba(255, 255, 255, 0.66);
   --notch: #000000;
   --surface-hover: #1a1d1f;
+  --control-hover: rgba(255, 255, 255, 0.065);
   --surface-selected: #262b2d;
   --nav-hover: #1a1d1f;
   --nav-selected: #262b2d;

@@ -297,21 +297,8 @@ body.is-resizing .ca-lane.ca-grouphead {
   color: var(--ink-3);
 }
 .ca-grouphead-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 24px;
   height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-grouphead-toggle:hover {
-  color: var(--ink-2);
-  background: var(--surface-hover);
 }
 .ca-grouphead-toggle:focus-visible {
   outline: 2px solid var(--focus);

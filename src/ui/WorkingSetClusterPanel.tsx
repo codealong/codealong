@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { ago, duration } from '../format';
 import type { WorkingCluster, WorkingNode } from '../canvas/workingSet';
-import { cx, Icon, PrChip, Rich, SessionEmblem, SessionGlyph } from './primitives';
+import { cx, Icon, IconButton, PrChip, Rich, SessionEmblem, SessionGlyph } from './primitives';
 
 interface WorkingSetClusterPanelProps {
   cluster: WorkingCluster;
@@ -72,9 +72,7 @@ export function WorkingSetClusterPanel({
             <Icon name="pencil" size={12} />
           </button>
         )}
-        <button type="button" className="ca-ws-panel-close" title="Close overview" aria-label="Close overview" onClick={onClose}>
-          <Icon name="x" size={14} />
-        </button>
+        <IconButton className="ca-ws-panel-close" icon="x" label="Close overview" onClick={onClose} />
       </div>
 
       <div className="ca-ws-panel-stats">
@@ -111,15 +109,7 @@ export function WorkingSetClusterPanel({
                 <span className="ca-ws-panel-age">
                   {s.status === 'working' && s.statusSince ? duration(s.statusSince, now) : ago(s.lastActivity, now)}
                 </span>
-                <button
-                  type="button"
-                  className="ca-ws-shelve-btn"
-                  title="Shelve from working set"
-                  aria-label={`Shelve ${s.title}`}
-                  onClick={() => onShelve(node.id)}
-                >
-                  <Icon name="x" size={12} />
-                </button>
+                <IconButton className="ca-ws-shelve-btn" icon="x" iconSize={12} label={`Shelve ${s.title}`} title="Shelve from working set" onClick={() => onShelve(node.id)} />
               </div>
               <button
                 type="button"

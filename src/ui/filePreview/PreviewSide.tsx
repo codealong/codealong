@@ -6,7 +6,7 @@ import type { FilesFrom } from '../../api';
 import { holdsCount, iconOf, namedId, sizeWords, spotId, type FileRow } from '../../filePreview';
 import { absolute } from '../../format';
 import type { FileBundle } from '../../types';
-import { cx, Icon } from '../primitives';
+import { cx, Icon, IconButton } from '../primitives';
 import { MidCut, Thumb } from './FileBits';
 
 /** When it presented them: the time today, the day before that. */
@@ -57,9 +57,7 @@ function SideRow({ from, row, on, open, asked, onShow, onToggle }: { from: Files
   return (
     <div className={cx('ca-fileview-row', on && 'is-on', entry.kind === 'gone' && 'is-gone')} data-depth={Math.min(depth, 4)}>
       {folder && (
-        <button type="button" className="ca-fileview-twist" aria-expanded={open} aria-label={open ? `Close ${entry.name}` : `Open ${entry.name}`} onClick={onToggle}>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
-        </button>
+        <IconButton className="ca-fileview-twist" icon={open ? 'chevron-down' : 'chevron-right'} iconSize={12} label={open ? `Close ${entry.name}` : `Open ${entry.name}`} aria-expanded={open} onClick={onToggle} />
       )}
       <button type="button" className="ca-fileview-pick" aria-current={on || undefined} title={entry.shown} onClick={onShow}>
         {folder ? <Icon name={entry.protected && !asked ? 'lock' : iconOf(entry)} size={14} /> : <Thumb from={from} at={at} entry={entry} asked={asked} className="ca-fileview-lead" />}

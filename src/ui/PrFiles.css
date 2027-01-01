@@ -73,21 +73,9 @@
   flex: none;
 }
 .ca-prfiles-clear {
-  flex: none;
-  display: grid;
-  place-items: center;
   width: 16px;
   height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--ink-3);
   cursor: default;
-}
-.ca-prfiles-clear:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 
 /* The files whose changes mention what's typed, after the ones whose paths hold it. */
@@ -161,26 +149,6 @@
 .ca-prfile.is-active .ca-prfile-acts,
 .ca-prfile-acts:focus-within {
   opacity: 1;
-}
-.ca-prfile-act {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-prfile-act:hover {
-  background: var(--surface-selected);
-  color: var(--ink);
-}
-.ca-prfile-act:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 /* A file GitHub shows no diff of: the ways to see it, in the line that says so. */
 .ca-prfile-nodiff {

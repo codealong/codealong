@@ -83,7 +83,7 @@
   cursor: pointer;
 }
 .ca-toast-action:hover {
-  background: var(--surface-hover);
+  background: var(--control-hover);
 }
 .ca-toast-action:focus-visible {
   outline: none;

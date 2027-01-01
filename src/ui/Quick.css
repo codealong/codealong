@@ -47,7 +47,6 @@ html.is-quick body {
   font: var(--type-meta);
   color: var(--ink-2);
 }
-.ca-quick-chip:focus-visible,
 .ca-quick-start:focus-visible,
 .ca-quick-startmore:focus-visible {
   outline: none;
@@ -81,32 +80,16 @@ html.is-quick body {
 /* A tool in the box's foot, its icon alone: incognito, and the microphone while voice is on, which
    talks into the box (dictation.rs), its bars how loud while it hears. */
 .ca-quick-tool {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
   width: 26px;
   height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-quick-tool:hover {
-  background: var(--neutral-tint);
-  color: var(--ink);
-}
-.ca-quick-tool:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 .ca-quick-incognito[aria-pressed='true'],
 .ca-quick-incognito[aria-pressed='true']:hover {
   background: var(--seg-selected);
   color: var(--ink);
 }
-.ca-quick-mic.is-on {
+.ca-quick-mic.is-on,
+.ca-quick-mic.is-on:hover:not(:disabled) {
   background: var(--alert-tint);
 }
 /* What's attached is over the words, as in a session's box. */
@@ -137,16 +120,9 @@ html.is-quick body {
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: inherit;
   font: var(--type-body);
   text-align: left;
-  cursor: pointer;
-}
-.ca-quick-fold-open:hover {
-  background: var(--surface-hover);
 }
 .ca-quick-fold-open > .ca-icon {
   flex: none;
@@ -626,7 +602,7 @@ html.is-quick body {
 }
 /* The + that attaches files, its icon in line with the words above. */
 .ca-quick-bar > .ca-composer-attach {
-  margin: 0 -2px 0 0;
+  margin: 0 -4px 0 -2px;
 }
 .ca-quick-pick {
   position: relative;
@@ -641,13 +617,9 @@ html.is-quick body {
   height: 26px;
   padding: 0 6px;
   box-sizing: border-box;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink);
   font: var(--type-meta-strong);
   white-space: nowrap;
-  cursor: pointer;
 }
 .ca-quick-chip > span {
   overflow: hidden;
@@ -662,13 +634,8 @@ html.is-quick body {
   font: var(--type-meta);
   color: var(--ink-3);
 }
-.ca-quick-chip:hover,
-.ca-quick-chip[aria-expanded='true'] {
-  background: var(--neutral-tint);
-}
 .ca-quick-chip:disabled {
   color: var(--ink-3);
-  cursor: default;
 }
 /* A name too long for the longest line is cut only where it leaves no room for the rest. */
 .ca-quick-pick.is-named .ca-quick-chip > span {

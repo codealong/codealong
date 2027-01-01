@@ -24,7 +24,7 @@ import { BoxChip } from './ModelMenu';
 import { ProjectIcon } from './ProjectSaid';
 import { Picker, type PickerSection } from './Picker';
 import { HERE, REPO, RepoAt, machineMenu, projectMenu, treeAt, typesMenu } from './pickerOptions';
-import { cx, Icon } from './primitives';
+import { cx, Icon, IconButton } from './primitives';
 import { RepoMenu } from './RepoMenu';
 import { agentMenuSections, placeIcon } from './StartControls';
 
@@ -163,7 +163,7 @@ function useOneLine(look: FootLook, words: string): RefObject<HTMLDivElement | n
 function ProjectButton({ current, icons, open = false, onPick }: { current: string; icons: ReadonlyMap<string, IconSource>; open?: boolean; onPick: () => void }) {
   const icon = current === ALL_PROJECTS ? <Icon name="stack" size={14} /> : current === CHATS ? <Icon name="message-circle" size={14} /> : <ProjectIcon src={icons.get(current)} size={14} fallback />;
   return (
-    <button type="button" className="ca-quick-chip ca-quick-project" data-picker-trigger title={keysIn(`${current === ALL_PROJECTS ? 'Lists what’s in every project' : `Lists only what’s in ${projectLabel(current)}`}\nProject (⌘P)`)} aria-haspopup="dialog" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
+    <button type="button" className="ca-quiet ca-quick-chip ca-quick-project" data-picker-trigger title={keysIn(`${current === ALL_PROJECTS ? 'Lists what’s in every project' : `Lists only what’s in ${projectLabel(current)}`}\nProject (⌘P)`)} aria-haspopup="dialog" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
       {icon}
       <span>{projectLabel(current)}</span>
     </button>
@@ -188,16 +188,14 @@ export function ListScope({ current, icons, open, onPick, onAll, types = null }:
   return (
     <div className="ca-quick-scope">
       {types && (
-        <button type="button" className="ca-quick-chip ca-quick-types" data-picker-trigger title={keysIn(`${type ? `Lists only ${typeWord(type.id)}` : 'Lists everything'}\nType (⌘S)`)} aria-haspopup="dialog" aria-expanded={types.open} onMouseDown={(e) => e.preventDefault()} onClick={types.onPick}>
+        <button type="button" className="ca-quiet ca-quick-chip ca-quick-types" data-picker-trigger title={keysIn(`${type ? `Lists only ${typeWord(type.id)}` : 'Lists everything'}\nType (⌘S)`)} aria-haspopup="dialog" aria-expanded={types.open} onMouseDown={(e) => e.preventDefault()} onClick={types.onPick}>
           {type && <Icon name={type.icon} size={14} />}
           <span>{type?.label ?? EVERYTHING}</span>
         </button>
       )}
       <ProjectButton current={current} icons={icons} open={open} onPick={onPick} />
       {wider && (
-        <button type="button" className="ca-quick-tool ca-quick-scope-all" aria-label={wider.label} title={keysIn(`${wider.label} (${wider.keys})`)} onMouseDown={(e) => e.preventDefault()} onClick={wider.go}>
-          <Icon name="x" size={13} />
-        </button>
+        <IconButton className="ca-quick-tool ca-quick-scope-all" icon="x" iconSize={13} label={wider.label} title={keysIn(`${wider.label} (${wider.keys})`)} onMouseDown={(e) => e.preventDefault()} onClick={wider.go} />
       )}
     </div>
   );
@@ -253,7 +251,7 @@ function FootChip({ look, agent = false, named = false, open, title, icon, label
   }
   return (
     <div className={cx('ca-quick-pick', named && 'is-named', agent && 'ca-quick-agent')} hidden={hidden}>
-      <button type="button" data-picker-trigger className={cx('ca-quick-chip', quiet && 'is-quiet')} title={keysIn(title)} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={onClick}>
+      <button type="button" data-picker-trigger className={cx('ca-quiet', 'ca-quick-chip', quiet && 'is-quiet')} title={keysIn(title)} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={onClick}>
         {icon}
         <span>{label}</span>
         {more}

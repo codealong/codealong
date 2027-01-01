@@ -342,19 +342,14 @@
   transform: scale(1.6);
 }
 .ca-line-close {
-  appearance: none;
   display: inline-flex;
   align-items: center;
   height: 22px;
-  margin: 0;
   padding: 0 3px 0 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
   cursor: default;
 }
-.ca-line-close:is(:hover, .is-shown) {
-  background: var(--surface-hover);
+.ca-line-close.is-shown {
+  background: var(--control-hover);
 }
 .ca-line-dots {
   display: inline-grid;

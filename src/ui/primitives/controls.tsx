@@ -27,6 +27,27 @@ export function Button({ variant = 'secondary', size = 'md', icon, kbd, children
   );
 }
 
+interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** What it does, said by a screen reader, and on hover where there's no `title` that says more. */
+  label: string;
+  icon?: string;
+  iconSize?: number;
+  stroke?: number;
+  /** In place of its icon, something else drawn as small: how loud it is while it listens. */
+  children?: ReactNode;
+}
+
+/** A button that's an icon alone, with nothing behind it until it's pointed at (controls.css
+ *  `.ca-quiet`). `className` gives it its size and place. One with a border or a fill of its own is
+ *  a `Button`. */
+export function IconButton({ label, icon, iconSize = 14, stroke, children, title = label, className, ...rest }: IconButtonProps) {
+  return (
+    <button type="button" aria-label={label} title={title} {...rest} className={cx('ca-quiet is-icon', className)}>
+      {children ?? (icon && <Icon name={icon} size={iconSize} stroke={stroke} />)}
+    </button>
+  );
+}
+
 /** A checkbox as Codealong draws it, the same in WebKit and Chrome: the real one stays for the
  *  keyboard and screen readers, unseen, and a drawn box shows its state (controls.css
  *  `.ca-checkbox`). It's the box alone; what it's for goes beside it, in the label it's in. */

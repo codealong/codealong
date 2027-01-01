@@ -13,7 +13,7 @@ import { prRefOf } from '../prLinks';
 import { prStand, staleWords, worstFirst } from '../prStatus';
 import type { Pr, PrItem } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
-import { BoardPrs, cx, Icon, PR_WORD } from './primitives';
+import { BoardPrs, cx, Icon, IconButton, PR_WORD } from './primitives';
 import { usePrCard } from './PrLink';
 
 /** The PRs other Macs of yours say their sessions worked on (boardLists.ts `prSessionsOf`). */
@@ -185,9 +185,7 @@ function PrLine({ pr, now, card, acts }: { pr: RowPr; now: number; card: HoverCa
         <span className="ca-prscard-age">{ago(pr.mergedAt ?? pr.closedAt ?? pr.updatedAt, now)}</span>
       </button>
       {acts.onOpen && (
-        <button type="button" className="ca-prscard-open" aria-label="Open on GitHub" title="Open it on GitHub" onClick={() => act(acts.onOpen)}>
-          <Icon name="arrow-up-right" size={12} />
-        </button>
+        <IconButton className="ca-prscard-open" icon="arrow-up-right" iconSize={12} label="Open on GitHub" title="Open it on GitHub" onClick={() => act(acts.onOpen)} />
       )}
     </div>
   );

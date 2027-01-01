@@ -57,14 +57,22 @@
   background: transparent;
   box-shadow: none;
 }
+/* Circles, the ones at its ends as round as it is there. */
 .is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn.is-icon {
-  width: 28px;
+  width: 24px;
+  margin: 0 2px;
+}
+.is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn.is-icon:first-child {
+  margin-left: 0;
+}
+.is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn.is-icon:last-child {
+  margin-right: 0;
 }
 .is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn:not(.is-icon) {
   padding: 0 9px;
 }
 .is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn:hover:not(:disabled) {
-  background: var(--glass-hover);
+  background: var(--control-hover);
 }
 .is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn:active:not(:disabled) {
   background: var(--glass-selected);
@@ -150,7 +158,7 @@
 }
 .is-glass .ca-win-bar-end > .ca-segctl button:hover:not(.is-on):not(:disabled),
 .is-glass .ca-side .ca-segctl button:hover:not(.is-on):not(:disabled) {
-  background: var(--glass-hover);
+  background: var(--control-hover);
   color: var(--ink);
 }
 .is-glass .ca-win-bar-end > .ca-segctl button.is-on {
@@ -162,20 +170,12 @@
   box-shadow: var(--shadow-glass-seg);
 }
 
-/* ── 5. Quiet / flat chrome buttons: plain translucent tint on hover ─────────────────────────── */
+/* ── 5. Quiet / flat chrome buttons: round, as the platters beside them are ──────────────────── */
 .is-glass .ca-win-bar .ca-sidetoggle,
 .is-glass .ca-win-bar .ca-histnav button,
 .is-glass .ca-win-bar .ca-projswitch-btn,
 .is-glass .ca-side-foot .ca-btn--ghost {
   border-radius: var(--radius-pill);
-}
-.is-glass .ca-win-bar .ca-sidetoggle:hover,
-.is-glass .ca-win-bar .ca-histnav button:not([aria-disabled='true']):hover,
-.is-glass .ca-win-bar .ca-projswitch-btn:hover,
-.is-glass .ca-win-bar .ca-projswitch-btn[aria-expanded='true'],
-.is-glass .ca-side-foot .ca-btn--ghost:hover,
-.is-glass .ca-statusbar-end .ca-load.is-bar.is-quiet:hover {
-  background: var(--glass-hover);
 }
 .is-glass .ca-win-bar .ca-sidetoggle:active,
 .is-glass .ca-win-bar .ca-histnav button:not([aria-disabled='true']):active,
@@ -261,7 +261,7 @@
 }
 .is-glass .ca-side .ca-side-chip:hover {
   border-color: var(--glass-line-strong);
-  background: var(--glass-hover);
+  background: var(--control-hover);
 }
 .is-glass .ca-side .ca-side-chip.is-on {
   border-color: color-mix(in srgb, var(--ink) 45%, transparent);

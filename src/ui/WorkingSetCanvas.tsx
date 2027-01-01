@@ -52,7 +52,7 @@ import {
 } from '../canvas/workingSet';
 import { edgeLabelScale } from '../canvas/workingSetLayout';
 import { CardFace } from './card/CardFace';
-import { cx, Icon } from './primitives';
+import { cx, Icon, IconButton } from './primitives';
 import { WorkingSetClusterPanel } from './WorkingSetClusterPanel';
 import { WorkingSetEdgeLabels, type LabelledEdge } from './WorkingSetEdgeLabels';
 import { EMPTY_MAP, mapToPrefs, nodeMenuSpec, PREFS_BY_PROJECT, prefsToMap, pullInMenuSpec } from './workingSetMenus';
@@ -1080,7 +1080,7 @@ export function WorkingSetCanvas({
       <div className="ca-ws-toolbar" role="toolbar" aria-label="Working set tools" onDoubleClick={(e) => e.stopPropagation()}>
         <button
           type="button"
-          className="ca-ws-tool is-wide"
+          className="ca-quiet ca-ws-tool is-wide"
           title="Pull shelved or quiet sessions onto the working set"
           onClick={openPullInMenu}
         >
@@ -1094,7 +1094,7 @@ export function WorkingSetCanvas({
         </button>
         <button
           type="button"
-          className="ca-ws-tool is-wide"
+          className="ca-quiet ca-ws-tool is-wide"
           disabled={pinnedCount === 0}
           title="Clear pinned positions and re-settle the force layout"
           onClick={() => {
@@ -1116,15 +1116,11 @@ export function WorkingSetCanvas({
           </span>
         )}
         <span className="ca-ws-sep" />
-        <button type="button" className="ca-ws-tool" title="Zoom out (−)" aria-label="Zoom out" onClick={() => zoomBy(0.83)}>
-          <Icon name="zoom-out" size={15} />
-        </button>
-        <button ref={zoomLabelRef} type="button" className="ca-ws-zoom" title={keysIn('Zoom to fit (⇧1). ⇧2 zooms to the selection, ⇧0 to 100%.')} onClick={fitAll}>
+        <IconButton className="ca-ws-tool" icon="zoom-out" iconSize={15} label="Zoom out" title="Zoom out (−)" onClick={() => zoomBy(0.83)} />
+        <button ref={zoomLabelRef} type="button" className="ca-quiet ca-ws-zoom" title={keysIn('Zoom to fit (⇧1). ⇧2 zooms to the selection, ⇧0 to 100%.')} onClick={fitAll}>
           100%
         </button>
-        <button type="button" className="ca-ws-tool" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoomBy(1.2)}>
-          <Icon name="zoom-in" size={15} />
-        </button>
+        <IconButton className="ca-ws-tool" icon="zoom-in" iconSize={15} label="Zoom in" title="Zoom in (+)" onClick={() => zoomBy(1.2)} />
       </div>
     </div>
   );

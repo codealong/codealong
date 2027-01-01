@@ -57,7 +57,7 @@ function AsideCount({ kind, icon, n, words, title, shown, onOpen, onMenu = onOpe
   return (
     <button
       type="button"
-      className={cx('ca-hud-aside', `is-${kind}`, shown && 'is-shown')}
+      className={cx('ca-quiet', 'ca-hud-aside', `is-${kind}`, shown && 'is-shown')}
       aria-label={`${n} ${words}`}
       title={title}
       onClick={onOpen}
@@ -111,7 +111,7 @@ export function ProjectButton({ name, others, open, onOpen }: { name: string; ot
   return (
     <button
       type="button"
-      className="ca-hud-project"
+      className="ca-quiet ca-hud-project"
       title={`Project the bar shows${note ? `. ${note}.` : ''}`}
       aria-haspopup="menu"
       aria-expanded={open}

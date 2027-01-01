@@ -53,16 +53,8 @@
 .ca-agentrev-more {
   height: 28px;
   padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink-2);
   font: var(--type-meta-strong);
-  cursor: pointer;
-}
-.ca-agentrev-more:hover {
-  background: var(--neutral-tint);
-  color: var(--ink);
 }
 .ca-agentrev-body {
   display: grid;
@@ -259,18 +251,6 @@
   color: var(--ink-3);
 }
 .ca-agentrev-offer-x {
-  display: inline-grid;
-  place-items: center;
   width: 20px;
   height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-agentrev-offer-x:hover {
-  background: var(--neutral-tint);
-  color: var(--ink);
 }

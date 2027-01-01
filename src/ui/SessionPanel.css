@@ -108,27 +108,15 @@
   margin-left: auto;
 }
 .ca-hotkey {
-  appearance: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   height: 22px;
   padding: 0 5px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink-2);
   font: var(--type-caption-strong);
   white-space: nowrap;
   cursor: default;
-}
-.ca-hotkey:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-hotkey:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 .ca-hotkey:disabled {
   opacity: 0.4;

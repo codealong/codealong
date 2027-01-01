@@ -27,7 +27,7 @@
   cursor: pointer;
 }
 .ca-idle-row:hover {
-  background: var(--neutral-tint);
+  background: var(--surface-hover);
 }
 .ca-idle-row.is-static {
   cursor: default;

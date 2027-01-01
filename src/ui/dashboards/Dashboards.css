@@ -134,7 +134,7 @@ button.ca-dash-stat:hover { background: var(--surface-hover); }
 .ca-dash-links.is-icons .ca-todolink { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--ink-3); text-decoration: none; }
 .ca-dash-links.is-icons .ca-md-a:has(> .ca-dash-linkicon):hover,
 .ca-dash-links.is-icons .ca-sesslink:hover,
-.ca-dash-links.is-icons .ca-todolink:hover { background: var(--surface-hover); color: var(--ink); }
+.ca-dash-links.is-icons .ca-todolink:hover { background: var(--control-hover); color: var(--ink); }
 .ca-dash-links.is-icons .ca-sesslink-marks,
 .ca-dash-links.is-icons .ca-todolink .ca-todoglyph { margin-right: 0; vertical-align: 0; }
 .ca-dash-linkicon { display: inline-grid; place-items: center; }

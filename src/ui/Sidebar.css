@@ -23,9 +23,8 @@
 }
 
 /* Settings, Analytics and the GitHub link, icons side by side; the theme switch keeps to the right.
-   No line over it: the chrome is one pane, and what's hovered takes a shade of it, as the rows do. */
+   No line over it: the chrome is one pane. */
 .ca-side-foot {
-  --surface-hover: var(--nav-hover);
   display: flex;
   align-items: center;
   gap: 2px;

@@ -95,13 +95,13 @@
       check('a side with no line there is blank', !!q('.ca-patch-none', change[1]) && change[1].querySelectorAll('.ca-patch-half')[1].textContent.indexOf('12+') === 0, change[1] && change[1].textContent);
       check('its choice is kept, and long lines always wrap there', localStorage.getItem('codealong.diffLayout') === 'split' && patch.classList.contains('is-wrap') && !q('.ca-prfiles-view [aria-label="Wrap long lines"]'));
       var renamed = row('teamValues.ts');
-      var diff = q('.ca-prfile-act[aria-label="Open diff in Cursor"]', renamed);
+      var diff = q('.ca-prfile-acts [aria-label="Open diff in Cursor"]', renamed);
       check('a row offers its diff in Cursor, with Cursor’s own icon', !!diff && !!q('img.ca-appicon, .ca-icon', diff), diff && diff.innerHTML.slice(0, 80));
       check('which says what’s set beside what', !!diff && /beside your copy in /.test(diff.getAttribute('title')), diff && diff.getAttribute('title'));
       diff.click();
       var ask = lastAsk();
       check('a renamed file’s diff asks with its old path', !!ask && ask.how === 'diff' && ask.path === 'src/teams/teamValues.ts' && ask.previous === 'src/teams/values.ts' && ask.status === 'renamed', JSON.stringify(ask));
-      q('.ca-prfile-act[aria-label="Open on GitHub"]', renamed).click();
+      q('.ca-prfile-acts [aria-label="Open on GitHub"]', renamed).click();
       return until(function () { return last('open_url'); }, 3000, 'the file on GitHub');
     })
     .then(function (sent) {

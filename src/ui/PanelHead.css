@@ -136,9 +136,35 @@
   border-radius: var(--radius-pill);
 }
 .ca-panelhead .ca-hotkey.is-act {
+  position: relative;
   justify-content: center;
   gap: 5px;
   padding: 0 7px;
+  background: none;
+}
+/* What's lit behind an icon alone is a circle (asked 2027-01-01), whatever room the icon takes in the
+   row: as wide as it's tall, out past the sides of one that gave some up. */
+.ca-panelhead .ca-hotkey.is-act::before {
+  content: '';
+  position: absolute;
+  inset: 0 min(0px, calc((100% - 32px) / 2));
+  border-radius: inherit;
+  background: var(--lit, none);
+}
+.ca-panelhead .ca-hotkey.is-act:focus-visible {
+  box-shadow: none;
+}
+.ca-panelhead .ca-hotkey.is-act:focus-visible::before {
+  box-shadow: var(--shadow-focus);
+}
+/* Over it. */
+.ca-panelhead .ca-hotkey.is-act > :not(.ca-sr) {
+  position: relative;
+}
+/* The eye is drawn larger, in the same room. */
+.ca-panelhead .ca-hotkey.is-act:has(> .is-eye) {
+  margin: 0 1px;
+  padding: 0 6px;
 }
 /* An icon drawn narrower than the rest, or to one side, in the same square gives up the room at its
    sides (HeadIcon's class says which it is): each is as far from what's beside it as any two are,
@@ -191,10 +217,11 @@
   color: var(--ink-3);
 }
 .ca-panelhead .ca-hotkey-split:has(> .ca-hotkey:hover:not(:disabled)) {
-  background: var(--surface-hover);
+  background: var(--control-hover);
 }
 .ca-panelhead .ca-hotkey-split > .ca-hotkey:hover:not(:disabled) {
-  background: transparent;
+  --lit: none;
+  background: none;
 }
 /* The ones with words: what the thing is there for. */
 .ca-panelhead .ca-hotkey.is-pill {

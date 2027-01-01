@@ -40,7 +40,7 @@ import type { Moment } from '../mark';
 import { lineCount, lineTone, type LineGroup } from '../queueLine';
 import type { LogoStatus } from '../types';
 import { MarkLive } from './MarkLive';
-import { cx, Icon } from './primitives';
+import { cx, IconButton } from './primitives';
 import { LineAhead, LineWing } from './QueueLine';
 import { readStored, writeStored, type Codec } from '../stored';
 import { zoomFactor } from '../zoom';
@@ -472,7 +472,7 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
                 </span>
               )}
               <span className="ca-notch-tools">
-                <button type="button" className={cx('ca-hud-mark', ahead.length > 0 && 'ca-notch-extra')} title={hearing ? `${hearing}\nShow Codealong` : 'Show Codealong'} tabIndex={open ? 0 : -1} onClick={(e) => (open ? onMark() : e.preventDefault())}>
+                <button type="button" className={cx('ca-quiet is-icon', 'ca-hud-mark', ahead.length > 0 && 'ca-notch-extra')} title={hearing ? `${hearing}\nShow Codealong` : 'Show Codealong'} tabIndex={open ? 0 : -1} onClick={(e) => (open ? onMark() : e.preventDefault())}>
                   <MarkLive size={16} status={logoStatus} moment={moment} hearing={!!hearing} />
                 </button>
                 {project && <span className="ca-notch-extra">{project}</span>}
@@ -495,11 +495,11 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
                 </span>
                 <span className="ca-notch-tools">
                   {asides && <span className="ca-notch-extra">{asides}</span>}
-                  <button
-                    type="button"
+                  <IconButton
                     className="ca-notch-button ca-notch-popout ca-notch-extra"
+                    icon="picture-in-picture-on"
                     title="Pop out into the waiting window, which works through what waits on you in a window of its own"
-                    aria-label="Pop out into the waiting window"
+                    label="Pop out into the waiting window"
                     tabIndex={open ? 0 : -1}
                     onClick={(e) => {
                       // Closed, it's out of sight: the click opens the notch, as anywhere on it.
@@ -507,14 +507,12 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
                       e.stopPropagation();
                       onPopOut();
                     }}
-                  >
-                    <Icon name="picture-in-picture-on" size={14} />
-                  </button>
-                  <button
-                    type="button"
+                  />
+                  <IconButton
+                    icon={keepOpen ? 'pinned' : 'pin'}
                     className={cx('ca-notch-button', 'ca-notch-pin', 'ca-notch-extra', keepOpen && 'is-on')}
                     title={keepOpen ? 'Let it close' : 'Keep it open'}
-                    aria-label={keepOpen ? 'Let the notch close' : 'Keep the notch open'}
+                    label={keepOpen ? 'Let the notch close' : 'Keep the notch open'}
                     aria-pressed={keepOpen}
                     tabIndex={open ? 0 : -1}
                     onClick={(e) => {
@@ -523,9 +521,7 @@ export function NotchShell({ notch, logoStatus, moment, groups, works, asides, n
                       e.stopPropagation();
                       onKeepOpen(!keepOpen);
                     }}
-                  >
-                    <Icon name={keepOpen ? 'pinned' : 'pin'} size={14} />
-                  </button>
+                  />
                 </span>
               </span>
             </div>

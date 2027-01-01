@@ -12,13 +12,9 @@
   max-width: 220px;
   height: 26px;
   padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink-2);
   font: var(--type-meta-strong);
   white-space: nowrap;
-  cursor: pointer;
 }
 .ca-modelmenu-chip > span {
   overflow: hidden;
@@ -36,15 +32,6 @@
 .ca-modelmenu-chip > .ca-icon {
   flex: none;
   color: var(--ink-3);
-}
-.ca-modelmenu-chip:hover,
-.ca-modelmenu-chip[aria-expanded='true'] {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-modelmenu-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 /* The box is at the foot of its window, so the model menu opens above it, over the
    conversation, at its right edge by Send, as wide as the quick panel's agent menu (which has the
@@ -68,10 +55,6 @@
 }
 .ca-modelmenu-chip:disabled {
   color: var(--ink-3);
-  cursor: default;
-}
-.ca-modelmenu-chip:disabled:hover {
-  background: transparent;
 }
 /* Where it can't be switched from here, it's only said, on the chip's line: the account and the
    model after it are centered on its height, as the chip's are, since the model's type has a

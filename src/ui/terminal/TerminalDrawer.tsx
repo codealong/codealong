@@ -14,7 +14,7 @@ import { shortOf } from '../../devices';
 import { useStored, type Codec } from '../../stored';
 import { askingNow, closeTerminal, drawerOf, openTerminal, setDrawer, shownOf, startedAsking, terminalName, useDrawer, usePoppedTerminals } from '../../terminals';
 import type { Session, TerminalGlance } from '../../types';
-import { Button, cx, Icon } from '../primitives';
+import { Button, cx, Icon, IconButton } from '../primitives';
 import { TopGrip } from '../TopGrip';
 import { TerminalView } from './TerminalView';
 
@@ -131,24 +131,16 @@ export function TerminalDrawer({ session, folder, terminals, onLeave }: Terminal
                 <span className="ca-termtab-label">{terminalName(t)}</span>
                 {state && <span className={cx('ca-termtab-state', `is-${state.tone}`)}>{state.word}</span>}
               </button>
-              <button type="button" className="ca-termtab-close" aria-label={`Close ${terminalName(t)}`} title={t.running && t.program ? `Close it, ending ${t.program}` : 'Close it'} onClick={() => close(t)}>
-                <Icon name="x" size={12} />
-              </button>
+              <IconButton className="ca-termtab-close" icon="x" iconSize={12} label={`Close ${terminalName(t)}`} title={t.running && t.program ? `Close it, ending ${t.program}` : 'Close it'} onClick={() => close(t)} />
             </div>
           );
         })}
-        <button type="button" className="ca-termdrawer-act" aria-label="New terminal" title={theirs ? 'New terminal in this session’s folder, on its machine' : 'New terminal in this session’s folder'} onClick={another}>
-          <Icon name="plus" size={14} />
-        </button>
+        <IconButton icon="plus" label="New terminal" title={theirs ? 'New terminal in this session’s folder, on its machine' : 'New terminal in this session’s folder'} onClick={another} />
         <span className="ca-termdrawer-gap" />
         {open && shown && !away && !theirs && (
-          <button type="button" className="ca-termdrawer-act" aria-label="Pop it out" title="Pop it out into a window of its own" onClick={() => void terminalWindow(sessionKey, shown.id, true).catch(onError)}>
-            <Icon name="picture-in-picture-on" size={14} />
-          </button>
+          <IconButton icon="picture-in-picture-on" label="Pop it out" title="Pop it out into a window of its own" onClick={() => void terminalWindow(sessionKey, shown.id, true).catch(onError)} />
         )}
-        <button type="button" className="ca-termdrawer-act" aria-label={open ? 'Fold the terminals' : 'Show the terminals'} title={open ? 'Fold the terminals' : 'Show the terminals'} onClick={() => setDrawer(sessionKey, { open: !open, focusAt: open ? drawer.focusAt : Date.now() })}>
-          <Icon name={open ? 'chevron-down' : 'chevron-up'} size={14} />
-        </button>
+        <IconButton icon={open ? 'chevron-down' : 'chevron-up'} label={open ? 'Fold the terminals' : 'Show the terminals'} onClick={() => setDrawer(sessionKey, { open: !open, focusAt: open ? drawer.focusAt : Date.now() })} />
       </div>
       {error && (
         <p className="ca-term-failed" role="status">

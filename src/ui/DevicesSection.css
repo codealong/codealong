@@ -82,22 +82,7 @@
 /* Its label is bare text, which wraps where the other controls' labels don't. */
 /* A linked device's color, in Settings › Devices: its square, which opens a menu of colors. */
 .ca-devcolor {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 18px;
   height: 18px;
   margin: 0 -2px 0 -3px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  cursor: pointer;
-}
-.ca-devcolor:hover {
-  background: var(--surface-hover);
-}
-.ca-devcolor:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }

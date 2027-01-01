@@ -301,7 +301,7 @@
   cursor: pointer;
 }
 .ca-side-chip:hover {
-  background: var(--surface-hover);
+  background: var(--control-hover);
   color: var(--ink);
 }
 .ca-side-chip.is-on {

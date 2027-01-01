@@ -8,7 +8,7 @@ import { dueWords } from '../../due';
 import { ago, duration } from '../../format';
 import type { RefItem } from '../../canvas/model';
 import type { Pr, Session } from '../../types';
-import { BranchLabel, cx, Drift, Icon, LaneGlyph, PR_ICON, PR_WORD, PrChip, Rich, SessionEmblem, SessionGlyph } from '../primitives';
+import { BranchLabel, cx, Drift, Icon, IconButton, LaneGlyph, PR_ICON, PR_WORD, PrChip, Rich, SessionEmblem, SessionGlyph } from '../primitives';
 import { DUE_ICON, LabelDot, TodoGlyph } from '../TodoBits';
 import { DeviceBadge } from '../DeviceBadge';
 import { ProviderFlagChip } from '../InsightBits';
@@ -130,19 +130,18 @@ export function CardFace({ item, data, now, detail = 'compact', meta, style, cla
               <span className="ca-cv-age">{age}</span>
               {meta?.pinned && <Icon name="pin" size={11} className="ca-cv-pin" />}
               {meta?.onShelve && (
-                <button
-                  type="button"
+                <IconButton
                   className="ca-cv-shelve"
+                  icon="x"
+                  iconSize={12}
+                  label={`Shelve ${s.title}`}
                   title="Remove from board (⌫)"
-                  aria-label={`Shelve ${s.title}`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     meta.onShelve?.();
                   }}
-                >
-                  <Icon name="x" size={12} />
-                </button>
+                />
               )}
             </div>
             <div className="ca-cv-l1">

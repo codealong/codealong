@@ -16,7 +16,7 @@ import { GENERAL_CHAT, QUICK_PLACEHOLDER, shortcutKeys, shortcutLabel } from '..
 import type { BarListening, Board, Lane } from '../types';
 import { ListeningNow } from './Listening';
 import { MeetingCountdown } from './Meeting';
-import { Button, Icon, Kbd, Seg } from './primitives';
+import { Button, Icon, IconButton, Kbd, Seg } from './primitives';
 
 interface Props {
   board: Board | null;
@@ -69,35 +69,32 @@ export function MainBar({ board, elsewhere, now, sideCollapsed, onToggleSidebar,
   return (
     <div className="ca-win-bar" data-tauri-drag-region>
       <div className="ca-win-bar-start" data-tauri-drag-region>
-        <button
-          type="button"
+        <IconButton
           className={sideCollapsed ? 'ca-sidetoggle' : 'ca-sidetoggle is-on'}
-          aria-label={sideCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          icon="layout-sidebar"
+          iconSize={16}
+          label={sideCollapsed ? 'Show sidebar' : 'Hide sidebar'}
           aria-pressed={!sideCollapsed}
           title={keysIn(`${sideCollapsed ? 'Show' : 'Hide'} the sidebar (⌃⌘S)`)}
           onClick={onToggleSidebar}
-        >
-          <Icon name="layout-sidebar" size={16} />
-        </button>
+        />
         <div className="ca-histnav" role="group" aria-label="Navigation history">
-          <button
-            type="button"
-            aria-label="Back"
+          <IconButton
+            icon="chevron-left"
+            iconSize={16}
+            label="Back"
             aria-disabled={!history.back}
             title={historyTitle(history.back, 'Back', 'Back to where you were', menus.chordSigns(QUEUE_CHORDS.historyBack[0]))}
             onClick={() => onTravel('back')}
-          >
-            <Icon name="chevron-left" size={16} />
-          </button>
-          <button
-            type="button"
-            aria-label="Forward"
+          />
+          <IconButton
+            icon="chevron-right"
+            iconSize={16}
+            label="Forward"
             aria-disabled={!history.forward}
             title={historyTitle(history.forward, 'Forward', 'Forward again, after going back', menus.chordSigns(QUEUE_CHORDS.historyForward[0]))}
             onClick={() => onTravel('forward')}
-          >
-            <Icon name="chevron-right" size={16} />
-          </button>
+          />
         </div>
         {switcher}
       </div>

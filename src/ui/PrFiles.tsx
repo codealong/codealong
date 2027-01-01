@@ -36,7 +36,7 @@ import { diffRuns, drawnFor, fileTree, filterFiles, fileQuery, foldersOf, isShut
 import { flag, oneOf, useStored } from '../stored';
 import { paint, useSyntax, type Run } from '../syntax';
 import type { PrFile } from '../types';
-import { cx, Icon, Kbd, Seg } from './primitives';
+import { cx, Icon, IconButton, Kbd, Seg } from './primitives';
 import { typed } from '../platform';
 
 /** How diffs are drawn, as you left them, for every PR. */
@@ -310,13 +310,11 @@ function FileRow({ hit, depth, open, active, words, view, opener, onToggle }: { 
         {opener && (
           <span className="ca-prfile-acts">
             {opener.diff && (
-              <button type="button" className="ca-prfile-act" aria-label={`Open diff in ${opener.diff.name}`} title={diffTitle || undefined} onClick={() => opener.open(file, 'diff')}>
+              <IconButton label={`Open diff in ${opener.diff.name}`} title={diffTitle || undefined} onClick={() => opener.open(file, 'diff')}>
                 <EditorMark editor={opener.diff} icon="git-compare" />
-              </button>
+              </IconButton>
             )}
-            <button type="button" className="ca-prfile-act" aria-label="Open on GitHub" title="Open on GitHub" onClick={() => opener.github(file)}>
-              <Icon name="external" size={13} />
-            </button>
+            <IconButton icon="external" iconSize={13} label="Open on GitHub" onClick={() => opener.github(file)} />
           </span>
         )}
       </div>
@@ -605,19 +603,17 @@ export const PrFiles = forwardRef<FilesFinder, PrFilesProps>(function PrFiles({ 
             }}
           />
           {query ? (
-            <button
-              type="button"
+            <IconButton
               className="ca-prfiles-clear"
-              aria-label="Clear the filter"
-              title="Clear the filter"
+              icon="x"
+              iconSize={11}
+              label="Clear the filter"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 type('');
                 input.current?.focus();
               }}
-            >
-              <Icon name="x" size={11} />
-            </button>
+            />
           ) : (
             keys && !focused && <Kbd keys={['⌘', 'F']} />
           )}

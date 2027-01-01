@@ -822,7 +822,7 @@ export function Bar() {
       >
         <button
           type="button"
-          className="ca-hud-mark"
+          className="ca-quiet is-icon ca-hud-mark"
           title={hearing ? `${hearing}\nShow Codealong` : `Show Codealong · ${LOGO_LABEL[logoStatus]}`}
           onPointerDown={(e) => {
             if (e.button === 0) drag.current = { x: e.screenX, y: e.screenY, moved: false };

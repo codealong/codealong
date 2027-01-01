@@ -68,9 +68,9 @@
     .then(function () {
       var opened = calls('terminal_open').map(function (c) { return c[1]; });
       check('⌃` opens a shell under it there, by the key that names its Mac', opened.length === 1 && opened[0].key === picked.key && opened[0].command === null, JSON.stringify(opened));
-      var plus = q('.ca-sessinsp .ca-termdrawer-act[aria-label="New terminal"]');
+      var plus = q('.ca-sessinsp [aria-label="New terminal"]');
       check('+ says it opens one on its machine', !!plus && plus.title === 'New terminal in this session’s folder, on its machine', plus && plus.title);
-      check('it stays in this window', !q('.ca-sessinsp .ca-termdrawer-act[aria-label="Pop it out"]'));
+      check('it stays in this window', !q('.ca-sessinsp [aria-label="Pop it out"]'));
       var field = q('.ca-sessinsp .ca-term textarea');
       field.focus();
       field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'l', code: 'KeyL' }));

@@ -95,7 +95,7 @@ export function ScheduleRuns({ runs, asked, now, sessionOf, onShowSession }: Sch
                 {r.machine && <span className="ca-schedlog-on">on {r.machine}</span>}
               </button>
               {found ? (
-                <button type="button" className="ca-schedlog-session" title={`Show “${found.session.title}”`} onClick={() => onShowSession(found.lane, found.session)}>
+                <button type="button" className="ca-quiet ca-schedlog-session" title={`Show “${found.session.title}”`} onClick={() => onShowSession(found.lane, found.session)}>
                   <SessionGlyph s={found.session} size={11} />
                   <span>{found.session.title}</span>
                 </button>

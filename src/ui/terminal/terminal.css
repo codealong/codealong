@@ -124,32 +124,12 @@
   color: var(--alert);
 }
 
-.ca-termtab-close,
-.ca-termdrawer-act {
-  appearance: none;
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
 .ca-termtab-close {
   visibility: hidden;
 }
 .ca-termtab:hover .ca-termtab-close,
 .ca-termtab.is-active .ca-termtab-close {
   visibility: visible;
-}
-.ca-termtab-close:hover,
-.ca-termdrawer-act:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 
 /* One terminal: the screen fills what's left of the drawer, and the field that holds the

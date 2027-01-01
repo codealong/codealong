@@ -119,7 +119,7 @@
       check('its menu shows its terminal', labels.some(function (l) { return /^Show terminal/.test(l); }), labels.join(' | '));
 
       // Folding and opening the drawer.
-      q('.ca-termdrawer-act[aria-label="Fold the terminals"]', drawer).click();
+      q('[aria-label="Fold the terminals"]', drawer).click();
       await until(function () { return !q('.ca-termdrawer.is-open', panel); }, 3000, 'the drawer folded');
       check('folded, it’s its tabs alone', !!q('.ca-termdrawer .ca-termtab', panel) && !q('.ca-term-canvas', panel));
       check('and the window stops watching it', sent('terminal_watch').some(function (w) { return w.on === false; }));
@@ -128,7 +128,7 @@
       check('a tab opens it again', !!q('.ca-termdrawer.is-open', panel));
 
       // Popping it out into a window of its own, and putting it back.
-      q('.ca-termdrawer-act[aria-label="Pop it out"]', panel).click();
+      q('[aria-label="Pop it out"]', panel).click();
       await until(function () { return calls('terminal_window').length; }, 3000, 'popped out');
       check('it pops out into a window of its own, which takes the keyboard', last('terminal_window').key === sessionKey && last('terminal_window').keys === true);
       var away = await until(function () { return q('.ca-term-away', panel); }, 3000, 'the drawer saying where it is');

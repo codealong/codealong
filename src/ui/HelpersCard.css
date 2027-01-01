@@ -70,25 +70,13 @@
   color: var(--ink-3);
 }
 .ca-helperscard-open {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
   width: 24px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
+  height: auto;
   opacity: 0;
 }
 .ca-helperscard-row:hover .ca-helperscard-open,
 .ca-helperscard-open:focus-visible {
   opacity: 1;
-}
-.ca-helperscard-open:hover {
-  color: var(--ink);
-  background: var(--surface-selected);
 }
 .ca-helperscard-main:focus-visible,
 .ca-helperscard-open:focus-visible {

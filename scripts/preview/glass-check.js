@@ -154,8 +154,12 @@
     var navActive = q('.ca-side .ca-nav.is-active');
     if (navActive) check('the active sidebar row is a flat translucent tint', alpha(bg(navActive)) > 0 && alpha(bg(navActive)) < 1 && getComputedStyle(navActive).boxShadow === 'none', bg(navActive) + ' shadow=' + getComputedStyle(navActive).boxShadow);
     hovers('.is-glass .ca-win-bar .ca-search:hover', winBar, false, 'the search pill’s hover is translucent glass');
-    hovers('.is-glass .ca-win-bar .ca-sidetoggle:hover', winBar, false, 'the sidebar toggle’s hover is a translucent tint');
+    var toggle = q('.ca-sidetoggle', winBar);
+    check('the sidebar toggle’s hover is a translucent tint, every quiet button’s', toggle.classList.contains('ca-quiet') && alpha(token(toggle, '--control-hover')) > 0 && alpha(token(toggle, '--control-hover')) < 1, token(toggle, '--control-hover'));
     hovers('.is-glass .ca-win-bar-end > .ca-win-bar-group > .ca-btn:hover:not(:disabled)', winBar, false, 'a toolbar platter button’s hover is a translucent tint');
+    var round = all('.ca-sidetoggle, .ca-histnav button, .ca-win-bar-end > .ca-win-bar-group > .ca-btn.is-icon', winBar).concat(all('.ca-side-foot .ca-btn--ghost'));
+    var ovals = round.filter(function (b) { var r = b.getBoundingClientRect(); return Math.abs(r.width - r.height) > 0.6; });
+    check('the title bar’s and the sidebar’s icon buttons are circles', round.length > 4 && ovals.length === 0, ovals.map(function (b) { var r = b.getBoundingClientRect(); return (b.getAttribute('aria-label') || b.title) + ' ' + r.width + 'x' + r.height; }).join(', '));
     hovers('.is-glass .ca-statusbar .ca-uchip:hover:not(.is-lifted)', statusBar, false, 'a usage chip’s hover is a flat translucent tint');
     hovers('.is-glass .ca-statusbar .ca-statusbar-accts.is-sorting .ca-uchip.is-lifted', statusBar, true, 'a dragged usage chip stays opaque over the others');
     // At rest a usage chip is flat, as a status bar's items are: the glass shows through it.

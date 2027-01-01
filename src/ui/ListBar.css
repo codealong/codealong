@@ -294,20 +294,14 @@
   height: 32px;
   margin-left: calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
-  border: 0;
   border-radius: var(--radius-pill);
-  background: transparent;
   color: var(--ink);
   font: var(--type-heading-xl);
-  cursor: pointer;
 }
 .ca-boardbar-name > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.ca-boardbar-name:hover {
-  background: var(--neutral-tint);
 }
 .ca-boardbar-name .ca-icon {
   flex: none;
@@ -325,23 +319,9 @@
 }
 /* Shows and hides the panel beside the board, at the head's end. */
 .ca-boardbar-panel {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
   width: 32px;
   height: 32px;
-  padding: 0;
-  border: 0;
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .ca-boardbar-panel:hover {
-    background: var(--neutral-tint);
-    color: var(--ink);
-  }
 }
 .ca-boardbar-panel[aria-pressed='true'] {
   background: var(--neutral-tint);
