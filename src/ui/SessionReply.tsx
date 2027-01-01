@@ -270,12 +270,13 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
       .finally(() => setSwitching(false));
   };
   // Its mode switches here, any time (ModeLabel.tsx), on whichever device runs it: through the
-  // agent of one Codealong runs, or by ⇧⇥ pressed in its terminal (cycle.rs). The one picked
+  // agent of one Codealong runs, which picks it up again for it when it had let go of it (as for a
+  // model), or by ⇧⇥ pressed in its terminal (cycle.rs). The one picked
   // shows at once, then the one the engine says it's in, which may be another (Accept edits for
   // Auto, on a model that doesn't take it), until the board has it, so a second ⇧⇥ steps on from
   // it.
   const modes = s.modes ?? [];
-  const switchesMode = s.live && modes.length > 1;
+  const switchesMode = (s.live || !!s.hosted) && modes.length > 1;
   const [modePicked, setModePicked] = useState<string | null>(null);
   useEffect(() => setModePicked(null), [s.key, s.mode?.id]);
   const mode = (modePicked ? modes.find((m) => m.id === modePicked) : null) ?? s.mode;

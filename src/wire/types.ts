@@ -7943,8 +7943,8 @@ effort?: string | null,
 mode?: SessionMode, 
 /**
  * The modes it can be switched to here, each with its `id`, in the order its agent offers
- * them: for a session Codealong runs, whose agent takes a switch (acp.rs `overlay`), and for
- * one in a terminal Codealong presses keys in whose harness steps through its modes with
+ * them: for a session Codealong runs, whose agent takes a switch (acp.rs `overlay`), running
+ * or not (acp/offered.rs; but not an archived one), and for one in a terminal Codealong presses keys in whose harness steps through its modes with
  * Shift+Tab there, in that order (cycle.rs); none for any other, whose mode is changed
  * where it runs. Empty from Macs before 2026-10-14, and the second kind from Macs before
  * 2026-10-22.

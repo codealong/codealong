@@ -39,6 +39,7 @@ mod install;
 mod lost;
 mod modelless;
 mod modes;
+mod offered;
 mod options;
 mod permissions;
 mod queue;
@@ -418,6 +419,8 @@ struct State {
     sessions: HashMap<String, Hosted>,
     /// The mode each was last switched to, by session key (`modes.rs`).
     modes: HashMap<String, modes::Picked>,
+    /// What each account's agent offers, for the sessions it doesn't hold (`offered.rs`).
+    offered: offered::ByAccount,
     remembered: bool,
     /// Test-only per-account override simulating target managed packages not yet installed on disk.
     #[cfg(test)]
@@ -436,6 +439,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
         s.remembered = true;
         let now = now_ms();
         modes::take_in(&mut s, load_remembered(now), now);
+        s.offered = offered::load();
     }
     s
 }
@@ -843,6 +847,7 @@ fn request_new_session_via(
         Err(f) => return Err((ag.failure("session/new", f), true)),
     };
     let id = r.get("sessionId").and_then(Value::as_str).ok_or_else(|| (anyhow!("{account}'s agent made no session."), true))?.to_string();
+    offered::heard(ag, &r);
     Ok((id, r))
 }
 
@@ -1440,6 +1445,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
     } else {
         bail!("{}'s agent can't pick a session up again.", ag.account);
     };
+    offered::heard(ag, &answer);
     let options = answer.get("configOptions").cloned().unwrap_or_default();
     let base_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), *s));
     let (mut moved, mut persist) = (false, None);
@@ -1699,7 +1705,10 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         let adapter_handed_out = st.agents.get(&account).is_some_and(|a| a.client.is_handed_out());
         let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded && h.cut_off.is_none()) && alive(&st, &account);
         let held_by_adapter = st.sessions.get(&s.key).is_some_and(|h| h.held && h.cut_off.is_none()) && st.agents.get(&account).is_some_and(|a| a.client.is_writable() || a.client.is_handed_out());
-        let account_home = st.agents.get(&account).and_then(|a| a.who.as_ref().map(|(_, p)| p.clone()));
+        // Not for an archived one: most are, and the board carries them all.
+        let unheld = !s.archived && !s.live && st.sessions.get(&s.key).is_some_and(|h| !h.loaded);
+        let offered = unheld.then(|| st.offered.get(&account).cloned()).flatten();
+        let account_home = st.agents.get(&account).and_then(|a| a.who.as_ref().map(|(_, p)| p.clone())).or_else(|| offered.as_ref().map(|o| o.home.clone()));
         if modes::prompted(&mut st, s) { modes::write_soon(&s.key); }
         let picked = st.modes.get(&s.key).filter(|_| !asks_first).cloned();
         let h = st.sessions.get_mut(&s.key).unwrap();
@@ -1719,6 +1728,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         }
         if crate::board::went_on_by_itself(s, is_alive, h.since) { h.error = None; }
         h.sync_prompt_blocked(); apply_hosted_overlay(s, h, account_home.as_deref(), asks_first, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
+        if let Some(offered) = offered.filter(|_| s.modes.is_empty()) { offered::overlay(&offered, s, asks_first); }
         if let Some(picked) = picked.filter(|_| !h.loaded) { modes::overlay(&picked, s, account_home.as_deref()); }
         if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);

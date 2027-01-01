@@ -1826,10 +1826,13 @@ pub(super) fn current_option(options: &Value, category: &str) -> Option<String> 
 }
 
 /// Live ACP `(loaded, mode_option)` state for `key`: distinguishes a loaded worker that reported
-/// no `"mode"` option (`Some((true, None))`) from an unloaded remembered session whose options are
-/// still empty until resume (`Some((false, None))`).
+/// no `"mode"` option (`Some((true, None))`) from an unloaded remembered session, which has the one
+/// it was last switched to (`modes.rs`), and none (`Some((false, None))`) where it never was.
 pub fn mode_state(key: &str) -> Option<(bool, Option<String>)> {
-    state().sessions.get(key).map(|h| (h.loaded, current_option(&h.options, "mode")))
+    let st = state();
+    let h = st.sessions.get(key)?;
+    let noted = st.modes.get(key).filter(|_| !h.loaded).map(|p| p.mode.clone());
+    Some((h.loaded, noted.or_else(|| current_option(&h.options, "mode"))))
 }
 
 #[cfg(test)]

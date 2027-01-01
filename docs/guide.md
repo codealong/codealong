@@ -1607,12 +1607,15 @@ notes both when you pick it). The session keeps the mode it was last switched to
 up again: after Codealong closed it while it sat idle, or its agent or the server restarted. A
 Claude Code session prompted since in a terminal goes on in the mode it had there. One that can't be
 put back in its mode, and would skip your permission prompts instead, sends nothing until you pick
-another; a bot set to ask before it changes anything asks, whatever its session was in.
+another; a bot set to ask before it changes anything asks, whatever its session was in. One whose
+agent Codealong has let go of, as it does Codex's after 15 idle minutes, still says the mode it will
+go on in and has the same menu, of the modes its account's agent offered the last session it opened
+(kept in `hosted-modes.json`): a pick has its agent pick it up again in that mode. Not an archived one.
 
 Inside the mode dropdown, every session Codealong runs itself (except a bot set to ask before it
 changes anything) also has a **Dangerously accept all** switch at the bottom — and standard hosted
 tool-call approval cards offer an **Accept all** button beside Deny and Allow (when a hosted session
-has no mode dropdown, such as while unloaded, the toggle appears in the footer directly). Turning it
+has no mode dropdown, such as an archived one, the toggle appears in the footer directly). Turning it
 on has Codealong answer tool-call permission prompts (`allow_once`) automatically on your behalf for
 that session, without changing the harness's own mode, and answers any waiting tool-call prompts
 right away; the mode chip turns into a red pill showing **Accepting all** (and it shows as a badge
