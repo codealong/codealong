@@ -117,7 +117,9 @@
   max-width: 360px;
 }
 .ca-sessinsp-popout.is-on,
+.ca-sessinsp-popout.is-on:hover:not(:disabled),
 .ca-sessinsp-detailsbtn.is-on,
+.ca-sessinsp-detailsbtn.is-on:hover:not(:disabled),
 .ca-sessinsp-tools .ca-botconv-view.is-on {
   background: var(--surface-selected);
   color: var(--ink);

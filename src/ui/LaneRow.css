@@ -301,8 +301,7 @@ body.is-resizing .ca-lane.ca-grouphead {
   height: 24px;
 }
 .ca-grouphead-toggle:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .ca-grouphead-chevron {
   opacity: 0.65;

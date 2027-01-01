@@ -17,7 +17,8 @@
   box-sizing: border-box;
   border-bottom: 1px solid var(--line);
 }
-.ca-fileview-toggle.is-on {
+.ca-fileview-toggle.is-on,
+.ca-fileview-toggle.is-on:hover:not(:disabled) {
   background: var(--surface-selected);
   color: var(--ink);
 }

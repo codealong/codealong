@@ -323,13 +323,10 @@
   height: 32px;
   border-radius: var(--radius-pill);
 }
-.ca-boardbar-panel[aria-pressed='true'] {
+.ca-boardbar-panel[aria-pressed='true'],
+.ca-boardbar-panel[aria-pressed='true']:hover:not(:disabled) {
   background: var(--neutral-tint);
   color: var(--ink);
-}
-.ca-boardbar-panel:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
 }
 
 /* What a list shows (ListBar.tsx `BarChoices`: whose rows, alike over every list, and Team's pages),
