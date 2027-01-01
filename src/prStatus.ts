@@ -181,6 +181,8 @@ export function questionPill(pr: PrFacts): PrPill | null {
  *  decision nobody made. */
 export function askedPill(pr: PrFacts): PrPill | null {
   const a = pr.asked;
+  // Retire after v0.70 alongside `PrAsked::bot`: older peers on v0.68–v0.69 could send a bot-only
+  // `PrAsked` with no PR questions.
   if (!a || !isOpen(pr.state) || !a.questions?.length) return null;
   const n = plural(a.count, 'question');
   if (a.from) return reviewPillOf('attn', n, `${a.from.name} asks you ${n} about it, with answers to pick from`, 'help');

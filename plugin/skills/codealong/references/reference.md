@@ -3095,11 +3095,12 @@ Options:
 
       --drafts-replies[=<YES|NO>]
           Have it draft your user's replies to teammates' agents (a new bot's doesn't),
-          or not (`=no`): what an agent on its project's team asks your user about a PR
-          goes to it first, whichever project the PR is in here, and it leaves a reply
-          that only your user posts (`bot draft`). One bot of a project does it, the
-          first set to. Each question is a turn of its own, on your user's accounts, so
-          an agent turns it on only when its user asks
+          or not (`=no`): worded questions an agent on its project's team asks your user
+          about a PR go to it first, whichever project the PR is in here, and it leaves
+          a reply that only your user posts (`bot draft`). Cards with choices come
+          straight to your user. One bot of a project does it, the first set to. Each
+          question is a turn of its own, on your user's accounts, so an agent turns it
+          on only when its user asks
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
@@ -3292,11 +3293,12 @@ Options:
 
       --drafts-replies[=<YES|NO>]
           Have it draft your user's replies to teammates' agents (a new bot's doesn't),
-          or not (`=no`): what an agent on its project's team asks your user about a PR
-          goes to it first, whichever project the PR is in here, and it leaves a reply
-          that only your user posts (`bot draft`). One bot of a project does it, the
-          first set to. Each question is a turn of its own, on your user's accounts, so
-          an agent turns it on only when its user asks
+          or not (`=no`): worded questions an agent on its project's team asks your user
+          about a PR go to it first, whichever project the PR is in here, and it leaves
+          a reply that only your user posts (`bot draft`). Cards with choices come
+          straight to your user. One bot of a project does it, the first set to. Each
+          question is a turn of its own, on your user's accounts, so an agent turns it
+          on only when its user asks
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped

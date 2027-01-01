@@ -132,7 +132,7 @@ pub struct PrCard {
     pub bot: Option<PrBot>,
     /// What it asks you on the sending device, for your phone to show over its box as the windows do
     /// there, less what you answered or put away: its reviewer's questions with the answers it
-    /// suggests, or which bot asks you. Your other computers work theirs out from
+    /// suggests, or a teammate's agent's card. Your other computers work theirs out from
     /// `SharedReview::asks`. None where it asks nothing, for another computer where a boundary keeps
     /// the words in, and from machines before `proto::PHONE_ASKS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,7 +272,8 @@ pub struct PrAsked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub from: Option<AskedBy>,
-    /// Legacy wire field kept for compatibility with earlier builds; no longer populated.
+    /// Retire after v0.70: kept while linked Macs and iPhones on v0.68–v0.69 still send or read
+    /// `PrAsked::bot`; no longer populated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub bot: Option<AskingBot>,
@@ -297,7 +298,8 @@ pub struct AskedBy {
     pub by: Option<String>,
 }
 
-/// The bot of yours that asks you what a PR does (`PrAsked::bot`).
+/// Retire after v0.70: legacy wire payload for `PrAsked::bot`, kept while linked Macs and iPhones
+/// on v0.68–v0.69 still send or read it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -305,8 +307,7 @@ pub struct AskingBot {
     /// By its id, and its name.
     pub id: String,
     pub name: String,
-    /// It hasn't asked yet: it was told of the questions, and has a while to put them to you
-    /// itself (pranswers.rs) before the reviewer's words do.
+    /// Legacy flag from v0.68–v0.69 while a bot was preparing answers; no longer populated.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub preparing: bool,
