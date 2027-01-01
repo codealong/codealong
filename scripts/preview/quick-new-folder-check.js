@@ -127,7 +127,7 @@
       return wait(2500);
     })
     .then(function () {
-      check('a repo picked while a folder is added stays picked once its answer comes', chip().textContent === lane.repo && !/Adding/.test(chip().title), chip().textContent + ' / ' + chip().title);
+      check('a repo picked while a folder is added stays picked once its answer comes', quickBox.repo() === lane.repo && !/Adding/.test(chip().title), chip().textContent + ' / ' + chip().title);
       var before = calls('start_from_quick').length;
       key(input(), { key: 'Enter', metaKey: true });
       return until(function () { return calls('start_from_quick').length > before; }, 3000, 'the start').then(function () { return null; });

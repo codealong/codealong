@@ -54,7 +54,7 @@
       return until(function () { return !!filter() && filter().placeholder === 'Repo or worktree'; }, 3000, 'the repo menu');
     })
     .then(function () {
-      check('the repo menu is where a session starts, not what’s listed', !/project/i.test(q('.ca-picker').textContent), q('.ca-picker').textContent);
+      check('the repo menu is where a session starts, not what’s listed', !q('.ca-picker .ca-quick-project') && !q('.ca-picker-foot:not(.ca-picker-apart)'), q('.ca-picker').textContent);
       key(filter(), { key: 'p', code: 'KeyP', metaKey: true });
       return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the repo menu');
     })
