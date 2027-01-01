@@ -477,7 +477,7 @@ const REQUESTS: &[Request] = &[
     // A fork answers as a start does, with the copy by the key it has on its device.
     Request { name: api::SESSION_FORK, here: fork, back: started_back, prompt: Some("/prompt"), knows: fork_with_side, ..ANY },
     Request { name: api::SESSION_EDIT, here: fork_from, back: started_back, prompt: Some("/prompt"), ..ANY },
-    Request { name: api::SESSION_RESUME, here: resume, command: resume_is_its_users, prompt: Some("/prompt"), ..ANY },
+    Request { name: api::SESSION_RESUME, here: resume, command: resume_is_its_users, prompt: Some("/prompt"), knows: resumes_in_a_mode, ..ANY },
     Request { name: SWITCH_PLACE, only_here: Some("Move where it runs on the machine it runs on."), here: switch_place, command: place_is_its_users, ..ANY },
     Request { name: api::SESSION_MODEL, here: switch_model, ..ANY },
     Request { name: api::SESSION_EFFORT, here: switch_effort, ..ANY },
@@ -720,6 +720,12 @@ fn mac_run(_: &Value) -> Option<(&'static str, &'static str)> {
 /// one from before doesn't know the request and would pass on what an agent there asked.
 fn mac_accept_all(_: &Value) -> Option<(&'static str, &'static str)> {
     Some((codealong_peer::proto::MAC_ACCEPT_ALL, "to toggle Accept all there from here."))
+}
+
+/// Going on with a session there in a mode picked here needs a Mac that takes one
+/// (`ResumeIn::mode`); without one it goes on as ever.
+fn resumes_in_a_mode(params: &Value) -> Option<(&'static str, &'static str)> {
+    params.pointer("/resume/mode").is_some_and(Value::is_string).then_some((codealong_peer::proto::RESUME_MODE, "to pick the mode a session there goes on in."))
 }
 
 /// Allowing a `Run in your terminal` prompt on another Mac needs `proto::MAC_RUN`; denying one and
@@ -1967,6 +1973,10 @@ mod tests {
         // normal tool approvals.
         assert_eq!((find(api::SESSION_RUN).unwrap().knows)(&run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
         assert_eq!((find(api::SESSION_ACCEPT_ALL).unwrap().knows)(&json!({ "on": true })).map(|(k, _)| k), Some(codealong_peer::proto::MAC_ACCEPT_ALL));
+        // One from before would go on with a session in another mode than the one picked.
+        let goes_on = find(api::SESSION_RESUME).unwrap().knows;
+        assert_eq!(goes_on(&json!({ "resume": { "place": "terminal", "mode": "plan" } })).map(|(k, _)| k), Some(codealong_peer::proto::RESUME_MODE));
+        assert_eq!(goes_on(&json!({ "resume": { "place": "terminal" } })), None);
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&allow_run).map(|(k, _)| k), Some(codealong_peer::proto::MAC_RUN));
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "run-123", "answer": "deny" })), None);
         assert_eq!((find(api::SESSION_ANSWER).unwrap().knows)(&json!({ "id": "tool-1", "answer": "allow" })), None);

@@ -32,7 +32,7 @@ pub const FILES_VAR: &str = "CODEALONG_FILES";
 
 /// What a start asks for and gets back goes between devices too (a phone starts sessions on your
 /// Macs), so those types are in codealong-peer.
-pub use codealong_peer::api::{GroupMember, ModelOption, Place, PlaceOption, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
+pub use codealong_peer::api::{GroupMember, ModelOption, Place, PlaceOption, ResumeIn, ResumeModes, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
 
 mod auto;
 mod groups;
@@ -191,6 +191,34 @@ pub fn resume_places(a: &AccountCfg, home: &Path) -> Vec<Place> {
     ordered_places(a, home).unwrap_or_default().into_iter().filter(|&p| adapter.resumes_in(p)).collect()
 }
 
+/// The modes one of an account's sessions that isn't running can go on in at `place` (`resume`): at
+/// its command line by its flags, in Codealong as its agent offers them. None in an app, which
+/// picks the mode itself, nor where there's only one.
+pub fn resume_modes(a: &AccountCfg, place: Place) -> Option<ResumeModes> {
+    let adapter = adapter_of(a);
+    let modes = match place {
+        _ if !adapter.resumes_in(place) => None,
+        Place::Terminal | Place::Background => adapter.resume_modes(a),
+        Place::Codealong => crate::acp::resume_modes(a),
+        Place::ClaudeApp | Place::CodexApp => None,
+    };
+    modes.filter(|m| m.offered.len() > 1)
+}
+
+/// The mode asked for of a session that goes on at `place`, among those it offers there. Not for a
+/// bot set to ask before it changes anything, whose session asks whatever it's asked for.
+fn mode_asked(s: &crate::model::Session, account: &AccountCfg, place: Place, mode: Option<&str>) -> Result<Option<crate::model::SessionMode>> {
+    let Some(id) = mode.map(str::trim).filter(|m| !m.is_empty()) else { return Ok(None) };
+    let title = format!("“{}”", s.title);
+    if crate::bots::tools::BotTools::of(s).is_some_and(|t| t.asks_first) {
+        bail!("{title}'s bot asks before it changes anything, so it goes on in no other mode.");
+    }
+    match resume_modes(account, place).and_then(|m| m.offered.into_iter().find(|m| m.id == id)) {
+        Some(m) => Ok(Some(m)),
+        None => bail!("{id:?} isn't a mode {title} can go on in there."),
+    }
+}
+
 /// Where a stopped session goes on when no place was named (`send.rs` `Route::Resume`): in
 /// Codealong when the account offers it, else a terminal, else its first resume place.
 pub(crate) fn default_resume_place(a: &AccountCfg, home: &Path) -> Place {
@@ -223,7 +251,16 @@ pub fn place_changes(accounts: &[AccountCfg], names: &[String], place: Place, ho
 /// account's default model. The places keep their order whatever the account's `start` says
 /// (`chosen` says that), so the quick panel's places hold still as a start there changes it.
 pub fn options(accounts_in: &[AccountCfg], terminal: &str, codex_projects: Vec<String>, home: &Path, default_model: impl Fn(&AccountCfg) -> Option<String>) -> StartOptions {
-    let accounts = accounts_in.iter().map(|a| account_options(a, places_of(a, home), terminal, || default_model(a), || adapter_of(a).models(a))).collect();
+    let accounts = accounts_in
+        .iter()
+        .map(|a| {
+            let mut account = account_options(a, places_of(a, home), terminal, || default_model(a), || adapter_of(a).models(a));
+            for p in &mut account.places {
+                p.modes = resume_modes(a, p.place);
+            }
+            account
+        })
+        .collect();
     // Devices that read the lists from here, before each account had its own, start Claude Code.
     let (claude_models, claude_efforts) = crate::harness::legacy_claude_lists(accounts_in);
     StartOptions { accounts, codex_projects, claude_models, claude_efforts, ..StartOptions::default() }
@@ -252,7 +289,7 @@ pub fn account_options(a: &AccountCfg, places: std::result::Result<Vec<Place>, S
                 Place::Codealong => "Codealong".into(),
             };
             let background = place == Place::Background;
-            PlaceOption { place, label, behind: background && adapter.background().is_none(), service: background && adapter.background().is_some(), isolates_in: Vec::new() }
+            PlaceOption { place, label, behind: background && adapter.background().is_none(), service: background && adapter.background().is_some(), isolates_in: Vec::new(), modes: None }
         })
         .collect();
     let chosen = a.start.as_deref().and_then(Place::from_word);
@@ -519,6 +556,7 @@ fn asked<'a>(adapter: &dyn Adapter, account: &AccountCfg, prompt: &'a str, sessi
         session_id,
         model,
         effort: effort.filter(|e| adapter.efforts().iter().any(|(id, _)| id == e)).map(|e| adapter.effort_for(account, model.or(runs_on), e)),
+        mode: None,
         worktree: worktree && adapter.makes_worktrees(),
         images_dir,
         files_dir,
@@ -915,7 +953,11 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     }
     let (place, instead) = locked_place(how.place, &offered, adapter.background().is_some(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
     let claim = crate::send::note_waking(key);
-    let resumed = resume_at(board, cfg, key, &ResumeIn { place, ..how.clone() }, prompt, Some(sender), (s, account, &cwd))?;
+    let resumed = resume_at(board, cfg, key, &ResumeIn { place, ..how.clone() }, prompt, Some(sender), (s, account, &cwd)).map_err(|e| match &instead {
+        // The mode was one the place picked offers, which another may not.
+        Some(instead) if how.mode.is_some() => anyhow!("{instead} {e:#}"),
+        _ => e,
+    })?;
     if let Some(c) = claim {
         c.keep();
     }
@@ -930,6 +972,7 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     let cwd = cwd.to_path_buf();
     asks_where_told(adapter, account, how.place, crate::bots::tools::BotTools::of(s).as_ref())?;
     let (model, effort) = tuning(adapter, how.place, true, how.model.as_deref(), how.effort.as_deref())?;
+    let mode = mode_asked(s, account, how.place, how.mode.as_deref())?;
     let (prompt, carries_on) = resume_prompt(prompt, s);
     let dirs = (attachments::images_dir(), attachments::files_dir());
     // Without a model asked for, its agent under Codealong goes on with the session's own
@@ -943,10 +986,11 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
         Some((lane, _)) => crate::session_env::of(cfg, Some(&lane.project)),
         None => crate::session_env::at(board, cfg, &cwd),
     };
-    let ask = StartAsk { tools: tools.as_ref(), env: &settings_env, ..asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1)) };
+    let ask = StartAsk { tools: tools.as_ref(), env: &settings_env, mode: mode.as_ref().map(|m| m.id.as_str()), ..asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1)) };
     let ctx = crate::harness::Ctx { account, env: &settings_env };
     let prompted = !prompt.trim().is_empty();
-    let on = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default();
+    let in_mode = mode.as_ref().map(|m| format!(" in {} mode", m.label)).unwrap_or_default();
+    let on = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default() + &in_mode;
     let (goes_on, message) = match how.place {
         Place::Background if let Some(service) = adapter.background() => {
             let job = service.resume_in_background(&ctx, s, &cwd, &ask)?;
@@ -985,7 +1029,7 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
             return Ok(Resumed { key: Some(key.to_string()), sent });
         }
         Place::Codealong => {
-            let hosted = crate::acp::adopt_as(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, crate::acp::QueueAuthor::for_resume(carries_on, sender))?;
+            let hosted = crate::acp::adopt_in(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, ask.mode, crate::acp::QueueAuthor::for_resume(carries_on, sender))?;
             let then = if prompted { "it's on it" } else { "its panel here takes the next prompt" };
             (Some(hosted), format!("Codealong runs {title} now{on}: {then}."))
         }
@@ -1086,7 +1130,7 @@ pub(crate) fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, se
     } else {
         false
     };
-    let how = ResumeIn { place, model, effort };
+    let how = ResumeIn { place, model, effort, mode: None };
     let resumed = resume_at(board, cfg, key, &how, prompt, None, (s, account, &cwd)).map_err(|e| {
         if closed_from {
             anyhow!("{title} closed where it ran, but couldn't open {}: {e:#}", place_words(place, cfg))
@@ -1619,7 +1663,7 @@ mod tests {
         let s = crate::model::Session { flagged: true, ..crate::fixtures::session("claude:claude:flagged") };
         let key = s.key.clone();
         let board = Board { lanes: vec![crate::fixtures::lane("/missing-northwind-folder", vec![s])], ..Board::default() };
-        let how = ResumeIn { place: Place::Background, model: None, effort: None };
+        let how = ResumeIn { place: Place::Background, model: None, effort: None, mode: None };
         let err = resume(&board, &Config::default(), &key, &how, "PR checks failed", &crate::send::Sender::Codealong).unwrap_err();
         assert!(err.to_string().contains("flagged"), "{err}");
     }
@@ -2429,7 +2473,7 @@ mod tests {
         // goes by the places of this machine's home, and a machine without `claude` (CI's Linux
         // runner) offers neither the terminal nor the background for a plain `claude`.
         let cfg = Config { accounts: vec![account("claude", "claude", &home.to_string_lossy(), Some("northwind-claude"))], ..Config::default() };
-        let to = |place| ResumeIn { place, model: None, effort: None };
+        let to = |place| ResumeIn { place, model: None, effort: None, mode: None };
         let you = crate::send::Sender::You;
         let refused = |key: &str, how: ResumeIn| resume(&board, &cfg, key, &how, "", &you).unwrap_err().to_string();
         assert_eq!(refused("live", to(Place::Terminal)), "“Title live” is running already; send it a message instead.");
@@ -2443,6 +2487,23 @@ mod tests {
         // What's asked of the command line is checked as a start's is.
         assert!(refused("stopped", ResumeIn { model: Some("opus; rm -rf ~".into()), ..to(Place::Terminal) }).contains("isn't a model name"));
         assert!(refused("stopped", ResumeIn { effort: Some("ludicrous".into()), ..to(Place::Background) }).contains("isn't an effort level"));
+        // A mode it can't go on in is said, rather than going on in another.
+        assert_eq!(refused("stopped", ResumeIn { mode: Some("agent-full-access".into()), ..to(Place::Background) }), "\"agent-full-access\" isn't a mode “Title stopped” can go on in there.");
+    }
+
+    /// A start's options say the modes a session can go on in at each place, and no app has any.
+    #[test]
+    fn each_place_says_the_modes_a_session_can_go_on_in() {
+        let home = crate::fixtures::scratch("resume-modes-home");
+        std::fs::write(home.join("settings.json"), r#"{"permissions":{"defaultMode":"acceptEdits"}}"#).unwrap();
+        let a = account("claude", "claude", &home.to_string_lossy(), Some("northwind-claude"));
+        let at = |place| resume_modes(&a, place);
+        let terminal = at(Place::Terminal).unwrap();
+        assert_eq!((terminal.otherwise.as_deref(), at(Place::Background).as_ref()), (Some("acceptEdits"), Some(&terminal)));
+        // Codealong's agent picks one up in the mode it last ran in, before it has opened any.
+        let hosted = at(Place::Codealong).unwrap();
+        assert_eq!((hosted.otherwise.as_deref(), hosted.kept.len()), (None, hosted.offered.len()));
+        assert_eq!((at(Place::ClaudeApp), at(Place::CodexApp)), (None, None));
     }
 
     #[test]
@@ -2775,7 +2836,7 @@ accounts = ["work"]
 
         let stopped = crate::model::Session { live: false, ..crate::fixtures::session("stopped") };
         let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![stopped])], ..Board::default() };
-        let how = ResumeIn { place: Place::Terminal, model: None, effort: None };
+        let how = ResumeIn { place: Place::Terminal, model: None, effort: None, mode: None };
         let e = resume(&board, &cfg, "stopped", &how, "", &crate::send::Sender::You).unwrap_err().to_string();
         assert_eq!(e, "claude is turned off in Settings › Accounts.");
     }
@@ -3481,7 +3542,7 @@ accounts = ["work"]
             lanes: vec![crate::fixtures::lane("/work", vec![s.clone()]), crate::fixtures::lane("/other", vec![])],
             ..Board::default()
         };
-        let how = ResumeIn { place: Place::Terminal, model: None, effort: None };
+        let how = ResumeIn { place: Place::Terminal, model: None, effort: None, mode: None };
         let err = resume(&board, &cfg, &s.key, &how, "hi", &crate::send::Sender::You).unwrap_err().to_string();
         assert!(err.contains("Atlas Desktop"), "{err}");
         let err = switch_place(&board, &cfg, &s.key, Place::Codealong, &crate::send::Sender::You, "", None).unwrap_err().to_string();

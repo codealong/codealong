@@ -12,7 +12,7 @@ import { failedNotice } from './notices';
 import { errorText } from './report';
 import { readStored, writeStored, type Codec } from './stored';
 import { AUTO, autoModel, isAuto, isGroup, modelFamily, offersModel, pickFromGroup, preferredNames, startable, type AutoPick, type Choice } from './start/auto';
-import type { Harness, Lane, Meter, Notice, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from './types';
+import type { Harness, Lane, Meter, Notice, ResumeIn, ResumeModes, RoutingGroup, Session, SessionMode, StartAccount, StartOptions, StartPlace, Usage } from './types';
 
 export { AUTO, autoGroupIn, autoModel, autoPick, BUFFER, capOf, isAuto, isGroup, metersFor, modelFamily, modelMeter, pickFromGroup, preferredNames, refusedAccounts, withGroupRenamed, type AutoPick, type Choice } from './start/auto';
 
@@ -751,8 +751,14 @@ export function effortStep(efforts: { id: string }[], effort: string | null, del
 // its sessions go on in.
 
 /** What a resume picks: a line of the agent menu for the session's account (its own model, or
- *  one of its models), the effort and the place. */
-export type ResumePicks = Pick<StartPicks, 'agent' | 'effort' | 'place'>;
+ *  one of its models), the effort, the place, and the mode by its id there (`resumeMode`). */
+export type ResumePicks = Pick<StartPicks, 'agent' | 'effort' | 'place'> & { mode?: string | null };
+
+/** The account of a session on another of your machines, as a resume from here offers it: not in
+ *  an app, which would open there with the prompt on that machine's clipboard. */
+export function farAccount(a: StartAccount): StartAccount {
+  return { ...a, resumes: a.resumes?.filter((p) => p !== 'claude-app' && p !== 'codex-app') };
+}
 
 /** The session's account as a resume offers it: only the places its sessions go on in, and no
  *  `start` setting, which says where new sessions start. */
@@ -785,9 +791,32 @@ export function withResumePlace(picks: ResumePicks, place: StartPlace): ResumePi
   return { ...picks, place, agent: placeTakesModel(place, true) ? picks.agent : null };
 }
 
-/** What the engine is asked for, from what the picks came to. */
-export function resumeIn(c: Pick<ChosenStart, 'placeNow' | 'modelNow' | 'effortNow'>): ResumeIn | null {
-  return c.placeNow ? { place: c.placeNow, model: c.modelNow, effort: c.effortNow } : null;
+/** What the engine is asked for, from what the picks came to, in `mode` where one was picked. */
+export function resumeIn(c: Pick<ChosenStart, 'placeNow' | 'modelNow' | 'effortNow'>, mode: string | null = null): ResumeIn | null {
+  return c.placeNow ? { place: c.placeNow, model: c.modelNow, effort: c.effortNow, ...(mode ? { mode } : {}) } : null;
+}
+
+/** The mode a session that last ran in `ran` goes on in when it's asked for none, as the engine
+ *  says it (api.rs `ResumeModes::goes_on_in`): a record names a mode with no id where nothing
+ *  switches it there, so it goes by the name. */
+export function goesOnInMode(modes: ResumeModes, ran: SessionMode | undefined): SessionMode | undefined {
+  const kept = ran && modes.offered.find((m) => m.label === ran.label && !!m.id && modes.kept.includes(m.id));
+  return kept ?? modes.offered.find((m) => !!m.id && m.id === modes.otherwise);
+}
+
+/** The modes a session that isn't running can go on in where its picks have it go on, the one it
+ *  goes on in (`now`: the one `picked` while that place offers it), and the one to ask for. Null
+ *  where that place offers none, and for a bot's session that asks before it changes anything,
+ *  which does so whatever mode it's in. */
+export function resumeMode(
+  c: Pick<ChosenStart, 'places' | 'placeNow'>,
+  s: Pick<Session, 'mode' | 'bot'>,
+  picked: string | null | undefined,
+): { offered: SessionMode[]; now: SessionMode | undefined; asked: string | null } | null {
+  const modes = c.places.find((p) => p.place === c.placeNow)?.modes;
+  if (!modes || s.bot?.asksFirst) return null;
+  const asked = picked ? modes.offered.find((m) => m.id === picked) : undefined;
+  return { offered: modes.offered, now: asked ?? goesOnInMode(modes, s.mode), asked: asked?.id ?? null };
 }
 
 /** What sending to a session that isn't running does, after "it isn't running, so": its box's
@@ -819,6 +848,11 @@ const placeByAccount: Codec<Record<string, StartPlace>> = {
   },
   format: (v) => JSON.stringify(v),
 };
+
+/** The name an account's resumes are kept by: another machine's may go by the same one. */
+export function resumedAs(account: string, device: string | null): string {
+  return device ? `@${device}:${account}` : account;
+}
 
 /** Where `account`'s sessions last went on from this Mac's windows. */
 export function resumedIn(account: string): StartPlace | undefined {

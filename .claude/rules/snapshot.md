@@ -175,7 +175,7 @@ All **Real**.
 - `--snapshot --handoff-plan <session key> <account> [prompt] [--model <model>] [--effort <level>] [--place <terminal|background|claude-app|codex-app|codealong>] [--keep]`:
   what moving or handing off that session to `account` would do (native move vs. tiered handoff
   packet, transcript stats, prompt, launch plan), without launching or changing anything.
-- `--snapshot --resume <session key> <terminal|background|claude-app|codex-app|codealong> [prompt] [--model <model>] [--effort <level>]`:
+- `--snapshot --resume <session key> <terminal|background|claude-app|codex-app|codealong> [prompt] [--model <model>] [--effort <level>] [--mode <mode id>]`:
   goes on with a session that isn't running, there, as its box and Resume in do.
 - `--snapshot --switch-model <session key> <model>`: switches a running session's model, or a
   Codex app thread's for its next turn, as its box does.

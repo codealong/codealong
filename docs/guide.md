@@ -1610,7 +1610,19 @@ put back in its mode, and would skip your permission prompts instead, sends noth
 another; a bot set to ask before it changes anything asks, whatever its session was in. One whose
 agent Codealong has let go of, as it does Codex's after 15 idle minutes, still says the mode it will
 go on in and has the same menu, of the modes its account's agent offered the last session it opened
-(kept in `hosted-modes.json`): a pick has its agent pick it up again in that mode. Not an archived one.
+(kept in `hosted-modes.json`; before it has opened one, the modes its harness's are known to offer):
+a pick has its agent pick it up again in that mode. Not an archived one.
+
+A session that isn't running, and that a message resumes (*Sessions that aren't running*), has the
+menu too, on this machine or another of yours: the modes it can go on in where the chip beside it
+says, the one it will go on in checked. That one isn't always the one it last ran in: Claude Code
+goes on in your account's default mode in a terminal or the background, unless the session was in
+Plan, and in the mode of its last prompt in Codealong; Codex in a terminal goes on with the
+permissions it last had, and in Codealong in Auto review; Antigravity in its settings' agent mode. A pick
+changes nothing until you send: the message goes with it, and the session goes on in that mode.
+An app picks its own, as do OpenCode and Cursor, and an account whose own command sets its
+permissions (`--dangerously-skip-permissions`, `--yolo`) has no menu in a terminal. A machine on an
+older Codealong offers none until it's updated.
 
 Inside the mode dropdown, every session Codealong runs itself (except a bot set to ask before it
 changes anything) also has a **Dangerously accept all** switch at the bottom — and standard hosted
@@ -4460,7 +4472,9 @@ rather than your terminal, say). The chip beside Send picks it too: its menu has
 (*Its model* marks the one it goes on with when none is picked in Codealong, where that isn't the
 account's default), and under them a *Runs in* row of the places its account starts sessions in that its harness can go on
 in (each saying what it is on hover): a terminal, the background (Claude Code's background
-service, else tmux with no window), its app, or Codealong, which runs it from then on.
+service, else tmux with no window), its app, or Codealong, which runs it from then on. At the foot's
+left is also the mode it goes on in. One on another of your machines has the same chips, with that
+machine's places but its apps, and goes on there.
 Picking a model leaves only the places that take one, and a place whose app picks the model leaves
 none to pick. It goes on where the account's last one did, else in Codealong (or a
 terminal where In Codealong isn't offered); Resume in, in its right-click menu, has the same places, to go on without a prompt. One

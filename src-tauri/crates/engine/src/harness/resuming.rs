@@ -27,6 +27,14 @@ pub trait Resuming: Base {
         session.resume_command.clone()
     }
 
+    /// The modes a session of `account`'s can go on in at its command line, in a terminal or under
+    /// its background service, where its flags name one (`StartAsk::mode`), and the one it goes on
+    /// in without. None where Codealong asks for none, or where the account's own command already
+    /// says one.
+    fn resume_modes(&self, _account: &AccountCfg) -> Option<codealong_peer::api::ResumeModes> {
+        None
+    }
+
     /// Extra environment variables for `resume_typed` when Codealong opens a stopped session in a
     /// terminal (`engine/open.rs`), e.g. suppressing Claude Code's account-mismatch dialog on a
     /// session Codealong moved from another account.

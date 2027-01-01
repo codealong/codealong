@@ -210,7 +210,7 @@ pub(super) fn resume_once(board: &Board, cfg: &Config, session: &Session, place:
     let Some(claim) = claim_wake_in(&woken_path(), key, crate::util::now_ms())? else {
         return Ok(None);
     };
-    let how = crate::start::ResumeIn { place, model: None, effort: None };
+    let how = crate::start::ResumeIn { place, model: None, effort: None, mode: None };
     let resumed = crate::start::resume(board, cfg, key, &how, prompt, &Sender::Codealong)?;
     claim.keep();
     Ok(Some(resumed))

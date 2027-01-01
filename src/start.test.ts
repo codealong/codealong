@@ -44,7 +44,11 @@ import {
   preferredNames,
   resumeAccount,
   resumeChoice,
+  farAccount,
+  goesOnInMode,
+  resumedAs,
   resumedIn,
+  resumeMode,
   resumeIn,
   resumeWords,
   rememberResumed,
@@ -66,7 +70,7 @@ import {
   type StartPlan,
 } from './start';
 import * as fx from './testing/fixtures';
-import type { Meter, RoutingGroup, StartAccount, Usage } from './types';
+import type { Meter, RoutingGroup, Session, StartAccount, Usage } from './types';
 
 const ghostty = { place: 'terminal' as const, label: 'Ghostty' };
 const claudeApp = { place: 'claude-app' as const, label: 'Claude app' };
@@ -853,6 +857,42 @@ describe('resuming a session that isn’t running', () => {
     expect(resumeIn(resumeChoice(claude, [], withResumePlace(none, 'codealong'), 'terminal'))).toEqual({ place: 'codealong', model: null, effort: null });
     // The app picks its own model, so the one picked goes.
     expect(withResumePlace(haiku, 'claude-app')).toEqual({ ...haiku, agent: null, place: 'claude-app' });
+  });
+
+  describe('in a mode', () => {
+    const mode = (id: string, label: string) => ({ id, label, kind: 'other' as const, detail: '' });
+    // Claude Code’s, at its command line and through claude-agent-acp.
+    const offered = [mode('default', 'Manual'), mode('plan', 'Plan'), mode('auto', 'Auto'), mode('bypassPermissions', 'Bypass')];
+    const atPrompt = { offered, kept: ['plan'], otherwise: 'auto' };
+    const inCodealong = { offered, kept: offered.map((m) => m.id) };
+    const ran = (label: string) => ({ kind: 'other' as const, label, detail: '' });
+    const places = [{ ...ghostty, modes: atPrompt }, { ...codealong, modes: inCodealong }, claudeApp];
+
+    it('says the mode it will go on in, which isn’t always the one it ran in', () => {
+      // A terminal starts it in the account’s default unless it was planning (Claude Code 2.1.358).
+      expect(goesOnInMode(atPrompt, ran('Bypass'))?.id).toBe('auto');
+      expect(goesOnInMode(atPrompt, ran('Plan'))?.id).toBe('plan');
+      expect(goesOnInMode(inCodealong, ran('Bypass'))?.id).toBe('bypassPermissions');
+      expect(goesOnInMode(inCodealong, undefined)).toBeUndefined();
+    });
+
+    it('asks for the one picked while the place offers it, and for none otherwise', () => {
+      const at = (placeNow: 'terminal' | 'codealong' | 'claude-app', picked: string | null, bot?: Session['bot']) => resumeMode({ places, placeNow }, { mode: ran('Bypass'), bot }, picked);
+      expect([at('terminal', null)?.now?.id, at('terminal', null)?.asked]).toEqual(['auto', null]);
+      expect([at('terminal', 'default')?.now?.id, at('terminal', 'default')?.asked]).toEqual(['default', 'default']);
+      expect([at('terminal', 'agent-full-access')?.now?.id, at('terminal', 'agent-full-access')?.asked]).toEqual(['auto', null]);
+      expect(at('claude-app', 'default')).toBeNull();
+      // A bot that asks first asks whatever mode it’s in.
+      expect(at('terminal', 'default', { id: 'b1', slug: 'triage', name: 'Triage', n: 1, current: true, paused: false, asksFirst: true })).toBeNull();
+      const c = { placeNow: 'terminal' as const, modelNow: null, effortNow: null };
+      expect(resumeIn(c, 'plan')).toEqual({ place: 'terminal', model: null, effort: null, mode: 'plan' });
+      expect(resumeIn(c, null)).toEqual({ place: 'terminal', model: null, effort: null });
+    });
+  });
+
+  it('offers a session on another machine no app there, and keeps where it went on apart', () => {
+    expect(resumeChoice(farAccount(claude), [], none, undefined).places.map((p) => p.place)).toEqual(['terminal', 'background', 'codealong']);
+    expect([resumedAs('claude', null), resumedAs('claude', 'mini')]).toEqual(['claude', '@mini:claude']);
   });
 
   it('goes on in the Codex app on the thread’s own model, which a start there takes', () => {

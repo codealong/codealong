@@ -607,7 +607,7 @@ mod tests {
 
     /// The account as the windows are told of it, starting in a terminal.
     fn listed(a: &AccountCfg, default_model: Option<&str>) -> StartAccount {
-        let places = vec![PlaceOption { place: Place::Terminal, label: "Terminal".into(), behind: false, service: false, isolates_in: Vec::new() }];
+        let places = vec![PlaceOption { place: Place::Terminal, label: "Terminal".into(), behind: false, service: false, isolates_in: Vec::new(), modes: None }];
         StartAccount { places, default_model: default_model.map(String::from), ..crate::start::account_options(a, Err(String::new()), "Terminal", || None, Vec::new) }
     }
 

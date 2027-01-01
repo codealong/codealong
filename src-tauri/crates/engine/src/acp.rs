@@ -65,6 +65,7 @@ use modelless::{no_model, ready_model, NoModel};
 use modelless::lists_no_model;
 pub use options::{mode_state, switch, switch_mode, Switched};
 use handover::let_go;
+pub use offered::resume_modes;
 use options::{apply_queued_switch, current_option, offered_option, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
@@ -947,6 +948,18 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
 /// generated `CARRY_ON` text or `QueueAuthor::User` for a user prompt retaining a byline).
 pub fn adopt_as(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>) -> Result<String> {
     adopt_inner(a, id, cwd, prompt, model, effort, author, #[cfg(test)] None).map_err(|(e, _)| e)
+}
+
+/// `adopt_as`, in `mode`, one its agent offers (`resume_modes`): noted before the session is picked
+/// up, which puts it in that one before anything is sent (`modes.rs`), and as it was when it can't
+/// be.
+#[allow(clippy::too_many_arguments)]
+pub fn adopt_in(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, author: Option<QueueAuthor>) -> Result<String> {
+    let key = key_of(Harness::from_config(&a.harness), &a.name, id);
+    let pick = mode.map(|m| (modes::Pick::new(&key, m), m));
+    let adopted = adopt_as(a, id, cwd, prompt, model, effort, author)?;
+    if let Some((pick, m)) = pick { pick.keep(m); }
+    Ok(adopted)
 }
 
 /// Like `adopt`, but on error also reports whether the session was already picked up or claimed by
@@ -6629,7 +6642,7 @@ done
             &stale_board(),
             &cfg,
             &key,
-            &crate::start::ResumeIn { place: crate::start::Place::Codealong, model: None, effort: None },
+            &crate::start::ResumeIn { place: crate::start::Place::Codealong, model: None, effort: None, mode: None },
             "",
             &crate::send::Sender::You,
         )
@@ -6664,7 +6677,7 @@ done
             &board2,
             &cfg,
             &key,
-            &crate::start::ResumeIn { place: crate::start::Place::Codealong, model: None, effort: None },
+            &crate::start::ResumeIn { place: crate::start::Place::Codealong, model: None, effort: None, mode: None },
             "",
             &crate::send::Sender::You,
         )

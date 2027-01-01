@@ -268,6 +268,18 @@ impl crate::harness::Resuming for Codex {
         s.resume_command.as_ref().map(|_| format!("{} resume {}", terminal_ui(account), s.id))
     }
 
+    /// What `/permissions` lists, each by the sandbox, approval and reviewer it sets (`tuned`).
+    /// Without them a thread goes on with the permissions it last ran with, whatever config.toml
+    /// says (0.180.0, 2027-01-01: threads last run read-only and with full access, under a
+    /// `workspace-write` config).
+    fn resume_modes(&self, account: &AccountCfg) -> Option<codealong_peer::api::ResumeModes> {
+        if sets_permissions(account.command()) {
+            return None;
+        }
+        let offered = rollout::picked_modes(approve_for_me_offered(&account.home_path()));
+        Some(codealong_peer::api::ResumeModes { kept: offered.iter().map(|m| m.id.clone()).collect(), offered, otherwise: None })
+    }
+
     /// A terminal (Background one behind your windows), the Codex app, which reads the same
     /// threads for the account it runs, and Codealong (codex-acp loads a thread by its ID).
     fn resumes_in(&self, place: crate::start::Place) -> bool {
@@ -955,6 +967,16 @@ fn codex_config_with_immediate_unload(existing: Option<&str>) -> String {
 
 /// codex-acp (`.claude/rules/acp.md`).
 impl crate::harness::Acp for Codex {
+    /// codex-acp 2.14.1's (`AgentMode`), which it opens every session in Auto review of.
+    fn known_modes(&self, _account: &crate::config::AccountCfg) -> Option<Value> {
+        Some(serde_json::json!({ "id": "mode", "category": "mode", "currentValue": "agent", "options": [
+            { "value": "read-only", "name": "Read-only", "description": "Requires approval to edit files and access the internet." },
+            { "value": "workspace-write", "name": "Workspace access", "description": "Edit workspace files; ask before writing outside the workspace or accessing the network." },
+            { "value": "agent", "name": "Auto review", "description": "Only ask for actions detected as potentially unsafe" },
+            { "value": "agent-full-access", "name": "Full access", "description": "Unrestricted access to the internet and any file on your computer" },
+        ] }))
+    }
+
     fn launch(&self, account: &crate::config::AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
         let program = crate::acp::package_program("codex-acp", crate::model::Harness::Codex)?;
         let existing = std::env::var("CODEX_CONFIG").ok();
@@ -1081,7 +1103,17 @@ fn tuned(ask: &crate::harness::StartAsk) -> String {
     if let Some(e) = ask.effort.filter(|e| models::EFFORTS.iter().any(|(id, _)| id == e)) {
         out.push_str(&format!(" -c 'model_reasoning_effort=\"{e}\"'"));
     }
+    if let Some((_, sandbox, approval, reviewer)) = ask.mode.and_then(|id| rollout::PICKED.iter().find(|(m, ..)| *m == id)) {
+        out.push_str(&format!(" -s {sandbox} -a {approval} -c 'approvals_reviewer=\"{reviewer}\"'"));
+    }
     out
+}
+
+/// Whether an account's command sets a session's permissions itself, which a mode asked for would
+/// come after twice over, or lose to.
+fn sets_permissions(command: &str) -> bool {
+    let flags = ["--yolo", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--sandbox", "--ask-for-approval"];
+    command.split_whitespace().skip(1).any(|w| flags.contains(&w.split('=').next().unwrap_or(w)) || w.starts_with("-s") || w.starts_with("-a")) || terminals::own_features(command)
 }
 
 /// Whether a thread's rollout is in `archived_sessions`, where Codex moves it as it archives it.
@@ -1525,7 +1557,7 @@ mod tests {
     fn its_terminal_ui_opens_without_the_update_offer_and_is_still_known() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         use crate::harness::{Resuming, Starting};
-        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
+        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");
         let s = Session::new(Harness::Codex, "codex", "01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b");
@@ -1549,7 +1581,7 @@ mod tests {
     fn starts_and_resumes_on_the_model_and_effort_asked_for() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         use crate::harness::{Resuming, Starting};
-        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
+        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -c 'model_reasoning_effort=\"xhigh\"' -- \"$CODEALONG_PROMPT\"\n");
         let s = Session::new(Harness::Codex, "codex", "01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b");
@@ -1564,6 +1596,14 @@ mod tests {
         assert_eq!(Codex.start_in_terminal(&a, &persistent).input, "codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -c 'model_reasoning_effort=\"persistent\"' -- \"$CODEALONG_PROMPT\"\n");
         let (resume_p, _) = Codex.resume(&a, &s, &crate::harness::StartAsk { prompt: "", ..persistent }).unwrap();
         assert_eq!(resume_p, "codex -c check_for_update_on_startup=false resume -m 'gpt-6-sol' -c 'model_reasoning_effort=\"persistent\"' -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
+        // In a mode picked for it: the sandbox, who's asked and the reviewer, as /permissions sets them.
+        let in_mode = |id| Codex.resume(&a, &s, &crate::harness::StartAsk { prompt: "", model: None, effort: None, mode: Some(id), ..ask }).unwrap().0;
+        assert_eq!(in_mode("approve-for-me"), "codex -c check_for_update_on_startup=false resume -s workspace-write -a on-request -c 'approvals_reviewer=\"auto_review\"' -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
+        assert_eq!(in_mode("full-access"), "codex -c check_for_update_on_startup=false resume -s danger-full-access -a never -c 'approvals_reviewer=\"user\"' -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
+        assert_eq!(in_mode("nonesuch"), "codex -c check_for_update_on_startup=false resume -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
+        // Not under a command that sets them itself.
+        assert!(["codex", "codex -m gpt-6-sol"].iter().all(|c| !sets_permissions(c)));
+        assert!(["codex --yolo", "codex -s read-only", "codex -a=never", "codex --sandbox=read-only", "codex -p strict"].iter().all(|c| sets_permissions(c)));
         // Nothing that could leave the quotes is typed.
         let odd = crate::harness::StartAsk { model: Some("x'; rm -rf ~; '"), effort: Some("high\"; x"), ..ask };
         assert_eq!(Codex.start_in_terminal(&a, &odd).input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");

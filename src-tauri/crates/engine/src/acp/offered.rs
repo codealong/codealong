@@ -7,7 +7,9 @@
 //! after all fails as it says so, its own list showing from then on.
 //!
 //! Kept by account in hosted-modes.json next to hosted.json, since every relaunch on a new engine
-//! starts with no session held but those handed over.
+//! starts with no session held but those handed over. An account whose agent has opened none since
+//! goes by what its harness's adapter is known to list (`Acp::known_modes`). It's also what a
+//! session that ran elsewhere can go on in once Codealong runs it (`resume_modes`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,8 +19,10 @@ use serde_json::{json, Value};
 
 use super::options::modes_offered;
 use super::{current_option, offered_option, slot, start_mode, state, Agent};
+use crate::config::AccountCfg;
 use crate::model::{Harness, Session};
 use crate::{config, store};
+use codealong_peer::api::ResumeModes;
 
 /// What hosted-modes.json holds, for the error when it doesn't read as that.
 const WHAT: &str = "the modes each account's agent offers";
@@ -44,11 +48,8 @@ pub(super) struct Offered {
 pub(super) fn heard(ag: &Agent, answer: &Value) {
     let Some((harness, home)) = &ag.who else { return };
     let listed = answer.get("configOptions").and_then(Value::as_array).into_iter().flatten().find(|o| o.get("category").and_then(Value::as_str) == Some("mode"));
-    let Some(mut mode) = listed.cloned() else { return };
-    if slot::above().acp(*harness).is_some_and(|a| a.resumes_in_mode()) {
-        mode["currentValue"] = Value::Null;
-    }
-    let now = Offered { harness: *harness, home: home.clone(), options: json!([mode]) };
+    let Some(mode) = listed.cloned() else { return };
+    let now = Offered::new(*harness, home.clone(), mode);
     let changed = state().offered.insert(ag.account.clone(), now.clone()).as_ref() != Some(&now);
     if let (true, Some(path)) = (changed, path()) {
         let account = ag.account.clone();
@@ -60,9 +61,23 @@ fn path() -> Option<PathBuf> {
     (!crate::os::in_tests()).then(|| config::support_dir().join("hosted-modes.json"))
 }
 
-/// Read again as the server starts. One that doesn't parse gives none, and is left as it is.
+/// Read again as the server starts, with what's known of the accounts it doesn't have. One that
+/// doesn't parse gives none, and is left as it is.
 pub(super) fn load() -> ByAccount {
-    path().map(|p| store::read_or_default(&p)).unwrap_or_default()
+    let Some(path) = path() else { return ByAccount::new() };
+    let mut all: ByAccount = store::read_or_default(&path);
+    for a in config::current().map(|c| c.accounts.clone()).unwrap_or_default() {
+        if !all.contains_key(&a.name) {
+            all.extend(known(&a).map(|o| (a.name, o)));
+        }
+    }
+    all
+}
+
+/// What `a`'s agent is known to offer before it has said.
+fn known(a: &AccountCfg) -> Option<Offered> {
+    let harness = Harness::from_config(&a.harness);
+    Some(Offered::new(harness, a.home_path(), slot::above().acp(harness)?.known_modes(a)?))
 }
 
 /// Writes what `account`'s agent offers now, whichever of two sessions opened at once wrote first.
@@ -73,29 +88,52 @@ fn write(path: &Path, account: &str) {
     }).map(|_| ()));
 }
 
+impl Offered {
+    fn new(harness: Harness, home: PathBuf, mut mode: Value) -> Self {
+        if slot::above().acp(harness).is_some_and(|a| a.resumes_in_mode()) {
+            mode["currentValue"] = Value::Null;
+        }
+        Offered { harness, home, options: json!([mode]) }
+    }
+
+    /// The modes, and the one a session goes on in when it was never switched to one: the one its
+    /// last prompt ran in where its agent goes by that, else the one its settings or its agent
+    /// start every session in, whatever its record says it ran in last (a Codex session goes on in
+    /// Auto review after a turn in a terminal's Read Only).
+    fn modes(&self) -> ResumeModes {
+        let offered = modes_offered(&self.options, self.harness, Some(&self.home));
+        let acp = slot::above().acp(self.harness);
+        if acp.is_some_and(|a| a.resumes_in_mode()) {
+            return ResumeModes { kept: offered.iter().map(|m| m.id.clone()).collect(), offered, otherwise: None };
+        }
+        let starts = acp.and_then(|a| a.start_mode(&self.home)).filter(|m| offered_option(&self.options, "mode", m).is_some());
+        ResumeModes { offered, kept: Vec::new(), otherwise: starts.or_else(|| current_option(&self.options, "mode")) }
+    }
+}
+
+/// The modes one of `a`'s sessions can go on in once Codealong runs it, as its agent offers them.
+pub fn resume_modes(a: &AccountCfg) -> Option<ResumeModes> {
+    let harness = Harness::from_config(&a.harness);
+    let heard = state().offered.get(&a.name).filter(|o| o.harness == harness).cloned();
+    heard.or_else(|| known(a)).map(|o| o.modes())
+}
+
 /// Gives `s`, which its agent doesn't hold, the modes it can be switched to, and the mode it will
 /// be picked up in when it was never switched to one (`modes::overlay` has that): the one that
-/// asks for a bot that `asks_first`, the one its last prompt ran in where its agent goes by that,
-/// else the one its settings or its agent start every session in, whatever its record says it ran
-/// in last (a Codex session goes on in Auto review after a turn in a terminal's Read Only).
+/// asks for a bot that `asks_first`, else `Offered::modes`'s.
 pub(super) fn overlay(offered: &Offered, s: &mut Session, asks_first: bool) {
     if offered.harness != s.harness {
         return;
     }
-    let Offered { home, options, .. } = offered;
-    s.modes = modes_offered(options, s.harness, (!asks_first).then_some(home));
-    let acp = slot::above().acp(s.harness);
-    let goes_on_in = if asks_first {
-        start_mode::asking_mode(s.harness, options).ok()
-    } else if acp.is_some_and(|a| a.resumes_in_mode()) {
-        // Its record names the mode as its harness does, with no id: nothing switches it there.
-        s.mode.as_ref().and_then(|ran| s.modes.iter().find(|m| m.label == ran.label)).map(|m| m.id.clone())
-    } else {
-        acp.and_then(|a| a.start_mode(home)).filter(|m| offered_option(options, "mode", m).is_some()).or_else(|| current_option(options, "mode"))
-    };
-    if let Some(mode) = goes_on_in.and_then(|id| s.modes.iter().find(|m| m.id == id)) {
-        s.mode = Some(mode.clone());
+    if asks_first {
+        s.modes = modes_offered(&offered.options, s.harness, None);
+        let asks = start_mode::asking_mode(s.harness, &offered.options).ok();
+        s.mode = asks.and_then(|id| s.modes.iter().find(|m| m.id == id).cloned()).or(s.mode.take());
+        return;
     }
+    let modes = offered.modes();
+    s.mode = modes.goes_on_in(s.mode.as_ref()).cloned().or(s.mode.take());
+    s.modes = modes.offered;
 }
 
 #[cfg(test)]
@@ -199,13 +237,37 @@ mod tests {
         cleanup_session(account, &key, &dir);
     }
 
+    /// Before an account's agent has opened one, its sessions go by what its adapter is known to
+    /// list; what it says itself then stands.
+    #[test]
+    fn an_account_goes_by_what_its_agent_is_known_to_offer_until_it_says() {
+        let account = "test-offered-known";
+        let dir = store::test_dir(account);
+        let a = test_account(account, "codex");
+        let known = resume_modes(&a).unwrap();
+        assert_eq!((known.offered.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), known.otherwise.as_deref()), (vec!["read-only", "workspace-write", "agent", "agent-full-access"], Some("agent")));
+        let mut fewer = codex("read-only")[0].clone();
+        fewer["options"].as_array_mut().unwrap().truncate(2);
+        state().offered.insert(account.into(), Offered::new(Harness::Codex, dir.clone(), fewer));
+        let said = resume_modes(&a).unwrap();
+        assert_eq!((said.offered.len(), said.otherwise.as_deref()), (2, Some("read-only")));
+        state().offered.remove(account);
+        assert!(known_by_all());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every adapter Codealong names modes for says them as an agent does.
+    fn known_by_all() -> bool {
+        ["claude", "codex", "antigravity"].iter().all(|h| resume_modes(&test_account(&format!("test-offered-known-{h}"), h)).is_some_and(|m| m.offered.len() > 1))
+    }
+
     /// It's there again after the server restarts, each account's own.
     #[test]
     fn what_an_account_offers_is_written_by_account() {
         let (one, two) = ("test-offered-one", "test-offered-two");
         let dir = store::test_dir("test-offered-file");
         let path = dir.join("hosted-modes.json");
-        let offers = |now: &str| Offered { harness: Harness::Codex, home: dir.clone(), options: codex(now) };
+        let offers = |now: &str| Offered::new(Harness::Codex, dir.clone(), codex(now)[0].clone());
         for (account, now) in [(one, "agent"), (two, "read-only"), (one, "workspace-write")] {
             state().offered.insert(account.into(), offers(now));
             write(&path, account);

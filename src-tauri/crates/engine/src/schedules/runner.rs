@@ -1558,7 +1558,7 @@ pub(crate) fn act(engine: &Handle, board: &Board, archived: &ArchivedIndex, cfg:
                 let resume_board = fresh.as_deref().unwrap_or(board);
                 let sender = if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) };
                 let text = if sender == Sender::Codealong { crate::send::by_codealong(prompt) } else { prompt.to_string() };
-                match crate::start::resume(resume_board, cfg, &key, &ResumeIn { place, model: None, effort: None }, &text, &sender) {
+                match crate::start::resume(resume_board, cfg, &key, &ResumeIn { place, model: None, effort: None, mode: None }, &text, &sender) {
                     Ok(r) => {
                         let went = r.key.clone().unwrap_or_else(|| key.clone());
                         // Gone on as a copy (a Claude Code background job's), which takes its place as

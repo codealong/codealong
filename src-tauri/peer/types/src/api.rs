@@ -456,7 +456,7 @@ pub mod params;
 mod starts;
 
 pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, FolderTree, SessionFiles, TreeFile, TreeFolder, BOT_SAID, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST, SESSION_FOLDER_TREE};
-pub use starts::{AutoPick, AutoReason, GroupMember, ModelOption, Place, PlaceOption, ResumeIn, ReviewerPick, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
+pub use starts::{AutoPick, AutoReason, GroupMember, ModelOption, Place, PlaceOption, ResumeIn, ResumeModes, ReviewerPick, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1589,9 +1589,12 @@ mod tests {
         assert_eq!(v(&at), json!({ "prompt": "", "point": { "kind": "through", "cursor": 123 } }));
         assert_eq!(serde_json::from_value::<params::Fork>(v(&at)).unwrap(), at);
         assert_eq!(v(&params::Edit { key: key(), cursor: 18342, prompt: "Test it".into() }), json!({ "key": "claude:claude:abc", "cursor": 18342, "prompt": "Test it" }));
-        let background = ResumeIn { place: Place::Background, model: Some("opus".into()), effort: None };
+        let background = ResumeIn { place: Place::Background, model: Some("opus".into()), effort: None, mode: None };
         assert_eq!(v(&params::Resume { key: key(), resume: background, prompt: String::new(), done_after: false }), json!({ "key": "claude:claude:abc", "resume": { "place": "background", "model": "opus", "effort": null }, "prompt": "" }));
-        assert_eq!(serde_json::from_value::<params::Resume>(json!({ "resume": { "place": "codealong" } })).unwrap().resume, ResumeIn { place: Place::Codealong, model: None, effort: None });
+        assert_eq!(serde_json::from_value::<params::Resume>(json!({ "resume": { "place": "codealong" } })).unwrap().resume, ResumeIn { place: Place::Codealong, model: None, effort: None, mode: None });
+        // A mode goes only when one was picked (none above), and is read where it is.
+        let planning = ResumeIn { mode: Some("plan".into()), ..ResumeIn::default() };
+        assert_eq!(serde_json::from_value::<ResumeIn>(json!({ "place": "terminal", "mode": "plan" })).unwrap(), planning);
         assert_eq!(v(&params::Model { key: String::new(), model: "haiku".into() }), json!({ "model": "haiku" }));
         assert_eq!(v(&params::Effort { key: String::new(), effort: "high".into() }), json!({ "effort": "high" }));
         // Without a place it goes on in a terminal, as a send to it does.

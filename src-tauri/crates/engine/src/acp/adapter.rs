@@ -85,6 +85,13 @@ pub trait Acp: Sync {
         None
     }
 
+    /// The adapter's config option in the category `mode`, as it lists it as it opens a session, for
+    /// an account whose agent has opened none since Codealong keeps what it offers
+    /// (`acp/offered.rs`). None leaves its sessions with no modes to switch to until one opens.
+    fn known_modes(&self, _account: &AccountCfg) -> Option<Value> {
+        None
+    }
+
     /// Whether the adapter picks a session up in the mode its last prompt ran in, so that a prompt
     /// says the mode better than what Codealong last switched it to (acp/modes.rs). False for one
     /// that picks every session up in a default of its own.

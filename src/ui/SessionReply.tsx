@@ -26,7 +26,7 @@ import { askedSide, beingRead, notAsked, shownSide, showSides, startingSide, use
 import { COMMANDS, commandWords, doneCommandRefused, slashCommand, slashMatches } from '../slash';
 import { usePromptMentions } from './ProjectTeam';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
-import { rememberResumed, resumeChoice, resumedIn, resumeIn, withResumePlace, type ResumePicks } from '../start';
+import { rememberResumed, withResumePlace } from '../start';
 import { switchPlacesFor, type PlaceSwitch } from '../switchPlace';
 import { accountOf, useDeviceStartAccounts } from '../startAccounts';
 import { useSessionSkills } from '../useSkills';
@@ -38,7 +38,7 @@ import { AttachmentStrip } from './DescriptionEditor';
 import { ModeControls, nextMode } from './ModeLabel';
 import { useSendHeld } from './QueuedMessages';
 import { BoxText, cx, OneLine } from './primitives';
-import { BoxPlace, offersResume, SessionAgent } from './SessionAgent';
+import { BoxPlace, SessionAgent } from './SessionAgent';
 import { ContextMeter } from './ContextMeter';
 import { dialogUp } from './focusTrap';
 import { SESSION_SIDES, SideStrip, type SideWindowCan } from './SideStrip';
@@ -58,6 +58,7 @@ import { DeviceBadge } from './DeviceBadge';
 import { HostAppFoot } from './HostAppBits';
 import { asideTitle, SendButton, sendButtonTitle, VoiceButtons } from './SendButton';
 import { bangSays, bangTitle, boxAnswers, boxHint, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
+import { useResume } from './useResume';
 import { useStopControl } from './useStopControl';
 
 export { asideHint, asideTitle, sendTitle, VoiceButtons } from './SendButton';
@@ -66,7 +67,6 @@ export { bangSays, bangTitle, boxAnswers, boxPlace, replyPlaceholder, stopTimedO
 export { remoteAnswerWhere } from './SessionApproval';
 
 /** Nothing picked for a resume: it goes on where it went on last, on the account's own model. */
-const NO_PICKS: ResumePicks = { agent: null, effort: null, place: null };
 
 /** The box grows to this many lines, then scrolls. */
 const LINES = 8;
@@ -219,27 +219,17 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   const suggestionList = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
-  // Where a session on this Mac that isn't running goes on, and on what (SessionAgent.tsx), when
-  // its account offers a choice; without one, a send resumes it in a terminal. The place and the
-  // model are chips beside Send, where a running one's model is. A session on another device is
-  // switched there, with the accounts that device has.
+  // A session on another device goes on, and is switched, there, with the accounts that device has.
   const device = shortOf(s.key);
-  const resumable = way?.kind === 'resume' && !device;
   // A Cursor app chat is set to its model, the Codex app starts a thread's turn on the model and
   // effort it's on (codex/ipc.rs `codex_start_request`), and OpenCode's service runs a prompt on
   // the session's (opencode.rs `model_and_effort`), so where a send goes to one of those it says
   // them between turns too.
   const goesOnWithIt = way?.kind === 'cursor' || way?.kind === 'codex-app' || way?.kind === 'opencode';
-  const allAccounts = useDeviceStartAccounts(device, resumable || s.live || !!s.hosted || goesOnWithIt || !!moves);
+  const allAccounts = useDeviceStartAccounts(device, way?.kind === 'resume' || s.live || !!s.hosted || goesOnWithIt || !!moves);
   const account = accountOf(allAccounts, s);
-  const [resumePicks, setResumePicks] = useState<ResumePicks>(NO_PICKS);
-  useEffect(() => setResumePicks(NO_PICKS), [s.key]);
-  const resumeChosen = resumable && account ? resumeChoice(account, [], resumePicks, resumedIn(account.name), s.model) : null;
-  const resuming = offersResume(resumeChosen) ? resumeChosen : null;
-  const resumeHow = resuming ? resumeIn(resuming) : null;
-  const resumePlace = resumeHow ? resuming?.places.find((p) => p.place === resumeHow.place) : undefined;
-  const resumeWhere = resumeHow && { place: resumeHow.place, behind: !!resumePlace?.behind };
-  const place = boxPlace(s, terminal, way, resumeHow && resumePlace ? { place: resumeHow.place, label: resumePlace.label } : null);
+  const resuming = useResume(s, way, account);
+  const place = boxPlace(s, terminal, way, resuming?.where);
   const placeSwitch = !resuming ? switchPlacesFor(s, account, way) : null;
   const { movingPlace, movePlace } = usePlaceMove(s, placeSwitch, setNote, onFailed);
   // A running one says what model and effort it's on, beside Send, and where Codealong can switch
@@ -274,13 +264,15 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
   // model), or by ⇧⇥ pressed in its terminal (cycle.rs). The one picked
   // shows at once, then the one the engine says it's in, which may be another (Accept edits for
   // Auto, on a model that doesn't take it), until the board has it, so a second ⇧⇥ steps on from
-  // it.
-  const modes = s.modes ?? [];
-  const switchesMode = (s.live || !!s.hosted) && modes.length > 1;
+  // it. One that isn't running is asked to go on in the one picked, as it's sent to.
+  const resumesIn = resuming?.mode;
+  const modes = resumesIn?.offered ?? s.modes ?? [];
+  const switchesMode = (s.live || !!s.hosted || !!resumesIn) && modes.length > 1;
   const [modePicked, setModePicked] = useState<string | null>(null);
   useEffect(() => setModePicked(null), [s.key, s.mode?.id]);
-  const mode = (modePicked ? modes.find((m) => m.id === modePicked) : null) ?? s.mode;
+  const mode = resumesIn ? resumesIn.now : ((modePicked ? modes.find((m) => m.id === modePicked) : null) ?? s.mode);
   const switchMode = (id: string) => {
+    if (resumesIn) return resuming?.pickMode(id);
     setModePicked(id);
     const switched = switchSessionMode(s.key, id).then((r) => {
       setModePicked(r.mode);
@@ -398,8 +390,8 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
     // What's sent answers what was suggested, which goes from here at once rather than when the
     // board says.
     const suggestedAt = s.suggestions?.at;
-    if (resumeHow) rememberResumed(s.account, resumeHow.place);
-    sendAhead(s, t, { now, doneAfter, resume: resumeHow ?? undefined }).then(
+    resuming?.went();
+    sendAhead(s, t, { now, doneAfter, resume: resuming?.how ?? undefined }).then(
       (sent) => {
         if (suggestedAt !== undefined && !sent?.opened) setAnswered(suggestedAt);
         const base = sent?.message ?? 'Sent.';
@@ -841,7 +833,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
           ref={box}
           value={text}
           lines={LINES}
-          hint={boxHint(s, replyPlaceholder(s, terminal, way, resumeWhere), { away, side: aside ? { running: sideRun.running, keys: keysAlways } : null, denies, stops: canStop && keysAlways })}
+          hint={boxHint(s, replyPlaceholder(s, terminal, way, resuming?.where), { away, side: aside ? { running: sideRun.running, keys: keysAlways } : null, denies, stops: canStop && keysAlways })}
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart);
@@ -985,7 +977,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                   {...place}
                   pick={
                     resuming
-                      ? { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)), resuming: true }
+                      ? { places: resuming.agent.chosen.places, value: resuming.agent.chosen.placeNow, onPick: (p) => resuming.agent.onPicks(withResumePlace(resuming.agent.picks, p)), resuming: true }
                       : placeSwitch
                         ? { places: placeSwitch.places, value: placeSwitch.current, onPick: movePlace, switching: true, busy: placeSwitch.busy, moving: placeSwitch.moving, onNow: placeSwitch.movesNow ? () => placeSwitch.moving && movePlace(placeSwitch.moving, true) : undefined, disabled: !!movingPlace }
                         : null
@@ -1008,7 +1000,7 @@ function Composer({ session: s, project, terminal, machine, autoFocus, onlyAside
                 session={s}
                 account={account}
                 accounts={allAccounts}
-                resume={resuming && account ? { picks: resumePicks, chosen: resuming, onPicks: setResumePicks } : null}
+                resume={resuming?.agent ?? null}
                 live={
                   saysModel
                     ? {
