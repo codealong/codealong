@@ -3231,7 +3231,8 @@ other sessions, never typed into its terminal, where it would answer the message
 stays held for you to allow or deny. Where the run can't go that way (no such way in, a prompt
 that's a `!` command for its shell, a mode where the session would hold the run's message too, as
 Plan entered from Bypass does, or one Codealong has just switched it to), it waits for your answer. A reply that only reads as asking you something (the decision model's read, an
-agent's tag) holds nothing back: its turn has ended, so the run goes, as what you'd type would. What waits shows under the
+agent's tag) holds nothing back: its turn has ended, so the run goes, as what you'd type would. Nor do
+commands or agents its turn left running in the background: the run starts a turn beside them. What waits shows under the
 session's conversation, over its box, in every window that shows it (the main window, and its card
 in the peek, a kept card, the notch and the waiting window): a card for each schedule or bot it's
 from (From the schedule "…", Sent to …), with why it came and when it goes, and Send now, which

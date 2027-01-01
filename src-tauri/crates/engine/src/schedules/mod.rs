@@ -1580,21 +1580,32 @@ pub fn busy(board: &Board, key: &str) -> bool {
 /// turn has ended, and the run goes, as what you'd type would. Nor does another session's message
 /// held for your OK where that's all it waits on (`board::holds_only_a_message`) and the run
 /// `passes` it (`takes_past_a_held_message`): the run goes in past it, which stays held for you
-/// (asked 2026-12-05). Where it can't, the run waits for your answer.
+/// (asked 2026-12-05). Where it can't, the run waits for your answer. Nor does what its turn left
+/// running in the background (`turn_over`): one hung there would otherwise hold all that's sent to a
+/// bot for a day, and then have it dropped.
 pub fn holds_runs(board: &Board, key: &str, passes: impl Fn(&crate::model::Session) -> bool) -> bool {
     use crate::model::Need;
     board.session(key).is_some_and(|(_, s)| {
         s.live
             && match s.status {
-                Status::Working => true,
+                Status::Working => !turn_over(s),
                 Status::Needs => match s.need() {
                     Some(Need::Reply | Need::Start) => false,
+                    Some(Need::Stuck) => !turn_over(s),
                     Some(Need::Message) if crate::board::holds_only_a_message(s) => !passes(s),
                     _ => true,
                 },
                 _ => false,
             }
     })
+}
+
+/// Whether a session shown at work, or stuck, is only waiting on what its turn left running
+/// (`Session::left_running`): what's sent starts a turn there at once, as what you'd type does
+/// (harness.rs `steerable`), and what it left goes on beside it. Not one whose adapter holds its turn
+/// open for them, which would queue it.
+fn turn_over(s: &crate::model::Session) -> bool {
+    s.left_running() && !(s.hosted && s.turn_open)
 }
 
 /// Whether a run sending `text` goes into `session` past a message it holds for your OK, as
@@ -2290,5 +2301,23 @@ mod tests {
         for at_a_prompt in [with("Bash · rm -rf build".into()), with(format!("{} · Which one?", crate::model::ASKS_YOU)), crate::model::Session { turn_ended: None, ..held.clone() }, crate::model::Session { status: Status::Working, ..held }] {
             assert!(holds_runs(&on(at_a_prompt.clone()), &key, |_| true), "{:?}", at_a_prompt.excerpt);
         }
+    }
+
+    /// A session whose turn is over takes a run though a command or agents it left running have it
+    /// shown at work, or stuck once they've sat still: a hung `git fetch` held everything sent to a
+    /// bot, your own messages too (2026-12-31). One in its turn holds it back, as one does whose
+    /// adapter keeps its turn open for them, or that waits on you at a prompt meanwhile.
+    #[test]
+    fn what_a_turn_left_running_holds_no_run_back() {
+        use crate::model::{Harness, Session};
+        let holds = |s: Session| holds_runs(&Board { lanes: vec![crate::fixtures::lane("/r", vec![s.clone()])], ..Board::default() }, &s.key, |_| true);
+        let working = Session { live: true, status: Status::Working, ..Session::new(Harness::Claude, "claude", "k") };
+        let left = Session { background: Some("git fetch -q origin main".into()), ..working.clone() };
+        assert!(holds(working.clone()) && !holds(left.clone()));
+        let stuck = |s: &Session| Session { status: Status::Needs, stalled_since: Some(1), excerpt: Some("Stuck".into()), ..s.clone() };
+        assert!(holds(stuck(&working)) && !holds(stuck(&left)));
+        let hosted = Session { hosted: true, ..left.clone() };
+        assert!(!holds(hosted.clone()) && holds(Session { turn_open: true, ..hosted }));
+        assert!(holds(Session { status: Status::Needs, excerpt: Some("Bash · rm -rf build".into()), ..left }));
     }
 }
