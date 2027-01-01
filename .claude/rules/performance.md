@@ -154,8 +154,8 @@ paths:
   what. A board that takes a second now names its parts that took longest, `slow compose, 15661 ms:
   modes 15402 ms, usage 80 ms, …`, by what publish.rs and sessions.rs say they're on
   (`perf::doing`; a harness's name is its reader's sessions). Give a new part of the board its own.
-  Looking for what those two waited on found three ways composing waited on another process, all
-  three closed:
+  Looking for what those two waited on found four ways composing waited on another process, all
+  closed:
   - KERN_PROC_PID, which waits for a process in the middle of an exec until it's over (`tauri.md`):
     it was asked of each live terminal session's process and of all those above it, for the modes it
     can be switched to and whether it can be stopped, several times a board. Shown with a process
@@ -165,15 +165,21 @@ paths:
   - A login shell (`detect::shell_finds`), asked every ten minutes about an account whose command
     line isn't on the PATH: the engine's thread goes by what it last said
     (`detect::never_wait_for_shell`).
-  - The side conversations' lock, held while a copy's process is started (side.rs `live_glances`).
-    Not behind either: the board after it would have said `sides` changed. Claude Code's reader
-    still waits for it, outside composing, as it reads its registry (`side::runs`); a stall there
-    is `engine stuck` with no part named.
+  - The side conversations' lock, held while a copy's process is started: what the engine's thread
+    asks of them is as it was just before (side.rs `unless_starting`), Claude Code's reader's
+    question too, which processes are copies (`side::runs`, outside composing). Not behind either:
+    the board after it would have said `sides` changed.
+  - The move queue's, held while a login shell was asked whether an account a bot's stopped session
+    could go to has its command line (found 2027-01-01 by its test, on the engine's thread, whose
+    `emit` runs the automations, and on two others). It's asked before the queue is taken, and the
+    engine's thread leaves a pick the shell hasn't answered for to the 15 s clock (agentmove.rs
+    `accounts_known`).
 
-  What's left is locks another thread holds: across a small file's write (origins.json, the held
-  messages), milliseconds unless the disk stalls, and the move queue's as it picks an account for a
-  bot's session at its limit, which may ask a login shell (agentmove.rs `tick_on`: read, not seen).
-  The line would name either. KERN_PROCARGS2 is asked too and doesn't wait for an exec.
+  What's left is locks another thread holds across a small file's write (origins.json, the held
+  messages), milliseconds unless the disk stalls: the line would name them. And a session moved to
+  another account as a copy of its side conversation starts waits for that start on the engine's
+  thread (`side::follow`, which changes what the lock holds). KERN_PROCARGS2 is asked too and
+  doesn't wait for an exec.
 - What you send and what comes of it are in the log by window (from 2026-12-25): `ui[<window>]
   sent: went in … ms, taken by … ms, read back by … ms` says how long after you sent it a message
   was in the session, on the board and in its conversation's record as read there (ahead.ts

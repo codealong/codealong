@@ -667,6 +667,8 @@ static YOUR_SHELL: ShellSaid = ShellSaid::new();
 
 thread_local! {
     static WAITS_FOR_SHELL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// This thread was told a program is there only because the shell hadn't said (`sure_of_shell`).
+    static ASSUMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// From here on, this thread goes by what your shell last said (`shell_finds`) and has it asked
@@ -674,6 +676,27 @@ thread_local! {
 /// account's command line is there, and a login shell takes half a second at best.
 pub fn never_wait_for_shell() {
     WAITS_FOR_SHELL.set(false);
+}
+
+/// Runs `f` as `never_wait_for_shell` has a thread go on: for what's done under a lock that the
+/// engine's thread waits on.
+pub fn by_last_said<T>(f: impl FnOnce() -> T) -> T {
+    struct Waited(bool);
+    impl Drop for Waited {
+        fn drop(&mut self) {
+            WAITS_FOR_SHELL.set(self.0);
+        }
+    }
+    let _waited = Waited(WAITS_FOR_SHELL.replace(false));
+    f()
+}
+
+/// Whether your shell had said of every program `f` asked it about: on a thread that doesn't wait,
+/// one it hasn't counts as found meanwhile, which is enough to show but not to act on.
+pub fn sure_of_shell(f: impl FnOnce()) -> bool {
+    ASSUMED.set(false);
+    f();
+    !ASSUMED.get()
 }
 
 /// Whether your shell runs `program`, as an interactive login shell's `command -v` finds it: it
@@ -704,6 +727,7 @@ impl ShellSaid {
             }
             kept => {
                 self.ask_behind(program, now, ask);
+                ASSUMED.set(ASSUMED.get() || kept.is_none());
                 kept.is_none_or(|(found, _)| found)
             }
         }
@@ -821,16 +845,33 @@ mod tests {
         };
         let (found, first) = finds(1_000, false);
         assert!(found, "nothing said yet");
+        assert!(!sure_of_shell(|| assert!(finds(1_000, false).0)), "which is only assumed");
         // Asked once, however many boards ask meanwhile.
         let (found, second) = finds(1_001, true);
         assert!(found && second.send(()).is_err(), "it's being asked already");
         settled(first);
-        assert!(!finds(2_000, true).0, "as the shell said");
+        assert!(sure_of_shell(|| assert!(!finds(2_000, true).0)), "as the shell said");
         assert!(!asking(), "and it's kept a while");
         let (found, again) = finds(1_000 + SHELL_SAID_MS, true);
         assert!(!found && asking(), "as it last said, while it's asked again");
         settled(again);
         assert!(finds(1_001 + SHELL_SAID_MS, false).0);
+    }
+
+    /// Work under a lock doesn't wait for the shell, and the thread does again after it, a panic in
+    /// it too; the engine's goes on not waiting.
+    #[test]
+    fn a_thread_waits_for_the_shell_again_after_work_that_doesnt() {
+        assert!(WAITS_FOR_SHELL.get());
+        assert!(!by_last_said(|| WAITS_FOR_SHELL.get()) && WAITS_FOR_SHELL.get());
+        let fell = std::panic::catch_unwind(|| by_last_said(|| panic!("a rule's expect")));
+        assert!(fell.is_err() && WAITS_FOR_SHELL.get());
+        let engines = std::thread::spawn(|| {
+            never_wait_for_shell();
+            by_last_said(|| ());
+            WAITS_FOR_SHELL.get()
+        });
+        assert!(!engines.join().unwrap());
     }
 
     #[test]

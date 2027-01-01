@@ -263,6 +263,12 @@ impl State {
         self.open.values().chain(&self.closing).filter(|o| !o.side.turns.is_empty()).map(|o| (o.side.key.clone(), glance_of_open(o))).collect()
     }
 
+    /// The copies' processes, those of one-shot helpers too: what `runs` goes by, with `inherited`.
+    fn copies(&self) -> impl Iterator<Item = u32> + '_ {
+        let open = self.open.values().chain(&self.closing).filter_map(|o| o.proc.as_ref().map(|p| p.pid));
+        self.oneshot_pids.iter().copied().chain(open)
+    }
+
     /// Takes out the one closed while it answered whose record is `id`.
     fn take_closing(&mut self, id: &str) -> Option<Open> {
         let at = self.closing.iter().position(|o| o.side.id == id)?;
@@ -292,10 +298,19 @@ fn the_state() -> &'static Mutex<State> {
     STATE.get_or_init(Default::default)
 }
 
-/// What `glances` lists of the open ones, while a copy's process is started under the state's
-/// lock: a start takes as long as the Mac does to load its program, and the board mustn't wait
-/// for it.
-type BeforeStart = Mutex<Option<Vec<(String, Glance)>>>;
+/// What the engine's thread asks of the state (`glances`, `runs`), as it was just before a copy's
+/// process is started under the state's lock: a start takes as long as the Mac does to load its
+/// program, and every change waits on that thread.
+struct Before {
+    /// `State::glances`.
+    glances: Vec<(String, Glance)>,
+    /// `State::runs`.
+    copies: Vec<u32>,
+    inherited: Vec<Running>,
+}
+
+/// There while a copy is being started.
+type BeforeStart = Mutex<Option<Before>>;
 
 static STARTING: BeforeStart = Mutex::new(None);
 
@@ -304,7 +319,7 @@ struct Starting<'a>(&'a BeforeStart);
 
 impl Starting<'_> {
     fn of<'a>(st: &State, before: &'a BeforeStart) -> Starting<'a> {
-        *before.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.glances());
+        *before.lock().unwrap_or_else(|e| e.into_inner()) = Some(Before { glances: st.glances(), copies: st.copies().collect(), inherited: st.inherited.clone() });
         Starting(before)
     }
 }
@@ -315,21 +330,35 @@ impl Drop for Starting<'_> {
     }
 }
 
-/// What `glances` lists of the open ones: as they are, or while a copy is being started, as they
-/// were just before. Once that's over the board is composed again (`changed`). Anything else done
-/// under the lock is over in moments, and waited for.
-fn live_glances(state: &Mutex<State>, before: &BeforeStart) -> Vec<(String, Glance)> {
+/// What `is` says of the state, or while a copy is being started, what `was` says of it just
+/// before. Anything else done under the lock is over in moments, and waited for.
+fn unless_starting<T>(state: &Mutex<State>, before: &BeforeStart, is: impl Fn(&State) -> T, was: impl Fn(&Before) -> T) -> T {
     loop {
         match state.try_lock() {
-            Ok(st) => return st.glances(),
-            Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner().glances(),
+            Ok(st) => return is(&st),
+            Err(std::sync::TryLockError::Poisoned(e)) => return is(&e.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => {}
         }
-        if let Some(listed) = before.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            return listed;
+        if let Some(before) = before.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            return was(before);
         }
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// What `glances` lists of the open ones, without waiting for a copy that's being started: once
+/// that's over the board is composed again (`changed`).
+fn live_glances(state: &Mutex<State>, before: &BeforeStart) -> Vec<(String, Glance)> {
+    unless_starting(state, before, State::glances, |was| was.glances.clone())
+}
+
+/// Runs `f` while a copy's process is being started, here one that never gets going by itself: for
+/// other modules' tests of what mustn't wait for it.
+#[cfg(test)]
+pub(crate) fn while_starting<T>(f: impl FnOnce() -> T) -> T {
+    let st = state();
+    let _starting = Starting::of(&st, &STARTING);
+    f()
 }
 
 type Notify = Box<dyn Fn(Side) + Send + Sync>;
@@ -428,9 +457,28 @@ pub fn get(key: &str) -> Option<Side> {
 /// Whether `pid` is a copy's process, a closed one's still answering too, or one the server's
 /// previous build started. Claude Code lists a copy among an account's live sessions while it
 /// runs, and Codealong's own permission hook hears from it: neither is a session.
+///
+/// It doesn't wait for a copy that's being started: the engine's thread asks it of every session
+/// Claude Code lists. That copy itself, which may be up and listed before its start is over, is told
+/// by what it was started with (`started_as_copy`).
 pub fn runs(pid: u32) -> bool {
-    let st = state();
-    st.oneshot_pids.contains(&pid) || st.open.values().chain(&st.closing).any(|o| o.proc.as_ref().is_some_and(|p| p.pid == pid)) || is_running(&st.inherited, pid, crate::procs::proc_start_ms)
+    runs_in(the_state(), &STARTING, pid, started_as_copy)
+}
+
+fn runs_in(state: &Mutex<State>, before: &BeforeStart, pid: u32, being_started: impl Fn(u32) -> bool) -> bool {
+    let inherited = |all: &[Running]| is_running(all, pid, crate::procs::proc_start_ms);
+    unless_starting(
+        state,
+        before,
+        |st| st.copies().any(|p| p == pid) || inherited(&st.inherited),
+        |was| was.copies.contains(&pid) || inherited(&was.inherited) || being_started(pid),
+    )
+}
+
+/// Whether this server started `pid` as a copy: a child of its own with a copy's secret in its
+/// environment (`SIDE_VAR`). What a copy starts has the secret too, and another parent.
+fn started_as_copy(pid: u32) -> bool {
+    crate::procs::parent_pid(pid) == Some(std::process::id()) && crate::procs::environment(pid).is_some_and(|env| env.contains_key(SIDE_VAR))
 }
 
 /// A copy goes on with its turn when the server that started it becomes a new build (serve.rs
@@ -1975,6 +2023,52 @@ mod tests {
         drop(starting);
         drop(st);
         assert_eq!(listed(), ["And the host?"]);
+    }
+
+    /// Which processes are copies is known while one is being started, from just before it, and of
+    /// that one, which may be listed as a session before its start is over, by what it was started
+    /// with.
+    #[test]
+    fn a_copy_being_started_is_told_from_a_session() {
+        let (one_shot, starting, session) = (41, 42, 43);
+        let sides: Mutex<State> = Mutex::new(State { oneshot_pids: [one_shot].into(), ..Default::default() });
+        let before: BeforeStart = Mutex::new(None);
+        let copies = || [one_shot, starting, session].map(|pid| runs_in(&sides, &before, pid, |p| p == starting));
+        assert_eq!(copies(), [true, false, false], "none being started");
+        let st = sides.lock().unwrap();
+        let _starting = Starting::of(&st, &before);
+        assert_eq!(copies(), [true, true, false]);
+    }
+
+    /// The program of the test below: there until its input closes.
+    #[test]
+    #[ignore = "the other half of a_copy_is_known_by_what_it_was_started_with"]
+    fn waits_for_its_input_to_close() {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    }
+
+    #[test]
+    fn a_copy_is_known_by_what_it_was_started_with() {
+        let started = |secret: bool| {
+            // This program: macOS says nothing of the environment of its own (`cat`, `sleep`).
+            let mut itself = std::process::Command::new(std::env::current_exe().unwrap());
+            itself.args(["--exact", "side::tests::waits_for_its_input_to_close", "--ignored"]).env_remove(SIDE_VAR).env("CODEALONG_TEST_UP", "1");
+            if secret {
+                itself.env(SIDE_VAR, "5ec2e7");
+            }
+            crate::os::procs::spawn(itself.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null())).unwrap()
+        };
+        let (mut copy, mut other) = (started(true), started(false));
+        // For a moment after a start Linux has none for it yet, or the starter's.
+        let its_own = |pid: u32| crate::procs::environment(pid).is_some_and(|env| env.contains_key("CODEALONG_TEST_UP"));
+        while !(its_own(copy.id()) && its_own(other.id())) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let said = [copy.id(), other.id(), std::process::id()].map(started_as_copy);
+        for child in [&mut copy, &mut other] {
+            let _ = (child.kill(), child.wait());
+        }
+        assert_eq!(said, [true, false, false]);
     }
 
     #[test]
