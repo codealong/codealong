@@ -1295,23 +1295,3 @@ fn how_often_you_write_to_a_bot_is_counted_over_the_month_up_to_the_last_time() 
     let log = [said(Kind::You, 1), said(Kind::You, 40), said(Kind::Reply, 41), said(Kind::You, 60), said(Kind::Turn, 90)];
     assert_eq!(wrote(&log), Some(BotWrote { at: 60 * DAY, times: 2 }));
 }
-
-/// What a PR asks you is taken for put to you by what a bot asked you about it, and by when you
-/// last answered (board/asked.rs), whichever way the ask named the PR.
-#[test]
-fn a_bot_asked_you_about_a_pr_when_it_last_did_or_you_last_answered() {
-    let ask = |id: &str, at: i64, about: &[&str]| Entry { kind: Kind::Ask, id: id.into(), at, about: about.iter().map(|a| a.to_string()).collect(), ..Entry::default() };
-    let reply = |kind: Kind, to: &str, at: i64| Entry { kind, at, reply_to: Some(to.into()), ..Entry::default() };
-    let log = [
-        ask("ask-1", 10, &["https://github.com/Northwind/shop/pull/12", "t-1", "claude:claude:s"]),
-        ask("ask-2", 20, &["northwind/shop#13"]),
-        reply(Kind::You, "ask-1", 30),
-        ask("ask-3", 40, &["northwind/atlas#1"]),
-        reply(Kind::Dismiss, "ask-2", 50),
-        Entry { kind: Kind::Post, at: 60, about: vec!["northwind/shop#14".into()], ..Entry::default() },
-    ];
-    let got = asked_about(&log);
-    assert_eq!(got.into_iter().collect::<Vec<_>>(), [("northwind/atlas#1".to_string(), 40), ("northwind/shop#12".to_string(), 30), ("northwind/shop#13".to_string(), 50)]);
-    let about = ["https://github.com/Northwind/shop/pull/12#issuecomment-3".to_string()];
-    assert!(crate::bots::is_about(&about, "northwind/shop#12") && !crate::bots::is_about(&about, "northwind/shop#1"));
-}

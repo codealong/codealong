@@ -540,13 +540,16 @@ describe('a teammate’s agent’s question', () => {
   it('has the PR ask you, though GitHub asks nobody and an agent of yours is reviewing it', () => {
     expect(asksYou(pr)).toBe(true);
     expect(asksYou({ ...pr, teamAsks: [] })).toBe(false);
-    // A card your bot put to you itself waits there, not here too.
-    expect(asksYou({ ...pr, teamAsks: [{ ...teamAsks[0], card: { questions: [] }, seenTo: true }] })).toBe(false);
     const held = { ...pr, autoReview: { stage: 'reviewing' as const, head: '309811a', at: 0, rounds: 1, holds: true } };
     expect(heldForAgent(held)).toBe(false);
     expect(heldForAgent({ ...held, teamAsks: undefined })).toBe(true);
     expect(prFlag(held)).toBe('attn');
     expect(prFlag({ ...held, snoozedUntil: 9 })).toBeNull();
+  });
+
+  it('ignores a legacy bot-only asked payload with no PR questions in pills', () => {
+    const legacy = item({ mine: false, reviewRequested: true, asked: { count: 1, at: 5, questions: [], bot: { id: 'b-1', name: 'Specops' } } });
+    expect(prPills(legacy)[0].text).toBe('Review requested');
   });
 
   it('is what its pill and its chip’s mark say, whose and which', () => {

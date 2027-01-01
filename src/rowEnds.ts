@@ -21,7 +21,7 @@ export function prEndWord(pr: PrItem, section?: string): EndWord | null {
   // Someone waits for your words, which nothing else on the row says.
   const asked = askedPill(pr);
   const question = questionPill(pr) ?? (asked?.tone === 'attn' ? asked : null);
-  if (question) return { text: [pr.mine ? null : pr.author, pr.mine || pr.asked?.bot ? question.text : question.text.toLowerCase()].filter(Boolean).join(' · '), tone: 'attn' };
+  if (question) return { text: [pr.mine ? null : pr.author, pr.mine ? question.text : question.text.toLowerCase()].filter(Boolean).join(' · '), tone: 'attn' };
   const stand = prStand(pr);
   if (!pr.mine) {
     const says = pr.reviewRequested ? reviewWord(pr, section) : (stand.says?.toLowerCase() ?? (prReady(pr) ? 'ready' : null));

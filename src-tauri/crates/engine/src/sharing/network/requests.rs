@@ -211,7 +211,7 @@ fn read(m: &TeamMessage) -> Option<(String, String, TeamAsk)> {
     let said = m.post.body.strip_prefix(&intro_of(bot, repo, *number)).unwrap_or(&m.post.body);
     let card = m.post.carries.as_ref().and_then(|c| c.asks.as_ref()).and_then(|c| cards::tidy(c, m.at));
     let text = card.as_ref().map_or_else(|| crate::util::clip(said.trim(), TEXT), cards::sums_up);
-    let ask = TeamAsk { id: m.id.clone(), project: String::new(), from: String::new(), bot: bot.map(String::from), text, at: m.at, card, draft: None, seen_to: false };
+    let ask = TeamAsk { id: m.id.clone(), project: String::new(), from: String::new(), bot: bot.map(String::from), text, at: m.at, card, draft: None };
     Some((id.to_string(), pr_key(&format!("{repo}#{number}")), ask))
 }
 
@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn a_question_is_kept_answered_only_once_the_board_showed_it_and_has_stopped_for_a_while() {
-        let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW, card: None, draft: None, seen_to: false };
+        let ask = TeamAsk { id: "q".into(), project: "P".into(), from: "Alex".into(), bot: None, text: "Hi?".into(), at: NOW, card: None, draft: None };
         let open = Open { asks: [("test/r#12".to_string(), vec![ask.clone()])].into(), ..Open::default() };
         let board = |prs: Vec<crate::model::PrItem>| Board { prs, ..Board::default() };
         let pr = |asks: Vec<TeamAsk>| -> crate::model::PrItem {

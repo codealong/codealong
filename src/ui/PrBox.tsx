@@ -58,7 +58,7 @@ import { askedSide, beingRead, notAsked, showSides, startingSide, useClosing, us
 import { useStartAccounts, useStartGroups } from '../startAccounts';
 import { AUTO, effortPhrase, isAuto, modelName, ownModels } from '../start';
 import { asText, readStored, writeStored } from '../stored';
-import type { BotItem, Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, TeamAsk, Usage, Verdict } from '../types';
+import type { Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, TeamAsk, Usage, Verdict } from '../types';
 import { AgentMenu, type AgentPick } from './AgentMenu';
 import { prIsOpen } from './PrsView';
 import { BoxText, Button, cx, Icon, Seg } from './primitives';
@@ -117,8 +117,6 @@ export interface PrBoxHost {
   onFailed?: (why: string) => void;
   /** The last of what teammates' agents asked about it was put away or answered. */
   onAsksLeft?: AsksLeft;
-  /** The board's bots, for the one that asks you about the PR. */
-  bots?: readonly BotItem[];
   /** Puts the cursor in the box. */
   autoFocus?: boolean;
   /** The board doesn't list the PR: there's no Ask, which reads it by the board's record. */
@@ -182,7 +180,7 @@ export interface PrBox {
   tryAgain: () => void;
 }
 
-export function usePrBox(pr: PrItem, { report, usage, now, bots, onSent, onFailed, onAsksLeft, autoFocus, unlisted = false }: PrBoxHost): PrBox {
+export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onAsksLeft, autoFocus, unlisted = false }: PrBoxHost): PrBox {
   const [picked, setSide] = useState<BoxSide>(() => boxSides.get(pr.key) ?? 'review');
   const side = unlisted ? 'review' : picked;
   const asking = side === 'ask';
@@ -243,7 +241,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, bots, onSent, onFaile
   // it needs nothing written, the review saying it (agentReview.ts `agentsVerdict`).
   const agents = agentsVerdict(pr, !!draft);
   const teamAsks = usePrAsks(pr, report, onAsksLeft);
-  const asked = usePrAsked(pr, bots, onAsksLeft);
+  const asked = usePrAsked(pr, onAsksLeft);
   const saying = [asked.reply, reviewText.trim()].filter(Boolean).join('\n\n');
   const reply = agents === 'comment' || saysSomething('comment', saying, draft) ? null : (teamAsks.asks.find((a) => a.draft?.text) ?? null);
   const review = (verdict: Verdict) => {
@@ -479,9 +477,9 @@ function verdictsLine(pr: PrItem, on: { asked: Asked; agents: Verdict | null; re
 const answerLead = (question: boolean, reply: TeamAsk | null): Verdict | null => (!question ? 'approve' : reply ? null : 'comment');
 
 /** The filled button's verdict: none while what the PR asks comes first, its card having the filled
- *  one, but for words of yours to post in answer (`writing`), which a bot's card doesn't take. */
+ *  one, but for words of yours to post in answer (`writing`). */
 function leadVerdict(b: PrBox, question: boolean, writing: boolean): Verdict | null {
-  if (b.asked.first) return writing && !b.asked.bot ? 'comment' : null;
+  if (b.asked.first) return writing ? 'comment' : null;
   return b.agents ?? answerLead(question, b.reply);
 }
 
@@ -498,7 +496,7 @@ function questionsFirst(b: PrBox, e: KeyboardEvent<HTMLTextAreaElement>, approve
   if (!approve || !b.asked.first) return false;
   if (ownKeys || e.currentTarget.value.trim()) {
     e.preventDefault();
-    const answers = b.reviewText.trim() && !b.asked.bot;
+    const answers = !!b.reviewText.trim();
     b.setNote({ text: answers ? `The questions above still wait. Comment posts this as your answer, or click Approve to approve with it.` : 'Answer or dismiss the questions above first, or click Approve.', error: true });
   }
   return true;
@@ -593,7 +591,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
     <>
       {asking && <SideStrip key={`side:${pr.key}`} sideKey={pr.key} words={prSides(pr, answerer)} />}
       {unanswered && <Unanswered />}
-      <PrAsked pr={pr} asked={b.asked} report={b.report} now={b.now} keys={!ownKeys} compact={!ownKeys} writing={writing} onEdit={(reply) => editReply(b, reply)} />
+      <PrAsked pr={pr} asked={b.asked} report={b.report} now={b.now} keys={!ownKeys} writing={writing} onEdit={(reply) => editReply(b, reply)} />
       <TeamAsks pr={pr} asks={b.teamAsks} now={b.now} main={agents ? null : b.reply} onAnswer={() => b.switchTo('review')} onEdit={(draft) => editReply(b, draft)} />
       <div className={cx('ca-composer', 'ca-prreview-box', asking && 'is-aside', className)}>
         {line && <ReviewLine pr={pr} words={line} now={b.now} onShow={onShow} onTryAgain={b.tryAgain} reviewsShown={tab === 'review'} />}

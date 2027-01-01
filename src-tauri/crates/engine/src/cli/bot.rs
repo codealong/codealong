@@ -148,7 +148,7 @@ pub(super) struct BotAskArgs {
     /// A choice to offer, in a few words. Give it more than once for more.
     #[arg(long = "choice")]
     pub(super) choices: Vec<String>,
-    /// A session, todo, PR or schedule this ask concerns, or a teammate's session by its id in `sessions team`, shown as link chips. Give it more than once for more. A PR's box shows the question too, over where your user reviews it. One about a PR or a todo that's with another bot (`bot hand-over`, or a helper of that bot's works on it) is turned down, naming the bot.
+    /// A session, todo, PR or schedule this ask concerns, or a teammate's session by its id in `sessions team`, shown as link chips. Give it more than once for more. One about a PR or a todo that's with another bot (`bot hand-over`, or a helper of that bot's works on it) is turned down, naming the bot.
     #[arg(long)]
     pub(super) about: Vec<String>,
     /// A helper of yours whose turn ended on this question (a go-ahead, a choice only your user makes), by key: their answer goes to it as their own words, as well as to you. Give it more than once for more.

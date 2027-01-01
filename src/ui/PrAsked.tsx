@@ -1,16 +1,11 @@
 // What a PR asks you (`PrItem.asked`, prAsked.ts), over the box you review it in, wherever a window
-// shows the PR with its box (PrBox.tsx). One card at a time:
-//
-// - a bot's own, where a bot of yours asks you about the PR: the tray its conversation has
-//   (BotAsk.tsx), with only its cards about this PR, answered here as there;
-// - else a card a teammate's agent sent you about it (`codealong team ask --file`), else the
-//   questions its reviewer found, each with answers to pick (`Suggested`): your picks
-//   make one reply of yours, shown as it will be posted. Post reply posts it as a comment, Edit
-//   puts it in the box to change first, and Dismiss puts the questions away without a word. Once
-//   every question has an answer, a verdict given in the box takes the reply with it (`reply`), so
-//   one press answers and approves (asked 2026-12-28), and no pick is lost to a click there. A
-//   teammate's agent is sent what you picked as well;
-// - or a line saying which bot has them to put to you, with the questions a click away.
+// shows the PR with its box (PrBox.tsx): a card a teammate's agent sent you about it (`codealong
+// team ask --file`), else the questions its reviewer found in the PR's description or discussion,
+// each with answers to pick (`Suggested`). Your picks make one reply of yours, shown as it will be
+// posted. Post reply posts it as a comment, Edit puts it in the box to change first, and Dismiss
+// puts the questions away without a word. Once every question has an answer, a verdict given in the
+// box takes the reply with it (`reply`), so one press answers and approves (asked 2026-12-28), and
+// no pick is lost to a click there. A teammate's agent is sent what you picked as well.
 //
 // While a card waits, ⌘⏎ is its key, not Approve's (`first`): a PR approved with what it asked
 // still open is a decision nobody made. Approve stays a click away.
@@ -23,12 +18,11 @@ import { count } from '../format';
 import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed } from '../platform';
-import { ASKED, askedDraftKey, askedReply, askingBot } from '../prAsked';
+import { ASKED, askedDraftKey, askedReply } from '../prAsked';
 import { openAsks } from '../prStatus';
 import { setCardHeight } from '../questionsBox';
 import { errorText, type Report } from '../report';
-import type { BotItem, PrItem, PrQuestion, Question } from '../types';
-import { BotAskOver } from './BotAsk';
+import type { PrItem, PrQuestion, Question } from '../types';
 import { dialogUp } from './focusTrap';
 import { Markdown } from './Markdown';
 import { prIsOpen } from './PrsView';
@@ -40,17 +34,10 @@ import type { AsksLeft } from './TeamAsks';
 /** Which of its cards a PR's questions are, for how tall you left it (questionsBox.ts). */
 const CARD = 'asked';
 
-/** The PRs whose questions you chose to see as they came while a bot has them. */
-const seen = new Set<string>();
-
 /** A PR's questions, for its box and the window's keys. */
 export interface Asked {
-  /** The bot whose cards show, with only those about the PR. */
-  bot: BotItem | null;
   /** The questions that show, its reviewer's or a teammate's agent's. */
   questions: PrQuestion[];
-  /** The bot that has them to put to you, while they don't. */
-  preparing: string | null;
   /** A card waits, and has ⌘⏎. */
   first: boolean;
   /** What your picks say, once every question has one: a verdict's text begins with it. */
@@ -60,7 +47,6 @@ export interface Asked {
   setPicked: (picked: Picked) => void;
   /** The PR no longer waits on you for them, where nothing else has it wait: answered, or not. */
   left?: AsksLeft;
-  see: () => void;
   /** Answered or put away here: gone at once, back with why should that fail. */
   settled: (questions: string[]) => void;
   back: (questions: string[]) => void;
@@ -73,29 +59,19 @@ interface Picked {
 }
 const UNPICKED: Picked = { reply: '', answers: {} };
 
-export function usePrAsked(pr: PrItem, bots: readonly BotItem[] | undefined, onLeft?: AsksLeft): Asked {
+export function usePrAsked(pr: PrItem, onLeft?: AsksLeft): Asked {
   const [away, setAway] = useState<string[]>([]);
-  const [, setShown] = useState(0);
   const [picked, setPicked] = useState(UNPICKED);
   const asked = prIsOpen(pr) ? pr.asked : undefined;
-  const bot = asked ? askingBot(pr, bots) : null;
   // By whose card they are too: one asked anew in the same words is asked.
   const named = (q: string) => `${asked?.from?.id ?? ''}\n${q}`;
-  const left = (asked?.questions ?? []).filter((q) => !away.includes(named(q.question.question)));
-  const waits = !!asked?.bot?.preparing && !seen.has(pr.key);
-  const questions = bot || waits ? [] : left;
+  const questions = (asked?.questions ?? []).filter((q) => !away.includes(named(q.question.question)));
   return {
-    bot,
     questions,
-    preparing: waits && left.length > 0 ? (asked?.bot?.name ?? null) : null,
-    first: !!bot || questions.length > 0,
+    first: questions.length > 0,
     ...(questions.length > 0 ? picked : UNPICKED),
     setPicked,
     left: asked?.from && openAsks(pr).length === 1 ? onLeft : undefined,
-    see: () => {
-      seen.add(pr.key);
-      setShown((n) => n + 1);
-    },
     settled: (gone) => setAway((a) => [...a, ...gone.map(named)]),
     back: (gone) => setAway((a) => a.filter((q) => !gone.map(named).includes(q))),
   };
@@ -308,23 +284,9 @@ function Suggested({ pr, asked, report, now, keys, writing, onEdit }: SuggestedP
   );
 }
 
-/** What a PR asks you, over its box: a bot's cards about it, a teammate's agent's or its reviewer's
- *  questions, or which bot has them. */
-export function PrAsked({ compact, ...rest }: SuggestedProps & { compact: boolean }) {
-  const { pr, asked, keys, now } = rest;
-  const from = pr.asked?.from;
-  if (asked.bot) return <BotAskOver bot={asked.bot} now={now} compact={compact} keys={keys} />;
-  if (asked.questions.length > 0) return <Suggested key={`${pr.key} ${from?.id ?? ''}`} {...rest} />;
-  if (!asked.preparing) return null;
-  return (
-    <div className="ca-prasked-preparing" role="note">
-      <Icon name="robot" size={13} />
-      <span>
-        {from ? from.name : `#${pr.number}`} asks you {count(pr.asked?.count ?? 1, 'question')}. {asked.preparing} is getting answers ready.
-      </span>
-      <button type="button" className="ca-linkbtn" title={from ? 'The questions as they came, with the answers they offer' : 'The answers the agent that reviewed it suggests'} onClick={asked.see}>
-        {from ? 'See them now' : 'See the reviewer’s'}
-      </button>
-    </div>
-  );
+/** What a PR asks you, over its box: a teammate's agent's or its reviewer's questions. */
+export function PrAsked(props: SuggestedProps) {
+  const { pr, asked } = props;
+  if (asked.questions.length === 0) return null;
+  return <Suggested key={`${pr.key} ${pr.asked?.from?.id ?? ''}`} {...props} />;
 }

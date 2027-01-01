@@ -436,9 +436,8 @@ export function prsAhead(prs: PrItem[], changes: Ahead[]): PrItem[] {
     // It answers what teammates' agents had asked by then (board/teamasks.rs), but an approval, which
     // may have none of your words, not a card's questions.
     if (review && next.teamAsks?.some((a) => a.at < review.at)) next = { ...next, teamAsks: next.teamAsks.filter((a) => a.at >= review.at || (!!a.card && review.state === 'approved')) };
-    // And what it asked you itself, but for a bot's card, which only its answer closes; an approval
-    // says nothing of it (board/asked.rs).
-    if (review && review.state !== 'approved' && next.asked && next.asked.at < review.at && (!next.asked.bot || next.asked.bot.preparing)) next = { ...next, asked: undefined };
+    // And what it asked you itself; an approval says nothing of it (board/asked.rs).
+    if (review && review.state !== 'approved' && next.asked && next.asked.at < review.at) next = { ...next, asked: undefined };
     // Yours shows until the board has it, or one given after it (the engine's, ghpoll.rs
     // `on_approved`, is a moment later).
     if (review && !p.mine && !((next.lastReview?.at ?? -Infinity) >= review.at)) next = { ...next, lastReview: { state: review.state, commit: review.commit ?? next.headOid ?? null, at: review.at } };

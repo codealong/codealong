@@ -2690,17 +2690,6 @@ A teammate's agent can send you a card of questions about a PR (*Agents asking t
 PR*), which shows here ahead of what the reviewer found, on your phone too. Answered from your phone,
 the agent is told your answer is on the PR rather than what you picked for each question.
 
-One of your bots may ask you about the PR instead, and then its card shows in their place:
-
-- A bot's open question about a PR (`bot ask --about <pr>`) shows over that PR's box as it does in the
-  bot's conversation, answered in either. The PR's row says which bot asks.
-- A bot that has the PR (it was handed it, it or its helper works on it, or it asked you about it
-  before) is told that the PR asks you something, and has ten minutes to ask you itself, since it
-  knows what you told it before. Until then the box says so, with **See the reviewer's** to not wait.
-  With no card by then, the reviewer's answers show. It's told once for each question.
-- What a bot has asked you, or has your answer to, isn't asked again in the reviewer's words for a
-  day, while its reply goes on the PR.
-
 #### Reviewing again
 
 Codealong keeps the review you last submitted on each PR, from GitHub (a draft doesn't count), and
@@ -8537,7 +8526,7 @@ A bot of theirs can draft the answer first (*A bot that drafts your replies*).
 
 A card's questions show the way a PR's own do (*What a PR asks you*), one at a time with the answers
 to pick, named as your agent's, with the day they're due. It comes before what the PR's reviewer
-found, and one of Alex's bots with its own question about the PR comes before it. Their picks make
+found. Their picks make
 one reply on the PR, which answers that card and leaves whatever else the PR asks them waiting, or go
 with their approval (**Approve with reply**). An approval without a word leaves a card's questions
 open. What they picked also goes back to your computer, and the session or bot that asked is sent it,
@@ -10025,8 +10014,7 @@ reusable or not in `worktrees.json`, worktrees Codealong created for sessions in
 `done-worktrees.json`, and the finished background jobs that stayed when they were due, with why,
 in `finished-jobs.json`; the limit resets you said to let expire, and the ones Codealong used by
 itself, in `expiring-resets.json`; where each PR's automatic reviews stand in `reviews.json`; the
-questions PRs asked you that you answered or put away, and the bots told of them, in
-`pr-answers.json`;
+questions PRs asked you that you answered or put away in `pr-answers.json`;
 replies suggested for sessions, until the sessions move on, in `suggestions.json`; agent tags on
 sessions in `tags.json`; each session's
 emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; files and

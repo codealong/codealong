@@ -171,7 +171,7 @@ fn tools() -> Value {
                             "required": ["question"],
                         },
                     },
-                    "about": { "type": "array", "items": { "type": "string" }, "description": "Sessions (a teammate's by its id in `sessions team`), todos, PRs or schedules this ask concerns, shown as link chips. A PR's box shows the question too, over where your user reviews it. An ask about a PR or a todo that's with another bot is turned down, naming that bot." },
+                    "about": { "type": "array", "items": { "type": "string" }, "description": "Sessions (a teammate's by its id in `sessions team`), todos, PRs or schedules this ask concerns, shown as link chips. An ask about a PR or a todo that's with another bot is turned down, naming that bot." },
                     "for": { "type": "array", "items": { "type": "string" }, "description": "Helpers of yours, by key, whose turn ended on this question: your user's answer goes to each as their own words, as well as to you." },
                 },
             },

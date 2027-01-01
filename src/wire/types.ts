@@ -5679,8 +5679,7 @@ count: number,
  */
 at: number, 
 /**
- * The reviewer's, with its suggested answers: none where a bot's card asks (`bot`), whose
- * questions are its own (`bots::Item::asks`).
+ * The questions, with their suggested answers.
  */
 questions?: Array<PrQuestion>, 
 /**
@@ -5697,7 +5696,7 @@ session?: string,
  */
 from?: AskedBy, 
 /**
- * The bot of yours that asks you, or that has them to ask.
+ * Legacy wire field kept for compatibility with earlier builds; no longer populated.
  */
 bot?: AskingBot, };
 
@@ -9157,12 +9156,7 @@ card?: AskCard,
 /**
  * What your bot that drafts replies makes of it; none without such a bot in its project.
  */
-draft?: AskDraft, 
-/**
- * A card a bot of yours has put to you since, in a card of its own (board/asked.rs): it doesn't
- * wait on you beside that, nor while what you answered there goes on the PR.
- */
-seenTo?: boolean, };
+draft?: AskDraft, };
 
 export type TeamBot = { id: string, project: string, room: string, name: string, emoji: string, prompt: string, version: string, sharedBy: Who, sharedAt: number, changedBy: Who, changedAt: number, 
 /**

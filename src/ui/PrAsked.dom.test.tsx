@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import * as fx from '../testing/fixtures';
-import type { BotItem, PrItem, PrQuestion } from '../types';
+import type { PrItem, PrQuestion } from '../types';
 import { PrBoxView, usePrBox, type PrBox } from './PrBox';
 import { PrStrip } from './PrStrip';
 import { prActions } from './PrStrip';
@@ -24,17 +24,16 @@ afterEach(() => {
 });
 
 /** A PR's head and box as a card's window has them, whose keys work from anywhere in it. */
-async function card(over: Partial<PrItem>, bots: BotItem[] = []) {
+async function card(over: Partial<PrItem>) {
   engine.answer('pr_draft', { draft: null });
   engine.answer('review_pr', { draft: null });
   engine.answer('answer_pr', () => undefined);
   engine.answer('settle_pr_questions', () => undefined);
-  engine.answer('bot_op', () => ({}));
   const pr = fx.prItem({ reviewRequested: true, headOid: 'c0ffee1', asked: ASKED, ...over });
   const now: { box: PrBox | null } = { box: null };
   const report = { error: vi.fn(), info: vi.fn() };
   function Host() {
-    const box = usePrBox(pr, { report, usage: [], now: fx.NOW, bots });
+    const box = usePrBox(pr, { report, usage: [], now: fx.NOW });
     now.box = box;
     return (
       <>
@@ -172,17 +171,13 @@ describe('what a PR asks you, over its box', () => {
     expect(engine.sent('answer_pr')).toEqual([]);
   });
 
-  it('shows a bot’s own card about it instead, with ⌘⏎ its key', async () => {
-    const ask = { id: 'ask-1', at: fx.NOW, title: 'Two decisions', about: ['https://github.com/northwind/shop/pull/5'], questions: [ASKED.questions[0].question] };
-    const other = { ...ask, id: 'ask-2', title: 'Something else', about: ['northwind/shop#50'] };
-    const bot = { id: 'b-1', slug: 'triage', name: 'Triage', asks: [ask, other] } as unknown as BotItem;
-    const c = await card({ key: 'northwind/shop#5', asked: { count: 1, at: fx.NOW, bot: { id: 'b-1', name: 'Triage' } } }, [bot]);
-    expect(c.el.querySelector('.ca-botask-title')?.textContent).toBe('Triage: Two decisions');
-    expect(c.el.textContent).not.toContain('Something else');
-    await c.pick('Three');
+  it('shows nothing and leaves Approve as ⌘⏎ when a legacy bot-only payload has no PR questions', async () => {
+    const c = await card({ key: 'northwind/shop#5', asked: { count: 1, at: fx.NOW, questions: [], bot: { id: 'b-1', name: 'Triage' } } });
+    expect(c.el.querySelector('.ca-prasked')).toBeNull();
+    expect(c.el.querySelector('.ca-botask-tray')).toBeNull();
+    expect(c.filled()).toEqual(['Approve']);
     await c.key();
-    expect(engine.sent('bot_op')).toMatchObject([{ op: { op: 'answer', id: 'b-1', ask_id: 'ask-1', answers: { 'How many retries?': ['Three'] } } }]);
-    expect(engine.sent('review_pr')).toEqual([]);
+    expect(engine.sent('review_pr')).toMatchObject([{ verdict: 'approve' }]);
   });
 
   describe('from a teammate’s agent', () => {
@@ -206,14 +201,5 @@ describe('what a PR asks you, over its box', () => {
       await c.press('Comment');
       expect(engine.sent('settle_pr_questions')).toEqual([{ pr: 'northwind/shop#21', questions: ['How many retries?', 'Ship it now?'], answers: {} }]);
     });
-  });
-
-  it('says which bot has them, with the reviewer’s a click away, and leaves Approve its key', async () => {
-    const c = await card({ key: 'northwind/shop#6', asked: { ...ASKED, bot: { id: 'b-1', name: 'Triage', preparing: true } } });
-    expect(c.el.querySelector('.ca-prasked-preparing')?.textContent).toContain('Triage is getting answers ready');
-    expect(c.filled()).toEqual(['Approve']);
-    await c.press('See the reviewer’s');
-    expect(c.el.querySelector('.ca-prasked-preparing')).toBeNull();
-    expect(c.filled()).toEqual(['Next']);
   });
 });

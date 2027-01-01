@@ -1,5 +1,5 @@
-/* What a PR asks you (PrAsked.tsx), over its box: a bot's tray as it is (BotAsk.css), the
-   reviewer's questions in the same card, or the line saying which bot has them. */
+/* What a PR asks you (PrAsked.tsx), over its box: its reviewer's or a teammate's agent's questions
+   in the same card as a bot's tray (BotAsk.css). */
 .ca-prasked-by {
   min-width: 0;
   overflow: hidden;
@@ -39,21 +39,4 @@
 .ca-prasked-reply-head {
   color: var(--ink-2);
   font: var(--type-meta);
-}
-.ca-prasked-preparing {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding: 0 var(--space-4) var(--space-2);
-  color: var(--ink-2);
-  font: var(--type-meta);
-}
-.ca-prasked-preparing > .ca-icon,
-.ca-prasked-preparing > .ca-linkbtn {
-  flex: none;
-}
-.ca-prasked-preparing > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
