@@ -208,7 +208,7 @@ pub(crate) fn listed(pid: u32) -> Option<Listed> {
 
 /// A process's parent and name, for any process.
 pub(crate) fn parent_and_name(pid: u32) -> Option<(u32, String)> {
-    entry(pid).map(|e| (e.ppid, e.name))
+    listed(pid).map(|l| (l.ppid, l.name))
 }
 
 /// Windows has no terminal devices: a console is no file a session is known by.
