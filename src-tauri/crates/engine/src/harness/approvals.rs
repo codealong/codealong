@@ -70,8 +70,9 @@ pub trait Approvals: Base {
     /// Holds a permission request its hook handed the server (`server::Request::PermissionAsk`)
     /// until it's answered, or lets it go, writing the hook its reply on `out` either way. The
     /// server asks every adapter until one has; by default none is its hook's, and it says false.
+    /// `changed` is called whenever what's held does.
     #[allow(clippy::too_many_arguments)]
-    fn hold_ask(&self, _engine: &crate::engine::Handle, _hook: &serde_json::Value, _pid: Option<u32>, _home: Option<&str>, _at: Option<i64>, _from: Option<u64>, _out: &mut crate::os::sock::UnixStream) -> bool {
+    fn hold_ask(&self, _changed: &dyn Fn(), _hook: &serde_json::Value, _pid: Option<u32>, _home: Option<&str>, _at: Option<i64>, _from: Option<u64>, _out: &mut crate::os::sock::UnixStream) -> bool {
         false
     }
 

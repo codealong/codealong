@@ -67,7 +67,7 @@ pub use standing::*;
 pub use worktrees::*;
 /// The rules acp.rs lays on the sessions it runs, which need nothing above them: codealong-core's
 /// board.rs.
-pub use codealong_core::board::{apply_hosted_status, asks_you, went_on_by_itself, HostedStatus};
+pub use codealong_core::board::{apply_hosted_status, asks_you, sessions_with_page_by, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
 // What `crate::model` has a name for too, meaning something else. The rule's hid that one
 // while this was one file; named on a line of its own it still does, here and in every part
 // (a name that a `*` brings in gives way to one that's named).
@@ -516,23 +516,6 @@ fn urgency(s: Status) -> u8 {
 /// Where a session is on the board: the lane it's listed under as its own, else one it only
 /// visits (a lane lists a visitor when it worked there). None once it's gone.
 pub use crate::model::home;
-
-/// Callbacks supplied by the harness layer (`harness::board_hooks`) so `board::compose_with`
-/// avoids direct `crate::harness` calls.
-#[derive(Clone, Copy)]
-pub struct HarnessHooks {
-    pub scratch_owner: fn(&Path) -> Option<(Harness, String)>,
-    pub session_targets: fn(&Session, &Opens) -> Vec<Target>,
-    /// How a session of this harness waits on an approval in its headline
-    /// (`Adapter::approval_phrase`).
-    pub approval_phrase: fn(Harness) -> &'static str,
-}
-
-impl Default for HarnessHooks {
-    fn default() -> Self {
-        Self { scratch_owner: |_| None, session_targets: |_, _| Vec::new(), approval_phrase: |_| "asks for approval" }
-    }
-}
 
 /// The prompt a session is started on to run as your orchestrator (the plugin's
 /// /codealong:orchestrate; its scheduled ticks say `tick` after it, in the same session).

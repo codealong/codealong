@@ -658,7 +658,7 @@ fn classify_mcp_entry(name: &str, cfg: &serde_json::Value) -> Option<BrowserMcp>
     let program = std::path::Path::new(cmd).file_stem().and_then(|f| f.to_str()).unwrap_or("");
     if program == "codealong" && args.starts_with(&["browser", "mcp"]) {
         let name = name.to_string();
-        return Some(if crate::devtools::picks_a_browser(&args[2..]) { BrowserMcp::ChromeDevTools { name, uses_npx: true } } else { BrowserMcp::ChromeDevToolsAutoConnect { name, uses_npx: true } });
+        return Some(if picks_a_browser(&args[2..]) { BrowserMcp::ChromeDevTools { name, uses_npx: true } } else { BrowserMcp::ChromeDevToolsAutoConnect { name, uses_npx: true } });
     }
     if joined.contains("chrome-devtools-mcp") || lname.contains("chrome-devtools") || lname.contains("chrome_devtools") {
         let auto = args.iter().any(|a| matches!(a.to_ascii_lowercase().as_str(), "--autoconnect" | "--auto-connect"));
@@ -701,6 +701,23 @@ pub(crate) fn windows_command(browser: Browser) -> String {
             .find(|p| p.is_file())
             .map_or_else(|| "aside".to_string(), |p| p.to_string_lossy().into_owned()),
     }
+}
+
+/// chrome-devtools-mcp's arguments that pick the browser it drives, where `codealong browser mcp`
+/// would otherwise connect it to the Chrome that's open (`--autoConnect`).
+pub(crate) const PICKS_A_BROWSER: [&str; 10] = ["--browserUrl", "--browser-url", "-u", "--wsEndpoint", "--ws-endpoint", "-w", "--isolated", "--executablePath", "--executable-path", "-e"];
+
+/// The one of them that picks the Chrome that's open, in both its spellings.
+pub(crate) const AUTO_CONNECT: [&str; 2] = ["--autoConnect", "--auto-connect"];
+
+/// Whether chrome-devtools-mcp's arguments `extra` pick its browser themselves.
+pub fn picks_a_browser(extra: &[impl AsRef<str>]) -> bool {
+    picks(extra, &AUTO_CONNECT) || picks(extra, &PICKS_A_BROWSER)
+}
+
+/// Whether one of `options` is among the arguments `extra`, as `--name` or `--name=value`.
+pub(crate) fn picks(extra: &[impl AsRef<str>], options: &[&str]) -> bool {
+    extra.iter().any(|a| options.iter().any(|p| a.as_ref() == *p || a.as_ref().starts_with(&format!("{p}="))))
 }
 
 #[cfg(test)]

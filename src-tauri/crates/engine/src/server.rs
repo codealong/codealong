@@ -1676,7 +1676,7 @@ fn agent_done_json(key: &str, keys: Option<&[&str]>, by: Option<&str>, title: &s
 /// Holds a hook's permission request until it's answered, by the harness whose hook it is
 /// (`Adapter::hold_ask`, claude/asks.rs `hold_request`), which writes the hook its reply.
 fn hold_permission_ask(engine: &Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut UnixStream) {
-    crate::harness::all().any(|a| a.hold_ask(engine, hook, pid, home, at, from, out));
+    crate::harness::all().any(|a| a.hold_ask(&|| engine.hosted_changed(), hook, pid, home, at, from, out));
 }
 
 /// Takes a batch of a reply from a harness's hook, for its adapter to tell this Mac's windows

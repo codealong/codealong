@@ -817,8 +817,8 @@ impl crate::harness::Approvals for ClaudeCode {
         }
     }
 
-    fn hold_ask(&self, engine: &crate::engine::Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut crate::os::sock::UnixStream) -> bool {
-        asks::hold_request(engine, hook, pid, home, at, from, out);
+    fn hold_ask(&self, changed: &dyn Fn(), hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut crate::os::sock::UnixStream) -> bool {
+        asks::hold_request(changed, hook, pid, home, at, from, out);
         true
     }
 

@@ -1524,30 +1524,30 @@ describe('the engine', { timeout: 300_000 }, () => {
     // what most of the engine asks a harness through, so whatever it names, they all depend on,
     // and it on them: it held 21 modules in the engine's one dependency loop by itself
     // (2027-01-01). A type a trait's method takes or gives is beside that trait, and the module
-    // that has the work of it re-exports it (`pub use crate::harness::sides::Recipe`). Counted in
-    // its code outside tests, module by module, as the rule for acp does; acp is below it, and
-    // harness/acp.rs is acp's own.
-    const below = new Set([...belowTheEngine(), 'model', 'acp', 'harness']);
+    // that has the work of it re-exports it (`pub use crate::harness::sides::Recipe`). With it
+    // are the engine's modules it stands on, which name nothing above it either: what you've seen
+    // and set aside (state.rs), and Chrome (chrome.rs). Counted in their code outside tests,
+    // module by module, as the rule for acp does; acp is below them, and harness/acp.rs is acp's own.
+    const floor = ['harness', 'state', 'chrome'];
+    const below = new Set([...belowTheEngine(), 'model', 'acp', ...floor]);
     const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
     const found: Record<string, number> = {};
     for (const [file, text] of Object.entries(engineFiles)) {
-      if (!/^src-tauri\/crates\/engine\/src\/harness(?:\.rs$|\/(?!acp\.rs$))/.test(file)) continue;
+      const from = /^src-tauri\/crates\/engine\/src\/(\w+)(?:\.rs$|\/)/.exec(file)?.[1];
+      if (!from || !floor.includes(from) || file.endsWith('/harness/acp.rs')) continue;
       for (const [m, item] of crateItems(rustRead(untested(text), false))) {
         if (below.has(m) || !engineModule(m) || (item && fromBelow(m).has(item))) continue;
-        found[`harness -> ${m}`] = (found[`harness -> ${m}`] ?? 0) + 1;
+        found[`${from} -> ${m}`] = (found[`${from} -> ${m}`] ?? 0) + 1;
       }
     }
     const allowed: Record<string, number> = {
+      // The table of adapters.
       'harness -> antigravity': 1,
       'harness -> aside': 1,
-      'harness -> board': 4,
-      'harness -> chrome': 1,
       'harness -> claude': 1,
       'harness -> codex': 1,
       'harness -> cursor': 1,
-      'harness -> engine': 1,
       'harness -> opencode': 1,
-      'harness -> state': 2,
     };
     expect(drift(found, allowed, 'The harness interface names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down, or hand in what it has to call, rather than naming an engine module.')).toEqual([]);
   });

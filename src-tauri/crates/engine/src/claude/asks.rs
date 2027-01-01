@@ -279,7 +279,7 @@ pub(crate) fn run_hook(hook: &Value, home: &Path) {
 /// Holds a hook's permission request until it's answered (`hold`). No answer comes from here
 /// for a session whose process the hook didn't find, one Codealong runs itself (it asks through
 /// its adapter), nor for an account config.toml doesn't list.
-pub(crate) fn hold_request(engine: &crate::engine::Handle, hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut UnixStream) {
+pub(crate) fn hold_request(changed: &dyn Fn(), hook: &Value, pid: Option<u32>, home: Option<&str>, at: Option<i64>, from: Option<u64>, out: &mut UnixStream) {
     let field = |k: &str| hook.get(k).and_then(Value::as_str).unwrap_or("?");
     let let_go = |out: &mut UnixStream, why: &str| {
         note_for(Side::Server, field("session_id"), field("tool_name"), &format!("let go at once: {why}"));
@@ -304,7 +304,7 @@ pub(crate) fn hold_request(engine: &crate::engine::Handle, hook: &Value, pid: Op
     }
     let mut watch = Watch::new(account.home_path(), pid, record);
     watch.from = from.unwrap_or(watch.from);
-    hold(out, asked, watch, &|| engine.hosted_changed());
+    hold(out, asked, watch, changed);
 }
 
 fn hold_with(stream: &mut UnixStream, asked: Asked, watch: Watch, grace: Duration, check_every: Duration, poll: Duration, changed: &dyn Fn()) {
