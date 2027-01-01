@@ -185,7 +185,7 @@ pub(super) fn hand(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, ke
         return Ok((Some(key.to_string()), None));
     }
     let place = goes_on_in(cfg, s)?;
-    let how = ResumeIn { place, model: model.map(str::to_string), effort: effort.map(str::to_string) };
+    let how = ResumeIn { place, model: model.map(str::to_string), effort: effort.map(str::to_string), mode: None };
     hand_resume(engine, pr, key, &lane.id, &s.account, || crate::start::resume(board, cfg, key, &how, &crate::send::by_codealong(&text), &crate::send::Sender::Codealong).map_err(|e| format!("its session couldn't go on {}: {e:#}", start_words(cfg.reviews.start))), link)
 }
 
@@ -1220,7 +1220,7 @@ mod tests {
     }
 
     fn starts_in(a: &AccountCfg, place: Place) -> StartAccount {
-        let places = vec![PlaceOption { place, label: String::new(), behind: false, service: false, isolates_in: Vec::new() }];
+        let places = vec![PlaceOption { place, label: String::new(), behind: false, service: false, isolates_in: Vec::new(), modes: None }];
         StartAccount { places, ..crate::start::account_options(a, Err(String::new()), "Terminal", || None, Vec::new) }
     }
 

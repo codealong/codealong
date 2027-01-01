@@ -5641,7 +5641,12 @@ service?: boolean,
  * so it can start in one that holds other work without joining it. Missing from Macs
  * before 2026-11-16, whose sessions start where new work goes as for any other place.
  */
-isolatesIn?: Array<string>, };
+isolatesIn?: Array<string>, 
+/**
+ * The modes a session that goes on here can be put in (`ResumeIn::mode`). None where it takes
+ * none (an app, a harness Codealong asks for none), and from Macs before 2027-01-01.
+ */
+modes?: ResumeModes, };
 
 export type PluginState = { 
 /**
@@ -6717,7 +6722,21 @@ letExpire?: boolean,
  */
 used?: UsedByItself | null, };
 
-export type ResumeIn = { place: Place, model: string | null, effort: string | null, };
+export type ResumeIn = { place: Place, model: string | null, effort: string | null, mode?: string | null, };
+
+export type ResumeModes = { 
+/**
+ * Each with the `id` it's asked for by, in its harness's order.
+ */
+offered: Array<SessionMode>, 
+/**
+ * The ones, by id, that a session that last ran in one goes on in.
+ */
+kept: Array<string>, 
+/**
+ * The one, by id, that any other goes on in. None where nothing says.
+ */
+otherwise?: string | null, };
 
 export type Reuse = "free" | "open" | "review" | "landed";
 

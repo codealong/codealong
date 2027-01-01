@@ -600,6 +600,11 @@ impl crate::harness::Acp for ClaudeCode {
     }
 
     /// The `permissionMode` of the transcript's last prompt (`dist/resumed-session.js`).
+    fn known_modes(&self, account: &AccountCfg) -> Option<Value> {
+        let options: Vec<Value> = mode::resume_modes(account)?.offered.iter().map(|m| serde_json::json!({ "value": m.id })).collect();
+        Some(serde_json::json!({ "id": "mode", "category": "mode", "options": options }))
+    }
+
     fn resumes_in_mode(&self) -> bool {
         true
     }

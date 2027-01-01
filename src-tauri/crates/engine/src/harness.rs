@@ -592,6 +592,8 @@ pub struct StartAsk<'a> {
     /// A model and an effort level the harness offers (`Adapter::models`, `efforts`).
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// The mode a session goes on in, one of `Adapter::resume_modes` by its id.
+    pub mode: Option<&'a str>,
     /// In a new worktree the harness makes (`Adapter::makes_worktrees`).
     pub worktree: bool,
     /// Where the prompt's attachments are kept.
@@ -1092,7 +1094,7 @@ mod tests {
 
     #[test]
     fn resumes_with_the_prompt_in_the_environment() {
-        let ask = |prompt: &'static str, model: Option<&'static str>, effort: Option<&'static str>| StartAsk { prompt, session_id: "abc", model, effort, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
+        let ask = |prompt: &'static str, model: Option<&'static str>, effort: Option<&'static str>| StartAsk { prompt, session_id: "abc", model, effort, mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         let account = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let claude = Session::new(Harness::Claude, "claude2", "abc");
         let (input, env) = adapter(Harness::Claude).resume(&account, &claude, &ask("-v please", None, None)).unwrap();

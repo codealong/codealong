@@ -78,7 +78,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--switch-model", takes: "<session key> <model>", run: switch_model },
     Mode { flag: "--switch-effort", takes: "<session key> <level>", run: switch_effort },
     Mode { flag: "--switch-mode", takes: "<session key> <mode id>", run: switch_mode },
-    Mode { flag: "--resume", takes: "<session key> <terminal|background|claude-app|codex-app|codealong> [prompt] [--model <model>] [--effort <level>]", run: resume },
+    Mode { flag: "--resume", takes: "<session key> <terminal|background|claude-app|codex-app|codealong> [prompt] [--model <model>] [--effort <level>] [--mode <mode id>]", run: resume },
     Mode { flag: "--move", takes: "<session key> <account | worktree folder>", run: move_session },
     Mode { flag: "--handoff-plan", takes: "<session key> <account> [prompt] [--model <model>] [--effort <level>] [--place <terminal|background|claude-app|codex-app|codealong>] [--keep]", run: handoff_plan },
     Mode { flag: "--side", takes: "<session key> <question> [a follow-up…]", run: side_ask },
@@ -1179,7 +1179,7 @@ fn resume(args: &Args, rest: &[String]) -> Done {
     let [key, place, more @ ..] = rest else { return Err(Stop::Usage) };
     let place: start::Place = serde_json::from_value(Value::String(place.clone())).map_err(|_| Stop::Usage)?;
     let prompt = more.first().filter(|p| !p.starts_with("--")).cloned().unwrap_or_default();
-    let resume = start::ResumeIn { place, model: args.option("--model").map(String::from), effort: args.option("--effort").map(String::from) };
+    let resume = start::ResumeIn { place, model: args.option("--model").map(String::from), effort: args.option("--effort").map(String::from), mode: args.option("--mode").map(String::from) };
     let sent: send::Sent = serde_json::from_value(act(api::SESSION_RESUME, key, params::Resume { resume, prompt, ..Default::default() })?).map_err(|e| Stop::Failed(e.to_string()))?;
     Ok(sent.message)
 }

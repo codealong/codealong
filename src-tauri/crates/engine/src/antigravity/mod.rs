@@ -1111,12 +1111,30 @@ impl crate::harness::Resuming for Antigravity {
         if let Some(m) = ask.model {
             input.push_str(&format!(" --model '{m}'"));
         }
+        // `--mode` takes no `default` (1.6.7), which is only offered where it's what it starts in.
+        if let Some(m) = ask.mode.filter(|m| *m != "default" && AGENT_MODES.contains(m)) {
+            input.push_str(&format!(" --mode {m}"));
+        }
         if !prompt.is_empty() {
             input.push_str(&format!(" -i \"${PROMPT_VAR}\""));
             env.push((PROMPT_VAR.to_string(), prompt));
         }
         input.push('\n');
         Ok((input, env))
+    }
+
+    /// Its agent modes, by `--mode`. Without it a conversation goes on in the settings' `agentMode`,
+    /// whatever it ran in, and where they name one nothing asks for the default one (`--mode
+    /// default` and `--settings '{"agentMode":"default"}'` are both turned down, 1.6.7).
+    fn resume_modes(&self, account: &AccountCfg) -> Option<codealong_peer::api::ResumeModes> {
+        use crate::harness::Permissions;
+        if self.unconditionally_skips_permissions(account, crate::start::Place::Terminal) {
+            return None;
+        }
+        let home = account.home_path();
+        let starts = acp::start_mode(&home);
+        let offered = cycled_modes(acp::acp_mode(&home, "default").as_ref()).into_iter().filter(|m| m.id != "default" || starts.is_none()).collect();
+        Some(codealong_peer::api::ResumeModes { offered, kept: Vec::new(), otherwise: Some(starts.unwrap_or_else(|| "default".into())) })
     }
 
     /// A terminal, one behind your windows, or Codealong (`agy acp` `session/resume`).
@@ -1399,6 +1417,11 @@ impl crate::harness::Acp for Antigravity {
 
     fn start_mode(&self, home: &Path) -> Option<String> {
         acp::start_mode(home)
+    }
+
+    fn known_modes(&self, _account: &AccountCfg) -> Option<Value> {
+        let options: Vec<Value> = AGENT_MODES.iter().map(|id| serde_json::json!({ "value": id })).collect();
+        Some(serde_json::json!({ "id": "mode", "category": "mode", "currentValue": "default", "options": options }))
     }
 
     fn start_model(&self, account: &AccountCfg) -> Option<String> {
@@ -2761,7 +2784,7 @@ mod tests {
     fn starts_and_resumes_in_its_terminal_ui() {
         use crate::harness::{Resuming as _, Starting as _};
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
+        let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
         // With nothing to say it only opens; it names the conversation itself.
         let bare = Antigravity.start_in_terminal(&a, &ask("", None));
         assert_eq!((bare.input.as_str(), bare.env.len(), bare.key), ("agy\n", 0, None));
@@ -2782,6 +2805,27 @@ mod tests {
         assert_eq!(env, vec![(crate::start::PROMPT_VAR.to_string(), "-v please".to_string())]);
         // On another model, or with nothing to say yet: it opens on the conversation.
         assert_eq!(Antigravity.resume(&own, &conversation, &ask("", Some("gemini-3.8-flash-low"))).unwrap(), ("agy --sandbox --conversation 88db39ed --model 'gemini-3.8-flash-low'\n".to_string(), Vec::new()));
+        // In one of its agent modes; the default one has no name `--mode` takes.
+        let in_mode = |mode| Antigravity.resume(&own, &conversation, &crate::harness::StartAsk { mode: Some(mode), ..ask("", None) }).unwrap().0;
+        assert_eq!([in_mode("plan"), in_mode("default"), in_mode("x; y")], ["agy --sandbox --conversation 88db39ed --mode plan\n", "agy --sandbox --conversation 88db39ed\n", "agy --sandbox --conversation 88db39ed\n"]);
+    }
+
+    /// A resumed conversation goes on in the settings' agent mode, and where they name one, the
+    /// default can't be asked for.
+    #[test]
+    fn a_resumed_conversation_is_offered_the_modes_its_flag_takes() {
+        use crate::harness::Resuming as _;
+        let root = crate::fixtures::scratch("agy-resume-modes");
+        let cli = root.join(CLI_DIR);
+        std::fs::create_dir_all(&cli).unwrap();
+        let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: cli.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let offered = |a: &AccountCfg| Antigravity.resume_modes(a).map(|m| (m.offered.into_iter().map(|m| m.id).collect::<Vec<_>>(), m.otherwise));
+        let ids = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        std::fs::write(cli.join("settings.json"), "{}").unwrap();
+        assert_eq!(offered(&a), Some((ids(&["default", "accept-edits", "auto", "plan"]), Some("default".into()))));
+        std::fs::write(cli.join("settings.json"), r#"{"agentMode":"auto"}"#).unwrap();
+        assert_eq!(offered(&a), Some((ids(&["accept-edits", "auto", "plan"]), Some("auto".into()))));
+        assert_eq!(offered(&AccountCfg { command: Some("agy --dangerously-skip-permissions".into()), ..a }), None);
     }
 
     #[test]

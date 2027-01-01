@@ -276,3 +276,9 @@ under `src-tauri/crates/engine/src/`.
   `claude-conversation.md`.
 - Making a worktree as a session starts (`-w`, a background job isolating itself) is in
   `claude-start.md`.
+- A resumed session's mode (2.1.358, `claude --resume <id>` in tmux and `--bg --resume`, 2027-01-01,
+  a Haiku session run once in each): one whose last prompt ran in `plan` comes back in Plan, and one
+  that ran in `bypassPermissions`, `default`, `acceptEdits` or `auto` in the settings' `defaultMode`.
+  `--permission-mode <mode>` wins over both (`default` is still taken, though its help names
+  `manual`): `claude/mode.rs` (`resume_modes`). claude-agent-acp goes by the last prompt's whatever it
+  is (acp.md).

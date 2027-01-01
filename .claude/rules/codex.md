@@ -609,6 +609,10 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   refusal content. A flag survives later turns and large append gaps, with earlier history read
   once on a cold read and cached by `providerflags.rs` for later launches. Opaque
   `turn_moderation_metadata` and `safety_buffering` alone aren't a refusal, and tool-approval denials aren't provider flags.
+- A thread resumed in a terminal goes on with the sandbox and approvals its last turn ran with, whatever
+  config.toml says, unless `-s`, `-a` and `-c 'approvals_reviewer="…"'` say others, which its next
+  `turn_context` then has (0.180.0, 2027-01-01, threads run read-only and with full access under a
+  `workspace-write` config): `codex/mod.rs` (`tuned`, `resume_modes`).
 
 ## Unchecked
 

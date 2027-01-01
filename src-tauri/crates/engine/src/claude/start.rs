@@ -533,6 +533,14 @@ pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<
     format!("{} --resume {from}{}{keep}{}{}{}", account.command(), name_arg(name), tools_args(tools), settings_arg(account, env), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1)))
 }
 
+/// A command that resumes a session, in `mode` where one's asked for (mode.rs `resume_modes`).
+fn resumed_in_mode(command: String, mode: Option<&str>) -> String {
+    match mode.filter(|m| super::mode::session_mode(m).is_some()) {
+        Some(m) => command.replacen(" --resume ", &format!(" --permission-mode={m} --resume "), 1),
+        None => command,
+    }
+}
+
 impl crate::harness::MovesAccounts for ClaudeCode {
     /// `--resume` takes a transcript's path as well as a session's ID (2.1.287), from any
     /// account's folder, and the copy is written under the account that runs it. Another org's
@@ -630,7 +638,7 @@ impl crate::harness::Background for ClaudeCode {
     fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
         let moved = moved_across_accounts(ctx.account, s, home_of_account);
-        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, &bg_env(ctx.env, moved));
+        let command = resumed_in_mode(resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools, &bg_env(ctx.env, moved)), ask.mode);
         let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
         let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
@@ -748,10 +756,15 @@ impl crate::harness::Resuming for ClaudeCode {
 
     fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
         let (input, mut env) = claude_resume_input(account, &resume_args(account, s, home_of_account), ask.prompt, ask.model, ask.effort, ask.tools);
+        let input = resumed_in_mode(input, ask.mode);
         if moved_across_accounts(account, s, home_of_account) {
             env.push(disable_account_dialog_env());
         }
         Ok((input, env))
+    }
+
+    fn resume_modes(&self, account: &AccountCfg) -> Option<codealong_peer::api::ResumeModes> {
+        super::mode::resume_modes(account)
     }
 
     /// A terminal, the background service, the Claude app (`claude://resume` takes a session
@@ -972,7 +985,7 @@ mod tests {
         use crate::harness::{Background, StartAsk, Starting};
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "0b7c2a4e-1d2f-4e3a-9b8c-7d6e5f4a3b2c";
-        let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch"), env: &[] };
+        let ask = StartAsk { prompt: "Watch the deploys", session_id: id, model: None, effort: None, mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: Some("Kestrel's watch"), env: &[] };
         let claude = crate::claude::ClaudeCode;
         assert_eq!(claude.background_command(&a, &ask), "claude2 --name 'Kestrel'\\''s watch' --bg -- 'Watch the deploys'");
         assert_eq!(claude.start_in_terminal(&a, &ask).input, format!("claude2 --name 'Kestrel'\\''s watch' --session-id {id} \"${}\"\n", crate::start::PROMPT_VAR));
@@ -1004,6 +1017,10 @@ mod tests {
         let (input, _) = claude_resume_input(&a, "c0", "go on", None, None, Some(&tools));
         assert!(input.find("--allowedTools=").unwrap() < input.find(" --resume c0").unwrap(), "{input}");
         assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None, &[]), "claude --resume c0 --bg -- 'go on'");
+        // In a mode picked for it, and only one Claude Code has.
+        let job = |mode| resumed_in_mode(resume_job_command(&a, "c0", None, None, "--resume this", None, None, None, &[]), mode);
+        assert_eq!(job(Some("plan")), "claude --permission-mode=plan --resume c0 --bg -- ' --resume this'");
+        assert_eq!(job(Some("x; rm -rf ~")), job(None));
     }
 
     /// A bot that asks before it changes anything starts only where it can be told to: not under a
@@ -1036,7 +1053,7 @@ mod tests {
         let flag = " --settings='{\"env\":{\"GOMAXPROCS\":\"2\",\"NOTE\":\"it'\\''s \\\"quoted\\\"\"}}'";
         assert_eq!(settings_arg(&a, &env), flag);
         assert_eq!(settings_arg(&a, &[]), "");
-        let ask = StartAsk { prompt: "Build it", session_id: "s1", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &env };
+        let ask = StartAsk { prompt: "Build it", session_id: "s1", model: None, effort: None, mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &env };
         assert_eq!(crate::claude::ClaudeCode.background_command(&a, &ask), format!("claude{flag} --bg -- 'Build it'"));
         assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None, &env), format!("claude --resume c0{flag} --bg -- 'go on'"));
         let dirs = (Path::new("/i"), Path::new("/f"));
@@ -1309,7 +1326,7 @@ mod tests {
         let a = AccountCfg { name: "claude-work2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ctx = crate::harness::Ctx::of(&a);
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
-        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
+        let ask = StartAsk { prompt: "carry on", session_id: id, model: None, effort: None, mode: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None, name: None, env: &[] };
 
         // A normal session on claude-work2 gets no account-dialog override.
         let plain = Session::new(Harness::Claude, "claude-work2", id);

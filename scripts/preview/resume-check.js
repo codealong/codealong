@@ -61,10 +61,10 @@
   var titleOf = function (o) { return o.textContent.trim(); };
   var places = function () { return options().map(titleOf); };
   // Where the foot's left says it goes on, in its chip once there's a choice.
-  var on = function () { var p = q('.ca-peek .ca-composer-who .ca-modemenu-chip') || q('.ca-peek .ca-boxplace'); return p ? p.textContent.trim() : ''; };
+  var on = function () { var p = q('.ca-peek .ca-composer-who .ca-boxplace .ca-modemenu-chip') || q('.ca-peek .ca-boxplace'); return p ? p.textContent.trim() : ''; };
   // The foot's left as a chip, and the menu of places it opens.
-  var placeChip = function () { return q('.ca-peek .ca-composer-who .ca-modemenu-chip'); };
-  var placeMenu = function () { return q('.ca-peek .ca-composer-who .ca-picker'); };
+  var placeChip = function () { return q('.ca-peek .ca-composer-who .ca-boxplace .ca-modemenu-chip'); };
+  var placeMenu = function () { return q('.ca-peek .ca-composer-who .ca-boxplace .ca-picker'); };
   var placeLines = function () { return placeMenu() ? all('.ca-picker-opt', placeMenu()) : []; };
   var lineTitle = function (o) { return q('.ca-picker-title', o).textContent.trim(); };
   // The models under its account in the menu.

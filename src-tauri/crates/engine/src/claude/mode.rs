@@ -115,6 +115,33 @@ fn cycled_by(offers: &Offers, recorded: Option<&str>, args: &[&str]) -> Vec<Sess
     ids.filter_map(|id| session_mode(id).map(|m| m.with_id(id))).collect()
 }
 
+/// The modes one of `account`'s sessions can go on in by `--permission-mode`, in a terminal or as a
+/// background job, in claude-agent-acp's order. Without it, one that was in Plan goes on in Plan,
+/// and any other in the mode the account's sessions start in, whatever it ran in: one that ran in
+/// Bypass, Accept edits or Auto came back in `defaultMode`, one in Plan in Plan (2.1.358 in tmux
+/// and as a job, 2027-01-01). A repo's own `defaultMode` isn't looked at: an account's list is the
+/// same for all its sessions. None for an account whose command skips permissions, which wins over
+/// the flag wherever it comes.
+pub(super) fn resume_modes(account: &AccountCfg) -> Option<codealong_peer::api::ResumeModes> {
+    let home = account.home_path();
+    let command = account.command();
+    resume_by(&offers(&settings_files(&home, &home), &super::trust::state_file(&home)), &words(command))
+}
+
+fn resume_by(offers: &Offers, args: &[&str]) -> Option<codealong_peer::api::ResumeModes> {
+    if started_in(args).skips {
+        return None;
+    }
+    let auto = !offers.no_auto && offers.auto_flag.as_deref() != Some("disabled");
+    let ids = ["default", "acceptEdits", "plan"].into_iter().chain(auto.then_some("auto")).chain((!offers.no_bypass).then_some("bypassPermissions"));
+    let starts = starting_by(offers, args).unwrap_or_else(|| "default".into());
+    Some(codealong_peer::api::ResumeModes {
+        offered: ids.filter_map(|id| session_mode(id).map(|m| m.with_id(id))).collect(),
+        kept: vec!["plan".into()],
+        otherwise: Some(mode_id(&starts).to_string()),
+    })
+}
+
 /// The id `cycled_modes` gives a mode as Claude Code writes it: Manual is written `manual` too.
 pub fn mode_id(raw: &str) -> &str {
     if raw == "manual" {
@@ -306,6 +333,24 @@ mod tests {
         assert_eq!(permission_mode(None, std::slice::from_ref(&t)).as_deref(), Some("bypassPermissions"));
         assert_eq!(line_mode(lines[2]), None);
         assert_eq!(permission_mode(None, &[]), None);
+    }
+
+    /// What a resumed session is put in, and goes on in unasked: the account's default, except that
+    /// one in Plan stays in Plan.
+    #[test]
+    fn a_resumed_session_takes_a_mode_and_has_one_without() {
+        let auto = Offers { default_mode: Some("auto".into()), default_granted: true, ..Default::default() };
+        let m = resume_by(&auto, &words("claude")).unwrap();
+        assert_eq!(m.offered.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+        let goes_on = |m: &codealong_peer::api::ResumeModes, ran: &str| m.goes_on_in(session_mode(ran).as_ref()).map(|m| m.id.clone());
+        assert_eq!(["bypassPermissions", "acceptEdits", "plan"].map(|ran| goes_on(&m, ran).unwrap()), ["auto", "auto", "plan"]);
+        let none = resume_by(&Offers::default(), &[]).unwrap();
+        assert_eq!(goes_on(&none, "bypassPermissions").as_deref(), Some("default"));
+        // Turned off by its settings, or said by the account's own command.
+        let off = resume_by(&Offers { no_auto: true, no_bypass: true, ..auto.clone() }, &[]).unwrap();
+        assert_eq!(off.offered.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "acceptEdits", "plan"]);
+        assert_eq!(goes_on(&resume_by(&auto, &words("claude --permission-mode acceptEdits")).unwrap(), "default").as_deref(), Some("acceptEdits"));
+        assert!(resume_by(&auto, &words("claude --dangerously-skip-permissions")).is_none(), "it wins over a mode asked for");
     }
 
     #[test]

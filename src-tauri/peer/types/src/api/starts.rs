@@ -1,10 +1,11 @@
 //! Starting a session: where each account on a device can start one and on what (`StartOptions`,
 //! answering `START_OPTIONS`), what a start asks for (`StartSpec`) and how it went (`Started`), and
-//! where a session that isn't running goes on (`ResumeIn`).
+//! where a session that isn't running goes on (`ResumeIn`), with the modes each place has for it
+//! (`ResumeModes`).
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Harness;
+use crate::model::{Harness, SessionMode};
 use crate::usage::Meter;
 
 /// Where a new session runs.
@@ -90,6 +91,36 @@ pub struct PlaceOption {
     /// before 2026-11-16, whose sessions start where new work goes as for any other place.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub isolates_in: Vec<String>,
+    /// The modes a session that goes on here can be put in (`ResumeIn::mode`). None where it takes
+    /// none (an app, a harness Codealong asks for none), and from Macs before 2027-01-01.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub modes: Option<ResumeModes>,
+}
+
+/// The modes a session that isn't running can go on in at one place, and the one it goes on in
+/// when it's asked for none, which isn't always the one it last ran in.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeModes {
+    /// Each with the `id` it's asked for by, in its harness's order.
+    pub offered: Vec<SessionMode>,
+    /// The ones, by id, that a session that last ran in one goes on in.
+    pub kept: Vec<String>,
+    /// The one, by id, that any other goes on in. None where nothing says.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub otherwise: Option<String>,
+}
+
+impl ResumeModes {
+    /// The mode a session that last ran in `ran` goes on in when it's asked for none, as the
+    /// windows say it too (`start.ts` `goesOnInMode`). A record names a mode with no id where
+    /// nothing switches it there, so it goes by the name.
+    pub fn goes_on_in(&self, ran: Option<&SessionMode>) -> Option<&SessionMode> {
+        let kept = ran.and_then(|ran| self.offered.iter().find(|m| m.label == ran.label && self.kept.contains(&m.id)));
+        kept.or_else(|| self.offered.iter().find(|m| Some(&m.id) == self.otherwise.as_ref()))
+    }
 }
 
 /// An account as the new-session sheet offers it.
@@ -253,7 +284,10 @@ pub struct GroupMember {
 
 /// Where a session that isn't running goes on, and on what: a place its account starts sessions
 /// in (`StartAccount::resumes`), with the model and effort where that place takes them, as a
-/// start's are (`StartSpec`). None of them is the account's own.
+/// start's are (`StartSpec`). None of them is the account's own. And in which of the modes that
+/// place offers (`PlaceOption::modes`, by id), none being the one it goes on in by itself: asked
+/// only of a device that says it takes one (`proto::RESUME_MODE`), since an older one would go on
+/// without a word in another.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -263,12 +297,15 @@ pub struct ResumeIn {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub mode: Option<String>,
 }
 
 impl Default for ResumeIn {
     /// A new terminal, on the account's own model: how a session went on before there was a choice.
     fn default() -> ResumeIn {
-        ResumeIn { place: Place::Terminal, model: None, effort: None }
+        ResumeIn { place: Place::Terminal, model: None, effort: None, mode: None }
     }
 }
 

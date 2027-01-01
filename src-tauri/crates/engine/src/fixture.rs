@@ -39,7 +39,7 @@ use crate::settings::ConfigView;
 use crate::github::{ChangesAsked, PrRaw};
 use crate::harness::{Pending, Question};
 use crate::model::*;
-use crate::start::{ModelOption, StartAccount, StartOptions};
+use crate::start::{ModelOption, Place, ResumeModes, StartAccount, StartOptions};
 use crate::todos::Todo;
 use crate::transcript::{self, Page};
 
@@ -911,6 +911,15 @@ pub fn start_options(board: &Board) -> StartOptions {
             }
             for place in account.places.iter_mut().filter(|p| p.service) {
                 place.isolates_in = mains.clone();
+            }
+            // As Claude Code goes on with one, said here since the account's settings say it: only the
+            // modes its harness has are there.
+            for place in account.places.iter_mut().filter(|p| matches!(p.place, Place::Terminal | Place::Background | Place::Codealong)) {
+                let offered: Vec<SessionMode> = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"].iter().filter_map(|id| adapter?.mode(id).map(|m| m.with_id(id))).collect();
+                place.modes = (offered.len() > 1).then(|| match place.place {
+                    Place::Codealong => ResumeModes { kept: offered.iter().map(|m| m.id.clone()).collect(), offered, otherwise: None },
+                    _ => ResumeModes { offered, kept: vec!["plan".into()], otherwise: Some("auto".into()) },
+                });
             }
             account
         })
