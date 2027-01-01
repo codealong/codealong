@@ -13,10 +13,13 @@
 //! can be approved with what it asked still open, and what merges then is a record of a decision
 //! nobody made.
 
+use std::collections::BTreeMap;
+
 use codealong_peer::pr::PrQuestions;
+use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::pranswers::Kept;
+use crate::prlinks::pr_key;
 
 /// How far a review Codealong posted or submitted can be, by GitHub's clock, from when a machine
 /// of yours says it did.
@@ -46,7 +49,7 @@ fn spoke(p: &PrRaw, key: &str, login: Option<&str>, links: &PrLinks, q: &PrQuest
 /// found, less what you put away.
 pub fn who_asks(prs: &mut [PrItem], kept: &Kept) {
     for pr in prs.iter_mut().filter(|p| p.state.is_open()) {
-        let key = crate::prlinks::pr_key(&pr.key);
+        let key = pr_key(&pr.key);
         let reviewers = pr.asked.take().and_then(|mut a| {
             a.questions.retain(|q| !kept.is_away(&key, &q.question.question));
             a.count = a.questions.len();
@@ -63,6 +66,58 @@ fn by_teammate(a: &TeamAsk) -> Option<PrAsked> {
     let card = a.card.as_ref()?;
     let from = AskedBy { id: a.id.clone(), name: a.asker(), project: a.project.clone(), text: card.text.clone(), by: card.by.clone() };
     Some(PrAsked { count: card.questions.len(), at: a.at, questions: card.questions.clone(), agent: None, session: None, from: Some(from), bot: None })
+}
+
+/// What's kept of each PR, by its key (`pr_key`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub(crate) prs: BTreeMap<String, OfPr>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct OfPr {
+    /// The questions you answered or put away.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    away: Vec<Away>,
+    /// When it last changed.
+    pub(crate) at: i64,
+}
+
+/// A question you answered or put away, in its own words, and the session that wrote it, by its key,
+/// whose boundary group keeps them in; none where nothing says.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Away {
+    pub question: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+impl Kept {
+    fn of(&self, pr: &str) -> Option<&OfPr> {
+        self.prs.get(&pr_key(pr))
+    }
+
+    /// The questions of PR `pr` you answered or put away.
+    pub fn away(&self, pr: &str) -> impl Iterator<Item = &Away> {
+        self.of(pr).into_iter().flat_map(|p| &p.away)
+    }
+
+    pub fn is_away(&self, pr: &str, question: &str) -> bool {
+        self.away(pr).any(|a| a.question == question)
+    }
+
+    pub fn put_away(&mut self, pr: &str, questions: &[String], by: Option<&str>, at: i64) {
+        let of = self.prs.entry(pr_key(pr)).or_default();
+        for q in questions {
+            if !of.away.iter().any(|a| a.question == *q) {
+                of.away.push(Away { question: q.clone(), by: by.map(String::from) });
+            }
+        }
+        of.at = at;
+    }
 }
 
 #[cfg(test)]

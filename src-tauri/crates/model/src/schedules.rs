@@ -639,3 +639,7 @@ pub enum Ended {
     #[serde(other)]
     Gone,
 }
+
+/// How its session's prompt opens, by which a thread of an orchestrator's is known after its
+/// schedule moved on to another (decisions.rs `projects_of`).
+pub const PROMPT_OPENS: &str = "You're Codealong's orchestrator for";

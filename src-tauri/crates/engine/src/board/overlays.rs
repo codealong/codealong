@@ -123,7 +123,7 @@ pub fn quiet_orchestrator(s: &mut Session) {
         }
         s.excerpt = s.reply_head.clone().or_else(|| s.reply_tail.as_deref().map(last_sentence));
     }
-    if matches!(s.status, Status::Idle | Status::Unread) && s.reply_tail.as_deref().is_some_and(crate::listen::says_nothing) {
+    if matches!(s.status, Status::Idle | Status::Unread) && s.reply_tail.as_deref().is_some_and(says_nothing) {
         s.excerpt = Some(NOTHING_NEW.to_string());
     }
     if let Some(i) = s.insight.as_mut() {
@@ -235,13 +235,13 @@ pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
 /// (`Session::midturn_wait`), keep its work or the call its harness holds it on intact:
 /// the conversation reader needs to know the turn is still going. Between turns the oldest
 /// question supplies the headline, with a count when several wait.
-pub fn apply_bot_asks(s: &mut Session, asks: &[crate::bots::voice::OpenAsk]) {
+pub fn apply_bot_asks(s: &mut Session, asks: &[codealong_peer::bots::BotAsk]) {
     let Some(first) = asks.first() else { return };
     let latest_at = asks.iter().map(|a| a.at).max().unwrap_or(first.at);
     if let Some(bot) = &mut s.bot {
         bot.asked_at = Some(latest_at);
     }
-    if crate::automate::in_turn(s) {
+    if in_turn(s) {
         return;
     }
     let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(latest_at) } else { latest_at };
@@ -614,7 +614,7 @@ pub fn apply_bot_snooze(s: &mut Session, snooze: Option<&Snooze>, seen_at: i64, 
 /// The live session on `board` that a snooze key (`z.key`) applies to: either the session itself,
 /// or for a bot snooze (`bot:<id>`), that bot's current session.
 pub fn snoozed_session<'a>(board: &'a Board, key: &str) -> Option<(&'a Lane, &'a Session)> {
-    if let Some(id) = crate::bots::id_of_stand_in(key) {
+    if let Some(id) = codealong_model::bots::id_of_stand_in(key) {
         if let Some(sess) = board.bots.iter().find(|b| b.bot.id == id).and_then(|b| b.session.as_deref()) {
             if let Some(found) = board.session(sess) {
                 return Some(found);
@@ -641,7 +641,7 @@ pub fn room_back(s: &Session, account: &[&Session], usage: Option<&Usage>, now: 
         return true;
     }
     let meters = usage.map_or(&[][..], |u| u.meters.as_slice());
-    let per_model = crate::exhausted::limit_model(limit.meter.as_deref());
+    let per_model = limit_model(limit.meter.as_deref());
     let through = |o: &&Session| {
         o.limit.is_none()
             && o.status != Status::Working
@@ -1285,7 +1285,7 @@ mod tests {
     /// questions also supply the session's status and excerpt.
     #[test]
     fn a_bots_question_to_you_puts_its_session_in_needs_you() {
-        let one = |at: i64, title: &str, qs: &[&str]| crate::bots::voice::OpenAsk {
+        let one = |at: i64, title: &str, qs: &[&str]| codealong_peer::bots::BotAsk {
             id: format!("ask-{at}"),
             at,
             title: title.into(),

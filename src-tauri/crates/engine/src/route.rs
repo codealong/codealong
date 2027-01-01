@@ -45,9 +45,7 @@ use serde_json::{json, Map, Value};
 
 use crate::board::ELSEWHERE;
 use crate::model::{Board, Lane, Origin, Reuse, Session, Status};
-
-/// "All projects" in the panel: every lane but the hidden ones.
-pub const ALL_PROJECTS: &str = "All projects";
+pub use codealong_model::board::ALL_PROJECTS;
 
 /// Sessions offered to Jev at most: live ones first, then the most recently prompted.
 const MAX_SESSIONS: usize = 60;

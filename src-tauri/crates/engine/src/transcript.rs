@@ -32,6 +32,7 @@ use crate::attachments;
 use crate::config::{AccountCfg, Config};
 use crate::archived::find_with;
 pub use crate::harness::conversation::{Image, Item, Page, PageOf};
+pub(crate) use crate::harness::conversation::said;
 use crate::harness::{adapter, find, Ctx};
 use crate::model::{Board, OriginHow, Session, SessionOrigin};
 use crate::util::{parse_rfc3339_ms, whole_end};
@@ -205,12 +206,6 @@ pub(crate) fn shared_at(board: &Board, cfg: &Config, key: &str, (cursor, n): (u6
         return Ok(call.map(|c| crate::sentfile::named(&c.sent.files)).unwrap_or_default());
     }
     Ok(crate::sentfile::shown(it, &roots))
-}
-
-/// Whether an item is something you or the agent said, which is what a teammate reads of a
-/// conversation: not a command you ran, nor a prompt taken back.
-pub(crate) fn said(i: &Item) -> bool {
-    matches!(i.kind, "you" | "agent") && !i.withdrawn && !i.earlier && i.input.is_none() && !i.shell
 }
 
 /// What of an item's files comes first in `cited_at`, in full: those handed over or linked, then

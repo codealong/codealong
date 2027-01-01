@@ -440,3 +440,6 @@ pub fn clone_lane_header(lane: &Lane) -> Lane {
         cleanup: lane.cleanup.clone(),
     }
 }
+
+/// "All projects" in the panel: every lane but the hidden ones.
+pub const ALL_PROJECTS: &str = "All projects";

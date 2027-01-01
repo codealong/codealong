@@ -57,7 +57,7 @@ use crate::model::*;
 use crate::state::{Raise, Snooze, UnreadMark};
 use crate::util::{code, one_line, tilde, truncate, DAY_MS};
 
-pub use asked::who_asks;
+pub use asked::{who_asks, Away, Kept};
 pub use done::*;
 pub use headlines::*;
 pub use overlays::*;
@@ -67,7 +67,7 @@ pub use standing::*;
 pub use worktrees::*;
 /// The rules acp.rs lays on the sessions it runs, which need nothing above them: codealong-core's
 /// board.rs.
-pub use codealong_core::board::{apply_hosted_status, asks_you, sessions_with_page_by, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
+pub use codealong_core::board::{apply_hosted_status, asks_you, in_turn, landing_said, limit_model, says_nothing, sessions_with_page_by, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
 // What `crate::model` has a name for too, meaning something else. The rule's hid that one
 // while this was one file; named on a line of its own it still does, here and in every part
 // (a name that a `*` brings in gives way to one that's named).

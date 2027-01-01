@@ -278,7 +278,7 @@ pub fn works(lanes: &[Lane], prs: &[PrItem], todos: &[crate::todos::Todo]) -> Ha
                     prs: worked.get(s.key.as_str()).cloned().unwrap_or_default(),
                     todos: linked.get(s.key.as_str()).cloned().unwrap_or_default(),
                     unsaved: holds && own(&s),
-                    said: crate::insights::landing_said(s),
+                    said: landing_said(s),
                 },
             );
         }

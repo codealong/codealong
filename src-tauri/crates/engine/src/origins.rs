@@ -18,7 +18,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::config::support_dir;
-use crate::model::{OriginHow, SessionOrigin};
+use crate::model::{Board, OriginHow, SessionOrigin};
 use crate::store;
 use crate::todos::Lanes;
 
@@ -1376,6 +1376,24 @@ pub fn current() -> Arc<Store> {
         overlay_unpersisted_from(&mut merged, &UNPERSISTED_MOVES);
         Arc::new(merged)
     }
+}
+
+/// How long news for a session resumed as a copy (Claude Code background jobs) follows the copy
+/// while the board and origin records catch up.
+pub const COPY_MS: i64 = 10 * 60_000;
+
+/// Recent unresolved move destination for `key` in `starts.chains`: selects the latest chain
+/// containing `key` first (matching `origins::Store::latest_chain_for`), then checks whether its
+/// head is pending (`now - head.at < COPY_MS`, `head.key != key`, and not yet on `board`).
+pub(crate) fn pending_handover_head(starts: &Store, board: &Board, key: &str, now: i64) -> Option<String> {
+    let chain = starts
+        .chains
+        .iter()
+        .filter(|c| c.legs.iter().any(|l| l.key == key))
+        .max_by_key(|c| c.legs.last().map_or(0, |l| l.at))?;
+    let head = chain.legs.last()?;
+    (chain.legs.len() >= 2 && now - head.at < COPY_MS && head.key != key && board.session(&head.key).is_none())
+        .then(|| head.key.clone())
 }
 
 #[cfg(test)]

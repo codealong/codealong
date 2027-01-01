@@ -53,7 +53,7 @@ use std::sync::{Arc, Mutex};
 use crate::automate::{CopyTracker, RetryBackoff, WakeTimer, COPY_MS};
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, OriginHow, Session, Status};
-use crate::origins::{Entry, Store};
+use crate::origins::{pending_handover_head, Entry, Store};
 #[cfg(test)]
 use crate::origins::Pending;
 
@@ -349,20 +349,6 @@ pub(crate) fn bot_may_read(cfg: Option<&crate::config::Config>, board: &Board, b
 /// Whether an account's sign-in qualifies it for a boundary group, as `config check` reads it.
 pub(crate) fn qualifies(cfg: Option<&crate::config::Config>, account: &str, now: i64) -> bool {
     cfg.and_then(|c| c.accounts.iter().find(|a| a.name == account)).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies())
-}
-
-/// Recent unresolved move destination for `key` in `starts.chains`: selects the latest chain
-/// containing `key` first (matching `origins::Store::latest_chain_for`), then checks whether its
-/// head is pending (`now - head.at < COPY_MS`, `head.key != key`, and not yet on `board`).
-pub(crate) fn pending_handover_head(starts: &Store, board: &Board, key: &str, now: i64) -> Option<String> {
-    let chain = starts
-        .chains
-        .iter()
-        .filter(|c| c.legs.iter().any(|l| l.key == key))
-        .max_by_key(|c| c.legs.last().map_or(0, |l| l.at))?;
-    let head = chain.legs.last()?;
-    (chain.legs.len() >= 2 && now - head.at < COPY_MS && head.key != key && board.session(&head.key).is_none())
-        .then(|| head.key.clone())
 }
 
 impl Reporter {

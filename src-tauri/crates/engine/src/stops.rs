@@ -23,9 +23,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::actions::From;
+use codealong_core::from::From;
 use crate::model::Board;
-use crate::transcript::Page;
+use crate::harness::conversation::Page;
 
 /// What Codealong did to the session's turn.
 #[derive(Clone, Copy, Debug, PartialEq)]

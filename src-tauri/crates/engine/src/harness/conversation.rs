@@ -245,3 +245,9 @@ pub struct PageOf<T> {
 }
 
 pub type Page = PageOf<Item>;
+
+/// Whether an item is something you or the agent said, which is what a teammate reads of a
+/// conversation: not a command you ran, nor a prompt taken back.
+pub fn said(i: &Item) -> bool {
+    matches!(i.kind, "you" | "agent") && !i.withdrawn && !i.earlier && i.input.is_none() && !i.shell
+}

@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::transcript::Item;
+use crate::harness::conversation::Item;
 
 /// A path an item names: as it writes it, and in full.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,7 +53,7 @@ pub(crate) fn cited(it: &Item, handed: Vec<String>, roots: &[PathBuf]) -> Vec<Ci
 /// what a teammate may open of it, by the path it's written with, which they read there. Never the
 /// rest `cited` finds: a reply can name any file there is.
 pub(crate) fn shown(it: &Item, roots: &[PathBuf]) -> Vec<Cited> {
-    if !crate::transcript::said(it) {
+    if !crate::harness::conversation::said(it) {
         return Vec::new();
     }
     if it.kind == "you" {

@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, Result};
 
-use crate::actions::From;
+use codealong_core::from::From;
 use crate::archived::ArchivedIndex;
 use crate::model::{Board, Session};
 use crate::origins::Store;
@@ -149,7 +149,7 @@ pub fn refused(board: &Board, archived: &ArchivedIndex, from: &From, key: &str) 
     if matches!(from, From::Here | From::Phone | From::Command(None)) {
         return None;
     }
-    if crate::bots::id_of_stand_in(key).is_some() {
+    if codealong_model::bots::id_of_stand_in(key).is_some() {
         return asker().map(|_| OUTSIDE);
     }
     let (_, s) = board.session(key).or_else(|| archived.get(key))?;

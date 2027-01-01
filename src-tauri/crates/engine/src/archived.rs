@@ -241,7 +241,7 @@ impl ArchivedIndex {
                 if s.archived {
                     if s.visitor.is_none() {
                         has_own_archived = true;
-                        let kept_by_bot = crate::bots::archived_bot_keeps(&board.bots, &s);
+                        let kept_by_bot = codealong_core::board::archived_bot_keeps(&board.bots, &s);
                         if !kept_by_bot {
                             *counts.entry(lane_project.clone()).or_insert(0) += 1;
                         }
@@ -274,7 +274,7 @@ impl ArchivedIndex {
             lanes.insert(lane_id.clone(), clone_lane_header(lane));
             for s in &lane.sessions {
                 if s.archived && s.visitor.is_none() {
-                    let kept_by_bot = crate::bots::archived_bot_keeps(&board.bots, s);
+                    let kept_by_bot = codealong_core::board::archived_bot_keeps(&board.bots, s);
                     if !kept_by_bot {
                         *counts.entry(lane_project.clone()).or_insert(0) += 1;
                     }

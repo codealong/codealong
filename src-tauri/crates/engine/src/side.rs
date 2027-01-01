@@ -607,10 +607,10 @@ pub fn ask_pr(board: &Board, cfg: &Config, key: &str, account: &str, on: RunsOn,
         bail!("Ask it something about the PR.");
     }
     let on = resolved_pr_on(cfg, account, on);
-    if let Some(m) = on.model.filter(|m| !crate::start::valid_model(m)) {
+    if let Some(m) = on.model.filter(|m| !crate::config::valid_model(m)) {
         bail!("{m:?} isn't a model name Codealong can start an agent on.");
     }
-    if let Some(e) = on.effort.filter(|e| !crate::start::effort_levels().contains(e)) {
+    if let Some(e) = on.effort.filter(|e| !crate::harness::effort_levels().contains(e)) {
         bail!("{e:?} isn't an effort level Codealong knows.");
     }
     let kept_in = store_path();

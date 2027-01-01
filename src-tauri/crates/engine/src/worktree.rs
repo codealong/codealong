@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::cleanup::Hook;
+use crate::harness::starting::Hook;
 use crate::config::{support_dir, Config};
 use crate::harness::{self, Ctx};
 use crate::model::Session;
@@ -397,7 +397,7 @@ fn pick_slug(main: &Path) -> String {
             return candidate;
         }
     }
-    format!("wt-{}", &crate::start::new_session_id()[..8])
+    format!("wt-{}", &crate::util::new_session_id()[..8])
 }
 
 fn last_line(s: &str) -> &str {

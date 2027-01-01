@@ -63,6 +63,15 @@ pub fn built_commit() -> Option<&'static str> {
     BUILT.get().and_then(|b| b.commit)
 }
 
+/// What the engine was built from (build.rs): a hash of the Rust that goes into it, so two builds
+/// that differ only in their windows have the same.
+pub const ENGINE: &str = env!("CODEALONG_ENGINE");
+
+/// Whether a process that says it runs `exe`, built with `engine`, is this build.
+pub fn same_build(engine: Option<&str>, exe: Option<&str>) -> bool {
+    engine == Some(ENGINE) && exe.map(std::path::PathBuf::from) == crate::procs::this_binary()
+}
+
 #[cfg(test)]
 mod built_tests {
     #[test]

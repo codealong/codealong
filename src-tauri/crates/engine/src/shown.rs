@@ -53,9 +53,9 @@ impl<'a> Shown<'a> {
     }
 
     /// A session with the worktree it's listed under as its own, else one it visits
-    /// (`board::home`), on whichever Mac its key names.
+    /// (`model::home`), on whichever Mac its key names.
     pub fn session(&self, key: &str) -> Option<(&'a Lane, &'a Session)> {
-        crate::board::home(self.lanes_of(key), key)
+        crate::model::home(self.lanes_of(key), key)
     }
 
     /// A worktree by its id, on whichever Mac its id names.

@@ -31,7 +31,7 @@ impl Scope<'_> {
 fn in_bot_folder(parent: &Path, support: &Path) -> bool {
     // The common folder must still be inside a single bot's folder, never above it.
     // The page's real path has already resolved a link in the home or support path.
-    let Ok(bots) = dunce::canonicalize(crate::bots::folders_in(support)) else { return false };
+    let Ok(bots) = dunce::canonicalize(codealong_model::bots::folders_in(support)) else { return false };
     !super::folder::holds_home(&bots) && parent.strip_prefix(bots).is_ok_and(|rest| rest.components().next().is_some())
 }
 
@@ -265,7 +265,7 @@ mod tests {
     fn a_bot_report_can_use_a_sibling_inside_the_same_bot_folder() {
         let support = crate::fixtures::scratch("gallery-bots");
         let home = crate::fixtures::scratch("gallery-bots-home");
-        let bots = crate::bots::folders_in(&support);
+        let bots = codealong_model::bots::folders_in(&support);
         std::fs::create_dir_all(bots.join("b-atlas/reports")).unwrap();
         let bots = dunce::canonicalize(&bots).unwrap();
         let bot = bots.join("b-atlas");

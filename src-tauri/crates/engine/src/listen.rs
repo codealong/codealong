@@ -62,6 +62,7 @@ use crate::engine::Handle;
 use crate::model::{Board, Session, Status};
 use crate::{send, store, util};
 pub use codealong_model::listen::{Glance, Role};
+pub use codealong_core::board::says_nothing;
 
 /// How long after the last words a session is told of them: a pause, so it's told at the end of
 /// something said rather than in the middle. Talk that never pauses is told anyway (`step`).
@@ -586,13 +587,6 @@ fn read_lines(transcript: &Path, from: u64, to: u64) -> Option<Vec<String>> {
 /// The lines a telling carries itself: few enough, and short enough.
 fn inline(lines: Option<Vec<String>>) -> Option<Vec<String>> {
     lines.filter(|lines| lines.len() as u64 <= INLINE_LINES && lines.iter().map(String::len).sum::<usize>() <= INLINE_CHARS)
-}
-
-/// A reply that says there's nothing to say: a dash, as a listening session is asked to answer
-/// when it has nothing for its user.
-pub fn says_nothing(reply: &str) -> bool {
-    let reply = reply.trim().trim_matches(|c: char| c == '`' || c == '*' || c == '.').trim();
-    reply.is_empty() || matches!(reply, "-" | "–" | "—" | "--")
 }
 
 /// A time of day by this Mac's clock, "14:03:22".

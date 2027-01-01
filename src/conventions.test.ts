@@ -484,7 +484,7 @@ function crateItems(src: string): [string, string | null][] {
   /** What a path names, from its module on. */
   const path = (text: string): [string, string | null][] => {
     if (text.startsWith('{')) return entries(text).flatMap(path);
-    const m = /^(?:r#)?(\w+)\s*(?:::\s*([\s\S]*))?$/.exec(text);
+    const m = /^(?:r#)?(\w+)\s*(?:as\s+\w+|::\s*([\s\S]*))?$/.exec(text);
     if (!m || m[1] === 'self') return [];
     const rest = m[2]?.trim() ?? '';
     return rest.startsWith('{') ? entries(rest).map((entry): [string, string | null] => [m[1], name(entry)]) : [[m[1], rest ? name(rest) : null]];
@@ -903,6 +903,64 @@ function fromBelow(module: string): Set<string> {
   return names;
 }
 
+/** Whether the engine has a module of this name of its own: a name lib.rs re-exports from a crate
+ *  below it isn't. */
+const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
+
+/** What each of the engine's modules names of its others, outside tests, with how many times: by a
+ *  path through `crate::`, or through `super::` where that's the engine's root. A name a module only
+ *  re-exports from a crate below is named where it is. */
+const engineNames = (() => {
+  let kept: Map<string, Map<string, number>> | undefined;
+  return () => {
+    if (kept) return kept;
+    const below = belowTheEngine();
+    const reexported = new Map<string, Set<string>>();
+    const names = new Map<string, Map<string, number>>();
+    for (const [file, text] of Object.entries(engineFiles)) {
+      const path = /^src-tauri\/crates\/engine\/src\/(.+)\.rs$/.exec(file)?.[1].replace(/\/mod$/, '').split('/');
+      if (!path || path[0] === 'lib' || path[0] === 'bin') continue;
+      const [module] = path;
+      if (!names.has(module)) names.set(module, new Map());
+      const to = names.get(module)!;
+      // `super` once for each folder down is the root: `super::send` in idle.rs, `super::super::send` in claude/send.rs.
+      const root = new RegExp(`(?<!super\\s*::\\s*)\\b(?:super\\s*::\\s*){${path.length}}(?!super\\b)`, 'g');
+      for (const [m, item] of crateItems(rustRead(untested(text), false).replace(root, 'crate::'))) {
+        if (m === module || below.has(m) || !engineModule(m)) continue;
+        if (!reexported.has(m)) reexported.set(m, fromBelow(m));
+        if (item && reexported.get(m)!.has(item)) continue;
+        to.set(m, (to.get(m) ?? 0) + 1);
+      }
+    }
+    return (kept = names);
+  };
+})();
+
+/** The references that the engine's modules `from` picks make to its modules but those `but`
+ *  picks, by their pair (`chrome -> devtools`). */
+function namesAbove(from: (module: string) => boolean, but: (module: string) => boolean): Record<string, number> {
+  const found: Record<string, number> = {};
+  for (const [module, names] of engineNames()) {
+    if (from(module)) for (const [m, n] of names) if (!but(m)) found[`${module} -> ${m}`] = n;
+  }
+  return found;
+}
+
+/** The loops among `modules`, each as the names of those that reach each other round, in order. */
+function loopsAmong(modules: Set<string>, names: Map<string, Map<string, number>>): string[] {
+  const reach = new Map<string, Set<string>>();
+  for (const from of modules) {
+    const seen = new Set<string>();
+    const next = [from];
+    for (let at = next.pop(); at; at = next.pop()) {
+      for (const to of names.get(at)?.keys() ?? []) if (modules.has(to) && !seen.has(to)) { seen.add(to); next.push(to); }
+    }
+    reach.set(from, seen);
+  }
+  const loops = [...modules].filter((m) => reach.get(m)!.has(m)).map((m) => [...modules].filter((o) => o === m || reach.get(m)!.has(o) && reach.get(o)!.has(m)).sort().join(' '));
+  return [...new Set(loops)].sort();
+}
+
 /** A function one part of the engine calls and another defines at link time, so that the first
  *  names nothing above it: the file that declares it, its name, the macro that defines it, what
  *  may not fill it, and whose it is, in words. */
@@ -1172,6 +1230,15 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(peerDependents({ [model]: '[dev-dependencies]\ncodealong-peer = { path = "../../peer" }\n' })).toHaveLength(1);
     expect(peerDependents({ [model]: '[target.\'cfg(windows)\'.dependencies]\npeer = { package = "codealong-peer", path = "../../peer" }\n' })).toHaveLength(1);
     expect(peerDependents({ [types]: plain + 'tokio = "1"\n' })).toHaveLength(1);
+  });
+
+  it('is what an engine module names, renamed in a group too, and the loops among some', () => {
+    expect(crateItems('use crate::{send as s, glance::{self as g, of}, board};')).toEqual([['send', null], ['glance', null], ['glance', 'of'], ['board', null]]);
+    const names = new Map(Object.entries({ a: ['b'], b: ['c'], c: ['b', 'd'], d: [], e: ['e2'], e2: ['a', 'e'] }).map(([m, to]) => [m, new Map(to.map((t) => [t, 1]))]));
+    expect(loopsAmong(new Set(names.keys()), names)).toEqual(['b c', 'e e2']);
+    // Round only through one that's not among them is no loop among them.
+    expect(loopsAmong(new Set(['a', 'b', 'd', 'e']), names)).toEqual([]);
+    expect(engineNames().get('server')!.get('engine')).toBeGreaterThan(0);
   });
 
   it('is where a slot is filled: once outside tests, in the engine, and nowhere by hand', () => {
@@ -1522,30 +1589,46 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(drift(found, allowed, 'Core engine layers flow downward only (`model` <- `config` <- `board` <- `harness`): move shared types down or pass callbacks/traits instead of adding an upward edge.')).toEqual([]);
   });
 
-  it('keeps the harness interface from naming the engine above it', () => {
-    // The interface (harness.rs and harness/: `Adapter`, its traits, and finding a session's or an
-    // account's) is what most of the engine asks a harness through, so whatever it names, they all
-    // depend on, and it on them: it held 21 modules in the engine's one dependency loop by itself
-    // (2027-01-01). A type a trait's method takes or gives is beside that trait, and the module
-    // that has the work of it re-exports it (`pub use crate::harness::sides::Recipe`); the adapters
-    // come in through a slot (harness/slot.rs), which adapters.rs fills. With it
-    // are the engine's modules it stands on, which name nothing above it either: what you've seen
-    // and set aside (state.rs), and Chrome (chrome.rs). Counted in their code outside tests,
-    // module by module, as the rule for acp does; acp is below them.
-    const floor = ['harness', 'state', 'chrome'];
-    const below = new Set([...belowTheEngine(), 'model', 'acp', ...floor]);
-    const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
-    const found: Record<string, number> = {};
-    for (const [file, text] of Object.entries(engineFiles)) {
-      const from = /^src-tauri\/crates\/engine\/src\/(\w+)(?:\.rs$|\/)/.exec(file)?.[1];
-      if (!from || !floor.includes(from)) continue;
-      for (const [m, item] of crateItems(rustRead(untested(text), false))) {
-        if (below.has(m) || !engineModule(m) || (item && fromBelow(m).has(item))) continue;
-        found[`${from} -> ${m}`] = (found[`${from} -> ${m}`] ?? 0) + 1;
-      }
-    }
+  it('keeps the engine’s floor, the harness interface among it, from naming the engine above it', () => {
+    // Most of the engine's modules name each other round in one loop, where nothing can be read,
+    // tested or moved by itself. These are out of it: each names only the others here and the
+    // crates below. The one that matters most is the harness interface (harness.rs and harness/:
+    // `Adapter`, its traits, and finding a session's or an account's), which most of the engine asks
+    // a harness through: naming what's above it, it held 27 of the 130 that were in the loop there by
+    // itself (2027-01-01). A type a trait's method takes or gives is beside that trait, and the
+    // module that has the work of it re-exports it (`pub use crate::harness::sides::Recipe`); the
+    // adapters come in through a slot (harness/slot.rs), which adapters.rs fills. A module that
+    // comes to name nothing above goes in the list; one never leaves it.
+    const floor = new Set([
+      'accountpoll', 'acp', 'archived', 'artifacts', 'build_info', 'chatter', 'chrome', 'chrometabs',
+      'cliversion', 'clones', 'cycle', 'detect', 'devicekey', 'ear', 'echo', 'git', 'github', 'harness',
+      'held', 'improve_model', 'incognito', 'install', 'jev', 'load', 'mcp', 'model', 'open_http', 'origins',
+      'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'repos', 'resets', 'reusable',
+      'routelog', 'search', 'sentfile', 'session_env', 'setup', 'shared', 'shown', 'side', 'signin',
+      'signinrun', 'skills', 'starts', 'state', 'stops', 'tailnet', 'teamfile', 'todos', 'traffic',
+      'training', 'usage', 'windowfeed', 'worktree',
+    ]);
+    const gone = [...floor].filter((m) => !engineModule(m));
+    expect(gone, 'These engine modules are gone: take them out of the floor’s list.').toEqual([]);
     const allowed: Record<string, number> = {};
-    expect(drift(found, allowed, 'The harness interface names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down, or hand in what it has to call, rather than naming an engine module.')).toEqual([]);
+    expect(drift(namesAbove((m) => floor.has(m), (m) => floor.has(m)), allowed, 'A module of the engine’s floor names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down to where its kind is, or hand in what it has to call, rather than naming an engine module above.')).toEqual([]);
+    // Nor round among themselves: one that the interface named, and that asks it for a harness, as
+    // most here do, would be a loop again with nothing above it named. These few are left.
+    const loops = ['incognito origins'];
+    expect(loopsAmong(floor, engineNames()), 'Modules of the floor that name each other round: take what one wants of the other down to where its kind is. A loop that’s gone comes out of the list.').toEqual(loops);
+  });
+
+  it('keeps the server, the snapshots and the made-up Mac on top of the engine', () => {
+    // serve.rs runs the engine and server.rs answers the command and the app: they name what they
+    // run, so a feature that names one of them back is round in the loop with all of it. What it
+    // wanted of them is somewhere below (`build_info::same_build`, `os::sock::hung_up`).
+    const top = ['serve', 'server', 'snapshot', 'fixture', 'cli', 'adapters', 'acp_answers'];
+    const allowed: Record<string, number> = {
+      // Claude Code's hooks run in the command, which asks the server as its client, and nothing
+      // in the engine names claude/ but adapters.rs.
+      'claude -> server': 3,
+    };
+    expect(drift(namesAbove((m) => !top.includes(m), (m) => !top.includes(m)), allowed, 'The server runs the engine and isn’t called by it: move what the two share below both.')).toEqual([]);
   });
 
   it('keeps the command a client: nothing but it and the entry points names cli', () => {
@@ -1610,7 +1693,6 @@ describe('the engine', { timeout: 300_000 }, () => {
     // where it is, below: `crate::glance::About` is codealong-peer's. What acp asks the harnesses'
     // adapters it asks through acp/slot.rs, in `Acp` (acp/adapter.rs) and plain data.
     const below = new Set([...belowTheEngine(), 'model', 'acp']);
-    const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
     const reexported = new Map<string, Set<string>>();
     const tally = (src: string) => {
       const counts: Record<string, number> = {};
@@ -1632,7 +1714,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     }
     const allowed: Record<string, number> = {};
     const allowedInTests: Record<string, number> = {
-      'acp -> actions': 2,
+      'acp -> actions': 1,
       'acp -> antigravity': 2,
       'acp -> autoreview': 9,
       'acp -> claude': 11,
