@@ -201,7 +201,10 @@ impl Approval {
             Approval::DefaultSettings { home, parent_key } => {
                 let in_default = match crate::acp::mode_state(parent_key) {
                     Some((true, Some(m))) => m == "default",
-                    Some((true, None)) | Some((false, _)) => false,
+                    // One its agent doesn't hold is picked up in the mode it was last switched to,
+                    // else in the one the copy was made in.
+                    Some((false, back_in)) => back_in.is_none_or(|m| m == "default"),
+                    Some((true, None)) => false,
                     None => true,
                 };
                 in_default && super::acp::default_mode_skips(home) == Some(true)

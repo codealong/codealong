@@ -138,7 +138,7 @@ export function ModeMenu({ mode, modes, acceptAll, disabled, onPick, onDone }: {
 }
 
 /** Fallback per-session Accept all toggle for hosted sessions without a switchable mode menu
- *  (e.g. unloaded sessions or harnesses with no mode picker). */
+ *  (an archived one, or one whose agent offers no modes). */
 export function AcceptAllToggle({ on, disabled, onToggle }: { on: boolean; disabled: boolean; onToggle: () => void }) {
   return (
     <button

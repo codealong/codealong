@@ -204,6 +204,53 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     unmount();
   });
 
+  // A Codex session showed only Accept all once its agent had been let go of, 15 idle minutes on,
+  // though its model could still be picked (2027-01-01).
+  it('keeps modes pickable on an unloaded hosted session (live: false, way: null)', async () => {
+    const switches: Array<{ key: string; mode: string }> = [];
+    engine.answer('switch_session_mode', (args: unknown) => {
+      const a = args as { key: string; mode: string };
+      switches.push(a);
+      return { message: '“Experiments” is in Read Only mode now.', mode: a.mode };
+    });
+    const s = fx.session({
+      key: 'codex:codex:s-idle',
+      title: 'Experiments',
+      harness: 'codex',
+      account: 'codex',
+      status: 'idle',
+      live: false,
+      hosted: true,
+      mode: { kind: 'other', label: 'Full access', detail: '', id: 'agent-full-access' },
+      modes: [
+        { kind: 'read-only', label: 'Read Only', detail: '', id: 'read-only' },
+        { kind: 'other', label: 'Full access', detail: '', id: 'agent-full-access' },
+      ],
+    });
+    const { host, unmount } = renderReply(s, null);
+    await settle();
+    await settle();
+
+    expect(host.querySelector('.ca-acceptall')).toBeNull();
+    const chip = host.querySelector<HTMLButtonElement>('.ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip');
+    expect(chip?.textContent?.trim()).toBe('Full access');
+    act(() => chip!.click());
+    await settle();
+    expect(host.querySelector('.ca-modemenu .ca-mode-acceptall')).not.toBeNull();
+    const readOnly = Array.from(host.querySelectorAll<HTMLButtonElement>('.ca-modemenu .ca-picker-opt')).find((b) => b.textContent?.includes('Read Only'));
+    act(() => readOnly!.click());
+    await settle();
+    expect(switches).toEqual([{ key: s.key, mode: 'read-only' }]);
+    expect(chip?.textContent?.trim()).toBe('Read Only');
+    unmount();
+
+    // One in a terminal has its mode pressed there, so only while it runs.
+    const ended = renderReply(fx.session({ ...s, key: 'codex:codex:s-ended', hosted: false }), null);
+    await settle();
+    expect(ended.host.querySelector('.ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip')).toBeNull();
+    ended.unmount();
+  });
+
   it('shows a hosted stop-timeout note instead of telling you to open the session elsewhere', async () => {
     engine.answer('session_cancel', () => 'Stopped.');
     const s = fx.session({
@@ -297,11 +344,11 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     expect(modeChip?.textContent?.trim()).toBe('Auto');
     unmount();
 
-    // Falls back to the standalone footer toggle when a hosted session has no mode menu (e.g. unloaded).
-    const unloaded = renderReply(fx.session({ ...s, key: 'antigravity:antigravity:s-unloaded', live: false, mode: undefined, modes: [] }), null);
+    // Falls back to the standalone footer toggle when a hosted session has no mode menu (e.g. archived).
+    const modeless = renderReply(fx.session({ ...s, key: 'antigravity:antigravity:s-modeless', live: false, mode: undefined, modes: [] }), null);
     await settle();
-    expect(unloaded.host.querySelector('.ca-acceptall')).not.toBeNull();
-    unloaded.unmount();
+    expect(modeless.host.querySelector('.ca-acceptall')).not.toBeNull();
+    modeless.unmount();
 
     // Omitted from the mode dropdown (and footer) for non-hosted sessions and asks-first bots.
     const terminal = renderReply(fx.session({ ...s, key: 'antigravity:antigravity:s-term', hosted: false }), { kind: 'type', pid: 1 });

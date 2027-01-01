@@ -294,7 +294,9 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   claude-agent-acp 0.114.0 goes by the last prompt, so a mode set since is gone; codex-acp 2.14.1 is
   back in `agent` and `agy acp` in `default` whatever was set or prompted in. So the mode a session
   was last switched to is kept in hosted.json and set again at the pick-up (`acp/modes.rs`,
-  `Acp::resumes_in_mode`).
+  `Acp::resumes_in_mode`). An agent lists its modes only as it opens a session, so what each
+  account's offered last is kept in hosted-modes.json for the sessions it doesn't hold
+  (`acp/offered.rs`).
 - What ended them all at once (2026-12-28: the 22 Claude Code sessions four adapters held, all but the
   one whose agent did it) was an agent's `pkill -f "xcodebuild …" -u $(id -u)`: BSD's `pkill` reads
   no options after the first pattern, so `-u` and `501` were patterns too, and with `-f` they're in

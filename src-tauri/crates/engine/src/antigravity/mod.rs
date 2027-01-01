@@ -3592,6 +3592,14 @@ mod tests {
         let (_, r) = recipe.dialect.hear(&perm_req);
         assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
 
+        // And so for one its agent doesn't hold, which it'd pick up in that mode.
+        crate::acp::with_unloaded_hosted_for_test("antigravity", &s.key, || {
+            let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
+            assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+            let (_, r) = recipe.dialect.hear(&perm_req);
+            assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
+        });
+
         // Changing `toolPermission` to `request-review` while the copy is open immediately causes
         // the next permission request on the SAME recipe to deny via `reject_once`.
         std::fs::write(cli_home.join("settings.json"), r#"{"toolPermission":"request-review"}"#).unwrap();
