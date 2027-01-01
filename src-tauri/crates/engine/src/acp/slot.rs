@@ -2,7 +2,7 @@
 //!
 //! acp is to go down into a crate of its own below the engine, which can't name the engine's
 //! modules: what it needs of the harnesses' adapters, of a bot, and of the readers of Codealong's
-//! own messages is asked here instead, and answered only in `&'static dyn Acp` (harness/acp.rs,
+//! own messages is asked here instead, and answered only in `&'static dyn Acp` (acp/adapter.rs,
 //! acp's own) and plain data, never an `Adapter`. The engine answers in acp_answers.rs, outside
 //! acp.
 //!
@@ -28,9 +28,9 @@
 
 use std::path::Path;
 
+use super::adapter::Acp;
 use crate::config::{AccountCfg, Config};
 use crate::glance::Glance;
-use crate::harness::Acp;
 use crate::model::{Harness, SessionMode};
 use crate::start::Place;
 use codealong_model::bots::BotTools;

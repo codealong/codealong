@@ -22,6 +22,7 @@ mod accountpoll;
 mod paging;
 mod acp;
 mod acp_answers;
+mod adapters;
 mod actions;
 mod analytics;
 mod agentdone;
