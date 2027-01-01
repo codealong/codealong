@@ -22,6 +22,7 @@ mod export;
 mod mcp;
 pub mod ipc;
 mod models;
+pub(crate) mod defaults;
 mod privacy;
 mod queue;
 mod reader;
@@ -786,6 +787,30 @@ impl crate::harness::Accounts for Codex {
 
     fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
         Some(account.home_path().join("config.toml"))
+    }
+
+    fn default_mode_options(&self) -> Vec<crate::model::DefaultModeOption> {
+        defaults::mode_options()
+    }
+
+    fn default_mode_info(&self, account: &AccountCfg, home: &Path) -> crate::harness::DefaultModeInfo {
+        defaults::read_mode(account, home)
+    }
+
+    fn set_default_mode(&self, account: &AccountCfg, mode: &str) -> anyhow::Result<PathBuf> {
+        defaults::set_mode(account, mode)
+    }
+
+    fn default_model_source(&self, account: &AccountCfg) -> Option<PathBuf> {
+        defaults::model_source(account)
+    }
+
+    fn set_default_model(&self, account: &AccountCfg, model: Option<&str>) -> anyhow::Result<PathBuf> {
+        defaults::set_model(account, model)
+    }
+
+    fn defaults_watch_paths(&self, account: &AccountCfg) -> Vec<PathBuf> {
+        defaults::watch_paths(account)
     }
 }
 

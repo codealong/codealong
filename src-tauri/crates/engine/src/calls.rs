@@ -954,6 +954,12 @@ calls! {
         config::save_harness_effort_with(&harness, effort.as_deref(), crate::harness::efforts_of).map_err(words)
     }
 
+    /// Saves one account default (mode, model, effort, or start place) into the harness's native
+    /// config or Codealong's config.toml and returns the refreshed defaults and path written.
+    fn set_account_default(c, account: String, change: model::AccountDefaultChange) -> Result<model::AccountDefaultSaved, String> {
+        c.engine.set_account_default(&account, change).map_err(words)
+    }
+
     /// The usage bar's chips dragged into another order: the accounts' order in config.toml.
     fn order_accounts(c, accounts: Vec<String>) -> Result<(), String> {
         config::save_account_order(&accounts).map_err(words)

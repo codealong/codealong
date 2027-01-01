@@ -330,7 +330,7 @@ pub use reader::{Applied, Look, NewLines, Reader, Wake};
 mod scan;
 pub use scan::{scan_threads, ScanPool, ScanTask};
 pub mod accounts;
-pub use accounts::Accounts;
+pub use accounts::{Accounts, DefaultModeInfo};
 mod approvals;
 pub use approvals::Approvals;
 mod archiving;

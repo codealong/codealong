@@ -143,6 +143,7 @@ pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&cra
         email,
         sign_in_note,
         missing_cli,
+        defaults: None,
     }
 }
 

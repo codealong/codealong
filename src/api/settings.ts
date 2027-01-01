@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AccountPlan, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountDefaultChange, AccountDefaultSaved, AccountInfo, AccountPlan, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -77,6 +77,13 @@ export async function saveAccounts(accounts: AccountCfg[]): Promise<void> {
 export async function setHarnessEffort(harness: string, effort: string | null): Promise<void> {
   if (!inTauri) throw new Error('Saving default effort needs the app.');
   await serverCall('set_harness_effort', { harness, effort });
+}
+
+/** Saves one account default (mode, model, effort, or start place) into the harness's native
+ *  config or Codealong's config.toml, returning the refreshed defaults and where it was saved. */
+export async function setAccountDefault(account: string, change: AccountDefaultChange): Promise<AccountDefaultSaved> {
+  if (!inTauri) throw new Error('Saving account defaults needs the app.');
+  return serverCall('set_account_default', { account, change });
 }
 
 /** Puts the accounts in config.toml in this order, the usage bar's: those not named keep their

@@ -1348,7 +1348,8 @@ fn route_text(args: &Args, rest: &[String]) -> Done {
 
 fn accounts(_: &Args, _: &[String]) -> Done {
     let cfg = config::current().map_err(|e| Stop::Failed(format!("{e:#}")))?;
-    let list: Vec<model::AccountInfo> = usage::describe_all(&cfg.accounts);
+    let mut list: Vec<model::AccountInfo> = usage::describe_all(&cfg.accounts);
+    crate::account_defaults::attach(&cfg, &mut list, &crate::util::home(), &[]);
     Ok(pretty(&list))
 }
 

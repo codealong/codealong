@@ -729,6 +729,7 @@ pub fn board(now: i64) -> Board {
     // What the engine lays over a composed board (engine/publish.rs `compose`): what it read of the
     // accounts and GitHub, the settings the windows go by, the todos, and what follows from them.
     board.usage = usage(&c);
+    board.account_defaults = account_defaults(&cfg);
     board.github_polled = true;
     board.github_current = prs.keys().map(|slug| (slug.clone(), Some(c.ago(2)))).collect();
     board.load = Some(Load {
@@ -811,7 +812,9 @@ pub fn accounts() -> Vec<AccountInfo> {
         }),
         _ => None,
     };
-    config()
+    let cfg = config();
+    let defaults_list = account_defaults(&cfg);
+    cfg
         .accounts
         .iter()
         .map(|a| AccountInfo {
@@ -849,6 +852,95 @@ pub fn accounts() -> Vec<AccountInfo> {
             email: Some(format!("sam@{}.example", if a.name == "claude2" { "northwind" } else { "home" })),
             sign_in_note: None,
             missing_cli: None,
+            defaults: defaults_list.iter().find(|d| d.account == a.name).cloned(),
+        })
+        .collect()
+}
+
+/// Default mode, model, effort and start place for each account on the made-up Mac (reads nothing
+/// from the real machine).
+fn account_defaults(cfg: &Config) -> Vec<crate::model::AccountDefaults> {
+    use crate::model::{AccountDefaults, DefaultModelOption, ModeKind, SecondaryMode};
+    let fake_home = std::path::PathBuf::from("/Users/me");
+    cfg.accounts
+        .iter()
+        .filter(|a| !a.disabled)
+        .map(|a| {
+            let adapter = crate::harness::of(a);
+            let start_places = adapter.and_then(|h| h.places(a, &fake_home).ok()).unwrap_or_default();
+            let start = a.canonical_start().as_deref().and_then(crate::account_defaults::parse_place).filter(|p| start_places.contains(p));
+            let raw_models = models_of(&a.name, adapter.map_or(&[], |h| h.efforts()));
+            let models: Vec<DefaultModelOption> = raw_models
+                .into_iter()
+                .map(|m| {
+                    let detail = adapter.and_then(|h| h.default_model_detail(a, &m));
+                    DefaultModelOption { id: m.id, label: m.label, detail, efforts: m.efforts }
+                })
+                .collect();
+            let modes = adapter.map(|h| h.default_mode_options()).unwrap_or_default();
+            let (mode, source, secondary_mode, model, native_effort) = match a.harness.as_str() {
+                "claude" => (
+                    Some(if a.name == "claude2" { "bypassPermissions" } else { "auto" }.into()),
+                    Some(format!("{}/settings.json", a.home.trim_end_matches('/'))),
+                    None,
+                    Some("opus".into()),
+                    Some("xhigh".into()),
+                ),
+                "codex" => (
+                    Some("approve-for-me".into()),
+                    Some(format!("{}/config.toml", a.home.trim_end_matches('/'))),
+                    None,
+                    Some("gpt-5.5".into()),
+                    Some("high".into()),
+                ),
+                "antigravity" => (
+                    Some("auto".into()),
+                    Some("~/.gemini/antigravity-cli/settings.json".into()),
+                    None,
+                    Some("gemini-3-pro-high".into()),
+                    None,
+                ),
+                "cursor" => (
+                    Some("auto-review".into()),
+                    Some(format!("{}/cli-config.json", a.home.trim_end_matches('/'))),
+                    Some(SecondaryMode {
+                        surface: "Cursor app".into(),
+                        kind: ModeKind::Skips,
+                        label: "Run Everything".into(),
+                        hint: "edit in Cursor".into(),
+                    }),
+                    Some("composer-2".into()),
+                    None,
+                ),
+                _ => (None, None, None, None, None),
+            };
+            let mode_skips = mode.as_deref().is_some_and(|id| modes.iter().any(|m| m.id == id && m.kind == ModeKind::Skips));
+            let model_label = model.as_deref().and_then(|id| models.iter().find(|m| m.id == id).map(|m| m.label.clone()));
+            let settings_path = source.clone().or_else(|| {
+                if a.harness == "opencode" {
+                    Some("~/.config/opencode/opencode.json".into())
+                } else {
+                    Some(a.home.clone())
+                }
+            });
+            AccountDefaults {
+                account: a.name.clone(),
+                mode,
+                mode_skips,
+                modes,
+                mode_source: source.clone(),
+                secondary_mode,
+                model,
+                model_label,
+                models,
+                model_source: source,
+                effort: a.effort.clone(),
+                harness_effort: cfg.harnesses.get(&a.harness).and_then(|hc| hc.effort.clone()),
+                native_effort,
+                start,
+                start_places,
+                settings_path,
+            }
         })
         .collect()
 }

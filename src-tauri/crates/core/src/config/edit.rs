@@ -107,6 +107,70 @@ pub fn with_start(text: &str, names: &[String], place: &str) -> Result<String> {
     Ok(doc.to_string())
 }
 
+/// Sets or clears `start` on one account in config.toml under the file lock, leaving every other
+/// table and comment untouched.
+pub fn save_account_start(name: &str, place: Option<&str>) -> Result<()> {
+    update(|text| Ok((with_account_start(text, name, place)?, ())))
+}
+
+/// `text` with `start` set or removed on the named `[[accounts]]` table.
+pub fn with_account_start(text: &str, name: &str, place: Option<&str>) -> Result<String> {
+    let _ = from_text(text).map_err(|e| anyhow!("config.toml has an error; fix it before saving where sessions start: {}", e.to_string().trim()))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before saving where sessions start")?;
+    let Some(tables) = doc.get_mut("accounts").and_then(toml_edit::Item::as_array_of_tables_mut) else {
+        anyhow::bail!("No account named {name:?} in config.toml");
+    };
+    let Some(t) = tables.iter_mut().find(|t| t.get("name").and_then(toml_edit::Item::as_str) == Some(name)) else {
+        anyhow::bail!("No account named {name:?} in config.toml");
+    };
+    match place.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => set_value(&mut t["start"], toml_edit::Value::from(p)),
+        None => {
+            t.remove("start");
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Sets or clears `effort` on one `[[accounts]]` table in config.toml under the file lock,
+/// validated against `efforts_of`, leaving every other table and comment untouched.
+pub fn save_account_effort_with(name: &str, effort: Option<&str>, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
+    update(|text| Ok((with_account_effort(text, name, effort, &efforts_of)?, ())))
+}
+
+/// `text` with `effort` set or removed on the named `[[accounts]]` table.
+pub fn with_account_effort(text: &str, name: &str, effort: Option<&str>, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<String> {
+    let cfg = from_text(text).map_err(|e| anyhow!("config.toml has an error; fix it before saving default effort: {}", e.to_string().trim()))?;
+    let Some(acct) = cfg.accounts.iter().find(|a| a.name == name) else {
+        anyhow::bail!("No account named {name:?} in config.toml");
+    };
+    let val = effort.map(str::trim).filter(|e| !e.is_empty());
+    if let Some(level) = val {
+        let levels = efforts_of(acct);
+        if levels.is_empty() {
+            anyhow::bail!("{} doesn’t take an effort level.", acct.name);
+        }
+        if !levels.iter().any(|(id, _)| *id == level) {
+            let valid: Vec<&str> = levels.iter().map(|(id, _)| *id).collect();
+            anyhow::bail!("{level:?} isn’t an effort level for {} (expected {}).", acct.name, valid.join(", "));
+        }
+    }
+    let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before saving default effort")?;
+    let Some(tables) = doc.get_mut("accounts").and_then(toml_edit::Item::as_array_of_tables_mut) else {
+        anyhow::bail!("No account named {name:?} in config.toml");
+    };
+    let Some(t) = tables.iter_mut().find(|t| t.get("name").and_then(toml_edit::Item::as_str) == Some(name)) else {
+        anyhow::bail!("No account named {name:?} in config.toml");
+    };
+    match val {
+        Some(e) => set_value(&mut t["effort"], toml_edit::Value::from(e)),
+        None => {
+            t.remove("effort");
+        }
+    }
+    Ok(doc.to_string())
+}
+
 /// Puts the named `[[accounts]]` tables in config.toml in the order given, each as written: the
 /// usage bar's chips dragged into another order. The usage bar and Settings list the accounts in
 /// that order, and a tie between accounts goes to the one listed first (`start::auto_pick`).
@@ -1626,5 +1690,31 @@ mod tests {
         let invalid = ProjectPicture { picture: "../other.png".into(), dark_picture: None, monochrome: false };
         assert!(with_project_icon(text, project, Some(&invalid)).is_err());
         assert!(with_project_icon("", project, Some(&icon)).is_err());
+    }
+
+    #[test]
+    fn account_effort_and_start_edits_preserve_comments_and_validate() {
+        let text = "# accounts\n[[accounts]]\nname = \"claude\" # main\nharness = \"claude\"\nhome = \"~/.claude\"\n\n[[accounts]]\nname = \"cursor\"\nharness = \"cursor\"\nhome = \"~/.cursor\"\n";
+        let efforts = |a: &AccountCfg| -> &'static [(&'static str, &'static str)] {
+            if a.harness == "claude" {
+                &[("low", "Low"), ("high", "High"), ("xhigh", "Extra")]
+            } else {
+                &[]
+            }
+        };
+        let set_eff = with_account_effort(text, "claude", Some("xhigh"), efforts).unwrap();
+        assert!(set_eff.contains("# accounts") && set_eff.contains("# main"));
+        assert_eq!(from_text(&set_eff).unwrap().accounts[0].effort.as_deref(), Some("xhigh"));
+        let cleared = with_account_effort(&set_eff, "claude", None, efforts).unwrap();
+        assert_eq!(from_text(&cleared).unwrap().accounts[0].effort, None);
+        assert!(with_account_effort(text, "claude", Some("bogus"), efforts).is_err());
+        assert!(with_account_effort(text, "cursor", Some("high"), efforts).is_err());
+        assert!(with_account_effort(text, "missing", Some("high"), efforts).is_err());
+
+        let set_start = with_account_start(text, "claude", Some("background")).unwrap();
+        assert!(set_start.contains("# main"));
+        assert_eq!(from_text(&set_start).unwrap().accounts[0].start.as_deref(), Some("background"));
+        let cleared_start = with_account_start(&set_start, "claude", None).unwrap();
+        assert_eq!(from_text(&cleared_start).unwrap().accounts[0].start, None);
     }
 }

@@ -1288,6 +1288,9 @@ window.__TAURI_INTERNALS__ = {
         if (all[4]) board = withInsights(board, all[4]);
         if (all[8]) board = withSchedules(board, all[8]);
         if (window.__PREVIEW_EMBLEMS__) board = withEmblems(board);
+        if (window.__keptDefaults && board.accountDefaults) {
+          board.accountDefaults = board.accountDefaults.map(function (d) { return window.__keptDefaults[d.account] || d; });
+        }
         // Once a check keeps side conversations here (`window.__sides`, `window.__past`), the
         // board lists those, as the engine lists what it keeps (side.rs `glances`).
         if (window.__sides || window.__past) board.sides = sideGlances();
@@ -1510,6 +1513,34 @@ window.__TAURI_INTERNALS__ = {
       }
       return Promise.resolve(null);
     }
+    if (cmd === 'set_account_default') {
+      return fetch('./board.json').then(function (r) { return r.json(); }).then(function (b) {
+        var store = window.__keptDefaults || {};
+        var name = args && args.account;
+        var base = store[name] || (b.accountDefaults || []).find(function (d) { return d.account === name; }) || { account: name, modes: [], models: [], startPlaces: [], modeSkips: false };
+        var next = Object.assign({}, base);
+        var ch = (args && args.change) || {};
+        var savedTo = 'config.toml';
+        if (ch.field === 'mode') {
+          next.mode = ch.value;
+          var picked = (next.modes || []).find(function (m) { return m.id === ch.value; });
+          next.modeSkips = !!(picked && picked.kind === 'skips');
+          savedTo = next.modeSource || 'settings.json';
+        } else if (ch.field === 'model') {
+          next.model = ch.value;
+          var mod = (next.models || []).find(function (m) { return m.id === ch.value; });
+          next.modelLabel = ch.value ? (mod ? mod.label : ch.value) : null;
+          savedTo = next.modelSource || 'settings.json';
+        } else if (ch.field === 'effort') {
+          next.effort = ch.value;
+        } else if (ch.field === 'start') {
+          next.start = ch.value;
+        }
+        store[name] = next;
+        window.__keptDefaults = store;
+        return { defaults: next, savedTo: savedTo };
+      });
+    }
     if (cmd === 'set_privacy_level') {
       if (window.__keepConfig) {
         return fetch('./config.json').then(function (r) { return r.json(); }).then(function (view) {
@@ -1636,7 +1667,16 @@ window.__TAURI_INTERNALS__ = {
         });
       });
     }
-    var file = { get_accounts: './accounts.json', found_accounts: './found.json', setup_view: './setup.json', get_config: './config.json', pr_detail: './pr-detail.json', start_options: './start-options.json', device_start_options: './start-options.json', editor_icons: './editor-icons.json', shell_commands: './shell-commands.json' }[cmd];
+    if (cmd === 'get_accounts') {
+      return fetch('./accounts.json').then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('./accounts.json is missing')); }).then(function (list) {
+        if (!window.__keptDefaults) return list;
+        return list.map(function (a) {
+          var kept = window.__keptDefaults[a.name];
+          return kept ? Object.assign({}, a, { defaults: kept }) : a;
+        });
+      });
+    }
+    var file = { found_accounts: './found.json', setup_view: './setup.json', get_config: './config.json', pr_detail: './pr-detail.json', start_options: './start-options.json', device_start_options: './start-options.json', editor_icons: './editor-icons.json', shell_commands: './shell-commands.json' }[cmd];
     if (file) return fetch(file).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error(file + ' is missing')); });
     // The `/` lists' skills: from skills-fixture.json (PREVIEW_SKILLS) where there is one, else
     // what the engine listed for every worktree on the board (skills.json), a folder inside a

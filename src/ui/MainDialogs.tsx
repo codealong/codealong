@@ -179,6 +179,7 @@ export function MainDialogs(p: MainDialogsProps) {
           usage={board?.usage ?? []}
           training={board?.training}
           mcp={board?.mcp}
+          accountDefaults={board?.accountDefaults}
           signIns={board?.signIns}
           apps={board?.apps ?? { terminal: 'Terminal', editor: 'Editor' }}
           theme={theme}

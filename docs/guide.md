@@ -7683,6 +7683,29 @@ place: the others make way as it goes, Escape puts it back, and letting go moves
 Accounts lists them in that order too, and of two accounts equally good for Auto (without a
 routing group), it starts the one listed first.
 
+#### Account defaults
+
+Hovering any account chip in the status bar opens its card with a **Defaults** section for new
+sessions: default permission **Mode**, **Model**, **Effort**, and **Starts in**. An account whose
+default permission mode skips approval prompts (such as Claude Code's *Bypass*, Codex's *Full
+access*, Antigravity's *Always proceed*, or Cursor CLI's *Force*) shows a small red bolt beside its
+name on the chip so you can spot it at a glance.
+
+Picking a mode, model, effort level or start place saves immediately and shows an inline **Undo**
+beside the path written:
+
+- **Mode** and **Model** write in place to the harness's own native config file (`settings.json`
+  for Claude Code, `config.toml` respecting any active `[profiles.<name>]` for Codex,
+  `~/.gemini/antigravity-cli/settings.json` for Antigravity covering all seven modes including
+  *Plan*, and `cli-config.json` for Cursor CLI), preserving unrelated keys and comments. When
+  Cursor's desktop app keeps its own mode in `state.vscdb`, the card shows it read-only under
+  **Mode** (*Cursor app: … · edit in Cursor*).
+- **Effort** and **Starts in** write in place to the account's `[[accounts]]` entry in Codealong's
+  `config.toml` (`effort` and `start`).
+- The card's footer links straight to **Settings ›** (opening Settings › Accounts focused on that
+  account, where **Default mode** and **Default model** are mirrored in both the account card and
+  its Edit form) and **Open settings** (opening the harness's native config file in your editor).
+
 #### Heartbeat
 
 The heartbeat shows machine load and model calls at the right end of the status bar.

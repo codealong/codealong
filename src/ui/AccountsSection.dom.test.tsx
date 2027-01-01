@@ -46,6 +46,7 @@ function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaved = vi.fn(),
   engine.answer('open_account_settings', undefined);
   engine.answer('save_accounts', undefined);
   engine.answer('set_harness_effort', undefined);
+  engine.answer('set_account_default', { defaults: accounts[0]?.defaults, savedTo: '~/.claude/settings.json' });
   engine.answer('set_privacy_level', undefined);
 
   const host = document.body.appendChild(document.createElement('div'));
@@ -198,5 +199,89 @@ describe('Settings › Accounts default effort and Open settings', () => {
     await settle();
     expect(engine.sent('fix_privacy')).toEqual([{ name: 'claude' }]);
     expect(privacyCard.querySelector('.ca-privacy-status')?.textContent).toContain('Applied privacy settings to 1 account');
+  });
+
+  it('displays default mode and model on account cards and saves native mode/model edits via set_account_default', async () => {
+    const cfg = { accounts: [], harnesses: {} } as unknown as Config;
+    const claudeDefaults = {
+      account: 'claude',
+      mode: 'auto',
+      modeSkips: false,
+      modes: [
+        { id: 'default', kind: 'asks' as const, label: 'Manual', detail: 'Asks first' },
+        { id: 'auto', kind: 'auto' as const, label: 'Auto', detail: 'Classifier' },
+        { id: 'bypassPermissions', kind: 'skips' as const, label: 'Bypass', detail: 'Does everything without asking' },
+      ],
+      modeSource: '~/.claude/settings.json',
+      secondaryMode: null,
+      model: 'opus[1m]',
+      modelLabel: 'Opus 5.6 (1M context)',
+      models: [
+        { id: 'opus[1m]', label: 'Opus 5.6 (1M context)' },
+        { id: 'sonnet', label: 'Sonnet 5.6' },
+      ],
+      modelSource: '~/.claude/settings.json',
+      effort: null,
+      harnessEffort: null,
+      nativeEffort: 'xhigh',
+      start: 'codealong' as const,
+      startPlaces: ['codealong' as const, 'terminal' as const],
+      settingsPath: '~/.claude/settings.json',
+    };
+    const cursorDefaults = {
+      account: 'cursor',
+      mode: 'auto-review',
+      modeSkips: false,
+      modes: [{ id: 'auto-review', kind: 'auto' as const, label: 'Auto-review', detail: 'Reviewer' }],
+      modeSource: '~/.cursor/cli-config.json',
+      secondaryMode: { surface: 'Cursor app', kind: 'skips' as const, label: 'Run Everything', hint: 'edit in Cursor' },
+      model: 'composer-2',
+      modelLabel: 'Composer 2',
+      models: [{ id: 'composer-2', label: 'Composer 2' }],
+      modelSource: '~/.cursor/cli-config.json',
+      effort: null,
+      harnessEffort: null,
+      nativeEffort: null,
+      start: 'terminal' as const,
+      startPlaces: ['terminal' as const, 'background' as const],
+      settingsPath: '~/.cursor/cli-config.json',
+    };
+    const { host } = renderAccounts(
+      [
+        acct({ name: 'claude', harness: 'claude', defaults: claudeDefaults }),
+        acct({ name: 'cursor', harness: 'cursor', home: '~/.cursor', defaults: cursorDefaults }),
+      ],
+      cfg,
+    );
+    await settle();
+
+    const claudeCard = host.querySelector('#ca-acct-claude')!;
+    expect(claudeCard.textContent).toContain('Default mode');
+    expect(claudeCard.textContent).toContain('Auto');
+    expect(claudeCard.textContent).toContain('~/.claude/settings.json');
+    expect(claudeCard.textContent).toContain('Opus 5.6 (1M)');
+
+    const cursorCard = host.querySelector('#ca-acct-cursor')!;
+    expect(cursorCard.textContent).toContain('Auto-review');
+    expect(cursorCard.textContent).toContain('Cursor app:');
+    expect(cursorCard.textContent).toContain('Run Everything');
+
+    // Edit claude's mode and model, then submit.
+    const editBtn = Array.from(claudeCard.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Edit') as HTMLButtonElement;
+    act(() => editBtn.click());
+    await settle();
+    const bypassBtn = Array.from(host.querySelectorAll('.ca-acct-form .ca-modeseg button')).find((b) => b.textContent?.trim() === 'Bypass') as HTMLButtonElement;
+    act(() => bypassBtn.click());
+    const select = host.querySelector<HTMLSelectElement>('#ca-acct-model')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'sonnet');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => void host.querySelector('.ca-acct-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await settle();
+    expect(engine.sent('set_account_default')).toEqual([
+      { account: 'claude', change: { field: 'mode', value: 'bypassPermissions' } },
+      { account: 'claude', change: { field: 'model', value: 'sonnet' } },
+    ]);
   });
 });

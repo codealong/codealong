@@ -19,7 +19,7 @@ import { cx, Icon } from './primitives';
 import { bare, keysIn } from '../platform';
 
 /** An icon for how much it does without asking. */
-const MODE_ICON: Record<ModeKind, string> = {
+export const MODE_ICON: Record<ModeKind, string> = {
   plan: 'map',
   'read-only': 'eye',
   asks: 'user-check',

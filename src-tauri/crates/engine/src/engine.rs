@@ -306,6 +306,10 @@ pub enum Msg {
     /// Marks one account's MCP servers due for reread on the engine's bounded `AccountPoll`
     /// after Codealong updated its MCP config (e.g. `setup_chrome`).
     RereadMcp(String),
+    /// The background read of accounts' defaults (mode, model, effort, start place) finished.
+    AccountDefaultsRead(Option<Vec<crate::model::AccountDefaults>>),
+    /// One account's defaults, read again right after Codealong changed one (`set_account_default`).
+    AccountDefaultsOne(String, crate::model::AccountDefaults),
     /// The read of the terminals of starts that wait for their session is over (starting.rs
     /// `read`): what each showed, or none when it fell over or never started.
     Screens(Option<Vec<crate::starting::Found>>),
@@ -768,6 +772,10 @@ struct Engine {
     sign_ins: crate::signin::SignInPoll,
     /// The MCP servers each account's agents have (mcp.rs).
     mcp: crate::mcp::McpPoll,
+    /// Cached default mode, model, effort and start place per account (`account_defaults.rs`).
+    account_defaults: crate::accountpoll::AccountPoll<crate::model::AccountDefaults>,
+    /// Metadata stamp of accounts' native settings files so external edits schedule a reread.
+    defaults_stamp: BTreeMap<String, Vec<crate::account_defaults::FileStamp>>,
     /// What the terminals of starts waiting for their session show (starting.rs).
     screens: crate::starting::Screens,
     /// Polls `[apps.session_target]`'s socket for native sessions hosted by that app.
@@ -933,6 +941,8 @@ impl Engine {
             cli_versions: crate::cliversion::CliPoll::default(),
             sign_ins: crate::signin::SignInPoll::default(),
             mcp: crate::mcp::McpPoll::default(),
+            account_defaults: crate::accountpoll::AccountPoll::default(),
+            defaults_stamp: BTreeMap::new(),
             screens: crate::starting::Screens::default(),
             target_poll: crate::session_target::TargetPoll::default(),
             dirty: false,
@@ -1028,6 +1038,10 @@ impl Engine {
             self.target_poll.reset();
             self.read_target_sessions();
         }
+        if before.accounts != self.cfg.accounts || before.harnesses != self.cfg.harnesses {
+            self.account_defaults.keep_only(&self.cfg.accounts);
+            self.refresh_account_defaults();
+        }
         match again {
             Reload::Board => {
                 self.mark_dirty("config");
@@ -1059,6 +1073,8 @@ impl Engine {
             self.resets.keep_only(&self.cfg.accounts);
             self.cli_versions.keep_only(&self.cfg.accounts);
             self.mcp.keep_only(&self.cfg.accounts);
+            self.account_defaults.keep_only(&self.cfg.accounts);
+            self.refresh_account_defaults();
             self.fetch_usage();
         }
         if sync {
@@ -1236,6 +1252,7 @@ impl Engine {
                     self.cli_versions.on_refresh();
                     self.read_cli_versions();
                     self.mcp.on_refresh();
+                    self.refresh_account_defaults();
                     self.read_mcp();
                     self.org_avatars.on_refresh();
                     self.refresh_org_avatars();
@@ -1432,6 +1449,8 @@ impl Engine {
                     let changed = self.mcp.on_read(list);
                     self.dirty_if(changed, "MCP");
                 }
+                Ok(Msg::AccountDefaultsRead(list)) => self.on_account_defaults_read(list),
+                Ok(Msg::AccountDefaultsOne(asked_as, d)) => self.on_account_defaults_one(&asked_as, d),
                 Ok(Msg::RereadMcp(name)) => {
                     self.mcp.reread(&name);
                     self.read_mcp();
@@ -1814,6 +1833,7 @@ impl Engine {
         self.read_cli_versions();
         self.read_sign_ins();
         self.read_mcp();
+        self.read_account_defaults();
         self.read_screens();
         self.read_target_sessions();
         if self.load.on_tick(now_ms(), crate::os::system::system) {

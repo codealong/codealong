@@ -39,12 +39,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { hasDefaultControls, skipsAriaPhrase } from '../accountDefaults';
 import { alsoUpdated, behind, cliVersionOf, updateText, updateTitle, versionWords, type Behind } from '../cliVersions';
 import { agoPhrase, resetsPhrase, untilShort } from '../format';
 import { usageNote } from '../harness';
 import { held, offered, resetsTitle, usable, USED_TITLE, usedLately } from '../resets';
 import { cardTitle, flagged, flagSummary, trainingOf } from '../training';
-import type { CliVersion, DeviceView, Harness, Load, Meter, Resets, Severity, Training, Usage } from '../types';
+import type { AccountDefaultChange, AccountDefaultSaved, AccountDefaults, CliVersion, DeviceView, Harness, Load, Meter, Resets, Severity, Training, Usage } from '../types';
+import { AccountDefaultsSection, useAccountDefaults } from './AccountDefaults';
 import { UsageCardPrivacy } from './AccountPrivacy';
 import { AccountResets, resetsLabel, useResetNews } from './AccountResets';
 import { Pulse } from './Pulse';
@@ -189,10 +191,12 @@ interface ChipProps {
   usedReset?: boolean;
   /** Its command line's version; one that's `behind` marks the chip, and its card has Update. */
   version?: CliVersion;
+  /** Default mode/model/effort/start settings for this account (`account_defaults.rs`). */
+  defaults?: AccountDefaults;
   sort?: SortProps;
 }
 
-function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSignIn, onPeek, onUnpeek, training, resets, marksResets, usedReset, version, sort }: ChipProps) {
+function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSignIn, onPeek, onUnpeek, training, resets, marksResets, usedReset, version, defaults: acctDefaults, sort }: ChipProps) {
   const plain = u.error?.replace(/`/g, '') ?? '';
   const email = u.signedInAs?.email;
   // Signed out, the last reading of whether it's trained on still stands, and its card with it.
@@ -226,16 +230,18 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
   const summary = u.meters.length ? u.meters.map((m) => meterTitle(m, now)).join('; ') : usageNote(u);
   const headline = fit !== 'all' ? headlineMeter(u.meters) : null;
   const shown = headline ? [headline] : u.meters;
-  // A chip with a card (collapsed, flagged for training, holding resets, or with an update) says
-  // there everything its tooltip would, so it has none.
-  const peeks = ((!!headline || !!resets || !!usedReset || updates) && !measure) || trainingPeeks;
+  const hasDefaults = hasDefaultControls(acctDefaults);
+  const skips = skipsAriaPhrase(acctDefaults);
+  // A chip with a card (collapsed, flagged for training, holding resets, with an update, or with
+  // editable defaults) says there everything its tooltip would, so it has none.
+  const peeks = ((!!headline || !!resets || !!usedReset || updates || hasDefaults) && !measure) || trainingPeeks;
   return (
     <button
       type="button"
       className={cx('ca-uchip', fit === 'tight' && 'is-tight', stale && 'is-stale', training && 'is-training', sort?.className)}
       style={sort?.style}
       title={measure || peeks ? undefined : `${about}. Click to start a session on it`}
-      aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${flagSummary(training)}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}${usedReset ? `. ${USED_TITLE}` : ''}${updates ? `. ${runs}` : ''}`}
+      aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${skips ? `. ${skips}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${flagSummary(training)}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}${usedReset ? `. ${USED_TITLE}` : ''}${updates ? `. ${runs}` : ''}`}
       onClick={onOpen}
       onPointerDown={sort?.onPointerDown}
       onMouseEnter={peeks ? (e) => onPeek?.(e.currentTarget) : undefined}
@@ -244,6 +250,11 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
       onBlur={peeks ? onUnpeek : undefined}
     >
       <span className="ca-uchip-name">{u.account}</span>
+      {acctDefaults?.modeSkips && (
+        <span className="ca-uchip-skips" aria-hidden="true">
+          <Icon name="bolt" size={11} stroke={2} />
+        </span>
+      )}
       {shown.length > 0 ? (
         shown.map((m) => <UsageMeter key={m.key} meter={m} now={now} titled={!measure && !peeks} unnamed={!!m.model && shown.length === 1} clock={chipClocksReset(m)} />)
       ) : u.noLimits ? (
@@ -320,6 +331,13 @@ interface CardProps {
   others?: string[];
   onUpdateCli?: (account: string, harness: Harness) => void;
   onOpenUrl?: (url: string) => void;
+  /** Editable defaults for this account (mode, model, effort, start place). */
+  defaults?: AccountDefaults;
+  terminal?: string;
+  onSaveDefault?: (account: string, change: AccountDefaultChange) => Promise<AccountDefaultSaved>;
+  onOpenSettings?: (account: string) => void;
+  onOpenAccountSettings?: (account: string) => void;
+  onPinChange?: (pinned: boolean) => void;
   /** The pointer came onto the card, or left it: one with buttons stays up while it's there. */
   onEnter?: () => void;
   onLeave?: () => void;
@@ -328,8 +346,9 @@ interface CardProps {
 /** A chip's card over it: a collapsed chip's limits, all of them; for an account its provider
  *  may train on, why, with Turn off training and Open settings; for one holding limit resets,
  *  how many and when they run out, with Use a reset once a limit is close, which asks first since
- *  it spends one; and for one whose command line has a newer version out, that with Update. Its limits are only a picture: the chip's label already reads them out. */
-function UsageCard({ usage: u, now, anchor, meters, training: t, onFixPrivacy, resets: r, offersReset = false, onUseReset, onLetExpire, usedReset, onClose, version, others = [], onUpdateCli, onOpenUrl, onEnter, onLeave }: CardProps) {
+ *  it spends one; for one whose command line has a newer version out, that with Update; and
+ *  editable defaults for new sessions (mode, model, effort, start place). */
+function UsageCard({ usage: u, now, anchor, meters, training: t, onFixPrivacy, resets: r, offersReset = false, onUseReset, onLetExpire, usedReset, onClose, version, others = [], onUpdateCli, onOpenUrl, defaults: acctDefaults, terminal = 'Terminal', onSaveDefault, onOpenSettings, onOpenAccountSettings, onPinChange, onEnter, onLeave }: CardProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Over the chip, as the bar is at the window's foot, kept inside the window: no taller than the
   // room over the chip, so it never covers the chip or runs off the window's foot.
@@ -346,13 +365,15 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onFixPrivacy, r
   const asOf = asOfPhrase(u, now);
   const runs = versionWords(u.harness, version);
   const newer = behind(version) ? version : undefined;
-  const acts = !!t || (offersReset && usable(r)) || !!newer || !!onClose;
+  const hasDefaults = hasDefaultControls(acctDefaults) && !!onSaveDefault;
+  const acts = !!t || (offersReset && usable(r)) || !!newer || !!onClose || hasDefaults;
+  const metaFoot = [asOf && (meters ? asOf : `Usage ${asOf.charAt(0).toLowerCase()}${asOf.slice(1)}`), !newer ? runs : null].filter(Boolean).join(' · ');
   return createPortal(
     <div
       ref={ref}
-      className={cx('ca-ucard', 'ca-usage-popover', stale && 'is-stale', t && 'is-training', acts && 'has-buttons')}
+      className={cx('ca-ucard', 'ca-usage-popover', stale && 'is-stale', t && 'is-training', acts && 'has-buttons', hasDefaults && 'has-defaults')}
       role={acts ? 'group' : undefined}
-      aria-label={acts ? `${u.account}: ${[t && cardTitle(t), resetsLabel(r, usedReset, now), newer && updateTitle(u.harness, newer)].filter(Boolean).join(', ')}` : undefined}
+      aria-label={acts ? `${u.account}: ${[t && cardTitle(t), resetsLabel(r, usedReset, now), newer && updateTitle(u.harness, newer), hasDefaults && 'Account defaults'].filter(Boolean).join(', ')}` : undefined}
       aria-hidden={acts ? undefined : true}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
@@ -392,22 +413,59 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onFixPrivacy, r
           <span>{u.error?.replace(/`/g, '')}</span>
         </div>
       )}
-      {/* Without its limits, the card says whose time this is: the training setting has its own. */}
-      {asOf && <div className="ca-ucard-foot">{meters ? asOf : `Usage ${asOf.charAt(0).toLowerCase()}${asOf.slice(1)}`}</div>}
-      {!newer && runs && <div className="ca-ucard-foot">{runs}</div>}
+      {hasDefaults && acctDefaults && onSaveDefault && (
+        <AccountDefaultsSection
+          account={u.account}
+          harness={u.harness}
+          defaults={acctDefaults}
+          terminal={terminal}
+          onSave={onSaveDefault}
+          onPinChange={onPinChange ?? (() => {})}
+        />
+      )}
+      {hasDefaults ? (
+        <div className="ca-defaults-foot">
+          <span title={metaFoot || undefined}>{metaFoot}</span>
+          <span className="ca-defaults-links">
+            {onOpenSettings && (
+              <button type="button" className="ca-linkbtn" onClick={() => onOpenSettings(u.account)}>
+                Settings ›
+              </button>
+            )}
+            {acctDefaults?.settingsPath && onOpenAccountSettings && (
+              <button type="button" className="ca-linkbtn" title={`Open ${acctDefaults.settingsPath}`} onClick={() => onOpenAccountSettings(u.account)}>
+                Open settings
+              </button>
+            )}
+          </span>
+        </div>
+      ) : (
+        <>
+          {/* Without its limits, the card says whose time this is: the training setting has its own. */}
+          {asOf && <div className="ca-ucard-foot">{meters ? asOf : `Usage ${asOf.charAt(0).toLowerCase()}${asOf.slice(1)}`}</div>}
+          {!newer && runs && <div className="ca-ucard-foot">{runs}</div>}
+        </>
+      )}
     </div>,
     document.body,
   );
 }
 
-/** Which chip's card is up, with the rest period before it shows and after it goes. */
+/** Which chip's card is up, with the rest period before it shows and after it goes. While `pin`
+ *  is true (e.g. a portal dropdown inside the card is open), hover transitions stay ignored until
+ *  either unpinned or dismissed outright (`hide(true)`). */
 function usePeek() {
   const [peek, setPeek] = useState<{ account: string; anchor: HTMLElement } | null>(null);
   const timer = useRef(0);
+  const pinned = useRef(false);
   // Until when a new chip's card shows at once: always while one is up, briefly after.
   const warmUntil = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  const pin = useCallback((on: boolean) => {
+    pinned.current = on;
+  }, []);
   const show = (account: string, anchor: HTMLElement) => {
+    if (pinned.current) return;
     window.clearTimeout(timer.current);
     const go = () => {
       warmUntil.current = Infinity;
@@ -419,6 +477,8 @@ function usePeek() {
   // One function for good (it reads only the refs), so the effects that put the card away can
   // name it without running again.
   const hide = useCallback((now = false) => {
+    if (!now && pinned.current) return;
+    if (now) pinned.current = false;
     window.clearTimeout(timer.current);
     const go = () => {
       if (warmUntil.current === Infinity) warmUntil.current = performance.now() + WARM_MS;
@@ -429,7 +489,7 @@ function usePeek() {
   }, []);
   // The pointer came onto the card on its way from the chip: it stays.
   const keep = useCallback(() => window.clearTimeout(timer.current), []);
-  return { peek, show, hide, keep };
+  return { peek, show, hide, keep, pin };
 }
 
 /** The accounts in `order`; any it doesn't name come after, as they were. */
@@ -445,6 +505,47 @@ export function inOrder(usage: Usage[], order: string[]): Usage[] {
 export function listsInOrder(usage: Usage[], order: string[]): boolean {
   const listed = usage.map((u) => u.account).filter((a) => order.includes(a));
   return listed.join('\n') === order.filter((a) => listed.includes(a)).join('\n');
+}
+
+/** Runs `before` right before invoking `fn`, returning `undefined` when `fn` isn't provided. */
+function runAfter<A extends unknown[]>(before: () => void, fn?: (...args: A) => void): ((...args: A) => void) | undefined {
+  return fn
+    ? (...args: A) => {
+        before();
+        fn(...args);
+      }
+    : undefined;
+}
+
+/** Derives what a peeked chip's `UsageCard` should display and whether it has interactive buttons. */
+function peekCardState(
+  peeked: Usage | undefined,
+  opts: {
+    fit: Fit;
+    now: number;
+    training?: Training[];
+    resets?: Resets[];
+    cliVersions?: CliVersion[];
+    defaults?: AccountDefaults;
+    canSaveDefault: boolean;
+  },
+) {
+  if (!peeked) return null;
+  const t = trainingOf(opts.training, peeked.account);
+  const flaggedTraining = flagged(t) ? t : undefined;
+  const heldResets = held(opts.resets, peeked);
+  const offers = !!offered(opts.resets, peeked, opts.now);
+  const used = usedLately(opts.resets, peeked, opts.now);
+  const version = cliVersionOf(opts.cliVersions, peeked.account);
+  const updates = behind(version);
+  const hasDefaults = opts.canSaveDefault && hasDefaultControls(opts.defaults);
+  // A card in place of the chip's tooltip (flagged for training, holding resets, with an
+  // update, or with editable defaults) lists its limits even when the chip shows them all, since
+  // the chip may leave a model's name out.
+  const meters = (opts.fit !== 'all' || !!flaggedTraining || !!heldResets || !!used || updates || hasDefaults) && peeked.meters.length > 0;
+  // A card with buttons stays up while the pointer is on it.
+  const acts = !!flaggedTraining || (offers && usable(heldResets)) || updates || hasDefaults;
+  return { flagged: flaggedTraining, held: heldResets, offers, used, version, defaults: opts.defaults, meters, acts, visible: meters || acts || !!heldResets || !!used };
 }
 
 interface StatusBarProps {
@@ -470,6 +571,16 @@ interface StatusBarProps {
   onUpdateCli?: (account: string, harness: Harness) => void;
   /** Opens a provider's settings page. */
   onOpenUrl?: (url: string) => void;
+  /** Default mode, model, effort and start place per account (`account_defaults.rs`). */
+  defaults?: AccountDefaults[];
+  /** Configured terminal name, for the Starts in segmented control. */
+  terminal?: string;
+  /** Saves one default setting for an account, returning the refreshed reading and file path. */
+  onSaveDefault?: (account: string, change: AccountDefaultChange) => Promise<AccountDefaultSaved>;
+  /** Opens Settings › Accounts focused on `account`. */
+  onOpenSettings?: (account: string) => void;
+  /** Opens `account`'s native harness settings file in the configured editor. */
+  onOpenAccountSettings?: (account: string) => void;
   /** The board hasn't been read yet, so it lists no accounts, though config.toml may have some. */
   loading?: boolean;
   /** What isn't working in the background (`ui/Notices.tsx`), at the bar's end. */
@@ -486,7 +597,8 @@ interface StatusBarProps {
   machines?: readonly DeviceView[];
 }
 
-export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, training, onFixPrivacy, resets, onUseReset, onLetExpire, cliVersions, onUpdateCli, onOpenUrl, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
+export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, training, onFixPrivacy, resets, onUseReset, onLetExpire, cliVersions, onUpdateCli, onOpenUrl, defaults: boardDefaults, terminal = 'Terminal', onSaveDefault, onOpenSettings, onOpenAccountSettings, loading, notices, toast, onReorder, load, machines }: StatusBarProps) {
+  const { defaultsFor, saveDefault: handleSaveDefault } = useAccountDefaults(boardDefaults, onSaveDefault);
   // The order a drag left the chips in, until the board lists them so.
   const [order, setOrder] = useState<string[] | null>(null);
   const usage = order ? inOrder(board, order) : board;
@@ -499,7 +611,7 @@ export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, t
   const [fit, setFit] = useState<Fit>('all');
   // Which ends have chips scrolled past them, for the fades there.
   const [clipped, setClipped] = useState({ start: false, end: false });
-  const { peek, show, hide, keep } = usePeek();
+  const { peek, show, hide, keep, pin } = usePeek();
   const names = usage.map((u) => u.account);
   const accounts = names.join('\n');
   const sort = useSort<string>(
@@ -560,30 +672,30 @@ export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, t
   }, []);
 
   // The card belongs to where the chip was: scrolling, a click, or the row opening up again puts
-  // it away.
+  // it away (except when defaults keep cards active at every fit).
+  const hasAnyDefaults = (boardDefaults?.length ?? 0) > 0;
   useEffect(() => {
-    if (fit === 'all') hide(true);
-  }, [fit, hide]);
+    if (fit === 'all' && !hasAnyDefaults) hide(true);
+  }, [fit, hide, hasAnyDefaults]);
   const { news, closerOf } = useResetNews(row, resets, usage, now, peek, hide);
   // A chip's card, from the pointer on it, or else the one a reset opened by itself.
   const up = peek ?? news;
   const peeked = up ? usage.find((u) => u.account === up.account) : undefined;
-  const peekedTraining = peeked && trainingOf(training, peeked.account);
-  const flaggedPeek = flagged(peekedTraining) ? peekedTraining : undefined;
-  const heldPeek = peeked ? held(resets, peeked) : undefined;
-  const offersPeek = !!peeked && !!offered(resets, peeked, now);
-  const usedPeek = peeked && usedLately(resets, peeked, now);
-  const versionPeek = peeked && cliVersionOf(cliVersions, peeked.account);
-  const updatesPeek = behind(versionPeek);
-  // A card in place of the chip's tooltip (flagged for training, holding resets, or with an
-  // update) lists its limits even when the chip shows them all, since the chip may leave a
-  // model's name out.
-  const peekMeters = (fit !== 'all' || !!flaggedPeek || !!heldPeek || !!usedPeek || updatesPeek) && !!peeked && peeked.meters.length > 0;
-  // A card with buttons stays up while the pointer is on it.
-  const peekActs = !!flaggedPeek || (offersPeek && usable(heldPeek)) || updatesPeek;
-  // A press anywhere but on a card's buttons. Any key, which goes on to do what it does, puts away
-  // a card that only shows; one with buttons goes on Escape, so Return and Space work them.
-  useDismiss(null, () => hide(true), { when: !!peek, keys: peekActs ? 'escape' : 'any', inside: '.ca-usage-popover.has-buttons' });
+  const card = peekCardState(peeked, {
+    fit,
+    now,
+    training,
+    resets,
+    cliVersions,
+    defaults: peeked ? defaultsFor(peeked.account) : undefined,
+    canSaveDefault: !!handleSaveDefault,
+  });
+  const peekActs = !!card?.acts;
+  // A press anywhere but on a card's buttons or its open model picker. Any key, which goes on to
+  // do what it does, puts away a card that only shows; one with buttons goes on Escape, so Return
+  // and Space work them.
+  const closeNow = () => hide(true);
+  useDismiss(null, closeNow, { when: !!peek, keys: peekActs ? 'escape' : 'any', inside: '.ca-usage-popover.has-buttons, .ca-defaults-menu' });
   useEffect(() => {
     const el = row.current;
     if (!el || !peek) return;
@@ -615,6 +727,7 @@ export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, t
                 resets={held(resets, u)}
                 marksResets={!!offered(resets, u, now)} usedReset={!!usedLately(resets, u, now)}
                 version={cliVersionOf(cliVersions, u.account)}
+                defaults={defaultsFor(u.account)}
                 onOpen={() => onQuick(u.account)}
                 onSignIn={() => onSignIn(u.account)}
                 onPeek={(el) => {
@@ -633,25 +746,22 @@ export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, t
         <div key={f} ref={f === 'all' ? measureAll : measureOne} className="ca-statusbar-measure" aria-hidden="true">
           {usage.map((u) => {
             const t = trainingOf(training, u.account);
-            return <AccountChip key={u.account} usage={u} now={now} fit={f} measure training={flagged(t) ? t : undefined} resets={held(resets, u)} marksResets={!!offered(resets, u, now)} usedReset={!!usedLately(resets, u, now)} version={cliVersionOf(cliVersions, u.account)} />;
+            return <AccountChip key={u.account} usage={u} now={now} fit={f} measure training={flagged(t) ? t : undefined} resets={held(resets, u)} marksResets={!!offered(resets, u, now)} usedReset={!!usedLately(resets, u, now)} version={cliVersionOf(cliVersions, u.account)} defaults={defaultsFor(u.account)} />;
           })}
         </div>
       ))}
-      {peeked && up && (peekMeters || peekActs || heldPeek || usedPeek) && (
+      {peeked && up && card?.visible && (
         <UsageCard
           key={peeked.account}
           usage={peeked}
           now={now}
           anchor={up.anchor}
-          meters={peekMeters}
-          training={flaggedPeek}
-          resets={heldPeek}
-          offersReset={offersPeek}
+          meters={card.meters}
+          training={card.flagged}
+          resets={card.held}
+          offersReset={card.offers}
           onOpenUrl={onOpenUrl}
-          onFixPrivacy={(account) => {
-            hide(true);
-            onFixPrivacy?.(account);
-          }}
+          onFixPrivacy={runAfter(closeNow, onFixPrivacy)}
           onUseReset={(account, credit) => {
             hide(true);
             closerOf(account)?.();
@@ -662,14 +772,17 @@ export function StatusBar({ usage: board, now, onQuick, onAnalytics, onSignIn, t
             closerOf(account)?.();
             onLetExpire?.(account, credit);
           }}
-          usedReset={usedPeek}
+          usedReset={card.used}
           onClose={closerOf(peeked.account)}
-          version={versionPeek}
+          version={card.version}
           others={alsoUpdated(peeked.account, usage, cliVersions)}
-          onUpdateCli={(account, harness) => {
-            hide(true);
-            onUpdateCli?.(account, harness);
-          }}
+          onUpdateCli={runAfter(closeNow, onUpdateCli)}
+          defaults={card.defaults}
+          terminal={terminal}
+          onSaveDefault={handleSaveDefault}
+          onOpenSettings={runAfter(closeNow, onOpenSettings)}
+          onOpenAccountSettings={runAfter(closeNow, onOpenAccountSettings)}
+          onPinChange={pin}
           onEnter={peekActs ? keep : undefined}
           onLeave={peekActs ? () => hide() : undefined}
         />

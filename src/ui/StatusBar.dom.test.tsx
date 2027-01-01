@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fx from '../testing/fixtures';
-import type { CliVersion, Resets, Training, Usage } from '../types';
+import type { AccountDefaultChange, AccountDefaultSaved, AccountDefaults, CliVersion, Resets, Training, Usage } from '../types';
 import { StatusBar } from './StatusBar';
 
 const NOW = 1_750_000_000_000;
@@ -288,6 +288,161 @@ describe('StatusBar privacy checks', () => {
     const fixBtn = Array.from(card.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === 'Fix privacy settings')!;
     act(() => fixBtn.click());
     expect(onFixPrivacy).toHaveBeenCalledExactlyOnceWith('claude');
+    expect(document.querySelector('.ca-usage-popover')).toBeNull();
+  });
+});
+
+describe('StatusBar account defaults', () => {
+  const sampleDefaults = (over: Partial<AccountDefaults> = {}): AccountDefaults => ({
+    account: 'claude',
+    mode: 'auto',
+    modeSkips: false,
+    modes: [
+      { id: 'default', kind: 'asks', label: 'Manual', detail: 'Asks before editing files or running commands' },
+      { id: 'auto', kind: 'auto', label: 'Auto', detail: 'A classifier allows what looks safe' },
+      { id: 'bypassPermissions', kind: 'skips', label: 'Bypass', detail: 'Does everything without asking' },
+    ],
+    modeSource: '~/.claude/settings.json',
+    secondaryMode: null,
+    model: 'opus[1m]',
+    modelLabel: 'Opus 5.6 (1M context)',
+    models: [
+      { id: 'opus[1m]', label: 'Opus 5.6 (1M context)' },
+      { id: 'sonnet', label: 'Sonnet 5.6' },
+      { id: 'haiku', label: 'Haiku 5.5', detail: 'Takes no effort' },
+    ],
+    modelSource: '~/.claude/settings.json',
+    effort: null,
+    harnessEffort: null,
+    nativeEffort: 'xhigh',
+    start: 'codealong',
+    startPlaces: ['codealong', 'terminal', 'background'],
+    settingsPath: '~/.claude/settings.json',
+    ...over,
+  });
+
+  it('marks Bypass chips with a red bolt, edits mode/model/effort/start with Undo, and pins open while model menu is open', async () => {
+    vi.useFakeTimers();
+    const claude = fx.usage({ account: 'claude', plan: 'Max', asOf: NOW - 60_000, meters: [fx.meter({ key: 'week', label: 'Week', percent: 29 })] });
+    const claude2 = fx.usage({ account: 'claude2', plan: 'Max', asOf: NOW - 60_000, meters: [fx.meter({ key: 'week', label: 'Week', percent: 12 })] });
+    let current = sampleDefaults();
+    const onSaveDefault = vi.fn(async (_account: string, change: AccountDefaultChange): Promise<AccountDefaultSaved> => {
+      if (change.field === 'mode') {
+        current = { ...current, mode: change.value, modeSkips: change.value === 'bypassPermissions' };
+        return { defaults: current, savedTo: '~/.claude/settings.json' };
+      }
+      if (change.field === 'model') {
+        const label = current.models.find((m) => m.id === change.value)?.label ?? change.value;
+        current = { ...current, model: change.value, modelLabel: label };
+        return { defaults: current, savedTo: '~/.claude/settings.json' };
+      }
+      if (change.field === 'effort') {
+        current = { ...current, effort: change.value };
+        return { defaults: current, savedTo: 'config.toml' };
+      }
+      current = { ...current, start: change.value };
+      return { defaults: current, savedTo: 'config.toml' };
+    });
+    const onOpenSettings = vi.fn();
+    const onOpenAccountSettings = vi.fn();
+
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+    }
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    act(() => {
+      root.render(
+        <StatusBar
+          usage={[claude, claude2]}
+          now={NOW}
+          defaults={[current, sampleDefaults({ account: 'claude2', mode: 'bypassPermissions', modeSkips: true })]}
+          terminal="Rex"
+          onSaveDefault={onSaveDefault}
+          onOpenSettings={onOpenSettings}
+          onOpenAccountSettings={onOpenAccountSettings}
+          onQuick={() => {}}
+          onAnalytics={() => {}}
+          onSignIn={() => {}}
+        />,
+      );
+    });
+
+    const chipOf = (name: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.ca-statusbar-accts .ca-uchip')).find(
+        (c) => c.querySelector('.ca-uchip-name')?.textContent === name,
+      )!;
+
+    // Bypass chip gets the red bolt beside its name, without attention tint.
+    expect(chipOf('claude').querySelector('.ca-uchip-skips')).toBeNull();
+    expect(chipOf('claude2').querySelector('.ca-uchip-skips')).toBeTruthy();
+    expect(chipOf('claude2').classList.contains('is-training')).toBe(false);
+
+    // Hover opens the defaults card even with no collapse/flags.
+    act(() => {
+      chipOf('claude').dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      vi.advanceTimersByTime(200);
+    });
+    const card = () => document.querySelector<HTMLElement>('.ca-usage-popover.has-defaults')!;
+    expect(card()).toBeTruthy();
+    expect(card().textContent).toContain('Opus 5.6 (1M)');
+    expect(card().textContent).toContain('inherited');
+
+    // Direct save on Mode switch shows Saved status + Undo, and updates chip bolt.
+    const bypassBtn = card().querySelector<HTMLButtonElement>('.ca-modeseg button[aria-label="Bypass"]')!;
+    await act(async () => {
+      bypassBtn.click();
+    });
+    expect(onSaveDefault).toHaveBeenCalledWith('claude', { field: 'mode', value: 'bypassPermissions' });
+    expect(card().querySelector('.ca-defaults-status.is-saved')?.textContent).toContain('Saved to ~/.claude/settings.json');
+    expect(chipOf('claude').querySelector('.ca-uchip-skips')).toBeTruthy();
+
+    // Clicking Undo restores Auto.
+    const undoBtn = card().querySelector<HTMLButtonElement>('.ca-defaults-status .ca-linkbtn')!;
+    await act(async () => {
+      undoBtn.click();
+    });
+    expect(onSaveDefault).toHaveBeenLastCalledWith('claude', { field: 'mode', value: 'auto' });
+    expect(chipOf('claude').querySelector('.ca-uchip-skips')).toBeNull();
+
+    // Opening the Model picker pins the card open when leaving or crossing another chip; Escape closes only the menu.
+    const modelBtn = card().querySelector<HTMLButtonElement>('.ca-defaults-model')!;
+    act(() => modelBtn.click());
+    expect(document.querySelector('.ca-defaults-menu')).toBeTruthy();
+    act(() => {
+      card().dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+      chipOf('claude2').dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      vi.advanceTimersByTime(300);
+    });
+    expect(card().querySelector('.ca-uchip-name')?.textContent).toBe('claude');
+    expect(document.querySelector('.ca-defaults-menu')).toBeTruthy();
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('.ca-defaults-menu')).toBeNull();
+    expect(card()).toBeTruthy();
+
+    // Picking a model saves it.
+    act(() => modelBtn.click());
+    const sonnetOpt = Array.from(document.querySelectorAll<HTMLButtonElement>('.ca-defaults-menu .ca-picker-opt')).find((b) => b.textContent?.includes('Sonnet 5.6'))!;
+    await act(async () => {
+      sonnetOpt.click();
+    });
+    expect(onSaveDefault).toHaveBeenLastCalledWith('claude', { field: 'model', value: 'sonnet' });
+
+    // Footer links open Settings › Accounts and native settings.
+    const settingsLink = Array.from(card().querySelectorAll<HTMLButtonElement>('.ca-defaults-foot button')).find((b) => b.textContent?.includes('Settings'))!;
+    act(() => settingsLink.click());
+    expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith('claude');
     expect(document.querySelector('.ca-usage-popover')).toBeNull();
   });
 });

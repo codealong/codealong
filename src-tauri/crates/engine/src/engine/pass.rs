@@ -60,7 +60,12 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     lap("previews", &t);
     e.load.on_tick(now_ms(), crate::os::system::system);
     e.loading = false;
-    let _ = e.compose();
+    let first = e.compose();
+    let ran: Vec<String> = first.lanes.iter().flat_map(|l| &l.sessions).filter_map(|s| s.model.clone()).collect();
+    let ran_refs: Vec<&str> = ran.iter().map(String::as_str).collect();
+    let enabled: Vec<config::AccountCfg> = e.cfg.accounts.iter().filter(|a| !a.disabled).cloned().collect();
+    let _ = e.account_defaults.due(&e.cfg.accounts, Instant::now());
+    e.account_defaults.on_read(Some(crate::account_defaults::read_all(&e.cfg, &enabled, &crate::util::home(), &ran_refs)));
     lap("1st paint", &t);
     let jobs: Vec<(PathBuf, Option<String>)> = e.git_targets().into_iter().map(|p| (p.clone(), e.base_for(&p))).collect();
     for (p, info) in parallel_map(jobs, |(p, base)| Some((p.clone(), git::status(&p, base.as_deref())))) {

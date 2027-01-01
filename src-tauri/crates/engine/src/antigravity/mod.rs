@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 mod acp;
 mod artifacts;
 mod cache;
+pub(crate) mod defaults;
 mod draw;
 mod kept_mode;
 mod off_thread;
@@ -1304,6 +1305,30 @@ impl crate::harness::Accounts for Antigravity {
         cli_settings(&home)
             .or_else(|| folders(&home).into_iter().find(|f| f.cli).map(|f| f.path.join("settings.json")))
             .or(Some(home))
+    }
+
+    fn default_mode_options(&self) -> Vec<crate::model::DefaultModeOption> {
+        defaults::mode_options()
+    }
+
+    fn default_mode_info(&self, account: &AccountCfg, home: &Path) -> crate::harness::DefaultModeInfo {
+        defaults::read_mode(account, home)
+    }
+
+    fn set_default_mode(&self, account: &AccountCfg, mode: &str) -> anyhow::Result<PathBuf> {
+        defaults::set_mode(account, mode)
+    }
+
+    fn default_model_source(&self, account: &AccountCfg) -> Option<PathBuf> {
+        defaults::model_source(account)
+    }
+
+    fn set_default_model(&self, account: &AccountCfg, model: Option<&str>) -> anyhow::Result<PathBuf> {
+        defaults::set_model(account, model)
+    }
+
+    fn defaults_watch_paths(&self, account: &AccountCfg) -> Vec<PathBuf> {
+        defaults::watch_paths(account)
     }
 
     fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
