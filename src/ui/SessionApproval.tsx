@@ -330,8 +330,9 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   };
 
   const asks = !!pending?.questions?.length;
+  const cannot = pending && cannotHere(pending, s);
   // Questions take picks, so ⌘⏎ doesn't allow them from the box.
-  const answerable = !!pending && !pending.cannot && !asks;
+  const answerable = !!pending && !cannot && !asks;
   // Nor does it allow a call its agent lets through only from now on.
   const allowable = answerable && !pending.noOnce;
   const allowRef = useRef(answer);
@@ -355,7 +356,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   }, [keys, answerable, allowable]);
   // Questions take only words from the box, which decline them: what you write there may be
   // something other than an answer, and your own answer to a question goes in its own box.
-  const declinable = !!pending && !pending.cannot && asks;
+  const declinable = !!pending && !cannot && asks;
   useEffect(() => {
     if (!onKeys) return;
     const denySaying = (words: string, next: boolean) => allowRef.current('deny', nextStep(next), undefined, words);
@@ -390,7 +391,6 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
 
   const where = sessionPlace(s, terminal);
   const remoteWhere = remoteAnswerWhere(s, deviceName);
-  const cannot = pending && cannotHere(pending, s);
   // Questions that can only be answered where it runs still show here, to read before you go.
   if (pending && cannot && pending.questions?.length) {
     return (
@@ -421,7 +421,8 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       <div className="ca-composer is-approval is-elsewhere">
         <ApprovalRequest key={pending.id} pending={pending} session={s} icon={pending.message ? 'message-circle' : pending.leaves ? 'lock' : 'alert'} prose={pending.message} />
         <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
-        <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={cannot} note={note} onOpen={onOpen} />
+        {/* A message Codealong holds isn't answered where its session runs. */}
+        <ElsewhereFoot session={s} where={where} remoteWhere={pending.leaves?.there ? cannot : remoteWhere} cannot={cannot} note={note} onOpen={onOpen} />
       </div>
     );
   }

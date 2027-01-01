@@ -130,15 +130,24 @@ pub(crate) fn send_let_out(engine: &Handle, peers: &Peers, key: &str, to: &str, 
     Ok(said.get("message").and_then(Value::as_str).unwrap_or_default().to_string())
 }
 
-/// `api::SESSION_BOUNDARY`: which boundary here keeps a session, or a bot by any session it had.
+/// The bot a message to `key` goes to: named itself, or by a session it has or had.
+fn bot_at<'a>(board: &'a crate::model::Board, key: &str) -> Option<&'a local::Item> {
+    key.strip_prefix("bot:").and_then(|id| local::find_item(&board.bots, id))
+        .or_else(|| local::had(board, key)).or_else(|| board.bots.iter().find(|i| i.session.as_deref() == Some(key)))
+}
+
+/// `api::SESSION_BOUNDARY`: which boundary here keeps what's sent to a session, or to a bot, whose
+/// next session has it too.
 pub(super) fn boundary_of(engine: &Handle, c: &Call) -> Result<Value, String> {
     let (key, cfg, board) = (c.session()?, cfg()?, engine.board());
-    let accounts: Vec<&str> = match key.strip_prefix("bot:") {
-        Some(id) => local::ran_or_starts_on(&cfg, local::find_item(&board.bots, id).ok_or("That bot is gone.")?),
-        None => vec![board.session(key).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(key)).ok_or("That session isn't here.")?],
+    let boundary = match bot_at(&board, key) {
+        Some(bot) => local::boundary_of(&cfg, bot),
+        None => {
+            let account = board.session(key).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(key));
+            crate::boundary::group_of(&cfg, account.ok_or("That isn't here.")?)
+        }
     };
-    let boundary = accounts.into_iter().find_map(|a| crate::boundary::group_of(&cfg, a)).map(|b| b.name.trim().to_string());
-    to_value(api::SessionBoundary { boundary })
+    to_value(api::SessionBoundary { boundary: boundary.map(|b| b.name.trim().to_string()) })
 }
 
 pub(super) fn start(engine: &Handle, c: &Call) -> Result<Value, String> {
@@ -188,8 +197,7 @@ pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
     let sender = remote_key(&e.device, &e.author.owner());
     let p: params::Send = c.read()?;
     let board = engine.board();
-    if let Some(bot) = key.strip_prefix("bot:").and_then(|id| local::find_item(&board.bots, id))
-        .or_else(|| local::had(&board, key)).or_else(|| board.bots.iter().find(|i| i.session.as_deref() == Some(key))) {
+    if let Some(bot) = bot_at(&board, key) {
         let cfg = cfg()?;
         let reader = boundary_reader_for(&cfg, &board, &Default::default(), &From::Device);
         if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, bot)) && !comes_in(&cfg, &e, &format!("bot:{}", bot.bot.id)) {
@@ -528,6 +536,31 @@ mod tests {
         }
         assert!(command_may_ask(api::BOT_HOME, &params).is_err());
         assert_eq!((find(api::BOT_HOME).unwrap().knows)(&params).unwrap().0, codealong_peer::proto::BOT_HOME);
+    }
+
+    /// A bot is in a boundary only as far as its next session is sure to be.
+    #[test]
+    fn a_bot_is_in_a_boundary_only_where_all_of_it_is() {
+        use crate::config::{BoundaryCfg, Config, GroupMemberCfg, RoutingGroupCfg};
+        let group = |name: &str, on: &[&str]| RoutingGroupCfg { name: name.into(), members: on.iter().map(|a| GroupMemberCfg { account: a.to_string(), ..Default::default() }).collect(), ..Default::default() };
+        let mut cfg = Config::default();
+        cfg.boundaries = vec![BoundaryCfg { name: "northwind".into(), accounts: vec!["work".into(), "work2".into()], require_commercial: false, ..Default::default() }];
+        cfg.routing.groups = vec![group("inside", &["work", "work2"]), group("mixed", &["work", "home"])];
+        let of = |account: &str, past: &str| {
+            let i = local::Item { bot: local::Bot { id: "b-1".into(), account: account.into(), ..Default::default() }, session: Some(past.into()), ..Default::default() };
+            let board = crate::model::Board { bots: vec![i], ..Default::default() };
+            // By the session it has, as by its own name.
+            assert!(bot_at(&board, past).is_some() && bot_at(&board, "bot:b-1").is_some());
+            local::boundary_of(&cfg, bot_at(&board, past).unwrap()).map(|b| b.name.clone())
+        };
+        let (within, outside) = ("codex:work:s1", "codex:home:s2");
+        for account in ["work", "inside", "northwind"] {
+            assert_eq!(of(account, within).as_deref(), Some("northwind"), "{account}");
+            assert_eq!(of(account, outside), None, "{account}: a session of its ran outside");
+        }
+        for account in ["mixed", "", "home"] {
+            assert_eq!(of(account, within), None, "{account}: its next may start outside");
+        }
     }
 
     #[test]

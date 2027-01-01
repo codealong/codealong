@@ -13,6 +13,7 @@ function renderReply(
   deviceName?: string,
   onFollowMove?: (copy: Promise<MoveFollow>) => void,
   onAnswered?: (said: string) => void,
+  keys = false,
 ) {
   engine.answer('device_start_options', () => ({ accounts: [], codexProjects: [], claudeModels: [] }));
   const host = document.body.appendChild(document.createElement('div'));
@@ -20,7 +21,7 @@ function renderReply(
   const onOpen = vi.fn();
   act(() => {
     const device = deviceName ? { name: deviceName, short: 'a1b2c3d4e5', color: 'teal', online: true, lastSeen: null, linkedBack: true } : null;
-    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen, onFollowMove, onAnswered }));
+    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen, onFollowMove, onAnswered, keys }));
   });
   return {
     host,
@@ -312,7 +313,7 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
-  it('shows a message for another machine exactly as it goes, and where, and sends it on click', async () => {
+  it('shows a message for another machine exactly as it goes, and where, and sends it only where it’s held', async () => {
     const there = { machine: 'Mac mini', account: 'claude-lab', kept: { is: 'other', name: 'atlas' }, stopped: true, files: [{ name: 'error.png', path: 'images/0123456789abcdef.png', size: 10_240 }], until: Date.now() + 3_600_000 } as const;
     const held = (over: object = {}): Pending => ({
       id: 'letout-7',
@@ -325,7 +326,7 @@ describe('Reply approval box on another device', () => {
     engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
     engine.answer('session_answer', () => 'Sent it to “Redo the hero” on Mac mini.');
     const session = waiting({ key: 'codex:codex-work:5e1f0a2b', account: 'codex-work', need: 'approval' });
-    const shown = renderReply(session);
+    const shown = renderReply(session, undefined, undefined, undefined, true);
     await settle();
     await settle();
 
@@ -337,7 +338,7 @@ describe('Reply approval box on another device', () => {
     expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It isn’t running, so Mac mini may ask you to resume it. Goes once, as this agent’s message, not yours.');
     const buttons = () => [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])] as HTMLElement[];
     expect(buttons().map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Don’t send', 'Send']);
-    act(() => buttons()[1].click());
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
     await settle();
     expect(engine.calls.filter((c) => c.cmd === 'session_answer').at(-1)?.args).toMatchObject({ id: 'letout-7', answer: 'allow' });
     shown.unmount();
@@ -356,11 +357,25 @@ describe('Reply approval box on another device', () => {
 
     // Seen from another of your machines, it's there to read: its own sends it.
     engine.answer('session_pending', () => held());
-    const elsewhere = renderReply(waiting({ need: 'approval' }), 'Book');
+    const elsewhere = renderReply(waiting({ need: 'approval' }), 'Book', undefined, undefined, true);
+    const before = engine.calls.filter((c) => c.cmd === 'session_answer').length;
     await settle();
     await settle();
     expect(elsewhere.host.querySelector('.ca-letout-text')).not.toBeNull();
     expect(elsewhere.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')).toHaveLength(0);
+    expect(elsewhere.host.querySelector('.ca-composer.is-approval .ca-composer-note')?.textContent).toBe('Only you send it, on its own machine or from your phone.');
+    // Nor do its keys answer it, or words sent from the box.
+    const typed = elsewhere.host.querySelector('.ca-composer textarea[aria-label^="Message to"]') as HTMLTextAreaElement | null;
+    act(() => {
+      for (const key of ['Enter', 'Backspace']) window.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true }));
+      if (typed) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(typed, 'Leave it.');
+        typed.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    act(() => void typed?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
+    await settle();
+    expect(engine.calls.filter((c) => c.cmd === 'session_answer')).toHaveLength(before);
     elsewhere.unmount();
   });
 
