@@ -983,12 +983,18 @@ fn clears_context_in(texts: impl Iterator<Item = String>) -> bool {
     texts.filter_map(|t| serde_json::from_str::<Value>(&t).ok()?.get("showClearContextOnPlanAccept")?.as_bool()).last().unwrap_or(false)
 }
 
-/// The permission mode a live session runs in, as its files have it, else, while it has no
-/// transcript yet, the one it starts in (`mode::starting_mode`): there's none until its first
+/// The permission mode a live session runs in: the one Codealong switched it to since its last
+/// prompt (`SessionMode::expected`, cycle.rs), which its transcript gets only with the next. By
+/// the mode it left, a message to a session switched from Bypass to Auto claimed Bypass, and Auto
+/// held it for you as another class's (2.1.358, 2027-01-01). Else as its files have it, or, while
+/// it has no transcript yet, the one it starts in (`mode::starting_mode`): there's none until its first
 /// prompt is written, and a message sent it meanwhile, as Codealong sends one it has just
 /// started, would claim none. A transcript that doesn't say (its mode further back than
 /// `permission_mode` reads) says nothing of how it started, since it may have been switched.
 fn live_mode(account: &AccountCfg, s: &Session, registry: Option<&registry::RegistryEntry>) -> Option<String> {
+    if let Some(switched) = s.mode.as_ref().filter(|m| m.expected && !m.id.is_empty()) {
+        return Some(switched.id.clone());
+    }
     let records = records_in(account, s, home_of_account);
     let starts = || mode::starting_mode(&account.home_path(), Path::new(&s.cwd), &s.pid.and_then(procs::command_line).as_deref().map(mode::words).unwrap_or_default());
     permission_mode(registry, &records).or_else(|| records.is_empty().then(starts).flatten())

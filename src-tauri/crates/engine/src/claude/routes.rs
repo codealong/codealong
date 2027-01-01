@@ -211,6 +211,36 @@ mod tests {
         assert_eq!(routes, vec![socket(Some("bypassPermissions"))]);
     }
 
+    /// Codealong switched it from Bypass to Auto with Shift+Tab, which its transcript gets only
+    /// with its next prompt: a message claiming Bypass, the mode it left, is one Auto holds
+    /// (2.1.358, 2027-01-01). Nor does the session claim Bypass for what it sends meanwhile.
+    #[test]
+    fn goes_by_the_mode_it_was_switched_to_since_its_last_prompt() {
+        use crate::harness::{Permissions as _, Sending as _};
+        let home = crate::fixtures::scratch("switched-mode");
+        for dir in ["sessions", "projects/-tmp"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("sessions/42.json"), json!({ "pid": 42, "sessionId": "abc", "cwd": "/tmp", "peerProtocol": 1, "messagingSocketPath": "/tmp/cc-socks/42.sock", "kind": "interactive" }).to_string()).unwrap();
+        std::fs::write(home.join("projects/-tmp/abc.jsonl"), json!({ "type": "user", "permissionMode": "bypassPermissions", "sessionId": "abc", "message": { "role": "user", "content": "Fix the build" } }).to_string() + "\n").unwrap();
+        let account: crate::config::AccountCfg = serde_json::from_value(json!({ "name": "claude", "harness": "claude", "home": home.to_string_lossy() })).unwrap();
+        let ctx = crate::harness::Ctx::of(&account);
+        let in_mode = |id: &str, expected: bool| {
+            let mode = crate::claude::session_mode(id).unwrap().with_id(id);
+            Session { mode: Some(crate::model::SessionMode { expected, ..mode }), ..session(Surface::Cli, Status::Idle, true, Some(42)) }
+        };
+        let (recorded, switched) = (in_mode("bypassPermissions", false), in_mode("auto", true));
+        assert_eq!(ClaudeCode.routes(&account, &recorded).pop(), Some(socket(Some("bypassPermissions"))));
+        assert!(ClaudeCode.would_hold_messages(&ctx, &recorded) && ClaudeCode.skips_permission_prompts(&ctx, &recorded));
+        assert_eq!(ClaudeCode.routes(&account, &switched).pop(), Some(socket(Some("auto"))));
+        assert!(!ClaudeCode.would_hold_messages(&ctx, &switched) && !ClaudeCode.skips_permission_prompts(&ctx, &switched));
+        // Switched to Bypass, it's sent messages as one in it, and claims it only once it says so.
+        std::fs::write(home.join("projects/-tmp/abc.jsonl"), json!({ "type": "user", "permissionMode": "auto", "sessionId": "abc", "message": { "role": "user", "content": "Fix the build" } }).to_string() + "\n").unwrap();
+        let switched = in_mode("bypassPermissions", true);
+        assert_eq!(ClaudeCode.routes(&account, &switched).pop(), Some(socket(Some("bypassPermissions"))));
+        assert!(!ClaudeCode.skips_permission_prompts(&ctx, &switched));
+    }
+
     #[test]
     fn reaches_claude_app_sessions_only_through_their_socket() {
         let s = session(Surface::App, Status::Unread, true, Some(42));

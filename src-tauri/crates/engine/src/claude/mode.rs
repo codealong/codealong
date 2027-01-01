@@ -273,6 +273,11 @@ impl crate::harness::Permissions for ClaudeCode {
         if s.accept_all {
             return true;
         }
+        // Switched with Shift+Tab, what it's in is only what the keys should have led to until its
+        // next prompt says: no ground to claim Bypass on.
+        if s.mode.as_ref().is_some_and(|m| m.expected) {
+            return false;
+        }
         let registry = session_entry(&ctx.account.home_path(), s);
         registry.is_some() && live_mode(ctx.account, s, registry.as_ref()).as_deref() == Some("bypassPermissions")
     }
