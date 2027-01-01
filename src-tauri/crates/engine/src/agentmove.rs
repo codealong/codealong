@@ -901,8 +901,13 @@ pub fn tick(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
+    tick_on_with(queue, engine, board, now, accounts_known)
+}
+
+/// `tick_on`, with what says whether it's known which accounts can start.
+fn tick_on_with(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64, known: impl FnOnce() -> bool) -> Result<(), String> {
     // Before the queue's taken, which every board waits on (`overlay`).
-    let picks = one_is_stopped(board) && accounts_known();
+    let picks = one_is_stopped(board) && known();
     let Some((result, night, looks)) = crate::detect::by_last_said(|| look_on(queue, board, now, picks))? else { return Ok(()) };
     if result.board_changed {
         engine.hosted_changed();
@@ -1032,8 +1037,10 @@ fn looked(engine: &Handle, key: &str, signed_out: bool) {
         let item = board.bots.iter().find(|i| i.session.as_deref() == Some(key))?;
         switch::off_signed_out(&board, cfg.as_deref()?, item, now, left, qualifies_on(&board, now))
     };
-    // Asked before the queue's taken, as a look does (`tick_on`).
-    accounts_known();
+    // Asked before the queue's taken, as a look does (`tick_on`), when there's an account to pick.
+    if signed_out {
+        accounts_known();
+    }
     let made = crate::detect::by_last_said(|| queue().lock().ok().and_then(|mut q| q.settle(&board, key, signed_out, now, off)));
     engine.hosted_changed();
     if let Some(req) = made {
@@ -1540,12 +1547,8 @@ mod tests {
             return;
         };
         assert_eq!(crate::util::home(), std::path::PathBuf::from(home), "never the real home folder");
-        // Accounts of a harness whose command line isn't on this machine's PATH, which is when the
-        // shell is asked.
-        let missing = [("antigravity", "agy"), ("cursor", "cursor-agent"), ("opencode", "opencode"), ("codex", "codex")];
-        let (harness, _) = missing.into_iter().find(|(_, cli)| !crate::detect::on_user_path(cli)).expect("one of them isn't on the PATH");
         let member = |a: &str| GroupMemberCfg { account: a.into(), ..Default::default() };
-        let mut cfg = Config { accounts: vec![acct("one", harness), acct("two", harness)], ..Config::default() };
+        let mut cfg = Config { accounts: vec![acct("one", "antigravity"), acct("two", "antigravity")], ..Config::default() };
         cfg.routing.groups = vec![RoutingGroupCfg { name: "ops".into(), members: vec![member("one"), member("two")], ..Default::default() }];
         crate::config::write(&cfg).unwrap();
         let key = "test:one:limited";
@@ -1562,7 +1565,13 @@ mod tests {
             heard.borrow_mut().push(looked_at.try_lock().is_ok());
             Err(anyhow::anyhow!("it never answered"))
         })));
-        tick_on(&queue, &Handle::for_tests(), &board, NOW).unwrap();
+        // Of a program no machine has: the shell is asked about these accounts' only where that
+        // isn't on the PATH.
+        let known = || {
+            crate::detect::shell_finds("codealong-test-no-such-agent");
+            accounts_known()
+        };
+        tick_on_with(&queue, &Handle::for_tests(), &board, NOW, known).unwrap();
         crate::procs::stand_in::set(None);
         assert!(!asked.borrow().is_empty(), "the shell was asked");
         assert!(asked.borrow().iter().all(|free| *free), "asked with the queue held: {asked:?}");

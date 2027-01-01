@@ -2061,13 +2061,23 @@ mod tests {
         let (mut copy, mut other) = (started(true), started(false));
         // For a moment after a start Linux has none for it yet, or the starter's.
         let its_own = |pid: u32| crate::procs::environment(pid).is_some_and(|env| env.contains_key("CODEALONG_TEST_UP"));
-        while !(its_own(copy.id()) && its_own(other.id())) {
+        // Not a time limit: only how long a broken test hangs before it fails.
+        let hung = Instant::now() + Duration::from_secs(60);
+        let up = loop {
+            if its_own(copy.id()) && its_own(other.id()) {
+                break true;
+            }
+            let ended = [&mut copy, &mut other].into_iter().any(|c| !matches!(c.try_wait(), Ok(None)));
+            if ended || Instant::now() > hung {
+                break false;
+            }
             std::thread::sleep(Duration::from_millis(5));
-        }
+        };
         let said = [copy.id(), other.id(), std::process::id()].map(started_as_copy);
         for child in [&mut copy, &mut other] {
             let _ = (child.kill(), child.wait());
         }
+        assert!(up, "both ran, each with an environment to read");
         assert_eq!(said, [true, false, false]);
     }
 
