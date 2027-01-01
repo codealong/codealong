@@ -27,7 +27,7 @@ lists, a subject each). Adding one:
    and regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 scripts/cargo.sh test --lib wiretypes`
    (which exports `Harness` and `HARNESS_CAPS` from `harness::caps()` into `src/wire/harness.ts`,
    from which `src/harness.ts` derives its names, apps and capability lists).
-2. A module with a struct implementing `harness::Adapter`, listed in `harness::ADAPTERS`, with
+2. A module with a struct implementing `harness::Adapter`, listed in `adapters::ADAPTERS` (adapters.rs), with
    `harness::Base` (`harness`: which harness it is) and an `impl harness::<Capability>` of every
    capability `Adapter` extends, `{}` where it takes every default (in its `mod.rs`, after its
    `impl Adapter`). It must say `harness`, `spec` (its folder, the variable that moves it and its

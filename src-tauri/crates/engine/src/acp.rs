@@ -31,6 +31,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+pub(crate) mod adapter;
 pub(crate) mod denied;
 mod forms;
 mod handover;

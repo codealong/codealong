@@ -62,7 +62,7 @@ mod tests {
         // Unrelated prose and non-harness trailers stay unmatched.
         assert_eq!(authored_by("Fix Claude's handling of Codex sessions\n\nCo-Authored-By: Gwen <gwen@example.com>"), None);
 
-        // Multiple harness keywords on one credit line follow real `harness::ADAPTERS` order
+        // Multiple harness keywords on one credit line follow real `adapters::ADAPTERS` order
         // (Claude, Codex, OpenCode, Antigravity, Cursor).
         assert_eq!(authored_by("Co-Authored-By: Cursor via OpenCode <bot@example.com>"), Some(Harness::Opencode));
         assert_eq!(authored_by("Co-Authored-By: Cursor via Antigravity <bot@example.com>"), Some(Harness::Antigravity));

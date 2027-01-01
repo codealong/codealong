@@ -4,7 +4,7 @@
 //! the windows never keep a second copy of what an adapter says. The answers that aren't a yes
 //! or no have their types here (`RenameSupport`, `DrawsOn`).
 
-use super::{Adapter, ADAPTERS};
+use super::{adapters, Adapter};
 
 /// Whether a harness supports renaming sessions where it keeps names (`Adapter::rename`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub struct HarnessCaps {
 
 /// Static capability table for every registered harness, in UI display order (`ADAPTERS`).
 pub fn caps() -> Vec<HarnessCaps> {
-    ADAPTERS
+    adapters()
         .iter()
         .map(|a| HarnessCaps {
             id: a.harness().config(),

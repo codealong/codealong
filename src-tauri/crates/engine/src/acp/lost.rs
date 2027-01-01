@@ -118,7 +118,7 @@ pub(super) fn ended_under(ag: &Agent, key: &str, id: &str, r: &mut Result<Value>
 }
 
 /// Whether session `key`'s adapter refused with `e`, and `says` so of it.
-fn said_by(key: &str, e: &anyhow::Error, says: impl FnOnce(&dyn crate::harness::Acp, &Value) -> bool) -> bool {
+fn said_by(key: &str, e: &anyhow::Error, says: impl FnOnce(&dyn super::adapter::Acp, &Value) -> bool) -> bool {
     let acp = release::harness_of(key).and_then(|h| slot::above().acp(h));
     acp.zip(e.downcast_ref::<Refused>()).is_some_and(|(acp, refused)| says(acp, &refused.0))
 }

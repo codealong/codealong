@@ -11,8 +11,8 @@
 //! the app asks `adapter(session.harness)` or `of(account)` and never branches on which harness
 //! it is. A new harness is a module with an
 //! `Adapter` and an impl of each capability it extends (a trait each in `harness/<capability>.rs`,
-//! named for what asks for it; `{}` where it takes every default), a line in `ADAPTERS`, and a
-//! variant of `Harness`; each method a harness can't do has a default that says so. .claude/rules/adding-a-harness.md lists the methods by what asks.
+//! named for what asks for it; `{}` where it takes every default), a line in `ADAPTERS`
+//! (adapters.rs), and a variant of `Harness`; each method a harness can't do has a default that says so. .claude/rules/adding-a-harness.md lists the methods by what asks.
 //!
 //! Reading sessions for the board is a `Reader`, one a harness, which the engine keeps and
 //! never looks inside: it holds what the harness's files said at the last read, says which
@@ -217,19 +217,19 @@ pub trait Copies: Sync {
 
 /// Each harness's folder of chats, with its lane's name (`Adapter::chats`).
 pub fn chat_roots() -> Vec<(PathBuf, &'static str)> {
-    ADAPTERS.iter().filter_map(|a| a.chats()).collect()
+    adapters().iter().filter_map(|a| a.chats()).collect()
 }
 
 /// The session whose scratch folder `path` is in, of whichever harness gives its sessions one
 /// (`Adapter::scratch_owner`).
 pub fn scratch_owner(path: &Path) -> Option<(Harness, String)> {
-    ADAPTERS.iter().find_map(|a| Some((a.harness(), a.scratch_owner(path)?)))
+    adapters().iter().find_map(|a| Some((a.harness(), a.scratch_owner(path)?)))
 }
 
 /// Which harness a `Co-Authored-By:` or `Generated with …` credit line names (`Adapter::matches_author_line`).
 pub fn author_of_line(line: &str, email_domains: bool) -> Option<Harness> {
     let lower = line.to_ascii_lowercase();
-    ADAPTERS.iter().find(|a| a.matches_author_line(&lower, email_domains)).map(|a| a.harness())
+    adapters().iter().find(|a| a.matches_author_line(&lower, email_domains)).map(|a| a.harness())
 }
 
 /// The sessions a process's environment (`procs::environment`) says started it, by harness and
@@ -238,7 +238,7 @@ pub fn author_of_line(line: &str, email_domains: bool) -> Option<Harness> {
 /// `CLAUDE_CODE_SESSION_ID` of a Claude Code session above Codex as well as their own thread's
 /// ID, and one environment doesn't say which was set nearer.
 pub fn started_under(env: &HashMap<String, String>) -> Vec<(Harness, String)> {
-    ADAPTERS.iter().filter_map(|a| Some((a.harness(), env.get(a.session_var()?)?.clone()))).collect()
+    adapters().iter().filter_map(|a| Some((a.harness(), env.get(a.session_var()?)?.clone()))).collect()
 }
 
 /// Whether what a process runs, as `ps` gives its command line (`listed`), is `command`, the whole
@@ -276,7 +276,7 @@ pub fn names_only(env: &HashMap<String, String>, harness: Harness, id: &str) -> 
 
 /// A reader for each harness, in the adapters' order.
 pub fn readers(wake: &Wake) -> Vec<Box<dyn Reader>> {
-    ADAPTERS.iter().map(|a| a.reader(wake.clone())).collect()
+    adapters().iter().map(|a| a.reader(wake.clone())).collect()
 }
 
 /// The accounts config.toml has for a harness, plus any managed accounts synthesized by a
@@ -305,7 +305,7 @@ pub fn all_accounts(cfg: &Config) -> Vec<AccountCfg> {
 pub fn all_accounts_in(cfg: &Config, home: &Path) -> Vec<AccountCfg> {
     let mut out = cfg.accounts.clone();
     let mut seen: HashSet<String> = out.iter().map(|a| crate::util::folder_key(&a.home)).collect();
-    for a in ADAPTERS {
+    for a in adapters() {
         for acct in a.managed_accounts(cfg, home) {
             if seen.insert(crate::util::folder_key(&acct.home)) {
                 out.push(acct);
@@ -318,8 +318,9 @@ pub fn all_accounts_in(cfg: &Config, home: &Path) -> Vec<AccountCfg> {
 /// The longest name a session takes: Claude Code's own limit.
 pub const NAME_MAX: usize = 200;
 
-mod acp;
-pub use acp::Acp;
+mod slot;
+use slot::adapters;
+pub use crate::acp::adapter::Acp;
 mod caps;
 pub use caps::{caps, DrawsOn, HarnessCaps, RenameSupport};
 mod database;
@@ -608,15 +609,13 @@ pub struct StartAsk<'a> {
     pub env: &'a [(String, String)],
 }
 
-static ADAPTERS: [&dyn Adapter; 6] = [&crate::claude::ClaudeCode, &crate::codex::Codex, &crate::opencode::OpenCode, &crate::antigravity::Antigravity, &crate::cursor::Cursor, &crate::aside::Aside];
-
 /// Every harness's adapter, in the order the app lists them.
 pub fn all() -> impl Iterator<Item = &'static dyn Adapter> {
-    ADAPTERS.iter().copied()
+    adapters().iter().copied()
 }
 
 pub fn adapter(h: Harness) -> &'static dyn Adapter {
-    *ADAPTERS.iter().find(|a| a.harness() == h).expect("every harness has an adapter")
+    *adapters().iter().find(|a| a.harness() == h).expect("every harness has an adapter")
 }
 
 /// Legacy top-level Claude model and effort lists included in `StartOptions` for older devices
@@ -733,7 +732,7 @@ mod tests {
     #[test]
     fn the_capabilities_an_adapter_may_have_are_had_by_the_harnesses_that_said_so() {
         let had = |f: &dyn Fn(&dyn Adapter) -> bool, by: &[Harness]| {
-            for a in ADAPTERS.iter() {
+            for a in adapters().iter() {
                 assert_eq!(f(*a), by.contains(&a.harness()), "{:?}", a.harness());
             }
         };
