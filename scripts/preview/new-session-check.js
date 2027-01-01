@@ -143,6 +143,8 @@
     .then(function () {
       check('the widest too, in a narrow panel', panel().getBoundingClientRect().width < 360 && within(), panel().getBoundingClientRect().width + ' ' + measured());
       key(document.activeElement, { key: 'Escape' });
+      // Narrower still than a worktree's, where this foot is too long for one line.
+      q('.ca-win-body').style.setProperty('--panel-w', '300px');
       return wait(150);
     })
     .then(function () {

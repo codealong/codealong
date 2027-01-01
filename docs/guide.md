@@ -1471,9 +1471,9 @@ isn't a command, its `!` being the image's.
 The box at the bottom sends it a message where it runs, as the waiting window does. Attach
 screenshots and other files with the + at the left of its foot, or paste or drop them into it, and
 the agent gets their paths, on whichever machine the session runs (*Your other devices*). The
-windows that float over other apps (the notch, the peek, the quick panel, a session kept on the
-desktop) have no +, since choosing a file there would take the keyboard from them and close most of
-them: paste or drop there. What you'd written to a session and
+windows that float over other apps (the notch, the peek, a session kept on the desktop) have no +,
+since choosing a file there would take the keyboard from them and close most of them: paste or drop
+there. The quick panel has one (*Files in the prompt*). What you'd written to a session and
 not sent stays with that session until you send it, in every window (the panel, the floating bar's
 peek, the waiting window) and across restarts. A session whose last reply asks you something (Jev's
 read) takes your answer there like any message. A Claude Code turn stopped before any reply takes
@@ -5085,15 +5085,17 @@ kept from each other, both ways:
 
 #### Files in the prompt
 
-Paste or drop screenshots and other files into the prompt: Claude Code in a terminal gets them as
-file mentions (attached when they're 256 KB or less, read otherwise, with their folders added so it
-doesn't ask), and the apps and OpenCode get their paths. Images show in the prompt as pictures.
+Attach screenshots and other files with the + at the left of the box's foot, or paste or drop them
+into the prompt: Claude Code in a terminal gets them as file mentions (attached when they're 256 KB
+or less, read otherwise, with their folders added so it doesn't ask), and the apps and OpenCode get
+their paths. Images show in the prompt as pictures.
 A photo in a format the agents don't take, an iPhone's HEIC copied from Photos say, or AVIF, is
 made a JPEG as it goes in (a PNG where it has see-through parts), and a TIFF a PNG, so it shows and
 goes as any screenshot does. One that holds several pictures, a scan of several pages or a burst,
 stays a file, as does every such picture on Linux, which has nothing to make them with.
 
-In the quick panel a file let go anywhere on it is attached. Dragging one from the Finder starts
+The quick panel stays up under the dialog its + opens, and has the keyboard back once that's
+closed. A file let go anywhere on the panel is attached. Dragging one from the Finder starts
 with a click there, which takes the keyboard, so the panel stays up as long as the mouse button is
 down, and takes the keyboard back once the file lands on it; let go elsewhere, it hides or folds as
 it would have. Folded, a file let go on the chip opens the panel again with the file attached.

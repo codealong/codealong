@@ -160,6 +160,12 @@ links macOS opens with it) is in `tauri.md`.
   `focused(false)` doesn't do by itself. It follows the board only while it's up, and an open
   brings the board in the script that opens the page: `quick.rs` (module header), `panel.rs`
   (`present`, `take_keys`, `Keys::Always`), `src/ui/Quick.tsx`.
+- A file dialog (`NSOpenPanel`) as a sheet on a panel like the quick panel is up at the panel's own
+  level, over the whole of it, and takes the keyboard without bringing its app in front: a click in
+  it doesn't either. Closed, AppKit makes the panel the key window again. Tried on 2027-01-01 with a
+  small app of its own, one not in front, made as the panel is, and a real click; not over another
+  app's full-screen Space. So the quick panel has only to ignore losing the keyboard meanwhile:
+  `quick.rs` (`picking`).
 - The waiting window is an ordinary window, not a panel: it activates Codealong (`set_focus`),
   sizes natively, and so doesn't go onto another app's full-screen Space. It's made on first open
   and hidden on close; its page reads what the latest open asked for as it comes up, and hears

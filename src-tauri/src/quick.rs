@@ -22,6 +22,10 @@
 //! is, and a file let go on it brings the keyboard back with the file attached; folded, one let go
 //! on the chip opens it again (`lost_keys`, `dragged`, Quick.tsx `useFileDrop`).
 //!
+//! The box's + picks files in the system's own dialog, which takes the keyboard: while that's up over
+//! the panel, the panel stays as it is under it, and has the keyboard back once it's closed
+//! (`picking`).
+//!
 //! Opening is one script. Codealong runs `window.__quickOpen` in the page with what it opens for
 //! and the board; the page lays itself out and returns its height before the script ends
 //! (Quick.tsx); only then does the panel show, at that height, so it never flashes what it
@@ -90,6 +94,8 @@ struct Quick {
     /// an open with its height (`drew_card`): glass goes under the card only then (`fit_glass`).
     card_drawn: Mutex<bool>,
     lost: Mutex<Lost>,
+    /// The dialog the box's + opened is up over the panel (`picking`).
+    picking: Mutex<bool>,
     shortcut: Mutex<ShortcutState>,
     chat_shortcut: Mutex<ShortcutState>,
     waiting_shortcut: Mutex<ShortcutState>,
@@ -443,9 +449,13 @@ fn fit(app: &AppHandle, height: f64) {
     }
 }
 
-/// Hides the panel, folded or not. What you typed stays for next time. On the main thread.
+/// Hides the panel, folded or not. What you typed stays for next time. It doesn't go from under its
+/// own file dialog, which the shortcut can ask of it. On the main thread.
 pub fn hide(app: &AppHandle) {
     if let Some(state) = app.try_state::<Quick>() {
+        if is_picking(&state) {
+            return;
+        }
         if let Ok(mut w) = state.waiting.lock() {
             *w = None;
         }
@@ -536,12 +546,17 @@ fn put_aside(app: &AppHandle) {
 /// may be a file on its way to the panel, dragged out of the window the click went to (the
 /// Finder's, say): the panel stays as it is until the button comes up, and is put aside a moment
 /// after unless a file lands on it (`dragged`, `still_waits`). With the button up it's put aside
-/// at once. On the main thread.
+/// at once, unless it went to the panel's own file dialog. On the main thread.
 fn lost_keys(app: &AppHandle) {
     let (Some(state), Some(window)) = (app.try_state::<Quick>(), app.get_webview_window(LABEL)) else { return };
-    if !panel::is_visible(&window) || is_folded(&state) || !panel::button_down() {
-        put_aside(app);
-        return;
+    let up = panel::is_visible(&window) && !is_folded(&state);
+    match keys_gone(is_picking(&state), up, panel::button_down()) {
+        KeysGone::Stays => return,
+        KeysGone::PutAside => {
+            put_aside(app);
+            return;
+        }
+        KeysGone::Waits => {}
     }
     let n = {
         let Ok(mut lost) = state.lost.lock() else { return };
@@ -552,6 +567,56 @@ fn lost_keys(app: &AppHandle) {
         lost.n
     };
     panel::poll(app, LOOK_EVERY, move |app| app.try_state::<Quick>().is_some_and(|s| s.lost.lock().is_ok_and(|l| l.waiting && l.n == n)), move |app| look(app, n));
+}
+
+/// What the panel does as it loses the keyboard (`lost_keys`).
+#[derive(Debug, PartialEq, Eq)]
+enum KeysGone {
+    /// Stays as it is: its own file dialog has the keyboard.
+    Stays,
+    /// Waits to see whether a file is on its way to it.
+    Waits,
+    PutAside,
+}
+
+fn keys_gone(picking: bool, up: bool, button_down: bool) -> KeysGone {
+    match (picking, up && button_down) {
+        (true, _) => KeysGone::Stays,
+        (false, true) => KeysGone::Waits,
+        (false, false) => KeysGone::PutAside,
+    }
+}
+
+/// The file dialog the box's + opens is up over the panel until this is dropped: the panel is held
+/// as it is meanwhile, and then takes the keyboard back.
+pub struct Picking(AppHandle);
+
+/// Says a file dialog is about to open over the panel, before it can take the keyboard.
+pub fn picking(app: &AppHandle) -> Picking {
+    set_picking(app, true);
+    Picking(app.clone())
+}
+
+impl Drop for Picking {
+    fn drop(&mut self) {
+        let app = self.0.clone();
+        on_main(&self.0, move || {
+            set_picking(&app, false);
+            if let Some(window) = app.get_webview_window(LABEL).filter(|_| is_up(&app)) {
+                panel::take_keys(&window);
+            }
+        });
+    }
+}
+
+fn set_picking(app: &AppHandle, on: bool) {
+    if let Some(mut p) = app.try_state::<Quick>().as_ref().and_then(|s| s.picking.lock().ok()) {
+        *p = on;
+    }
+}
+
+fn is_picking(state: &Quick) -> bool {
+    state.picking.lock().is_ok_and(|p| *p)
 }
 
 /// A look at the mouse button while the panel waits (`lost_keys`). On the main thread.
@@ -994,6 +1059,19 @@ mod tests {
         // Let go over the panel, it waits for the drop the other app sends, but not for ever.
         assert!(still_waits(true, Some(SETTLE)));
         assert!(!still_waits(true, Some(DROP_WAIT)));
+    }
+
+    #[test]
+    fn the_panel_stays_up_under_its_own_file_dialog() {
+        // Opened with a click, whose button may still be down as the dialog takes the keyboard.
+        assert_eq!(keys_gone(true, true, false), KeysGone::Stays);
+        assert_eq!(keys_gone(true, true, true), KeysGone::Stays);
+        // The dialog closed, the next app you go to puts it aside as before, and a click that may
+        // be the start of a drag still waits.
+        assert_eq!(keys_gone(false, true, false), KeysGone::PutAside);
+        assert_eq!(keys_gone(false, true, true), KeysGone::Waits);
+        // Folded, or hidden already, there's nothing to wait with.
+        assert_eq!(keys_gone(false, false, true), KeysGone::PutAside);
     }
 
     #[test]

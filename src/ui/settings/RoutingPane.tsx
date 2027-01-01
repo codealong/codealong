@@ -172,6 +172,7 @@ function RoutingGroupDialog({
                   >
                     <div className="ca-routing-member-start">
                       <AgentMenu
+                        arrow
                         accounts={offered}
                         usage={usage}
                         now={now}
@@ -190,7 +191,7 @@ function RoutingGroupDialog({
             </div>
           )}
           <div className="ca-routing-member">
-            <AgentMenu accounts={offered} usage={usage} now={now} value={null} label="Add account" icon="plus" title="Add an account to the group, on a model" disabled={locked || offered.length === 0} onPick={(p) => setDraft({ ...draft, members: [...draft.members, memberOf(p)] })} />
+            <AgentMenu arrow accounts={offered} usage={usage} now={now} value={null} label="Add account" icon="plus" title="Add an account to the group, on a model" disabled={locked || offered.length === 0} onPick={(p) => setDraft({ ...draft, members: [...draft.members, memberOf(p)] })} />
           </div>
         </div>
         <div className="ca-field">
