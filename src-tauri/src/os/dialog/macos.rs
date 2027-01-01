@@ -1,26 +1,35 @@
-//! Folder picker on macOS: `NSOpenPanel` attached as a sheet to the calling window.
+//! File and folder picker on macOS: `NSOpenPanel` attached as a sheet to the calling window.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 use block2::RcBlock;
-use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::{msg_send, ClassType, MainThreadMarker};
 use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSOpenPanel, NSWindow};
 use objc2_foundation::{NSString, NSURL};
 use tauri::Window;
 
-/// Shows a folder picker attached to `window`, calling `done` once closed.
-pub(super) fn open(window: Window, start: Option<PathBuf>, picks: super::Picks, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) -> Result<(), String> {
+/// Shows a picker attached to `window`, calling `done` once closed.
+pub(super) fn open(window: Window, start: Option<PathBuf>, picks: super::Picks, done: impl FnOnce(Result<Vec<PathBuf>, String>) + Send + 'static) -> Result<(), String> {
     let win = window.clone();
     window
         .run_on_main_thread(move || {
-            let Some(mtm) = MainThreadMarker::new() else {
-                done(Vec::new());
+            if MainThreadMarker::new().is_none() {
+                done(Ok(Vec::new()));
+                return;
+            }
+            // AppKit gives none where it can't reach the service that draws it, as once the app's
+            // bundle has been replaced under it (an update put in place, not restarted into yet;
+            // wry 0.58's own file panel guards against it). objc2's `openPanel` would stop the app.
+            // SAFETY: `+[NSOpenPanel openPanel]` takes nothing and returns an NSOpenPanel or nil, and
+            // this is the main thread.
+            let Some(panel): Option<Retained<NSOpenPanel>> = (unsafe { msg_send![NSOpenPanel::class(), openPanel] }) else {
+                done(Err("macOS couldn't open its file picker. Restart Codealong and try again.".into()));
                 return;
             };
-            let panel = NSOpenPanel::openPanel(mtm);
-            panel.setCanChooseFiles(false);
-            panel.setCanChooseDirectories(true);
+            panel.setCanChooseFiles(picks.files);
+            panel.setCanChooseDirectories(!picks.files);
             panel.setAllowsMultipleSelection(picks.many);
             panel.setCanCreateDirectories(!picks.many);
             panel.setTitle(Some(&NSString::from_str(picks.title)));
@@ -38,7 +47,7 @@ pub(super) fn open(window: Window, start: Option<PathBuf>, picks: super::Picks, 
                     Vec::new()
                 };
                 if let Some(done) = done.borrow_mut().take() {
-                    done(paths);
+                    done(Ok(paths));
                 }
             });
             let ns = win.ns_window().ok().and_then(|ptr| {

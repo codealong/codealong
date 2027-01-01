@@ -166,7 +166,7 @@ pub(super) fn pr_snooze(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// every harness's send turns into its way to the file (`attachments::expand`).
 pub(super) fn image_keep(_engine: &Handle, c: &Call) -> Result<Value, String> {
     use crate::attachments;
-    let p: params::ImageKeep = c.read()?;
+    let p: params::Keep = c.read()?;
     let bytes = data_encoding::BASE64.decode(p.data.as_bytes()).map_err(|_| "The image didn't arrive whole.".to_string())?;
     if attachments::image_kind(&bytes).is_none() {
         return Err("That isn't an image an agent can be sent: PNG, JPEG, GIF or WebP.".into());
@@ -174,8 +174,31 @@ pub(super) fn image_keep(_engine: &Handle, c: &Call) -> Result<Value, String> {
     if bytes.len() > api::IMAGE_MAX_BYTES.min(attachments::MAX_IMAGE_BYTES) {
         return Err(format!("That image is over {} MB.", api::IMAGE_MAX_BYTES / (1024 * 1024)));
     }
-    let kept = attachments::keep(&bytes, &p.name).map_err(words)?;
-    serde_json::to_value(api::Kept { reference: kept.reference(), path: kept.path }).map_err(words)
+    kept(attachments::keep(&bytes, &p.name))
+}
+
+/// Keeps any other file the same way (`api::FILE_KEEP`), under a name made safe for a path.
+pub(super) fn file_keep(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    file_keep_in(c, &crate::attachments::images_dir(), &crate::attachments::files_dir())
+}
+
+pub(super) fn file_keep_in(c: &Call, images: &std::path::Path, files: &std::path::Path) -> Result<Value, String> {
+    let p: params::Keep = c.read()?;
+    let bytes = data_encoding::BASE64.decode(p.data.as_bytes()).map_err(|_| "The file didn't arrive whole.".to_string())?;
+    if bytes.len() > api::FILE_MAX_BYTES {
+        return Err(format!("That file is over {} MB.", api::FILE_MAX_BYTES / (1024 * 1024)));
+    }
+    kept(crate::attachments::keep_in(images, files, &bytes, &p.name))
+}
+
+fn kept(attachment: anyhow::Result<crate::attachments::Attachment>) -> Result<Value, String> {
+    let kept = attachment.map_err(words)?;
+    to_value(api::Kept { reference: kept.reference(), path: kept.path })
+}
+
+/// A file goes to another machine with what it's attached to, whose send is checked first.
+pub(super) fn files_go_attached(_: &Value) -> Result<(), String> {
+    Err("A file goes to another machine attached to a message or a start: write its `files/…` reference in the text.".into())
 }
 
 /// An image a prompt refers to, for another device to show in the conversation: only one
@@ -190,7 +213,7 @@ pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
 pub fn kept_picture(path: &str, most: usize) -> Result<api::Image, String> {
     use crate::attachments;
     let file = path.starts_with(attachments::IMAGES).then(|| attachments::locate(path)).flatten().ok_or("That isn't one of Codealong's images.")?;
-    let bytes = kept_image(&file, most)?;
+    let bytes = kept_bytes(&file, "That image", most)?;
     Ok(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(path).into() })
 }
 
@@ -290,28 +313,28 @@ pub(super) fn one_at_a_time(device: &str) -> std::sync::Arc<std::sync::Mutex<()>
     TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(device.to_string()).or_default().clone()
 }
 
-/// The bytes of a kept image as they'd go to another device (`carry_images`).
+/// The bytes of a kept image as they'd go to another device (`carry_attachments`).
 pub(crate) fn image_to_send(file: &std::path::Path) -> Result<Vec<u8>, String> {
-    kept_image(file, api::IMAGE_MAX_BYTES)
+    kept_bytes(file, "That image", api::IMAGE_MAX_BYTES)
 }
 
-/// An image file's bytes, when it's a file of its own (not a link, which could lead anywhere)
-/// and no bigger than `most`.
-pub(super) fn kept_image(file: &std::path::Path, most: usize) -> Result<Vec<u8>, String> {
+/// A kept image's or file's bytes, when it's a file of its own (not a link, which could lead
+/// anywhere) and no bigger than `most`. `what` is what it's called where it can't be read.
+pub(super) fn kept_bytes(file: &std::path::Path, what: &str, most: usize) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let gone = || "That image is gone from this machine.".to_string();
+    let gone = || format!("{what} is gone from this machine.");
     let f = crate::os::files::open_no_follow(file).map_err(|_| gone())?;
     let meta = f.metadata().map_err(|_| gone())?;
     if !meta.is_file() {
         return Err(gone());
     }
     if meta.len() > most as u64 {
-        return Err(format!("That image is over {} MB, too big to send.", most / (1024 * 1024)));
+        return Err(format!("{what} is over {} MB, too big to send.", most / (1024 * 1024)));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     f.take(most as u64 + 1).read_to_end(&mut bytes).map_err(|_| gone())?;
     if bytes.len() > most {
-        return Err(format!("That image is over {} MB, too big to send.", most / (1024 * 1024)));
+        return Err(format!("{what} is over {} MB, too big to send.", most / (1024 * 1024)));
     }
     Ok(bytes)
 }

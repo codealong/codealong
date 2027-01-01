@@ -950,7 +950,7 @@ impl Client {
             return Err(format!("That image is over {} MB.", api::IMAGE_MAX_BYTES / (1024 * 1024)));
         }
         let _one_at_a_time = self.0.sending_image.lock().unwrap_or_else(|e| e.into_inner());
-        read(self.ask(device, api::IMAGE_KEEP, of(params::ImageKeep { name: name.into(), data: data_encoding::BASE64.encode(bytes) }), IMAGE_WAIT)?)
+        read(self.ask(device, api::IMAGE_KEEP, of(params::Keep { name: name.into(), data: data_encoding::BASE64.encode(bytes) }), IMAGE_WAIT)?)
     }
 
     /// An image a prompt on `device` refers to (`images/<hash>.<ext>`): its bytes.

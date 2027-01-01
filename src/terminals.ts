@@ -394,8 +394,8 @@ export const BOX_LINES = 40;
 
 /** How a terminal's text goes into a session's box (`addToBox`): in a code block whose fence is
  *  longer than any run of backticks in it, or past `BOX_LINES` as a file's text. For a session on
- *  another Mac (`there`) always a block, as a file kept here doesn't go there with what's sent
- *  (only images do: actions.rs `carry_images_in`). Blank lines at either end are left out; null
+ *  another Mac (`there`) always a block, which a Codealong there from before it took files with
+ *  what's sent (`file-keep`, 2026-12-31) takes too. Blank lines at either end are left out; null
  *  when nothing's left. */
 export function boxedText(text: string, there = false): { block: string } | { file: string } | null {
   const t = text.replace(/^(?:[ \t]*\n)+/, '').trimEnd();

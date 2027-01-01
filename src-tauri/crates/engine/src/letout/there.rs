@@ -98,11 +98,14 @@ fn since() -> i64 {
     *SINCE.get_or_init(now_ms)
 }
 
-/// The pictures `text` takes with it, by their bytes now. A file that isn't a picture can't go to
-/// another machine, so a message with one is never held: it's the error.
+/// The pictures `text` takes with it, by their bytes now. What's in any other file isn't on the card
+/// you read before you let the message out, so a message with one is never held: it's the error.
 fn going(text: &str, machine: &str) -> Result<Vec<Going>, String> {
-    use crate::attachments::{files_dir, going_with_in, images_dir, names_in};
-    let files = going_with_in(text, &images_dir(), &files_dir()).map_err(|name| format!("“{name}” is a file kept on this machine, and only images go to {machine} with a message, so nothing was sent. Put what's in it in the text."))?;
+    use crate::attachments::{files_dir, going_with_in, images_dir, names_in, FILES};
+    let files = going_with_in(text, &images_dir(), &files_dir());
+    if let Some((_, file)) = files.iter().find(|(path, _)| path.starts_with(FILES)) {
+        return Err(format!("“{}” is a file, and only images go to {machine} with a message out of a boundary, so nothing was sent. Put what's in it in the text.", crate::util::file_name(file)));
+    }
     let names = names_in(text);
     files
         .into_iter()

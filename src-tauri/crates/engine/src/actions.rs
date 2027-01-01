@@ -364,7 +364,7 @@ struct Request {
     /// How long another device is given to answer, when not as long as its kind takes (`ask`).
     wait: Option<Duration>,
     /// Where its params carry a prompt, as a JSON pointer into what another device is asked: the
-    /// images it refers to go there first (`carry_images`).
+    /// images and files it refers to go there first (`carry_attachments`).
     prompt: Option<&'static str>,
     /// What's done instead when another device doesn't do it, given its short id, what it calls
     /// the session and why: it's from before the request, or doesn't let this device drive its
@@ -379,6 +379,9 @@ struct Request {
 /// How long an image is given to go one way or the other, as a phone gives it (codealong-peer's
 /// `client::IMAGE_WAIT`).
 const IMAGE_WAIT: Duration = Duration::from_secs(60);
+
+/// How long any other file is: a PDF or a log is often nearer `api::FILE_MAX_BYTES` than a picture is.
+const FILE_WAIT: Duration = Duration::from_secs(180);
 
 /// A request any linked device can make and the command too; each line says what differs.
 const ANY: Request = Request { name: "", only_here: None, command: |_| Ok(()), here: |_, _| Ok(Value::Null), there: with_key, back: |v, _| Ok(v), wait: None, prompt: None, instead: None, knows: |_| None };
@@ -463,6 +466,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::PR_SNOOZE, here: pr_snooze, ..ANY },
     // An image is megabytes, which a connection through a relay takes a while over.
     Request { name: api::IMAGE_KEEP, here: image_keep, wait: Some(IMAGE_WAIT), ..ANY },
+    Request { name: api::FILE_KEEP, here: file_keep, command: files_go_attached, wait: Some(FILE_WAIT), ..ANY },
     Request { name: api::IMAGE_READ, here: image_read, wait: Some(IMAGE_WAIT), ..ANY },
     // So is a part of a file a session handed you.
     Request { name: api::SENT_FILE, here: sent_file, command: unasked, wait: Some(IMAGE_WAIT), knows: sent_file_kind, ..ANY },
@@ -952,8 +956,8 @@ fn ask_there(peers: &Peers, req: &Request, from: &From, device: &str, own: &str,
 }
 
 /// `ask_there`, saying of one without an answer whether the device ever had it (`NoAnswer`), and
-/// with `may_go`, whether an image its prompt refers to may, by its reference and the very bytes
-/// that would: nothing is asked where one may not.
+/// with `may_go`, whether an image or a file its prompt refers to may, by its reference and the
+/// very bytes that would: nothing is asked where one may not.
 fn ask_there_sure(peers: &Peers, req: &Request, from: &From, device: &str, own: &str, params: Value, may_go: MayGo) -> Result<Value, NoAnswer> {
     elsewhere(req, from).map_err(NoAnswer::Not)?;
     if let Some((_, why)) = (req.knows)(&params).filter(|(word, _)| peers.knows(device, word) == Some(false)) {
@@ -961,13 +965,13 @@ fn ask_there_sure(peers: &Peers, req: &Request, from: &From, device: &str, own: 
     }
     let mut params = (req.there)(params, own).map_err(NoAnswer::Not)?;
     say_whose(&mut params, req.name, from);
-    // Whatever came of an image, what refers to it hasn't gone yet.
-    carry_images(peers, req, device, &mut params, may_go).map_err(NoAnswer::Not)?;
+    // Whatever came of an attachment, what refers to it hasn't gone yet.
+    carry_attachments(peers, req, device, &mut params, may_go).map_err(NoAnswer::Not)?;
     let said = peers.ask_sure(device, req.name, params, waits(req))?;
     (req.back)(said, device).map_err(NoAnswer::Lost)
 }
 
-/// Whether an image may go to another device, by its reference and its bytes: why not.
+/// Whether an image or a file may go to another device, by its reference and its bytes: why not.
 type MayGo<'a> = &'a dyn Fn(&str, &[u8]) -> Result<(), String>;
 
 /// What a Mac says in a read of another's session that one of its windows asks for (`windows_read`),
@@ -1019,38 +1023,42 @@ pub(crate) fn asked_by_window(name: &str, params: &Value, knows: &[String]) -> b
     knows.iter().any(|k| k == word) && params.get(BY_WINDOW).and_then(Value::as_bool) == Some(true)
 }
 
-/// Has the images a prompt for another device refers to kept there before it goes
-/// (`api::IMAGE_KEEP`), as a phone has its own: a prompt names an image as this device keeps it,
-/// `images/<hash>.<ext>`, and the session there reads it from that device's folder. An image is
-/// named by its bytes, so it's kept there under the same name and the prompt goes as it is; one
-/// kept there under another name is named so in the prompt. A prompt with another file kept here
-/// isn't sent, since nothing takes one there (`attachments::going_with`).
-fn carry_images(peers: &Peers, req: &Request, device: &str, params: &mut Value, may_go: MayGo) -> Result<(), String> {
+/// Has the images and files a prompt for another device refers to kept there before it goes
+/// (`api::IMAGE_KEEP`, `api::FILE_KEEP`), as a phone has its own images: a prompt names one as this
+/// device keeps it, `images/<hash>.<ext>` or `files/<hash>/<name>`, and the session there reads it
+/// from that device's folder. Each is named by its bytes, so it's kept there under the same name
+/// and the prompt goes as it is; one kept there under another name is named so in the prompt.
+fn carry_attachments(peers: &Peers, req: &Request, device: &str, params: &mut Value, may_go: MayGo) -> Result<(), String> {
     use crate::attachments;
     let pointer = req
         .prompt
         .filter(|at| params.pointer(at).is_some())
         .or_else(|| (req.name == api::BOT_DESKTOP && params.pointer("/start_helper/spec/prompt").is_some()).then_some("/start_helper/spec/prompt"));
     let Some(text) = pointer.and_then(|at| params.pointer_mut(at)) else { return Ok(()) };
-    let keep = find(api::IMAGE_KEEP).ok_or("Codealong doesn't know how to keep images.")?;
-    carry_images_in(text, (&attachments::images_dir(), &attachments::files_dir()), &peers.name(device), may_go, |asked| ask(peers, keep, device, asked))
+    carry_attachments_in(text, (&attachments::images_dir(), &attachments::files_dir()), &peers.name(device), may_go, |request, asked| {
+        ask(peers, find(request).ok_or("Codealong doesn't know how to keep attachments.")?, device, asked)
+    })
 }
 
-/// `carry_images` for a prompt (`text`), with the folders attachments are kept in here, the
-/// device's name, and how it's asked to keep an image.
-fn carry_images_in(text: &mut Value, (images, files): (&std::path::Path, &std::path::Path), mac: &str, may_go: MayGo, mut keep: impl FnMut(Value) -> Result<Value, String>) -> Result<(), String> {
+/// `carry_attachments` for a prompt (`text`), with the folders attachments are kept in here, the
+/// device's name, and how it's asked to keep one (`api::IMAGE_KEEP` or `api::FILE_KEEP`).
+fn carry_attachments_in(text: &mut Value, (images, files): (&std::path::Path, &std::path::Path), mac: &str, may_go: MayGo, mut keep: impl FnMut(&str, Value) -> Result<Value, String>) -> Result<(), String> {
     let Some(prompt) = text.as_str() else { return Ok(()) };
-    let going = crate::attachments::going_with_in(prompt, images, files).map_err(|name| format!("“{name}” is a file kept on this machine, and only images go to {mac} with what you send. Attach it there, or paste what's in it."))?;
+    let going = crate::attachments::going_with_in(prompt, images, files);
     if going.is_empty() {
         return Ok(());
     }
     let mut prompt = prompt.to_string();
     for (reference, file) in going {
-        let bytes = kept_image(&file, api::IMAGE_MAX_BYTES)?;
-        may_go(&reference, &bytes)?;
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let asked = to_value(params::ImageKeep { name, data: data_encoding::BASE64.encode(&bytes) })?;
-        let kept: api::Kept = typed(keep(asked).map_err(|why| if why.contains(UNKNOWN) { format!("Codealong on {mac} takes images only once it's updated, so nothing was sent.") } else { why })?)?;
+        let (request, kinds, what, most) = match reference.starts_with(crate::attachments::IMAGES) {
+            true => (api::IMAGE_KEEP, "images", "That image".to_string(), api::IMAGE_MAX_BYTES),
+            false => (api::FILE_KEEP, "files", format!("“{name}”"), api::FILE_MAX_BYTES),
+        };
+        let bytes = kept_bytes(&file, &what, most)?;
+        may_go(&reference, &bytes)?;
+        let asked = to_value(params::Keep { name, data: data_encoding::BASE64.encode(&bytes) })?;
+        let kept: api::Kept = typed(keep(request, asked).map_err(|why| if why.contains(UNKNOWN) { format!("Codealong on {mac} takes {kinds} only once it's updated, so nothing was sent.") } else { why })?)?;
         if kept.path != reference {
             prompt = prompt.replace(&reference, &kept.path);
         }
@@ -1812,7 +1820,7 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_for_another_device_has_its_images_kept_there_first() {
+    fn a_prompt_for_another_device_has_its_images_and_files_kept_there_first() {
         use crate::attachments;
         let dirs = (crate::fixtures::scratch("carry-i"), crate::fixtures::scratch("carry-f"));
         let png = b"\x89PNG\r\n\x1a\nshot";
@@ -1821,8 +1829,8 @@ mod tests {
         let carry = |text: &str, answer: Result<Value, String>| {
             let mut text = json!(text);
             let mut asked = Vec::new();
-            let done = carry_images_in(&mut text, (&dirs.0, &dirs.1), "Mini", &|_, _| Ok(()), |a| {
-                asked.push(a);
+            let done = carry_attachments_in(&mut text, (&dirs.0, &dirs.1), "Mini", &|_, _| Ok(()), |request, a| {
+                asked.push((request.to_string(), a));
                 answer.clone()
             });
             (done.map(|_| text), asked)
@@ -1832,7 +1840,7 @@ mod tests {
         // Kept there under its name here: the prompt goes as it is, and the image went whole.
         let (sent, asked) = carry(&prompt, kept_as(&shot.path));
         assert_eq!(sent, Ok(json!(prompt)));
-        assert_eq!(asked, vec![json!({ "name": shot.path.strip_prefix(attachments::IMAGES).unwrap(), "data": data_encoding::BASE64.encode(png) })]);
+        assert_eq!(asked, vec![(api::IMAGE_KEEP.to_string(), json!({ "name": shot.path.strip_prefix(attachments::IMAGES).unwrap(), "data": data_encoding::BASE64.encode(png) }))]);
         // Kept under another name: the prompt names it so.
         let (sent, _) = carry(&prompt, kept_as("images/fedcba9876543210.png"));
         assert_eq!(sent, Ok(json!("Fix the spacing here:\n![shot.png](images/fedcba9876543210.png)")));
@@ -1842,11 +1850,25 @@ mod tests {
         // A Mac from before images went between Macs says so, and nothing goes.
         let (sent, _) = carry(&prompt, Err(format!("Codealong on this device {UNKNOWN} image-keep yet; update it here.")));
         assert_eq!(sent, Err("Codealong on Mini takes images only once it's updated, so nothing was sent.".to_string()));
-        // Another file kept here can't go, and nothing's asked.
-        let log = attachments::keep_in(&dirs.0, &dirs.1, b"line 1\n", "crash.log").unwrap();
-        let (sent, asked) = carry(&format!("{prompt}\n{}", log.reference()), kept_as(&shot.path));
-        assert!(sent.unwrap_err().starts_with("“crash.log” is a file kept on this machine, and only images go to Mini"));
-        assert!(asked.is_empty());
+        // Any other file goes as a file, kept there as that machine keeps one of its own.
+        let log = attachments::keep_in(&dirs.0, &dirs.1, b"line 1\n", "Crash report.log").unwrap();
+        let prompt = format!("Why does it stop?\n{}", log.reference());
+        let (sent, asked) = carry(&prompt, kept_as(&log.path));
+        assert_eq!(sent, Ok(json!(prompt)));
+        let (request, params) = asked.into_iter().next().unwrap();
+        assert_eq!((request.as_str(), &params), (api::FILE_KEEP, &json!({ "name": "Crash-report.log", "data": data_encoding::BASE64.encode(b"line 1\n") })));
+        let there = (crate::fixtures::scratch("carried-i"), crate::fixtures::scratch("carried-f"));
+        let kept: api::Kept = typed(file_keep_in(&Call { key: "", params: &params, from: &From::Device }, &there.0, &there.1).unwrap()).unwrap();
+        assert_eq!(kept.path, log.path);
+        assert_eq!(std::fs::read(attachments::locate_in(&there.0, &there.1, &kept.path).unwrap()).unwrap(), b"line 1\n");
+        let (sent, _) = carry(&prompt, Err(format!("Codealong on this device {UNKNOWN} file-keep yet; update it here.")));
+        assert_eq!(sent, Err("Codealong on Mini takes files only once it's updated, so nothing was sent.".to_string()));
+        // One too big for a request is said by its name, before anything's asked.
+        let big = attachments::keep_in(&dirs.0, &dirs.1, &vec![b'x'; api::FILE_MAX_BYTES + 1], "export.csv").unwrap();
+        let (sent, asked) = carry(&big.reference(), kept_as(&big.path));
+        assert_eq!((sent, asked.len()), (Err("“export.csv” is over 20 MB, too big to send.".to_string()), 0));
+        // By hand, the command has none kept there: it goes with the message that's checked.
+        assert!(command_may_ask(api::FILE_KEEP, &params).is_err());
     }
 
     #[test]
@@ -1864,16 +1886,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let image = dir.join("0123456789abcdef.png");
         std::fs::write(&image, b"\x89PNG\r\n\x1a\n1234").unwrap();
-        assert_eq!(kept_image(&image, 100).unwrap().len(), 12);
-        assert!(kept_image(&image, 8).unwrap_err().contains("too big"));
+        assert_eq!(kept_bytes(&image, "That image", 100).unwrap().len(), 12);
+        assert!(kept_bytes(&image, "That image", 8).unwrap_err().contains("too big"));
         // A link where an image would be, leading out of the folder, isn't followed.
         let secret = dir.join("secret.txt");
         std::fs::write(&secret, b"secret").unwrap();
         let link = dir.join("fedcba9876543210.png");
         let _ = std::fs::remove_file(&link);
         crate::os::files::symlink(&secret, &link).unwrap();
-        assert!(kept_image(&link, 100).is_err());
-        assert!(kept_image(&dir, 100).is_err());
+        assert!(kept_bytes(&link, "That image", 100).is_err());
+        assert!(kept_bytes(&dir, "That image", 100).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

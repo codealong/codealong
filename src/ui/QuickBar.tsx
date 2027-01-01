@@ -48,6 +48,8 @@ const OPENS = { panel: undefined, reply: 'is-up' } as const;
 
 export interface QuickBarProps {
   look: FootLook;
+  /** First at the left of a reply box's foot: the + that attaches files (AttachButton.tsx). */
+  lead?: ReactNode;
   appStart: AppStartChoice | null;
   destinations: { place: StartPlace | 'app'; label: string }[];
   board: Board | null;
@@ -357,11 +359,12 @@ export function ProjectMenu({ look = 'panel', projects, counts, chatShortcut, cu
 /** The foot's line, as its box lays it out: where it starts at the left and what runs it at the
  *  right, with incognito by what runs it in the quick panel, and in New session's by where it
  *  starts, which leaves the right as a session's is. */
-function FootLine({ look, bar, aside, where, agent, incognito, end }: { look: FootLook; bar: RefObject<HTMLDivElement | null>; aside: boolean; where: ReactNode; agent: ReactNode; incognito: ReactNode; end: ReactNode }) {
+function FootLine({ look, lead, bar, aside, where, agent, incognito, end }: { look: FootLook; lead: ReactNode; bar: RefObject<HTMLDivElement | null>; aside: boolean; where: ReactNode; agent: ReactNode; incognito: ReactNode; end: ReactNode }) {
   if (look === 'reply') {
     return (
       <div ref={bar} className={cx('ca-composer-footrow', aside && 'is-aside')}>
         <div className="ca-composer-tools ca-composer-who">
+          {lead}
           {where}
           {incognito}
         </div>
@@ -387,6 +390,7 @@ function FootLine({ look, bar, aside, where, agent, incognito, end }: { look: Fo
 export function QuickBar(props: QuickBarProps) {
   const {
     look,
+    lead,
     board,
     devices,
     macs,
@@ -698,5 +702,5 @@ export function QuickBar(props: QuickBarProps) {
     </FootChip>
   );
 
-  return <FootLine look={look} bar={bar} aside={aside} where={where} agent={agent} incognito={incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} size={look === 'reply' ? 14 : 15} />} end={end} />;
+  return <FootLine look={look} lead={lead} bar={bar} aside={aside} where={where} agent={agent} incognito={incognito && <IncognitoToggle on={incognito.on} onFlip={incognito.onFlip} refocus={refocus} size={look === 'reply' ? 14 : 15} />} end={end} />;
 }

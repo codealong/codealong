@@ -1,4 +1,4 @@
-//! Native folder picker dialogs: AppKit's `NSOpenPanel` sheet on macOS, GTK's
+//! Native file and folder picker dialogs: AppKit's `NSOpenPanel` on macOS, GTK's
 //! `FileChooserNative` on Linux, and Windows' `IFileOpenDialog` through `rfd`.
 
 use std::collections::HashSet;
@@ -21,28 +21,32 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows as imp;
 
-/// What a folder picker is for, in its own words.
+/// What a picker is for, in its own words.
 pub struct Picks {
     pub title: &'static str,
     /// The button that picks.
     pub button: &'static str,
     /// Whether more than one can be picked.
     pub many: bool,
+    /// Whether it picks files, not folders.
+    pub files: bool,
 }
 
 /// Folders to add to Codealong.
-pub const TO_ADD: Picks = Picks { title: "Add folder", button: "Add", many: true };
+pub const TO_ADD: Picks = Picks { title: "Add folder", button: "Add", many: true, files: false };
 /// The folder a copy of a file goes in.
-pub const TO_SAVE_IN: Picks = Picks { title: "Save a copy in", button: "Save here", many: false };
+pub const TO_SAVE_IN: Picks = Picks { title: "Save a copy in", button: "Save here", many: false, files: false };
+/// Files to attach to what's being written.
+pub const TO_ATTACH: Picks = Picks { title: "Attach files", button: "Attach", many: true, files: true };
 
-/// Opens a native folder picker attached to `window`, starting in `start` when given, and
-/// resolves with the folders picked (empty when cancelled).
-pub async fn pick_folders(window: Window, start: Option<PathBuf>, picks: Picks) -> Result<Vec<PathBuf>, String> {
+/// Opens a native picker attached to `window`, starting in `start` when given (else where you last
+/// were), and resolves with what was picked (empty when cancelled).
+pub async fn pick(window: Window, start: Option<PathBuf>, picks: Picks) -> Result<Vec<PathBuf>, String> {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
-    imp::open(window, start, picks, move |paths| {
-        let _ = tx.try_send(paths);
+    imp::open(window, start, picks, move |picked| {
+        let _ = tx.try_send(picked);
     })?;
-    Ok(rx.recv().await.unwrap_or_default())
+    rx.recv().await.unwrap_or_else(|| Ok(Vec::new()))
 }
 
 /// Formats picked folders as `config.toml`'s `scan` writes them: `~` for `home`, no trailing

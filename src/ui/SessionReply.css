@@ -236,6 +236,33 @@
 .ca-composer-mic.is-on:hover:not(:disabled) {
   background: var(--alert-tint);
 }
+/* The + that attaches files (AttachButton.tsx), quiet as the microphone is, first at the left of the
+   box's foot, its icon in line with the text above. */
+.ca-composer-attach {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 0 -2px 0 -6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.ca-composer-attach:hover:not(:disabled) {
+  background: var(--neutral-tint);
+  color: var(--ink);
+}
+.ca-composer-attach:disabled {
+  cursor: default;
+}
+.ca-composer-attach:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
 .ca-composer-foot {
   display: flex;
   align-items: center;

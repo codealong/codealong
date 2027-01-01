@@ -174,6 +174,13 @@ export async function importAttachment(path: string): Promise<Attachment> {
   return appCall('import_attachment', { path });
 }
 
+/** Opens the system's file picker attached to this window: the paths of the files picked, none when
+ *  cancelled. `importAttachment` keeps each. */
+export async function pickFiles(): Promise<string[]> {
+  if (!inTauri) return [];
+  return (await appCall('pick_files')) ?? [];
+}
+
 /** The text with each attachment as its full path, for pasting into an agent. */
 export async function expandAttachments(text: string): Promise<string> {
   if (!inTauri) return text;

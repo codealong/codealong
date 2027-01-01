@@ -315,8 +315,17 @@ async fn popup_menu(app: tauri::AppHandle, webview: tauri::Webview, window: taur
 #[tauri::command]
 async fn pick_folders(window: tauri::Window) -> Result<Vec<String>, String> {
     let home = util::home();
-    let picked = os::dialog::pick_folders(window, Some(home.clone()), os::dialog::TO_ADD).await?;
+    let picked = os::dialog::pick(window, Some(home.clone()), os::dialog::TO_ADD).await?;
     Ok(os::dialog::tilde_paths(picked, &home))
+}
+
+/// Opens a native file picker attached to `window`, where you last were in one, for files to
+/// attach to what's being written there, and returns the paths of those picked, which the page
+/// keeps as it does dropped ones (`import_attachment`); empty when cancelled.
+#[tauri::command]
+async fn pick_files(window: tauri::Window) -> Result<Vec<String>, String> {
+    let picked = os::dialog::pick(window, None, os::dialog::TO_ATTACH).await?;
+    Ok(picked.iter().map(|p| p.to_string_lossy().into_owned()).collect())
 }
 
 /// The floating bar's page measured itself.
@@ -1413,7 +1422,7 @@ fn file_page(path: String, asked: bool, from: filepage::PageFrom) -> Result<Stri
 #[tauri::command]
 async fn save_copies(window: tauri::Window, files: Vec<String>) -> Result<Option<String>, String> {
     let start = util::home().join("Downloads");
-    let picked = os::dialog::pick_folders(window, Some(start), os::dialog::TO_SAVE_IN).await?;
+    let picked = os::dialog::pick(window, Some(start), os::dialog::TO_SAVE_IN).await?;
     let Some(folder) = picked.into_iter().next() else { return Ok(None) };
     blocking(move || {
         let saved = sentfiles::save_in(&folder, &files)?;
@@ -1430,7 +1439,7 @@ async fn save_copies(window: tauri::Window, files: Vec<String>) -> Result<Option
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, open_call, call_asked, close_call, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_pdf, file_page, save_copies]
+        $($then)*![open_project_window, get_board, open_target, open_config, open_account_settings, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, pick_files, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, open_call, call_asked, close_call, start_in_app, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, flush_dns, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, open_screen, start_session, move_session, board_answer, schedule_times, save_attachment, save_project_picture, import_attachment, expand_attachments, open_attachment, copy_image, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, file_look, file_folder, file_folder_tree, file_text, file_pdf, file_page, save_copies]
     };
 }
 
@@ -1630,6 +1639,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(pointer_probe(probe: pointer::PageProbe) -> ()),
         app_cmd!(popup_menu(rid: u32, at: Option<MenuPosition>) -> ()),
         app_cmd!(pick_folders() -> Vec<String>),
+        app_cmd!(pick_files() -> Vec<String>),
         app_cmd!(fit_bar(width: f64, height: f64) -> ()),
         app_cmd!(show_main(reveal: Option<serde_json::Value>) -> ()),
         app_cmd!(take_opened_link() -> Option<String>),
