@@ -901,21 +901,9 @@ pub fn tick(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
-    let (result, night, looks) = {
-        let mut q = queue.lock().map_err(|_| POISONED_MSG.to_string())?;
-        // A bot's session whose account hit its limit is asked whether to move (bots/switch.rs).
-        let proposed = propose_limit_moves(&mut q, board, now);
-        let mut result = q.tick(board, now);
-        // One whose account is signed out moves itself, once a second read says so too.
-        let looks = leave_signed_out(&mut q, board, now);
-        if q.is_empty() && !result.board_changed && result.auto_move.is_empty() {
-            return Ok(());
-        }
-        // Asked and left unanswered while nobody's here, the bot moves itself.
-        let night = night_moves(&mut q, board, now, crate::launch::screen_locked);
-        result.board_changed |= proposed || !night.is_empty();
-        (result, night, looks)
-    };
+    // Before the queue's taken, which every board waits on (`overlay`).
+    let picks = one_is_stopped(board) && accounts_known();
+    let Some((result, night, looks)) = crate::detect::by_last_said(|| look_on(queue, board, now, picks))? else { return Ok(()) };
     if result.board_changed {
         engine.hosted_changed();
     }
@@ -931,6 +919,45 @@ pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now:
         look_again(engine, key);
     }
     Ok(())
+}
+
+/// What a look at the queue came to (`look_on`): its own moves, those bots make by themselves, and the
+/// sessions whose accounts are to be read once more.
+type Looked = (TickResult, Vec<OwnMove>, Vec<String>);
+
+/// `tick_on`'s look, under the queue's lock. `picks`: an account may be picked for a bot's stopped
+/// session to go to. None when there's nothing to do about it.
+fn look_on(queue: &Mutex<Queue>, board: &Board, now: i64, picks: bool) -> Result<Option<Looked>, String> {
+    let mut q = queue.lock().map_err(|_| POISONED_MSG.to_string())?;
+    // A bot's session whose account hit its limit is asked whether to move (bots/switch.rs).
+    let proposed = picks && propose_limit_moves(&mut q, board, now);
+    let mut result = q.tick(board, now);
+    // One whose account is signed out moves itself, once a second read says so too.
+    let looks = if picks { leave_signed_out(&mut q, board, now) } else { Vec::new() };
+    if q.is_empty() && !result.board_changed && result.auto_move.is_empty() {
+        return Ok(None);
+    }
+    // Asked and left unanswered while nobody's here, the bot moves itself.
+    let night = if picks { night_moves(&mut q, board, now, crate::launch::screen_locked) } else { Vec::new() };
+    result.board_changed |= proposed || !night.is_empty();
+    Ok(Some((result, night, looks)))
+}
+
+/// Whether a bot's session was stopped by a usage limit or its account's sign-in, which is when an
+/// account is picked for it to go to.
+fn one_is_stopped(board: &Board) -> bool {
+    board.bots.iter().filter_map(|i| board.session(i.session.as_deref()?)).any(|(_, s)| s.limit.is_some() || s.signed_out.is_some())
+}
+
+/// Whether it's known which accounts can start a session, which a pick goes by: where a quicker
+/// look doesn't find an account's command line, a login shell is asked (`start::places_of`), half a
+/// second at best. The engine's thread doesn't wait for it, so there it isn't known until the shell
+/// has said, and the pick is left to the clock (`spawn`), which waits: one made meanwhile could be
+/// to an account that can't start.
+fn accounts_known() -> bool {
+    let Ok(cfg) = crate::config::current() else { return false };
+    let home = crate::util::home();
+    crate::detect::sure_of_shell(|| cfg.accounts.iter().filter(|a| !a.disabled).for_each(|a| drop(crate::start::places_of(a, &home))))
 }
 
 /// Takes on the moves of bots' sessions off accounts that are signed out (bots/switch.rs
@@ -1005,7 +1032,9 @@ fn looked(engine: &Handle, key: &str, signed_out: bool) {
         let item = board.bots.iter().find(|i| i.session.as_deref() == Some(key))?;
         switch::off_signed_out(&board, cfg.as_deref()?, item, now, left, qualifies_on(&board, now))
     };
-    let made = queue().lock().ok().and_then(|mut q| q.settle(&board, key, signed_out, now, off));
+    // Asked before the queue's taken, as a look does (`tick_on`).
+    accounts_known();
+    let made = crate::detect::by_last_said(|| queue().lock().ok().and_then(|mut q| q.settle(&board, key, signed_out, now, off)));
     engine.hosted_changed();
     if let Some(req) = made {
         let engine = engine.clone();
@@ -1233,11 +1262,14 @@ fn execute_auto(engine: &Handle, mut req: MoveRequest) {
 pub fn spawn(engine: Handle) {
     let started = std::thread::Builder::new().name("codealong-agentmove".into()).spawn(move || loop {
         std::thread::sleep(LOOK_EVERY);
+        let board = engine.board();
         match queue().lock() {
-            Ok(q) if q.is_empty() => continue,
+            // With a bot's session stopped there may be a pick the engine's look left to this one
+            // (`accounts_known`).
+            Ok(q) if q.is_empty() && !one_is_stopped(&board) => continue,
             Ok(q) => {
                 drop(q);
-                if let Err(why) = tick(&engine, &engine.board(), now_ms()) {
+                if let Err(why) = tick(&engine, &board, now_ms()) {
                     engine.automation_fault("agentmove", Some(why));
                 }
             }
@@ -1490,6 +1522,55 @@ mod tests {
         assert!(!propose_limit_moves_with(&mut q, &board, &cfg, &waits, NOW + 5 * 60_000) && !q.has(key));
         // It didn't go: it's asked again.
         assert!(propose_limit_moves_with(&mut q, &board, &cfg, &none, NOW) && q.has(key));
+    }
+
+    /// Every board waits on the queue (`overlay`), so it's free while a login shell is asked
+    /// whether an account a bot's session could move to has its command line.
+    #[test]
+    fn the_queue_is_free_while_a_login_shell_is_asked() {
+        const NAME: &str = "agentmove::tests::the_queue_is_free_while_a_login_shell_is_asked";
+        // In a process of its own, for a home, settings and a shell's answers of its own.
+        let Some(home) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = crate::fixtures::scratch("move-shell");
+            let mut itself = std::process::Command::new(std::env::current_exe().unwrap());
+            itself.args([NAME, "--exact", "--nocapture"]).env("HOME", &*home).env("CODEALONG_TEST_HOME", &*home).env_remove("XDG_CONFIG_HOME").env_remove("XDG_DATA_HOME");
+            let run = itself.output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(home), "never the real home folder");
+        // Accounts of a harness whose command line isn't on this machine's PATH, which is when the
+        // shell is asked.
+        let missing = [("antigravity", "agy"), ("cursor", "cursor-agent"), ("opencode", "opencode"), ("codex", "codex")];
+        let (harness, _) = missing.into_iter().find(|(_, cli)| !crate::detect::on_user_path(cli)).expect("one of them isn't on the PATH");
+        let member = |a: &str| GroupMemberCfg { account: a.into(), ..Default::default() };
+        let mut cfg = Config { accounts: vec![acct("one", harness), acct("two", harness)], ..Config::default() };
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "ops".into(), members: vec![member("one"), member("two")], ..Default::default() }];
+        crate::config::write(&cfg).unwrap();
+        let key = "test:one:limited";
+        let mut s = Session { account: "one".into(), ..session(key, Status::Error) };
+        s.limit = Some(SessionLimit { resets_at: Some(NOW + 5 * 3_600_000), at: NOW - 60_000, ..Default::default() });
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), account: "ops".into(), ..Default::default() };
+        let board = Board { bots: vec![crate::bots::Item { bot, session: Some(key.into()), ..Default::default() }], ..board_with(vec![s]) };
+
+        let queue: std::rc::Rc<Mutex<Queue>> = Default::default();
+        let asked: std::rc::Rc<std::cell::RefCell<Vec<bool>>> = Default::default();
+        let (looked_at, heard) = (queue.clone(), asked.clone());
+        crate::procs::stand_in::set(Some(Box::new(move |_, args, _, _| {
+            assert!(args.contains(&"-ilc"), "only the login shell is run: {args:?}");
+            heard.borrow_mut().push(looked_at.try_lock().is_ok());
+            Err(anyhow::anyhow!("it never answered"))
+        })));
+        tick_on(&queue, &Handle::for_tests(), &board, NOW).unwrap();
+        crate::procs::stand_in::set(None);
+        assert!(!asked.borrow().is_empty(), "the shell was asked");
+        assert!(asked.borrow().iter().all(|free| *free), "asked with the queue held: {asked:?}");
+        assert!(queue.lock().unwrap().has(key), "and the move is put to you");
+        // While it isn't known which accounts can start, none is picked; then one is.
+        let fresh: Mutex<Queue> = Default::default();
+        assert!(look_on(&fresh, &board, NOW, false).unwrap().is_none() && !fresh.lock().unwrap().has(key));
+        assert!(look_on(&fresh, &board, NOW, true).unwrap().is_some() && fresh.lock().unwrap().has(key));
     }
 
     const OUT: &str = "claude:claude:out";

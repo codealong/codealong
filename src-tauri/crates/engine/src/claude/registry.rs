@@ -636,6 +636,24 @@ mod tests {
         assert_eq!(job_folder_owner(Path::new("/Users/me/projects/ci/jobs/build")), None);
     }
 
+    /// The engine's thread reads the registry, and every change waits on it: it doesn't wait for a
+    /// side conversation's copy to start, which holds their lock as long as the Mac takes over it.
+    #[test]
+    fn the_registry_is_read_while_a_side_conversation_starts() {
+        let home = crate::fixtures::scratch("registry-side-start");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let (pid, now) = (std::process::id(), crate::util::now_ms());
+        std::fs::write(home.join("sessions/1.json"), format!(r#"{{"pid":{pid},"sessionId":"c1456f74","cwd":"/x","status":"idle","kind":"interactive","startedAt":{now}}}"#)).unwrap();
+        let (tx, read) = std::sync::mpsc::channel();
+        let sessions = home.to_path_buf();
+        let live = crate::side::while_starting(|| {
+            std::thread::spawn(move || tx.send(read_registry(&sessions).len()));
+            // Not a time limit: only how long a broken test hangs before it fails.
+            read.recv_timeout(std::time::Duration::from_secs(60))
+        });
+        assert_eq!(live, Ok(1), "it waited for the start");
+    }
+
     #[test]
     fn parked_windows_and_spares_run_no_session() {
         let home = crate::fixtures::scratch("parked");
