@@ -1487,7 +1487,7 @@ mod tests {
         let due = w.due_with(&board_idle, &archived_idle, 2_100, false);
         assert_eq!(due, vec![Due { key: "claude:claude:arch-done".into(), archive: false }]);
 
-        // `end_after_turn` must resolve the extracted archived session via `harness::find_with`
+        // `end_after_turn` must resolve the extracted archived session via `archived::find_with`
         // and succeed cleanly in an isolated home with a configured `claude` account (never
         // depending on the host machine's config.toml).
         let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {

@@ -3,7 +3,7 @@
 //! `codealong config`, `--snapshot --config`). And a save must pass checks that ask the harnesses
 //! and the Mac (`check_with`), besides config/check.rs's on the settings alone: the saves that
 //! validate (`config::parse_with`, `save_with`…) are handed them, most through
-//! `harness::check_config`. The settings themselves, and reading and writing them, are config.rs's.
+//! `check_config`. The settings themselves, and reading and writing them, are config.rs's.
 
 use serde::Serialize;
 
@@ -12,6 +12,7 @@ use crate::config::{
     terminal_profiles, valid_model, valid_reviewer, AccountCfg, AsideProfile, Config, Profile, ShortcutsCfg, SoundsCfg,
     DEFAULT_DEVICES_PORT, HARNESSES, MAX_SEARCH_DAYS, MEETING_COUNTDOWN_MAX, MEETING_LEAD_MAX, TELL_EVERY_MIN,
 };
+use crate::harness::efforts_of;
 use crate::util::expand;
 
 /// What Settings works from: the settings as parsed, the file as written, and why it couldn't
@@ -165,7 +166,7 @@ pub fn check_repos(cfg: &Config) -> std::result::Result<(), String> {
 }
 
 /// Why the whole config can't be saved, in words. Callers pass `efforts_of` so `config` has no
-/// direct `crate::harness` dependency; most callers use `harness::check_config`.
+/// direct `crate::harness` dependency; most callers use `check_config`.
 pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
     check_accounts_with(&cfg.accounts, &efforts_of)?;
     check_harnesses_with(&cfg.harnesses, &efforts_of)?;
@@ -271,6 +272,16 @@ pub fn check_sounds(sounds: &SoundsCfg) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// Validates the whole config using each account's harness adapter for routing effort levels.
+pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
+    check_with(cfg, efforts_of)
+}
+
+/// Parses and validates `config.toml` text using the harness adapters for routing effort levels.
+pub fn parse_config(text: &str) -> anyhow::Result<Config> {
+    crate::config::parse_with(text, check_config)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -327,11 +338,11 @@ start = \" terminal \"
     }
 
     fn check(cfg: &Config) -> std::result::Result<(), String> {
-        crate::harness::check_config(cfg)
+        super::check_config(cfg)
     }
 
     fn parse(text: &str) -> Result<Config> {
-        crate::harness::parse_config(text)
+        super::parse_config(text)
     }
 
     /// The text of `render(&full())` with `table` put in right after `[shortcuts]`, where an old

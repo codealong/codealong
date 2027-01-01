@@ -329,7 +329,7 @@ pub(super) fn config_cmd(cmd: ConfigCmd, json: bool) -> Result<()> {
                 Some(f) => (expand(&f), std::fs::read_to_string(expand(&f)).with_context(|| format!("reading {f}"))?),
                 None => (config::config_path(), std::fs::read_to_string(config::config_path()).unwrap_or_default()),
             };
-            let parsed = crate::harness::parse_config(&text).map_err(|e| format!("{e:#}"));
+            let parsed = crate::settings::parse_config(&text).map_err(|e| format!("{e:#}"));
             // Boundary members' sign-ins, asked of their providers: one that doesn't qualify is
             // outside its group until it does (boundary.rs).
             let warnings = parsed.as_ref().map(|cfg| {

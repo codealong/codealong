@@ -416,7 +416,7 @@ fn place_after(doc: &mut toml_edit::DocumentMut, name: &str, after: &str) {
 }
 
 
-/// Saves every setting in config.toml, in place, once `check` passes them (`harness::check_config`).
+/// Saves every setting in config.toml, in place, once `check` passes them (`settings::check_config`).
 /// The watcher sees the change and reloads.
 pub fn save_with(cfg: &Config, check: impl Fn(&Config) -> std::result::Result<(), String>) -> Result<()> {
     check(cfg).map_err(anyhow::Error::msg)?;

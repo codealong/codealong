@@ -298,7 +298,7 @@ pub fn close_in(board: &Board, archived_idx: &crate::archived::ArchivedIndex, cf
         ended.insert(&c.key, result.map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Job) {
-        let stopped = crate::harness::find_with(board, archived_idx, cfg, &c.key)
+        let stopped = crate::archived::find_with(board, archived_idx, cfg, &c.key)
             .and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx::of(&account), s));
         ended.insert(&c.key, stopped.map(|_| ()).map_err(words));
     }
@@ -393,7 +393,7 @@ pub fn close_one(board: &Board, cfg: &crate::config::Config, key: &str) -> anyho
 /// `close_one` across both the live board and extracted `archived` sessions.
 pub fn close_one_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &crate::config::Config, key: &str) -> anyhow::Result<String> {
     use anyhow::{anyhow, bail};
-    let (s, account) = crate::harness::find_with(board, archived, cfg, key)?;
+    let (s, account) = crate::archived::find_with(board, archived, cfg, key)?;
     let pid = match s.runs() {
         Runs::Nowhere => bail!("It isn't running."),
         Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx::of(&account), s),

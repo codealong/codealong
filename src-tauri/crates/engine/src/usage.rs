@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use crate::accountpoll::identity;
 use crate::config::AccountCfg;
-use crate::model::{AccountInfo, Harness, Severity, Usage};
+pub use crate::harness::limits::loading;
+use crate::model::{AccountInfo, Severity, Usage};
 use crate::util::now_ms;
 
 /// How old numbers can be for a launch to show them: older, and the app was closed rather than
@@ -48,24 +49,6 @@ fn kept_in(path: &Path, accounts: &[AccountCfg], now: i64) -> HashMap<String, Us
     let mut numbers: HashMap<String, Usage> = crate::store::read_or_default(path);
     let recent = |u: &Usage| u.as_of.is_some_and(|at| now - at < KEPT_FOR_MS);
     accounts.iter().filter_map(|a| Some((a.name.clone(), Usage { account: a.name.clone(), ..numbers.remove(&identity(a)).filter(recent)? }))).collect()
-}
-
-pub fn loading(account: &AccountCfg) -> Usage {
-    Usage {
-        account: account.name.clone(),
-        harness: Harness::from_config(&account.harness),
-        plan: None,
-        meters: Vec::new(),
-        as_of: None,
-        error: None,
-        needs_sign_in: false,
-        loading: true,
-        no_limits: false,
-        preferred: false,
-        rate_limited: false,
-        extra_usable: None,
-        signed_in_as: None,
-    }
 }
 
 /// An account whose harness reports no limits, with why in words.
@@ -195,7 +178,7 @@ pub fn read_all(accounts: &[AccountCfg]) -> Vec<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Meter;
+    use crate::model::{Harness, Meter};
 
     const NOW: i64 = 1_800_000_000_000;
 

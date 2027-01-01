@@ -62,6 +62,8 @@ use anyhow::{anyhow, bail, Result};
 
 use crate::attachments::{self, Style};
 use crate::config::{AccountCfg, Config};
+pub use crate::harness::sending::{shell_command, Delivery, Own, Route};
+use crate::harness::sending::mid_turn;
 use crate::harness::Switch;
 use crate::launch;
 use crate::model::{Board, Session, Status};
@@ -474,150 +476,6 @@ pub(crate) fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: 
     }
     let qualifies = cfg.accounts.iter().find(|a| a.name == to.account).is_some_and(|a| crate::signin::current(a, crate::util::now_ms(), crate::signin::Ask::Never).qualifies());
     (!crate::boundary::may_send(cfg, account, &to.account, qualifies)).then(|| group_name.to_string())
-}
-
-/// How a prompt reaches a session, tried in order until one works.
-#[derive(Debug, Clone)]
-pub enum Route {
-    /// Pasted into the session's terminal tab, then Return.
-    Type { pid: u32 },
-    /// Not running: a new terminal resumes it with the prompt.
-    Resume,
-    /// A way in of the harness's own, which its module sends by.
-    Own(Arc<dyn Own>),
-}
-
-impl Route {
-    /// What goes this way lands in the session's own box as if typed there: its terminal, or a
-    /// harness's own way that pastes into it (`Own::as_typed`, a background job's box), so a
-    /// harness's command goes in as one.
-    fn as_typed(&self) -> bool {
-        match self {
-            Route::Type { .. } => true,
-            Route::Own(own) => own.as_typed(),
-            Route::Resume => false,
-        }
-    }
-}
-
-/// One of a harness's own ways in, as its adapter lists it (`Adapter::routes`): its background
-/// service, a socket its sessions listen on, its app. The harness's module has the type, and
-/// with it everything about how a prompt goes that way.
-pub trait Own: std::fmt::Debug + Send + Sync {
-    /// What it comes to, for the session's box to say before you send (`way_in`). The words
-    /// go to other devices too, so they're codealong-peer's.
-    fn way(&self) -> Way;
-
-    /// Whether another agent's message may go this way: one that tells the session whose the
-    /// message is, or posts it with nobody needed at this Mac. Not one where it would read as
-    /// the session's user's own words, or that leaves the prompt for someone to send.
-    fn takes_agents(&self) -> bool;
-
-    /// What goes this way lands in the session's own box as if typed there (a background job's
-    /// terminal), so a prompt that starts with `!` runs in the session's shell (`shell_command`).
-    /// Not a way that hands the agent the words, or opens an app with them.
-    fn as_typed(&self) -> bool {
-        false
-    }
-
-    /// A command of yours led by `!` sent this way runs in the session's own shell, as its
-    /// harness's box runs one, rather than going to the agent as words: pasted into its box
-    /// (`as_typed`), or by a way of the harness's own to run a command in the session, which
-    /// `deliver` takes when `Delivery::shell_command` says so.
-    fn runs_shell_commands(&self) -> bool {
-        self.as_typed()
-    }
-
-    /// Nothing takes the prompt this way: the harness takes none from outside, and it's only
-    /// left on the clipboard for someone at this Mac to paste. An agent is told as much.
-    fn leaves_it_to_paste(&self) -> bool {
-        false
-    }
-
-    /// What goes this way goes in under the dialog of another session's message the session holds
-    /// for your OK and leaves it up: no key reaches its terminal, and it won't hold this message
-    /// too (`bypasses`: it may claim the session's class, `Delivery::bypasses`). `past_held_routes`.
-    fn goes_past_a_held_message(&self, _session: &Session, _bypasses: bool) -> bool {
-        false
-    }
-
-    /// Sends the message this way, and says how it went.
-    fn deliver(&self, d: &Delivery) -> Result<Sent>;
-
-    /// The app this way goes through sets the model and effort level the session's next turn
-    /// runs on, running or not (`switch`).
-    fn switches(&self) -> bool {
-        false
-    }
-
-    /// Switches the session to a model or an effort level this way, for it alone, and says the
-    /// one it's on now, which may be the nearest the model takes. Only where `switches`.
-    fn switch(&self, session: &Session, _account: &AccountCfg, to: Switch) -> Result<String> {
-        bail!("{} can't be switched to another {} this way.", quoted(&session.title), to.what())
-    }
-}
-
-impl<T: Own + 'static> From<T> for Route {
-    fn from(own: T) -> Route {
-        Route::Own(Arc::new(own))
-    }
-}
-
-/// Two ways in are the same, for a test, when they read the same.
-#[cfg(test)]
-impl PartialEq for Route {
-    fn eq(&self, other: &Route) -> bool {
-        format!("{self:?}") == format!("{other:?}")
-    }
-}
-
-/// What a harness's own way in is handed to send.
-pub struct Delivery<'a> {
-    pub session: &'a Session,
-    pub account: &'a AccountCfg,
-    /// The text as the session gets it, before its attachments are written out for the way in.
-    pub text: &'a str,
-    /// An agent's message: the name its sender's session goes by, for a way in that says whose
-    /// a message is. None for yours.
-    pub agent: Option<&'a str>,
-    /// Whether its sender skips permission prompts itself, so that the message may say so to a
-    /// session that skips them too: you, or an agent whose own session does.
-    pub bypasses: bool,
-    /// Sent now, while the session's turn runs: into that turn at once, by the harness's own way
-    /// to (`harness::steerable`), rather than once the step it's on ends.
-    pub now: bool,
-    /// Why typing into the session's terminal didn't work, when that was tried first.
-    pub untyped: Option<&'a str>,
-}
-
-impl Delivery<'_> {
-    pub fn from_agent(&self) -> bool {
-        self.agent.is_some()
-    }
-
-    /// A command of yours led by `!`, for the session's own shell: it comes only a way that
-    /// `runs_shell_commands` (`shell_routes`). An agent's message, or Codealong's, starts with
-    /// who it's from, so it's never one.
-    pub fn shell_command(&self) -> bool {
-        self.agent.is_none() && shell_command(self.text)
-    }
-
-    /// The session's title as a sentence names it.
-    pub fn title(&self) -> String {
-        quoted(&self.session.title)
-    }
-
-    /// The session is in the middle of a turn, and takes the prompt after it.
-    pub fn busy(&self) -> bool {
-        mid_turn(self.session)
-    }
-}
-
-/// Whether a session is in the middle of a turn, stuck in one too, so a prompt goes in once the
-/// step it's on ends. One working only on what its turn left running in the background
-/// (`Session::waits_in_background`) takes it as a new turn at once.
-fn mid_turn(session: &Session) -> bool {
-    (session.status == Status::Working && !session.waits_in_background()) || crate::harness::turn_running(session)
 }
 
 /// Whether what's sent to a session now waits for the whole turn it's taking to end, however
@@ -1300,15 +1158,6 @@ impl std::fmt::Display for SessionMoved {
 }
 
 impl std::error::Error for SessionMoved {}
-
-/// Whether a prompt is a command for the session's own shell: it starts with `!`, which Claude
-/// Code's box takes as one (bash mode), running it in the session and handing the agent what it
-/// prints. A prompt that opens with an image isn't one: the `!` is the image's, which Claude
-/// Code's box gets as a mention (`Adapter::typed_attachments`), so it goes any way a prompt does.
-pub fn shell_command(text: &str) -> bool {
-    let text = text.trim_start();
-    text.starts_with('!') && !attachments::leads_with_link(text)
-}
 
 /// The command a prompt led by `!` runs (`shell_command`): what follows the `!`, as the box's
 /// bash mode runs it.

@@ -33,12 +33,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::began::Began;
 use crate::config::AccountCfg;
+pub use crate::harness::search::{from_prose, whose, Came, Picked, Source, State, BEFORE_MOST};
 use crate::ledger::{self, Caught};
 use crate::util::{now_ms, DAY_MS};
 
-/// How much of a prompt is kept for its read, and of the reply before it.
+/// How much of a prompt is kept for its read; of the reply before it, `BEFORE_MOST`.
 pub const TEXT_MOST: usize = 2000;
-pub const BEFORE_MOST: usize = 1500;
 /// How much of a prompt of yours is kept for good: how it opens.
 pub const OPENING: usize = 300;
 /// A prompt's whole text is kept no longer than this, read or not.
@@ -49,124 +49,6 @@ const OPENS_WITHIN_MS: i64 = 10 * 60 * 1000;
 /// moved here, a file that was locked) brings calls older than the last pass.
 const LATE_MS: i64 = 2 * DAY_MS;
 
-/// Who something that came in was from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Source {
-    /// You typed it, in the session's terminal or app or in Codealong.
-    You,
-    /// Another session's agent sent it.
-    Agent,
-    /// Codealong sent it by itself, as you set it up to.
-    Codealong,
-    /// The session's own doing: a background task reporting back, a wakeup it set, a loop's tick.
-    Itself,
-}
-
-impl Source {
-    pub fn word(self) -> &'static str {
-        match self {
-            Source::You => "you",
-            Source::Agent => "agent",
-            Source::Codealong => "codealong",
-            Source::Itself => "itself",
-        }
-    }
-
-    pub fn from_word(word: &str) -> Option<Source> {
-        [Source::You, Source::Agent, Source::Codealong, Source::Itself].into_iter().find(|s| s.word() == word)
-    }
-}
-
-/// What an answer to a question the agent put to you picked of what it offered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Picked {
-    /// The first choice, which is the one an agent recommends when it recommends one.
-    First,
-    /// Another of the choices.
-    Offered,
-    /// Words of your own.
-    Own,
-}
-
-impl Picked {
-    pub fn word(self) -> &'static str {
-        match self {
-            Picked::First => "first",
-            Picked::Offered => "offered",
-            Picked::Own => "own",
-        }
-    }
-}
-
-/// Something that came in to a session, as its record has it (`Adapter::turn_step`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Came {
-    /// The harness's own name for it, the same in every record that copies it.
-    pub id: String,
-    pub at: i64,
-    pub source: Source,
-    /// `prompt` (typed), `message` (sent by a session or Codealong), `answer` (to a question the
-    /// agent asked), `task` (a background task or subagent reporting back) or `wakeup`.
-    pub kind: &'static str,
-    /// The session an agent's message came from: its key where the record gives it, else its name.
-    pub sender: Option<String>,
-    /// It came while the agent worked, into the turn it was taking.
-    pub mid: bool,
-    /// What it said, without the line Codealong leads a message with.
-    pub text: String,
-    pub picked: Option<Picked>,
-}
-
-/// What a record's earlier lines said, carried from line to line and from one read to the next.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-pub struct State {
-    /// The file's session, from the listing each read.
-    #[serde(skip)]
-    pub session: String,
-    /// The end of what the agent last said: what the next prompt of yours answers.
-    #[serde(default)]
-    pub said: String,
-    /// You stopped its turn since anything last came in.
-    #[serde(default)]
-    pub stopped: bool,
-    /// The next prompt is a wakeup's, not yours, where the record marks that on a line before it.
-    #[serde(default)]
-    pub wakeup: bool,
-    /// A turn is running, where the record says when one starts and ends.
-    #[serde(default)]
-    pub open: bool,
-    /// How many things have come in.
-    #[serde(default)]
-    pub n: u64,
-    /// The prompts of the turn that's running, hashed: a record that writes one twice.
-    #[serde(default)]
-    pub seen: Vec<u64>,
-    /// The record is a subagent's: what comes in there is its parent agent's doing.
-    #[serde(default)]
-    pub sub: bool,
-    /// When the last thing with a time of its own came in, for a record whose lines don't all
-    /// have one (`from_prose`).
-    #[serde(default)]
-    pub at: i64,
-}
-
-impl State {
-    /// Notes what the agent said: its end is kept.
-    pub fn say(&mut self, text: &str) {
-        let t = text.trim();
-        if !t.is_empty() {
-            self.said = crate::util::tail(t, BEFORE_MOST);
-        }
-    }
-
-    /// A name for the next thing to come in, for a record whose lines have none of their own
-    /// and that no other record copies.
-    pub fn name(&self) -> String {
-        format!("{}#{}", self.session, self.n)
-    }
-}
-
 /// A name for something that came in, by when and what it said, for a record that gives it none
 /// of its own (an older Codex rollout's prompt): a copy of the line (a fork's, a moved thread's)
 /// has the time and the words, so it's the same line under this name whichever record it's read
@@ -176,36 +58,6 @@ pub fn named(at: i64, text: &str) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);
     format!("{at}:{:016x}", h.finish())
-}
-
-/// Whose a message typed into a session is, by the line Codealong leads one with: its own
-/// (`send::by_codealong`), an agent's (`codealong session send`, with its session's key where the
-/// line gives it, else its title), or else yours.
-pub fn whose(text: &str) -> (Source, Option<String>) {
-    if crate::send::from_codealong(text).is_some() {
-        (Source::Codealong, None)
-    } else if crate::send::from_an_agent(text).is_some() {
-        (Source::Agent, crate::send::sender_key_of(text).or_else(|| crate::send::sender_of(text)).map(String::from))
-    } else {
-        (Source::You, None)
-    }
-}
-
-/// What a line of prose adds (`Adapter::prose`: when, whether it's yours, the text), for a
-/// harness with no reader of its own: the agent's is noted for the prompt that follows, and
-/// yours came in, as whoever its leading line says wrote it.
-pub fn from_prose(state: &mut State, at: i64, you: bool, text: &str) -> Option<Came> {
-    if !you {
-        state.say(text);
-        return None;
-    }
-    // A line with no time of its own came no earlier than the last that had one.
-    if at > 0 {
-        state.at = at;
-    }
-    let (source, sender) = whose(text);
-    let kind = if source == Source::You { "prompt" } else { "message" };
-    Some(Came { id: state.name(), at: state.at, source, kind, sender, mid: false, text: crate::send::past_sender_lines(text).trim().to_string(), picked: None })
 }
 
 /// Something that came in, with what the record said around it.
