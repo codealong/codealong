@@ -7,12 +7,13 @@
 //! the sessions picked by hand as their PR's primary (`PrLink::primary`).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::config::support_dir;
+pub use crate::harness::links::Source;
 use crate::store;
 
 pub fn path() -> PathBuf {
@@ -155,15 +156,6 @@ pub fn pr_key(pr: &str) -> String {
 /// anything after it).
 pub fn from_url(url: &str) -> Option<String> {
     codealong_github::pr_key_from_url(url)
-}
-
-/// Where a log line being scanned for PR marks or pushes came from, so harnesses whose tool call
-/// and output live on separate lines (Antigravity) can verify the command that produced an output
-/// line.
-pub enum Source<'a> {
-    File(&'a Path),
-    #[cfg(test)]
-    Text(&'a str),
 }
 
 /// The PRs a log's lines show the session made or changed, each with when (the line's time).

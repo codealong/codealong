@@ -9,12 +9,13 @@
 //! for `[browser] devtools_mcp`): known for Codealong's by its command, so one of the same name
 //! that someone else wrote is never changed or taken out.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Context;
 use serde_json::Value;
 
 use crate::config::AccountCfg;
+pub use crate::harness::installing::Own;
 use crate::jsonedit::Node;
 pub use codealong_model::mcp::{key, Mcp, Server};
 
@@ -104,36 +105,6 @@ pub fn plugin_folder(dir: &Path, manifest: &str, plugin: &str) -> Vec<Server> {
     out
 }
 
-/// A server Codealong puts in accounts itself: run by `command` (Codealong's own, the plugin's
-/// shim) with `args`, under `name`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Own {
-    pub name: &'static str,
-    pub command: PathBuf,
-    pub args: Vec<String>,
-}
-
-impl Own {
-    pub fn command(&self) -> String {
-        self.command.to_string_lossy().into_owned()
-    }
-
-    /// Whether a harness's entry for a server is this one as Codealong wrote it: its command,
-    /// a string or a list's first word (OpenCode's), is Codealong's.
-    pub fn wrote(&self, entry: &Value) -> bool {
-        let command = match &entry["command"] {
-            Value::Array(words) => words.first().and_then(Value::as_str),
-            c => c.as_str(),
-        };
-        command == Some(self.command().as_str())
-    }
-
-    /// The entry most harnesses take: `{"command": …, "args": […]}`.
-    pub fn entry(&self) -> Value {
-        serde_json::json!({ "command": self.command(), "args": self.args })
-    }
-}
-
 /// `text`, a harness's JSON settings ("" for none), with Codealong's server `own` set to `entry`
 /// in the map of servers under `path` (`["mcpServers"]`), or taken out with `entry` None. None
 /// where nothing changes, or where the server of that name is someone else's. Every other value
@@ -200,6 +171,7 @@ mod tests {
     use super::*;
     use crate::accountpoll::Reading;
     use serde_json::json;
+    use std::path::PathBuf;
 
     fn account(name: &str) -> AccountCfg {
         AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }

@@ -13,20 +13,8 @@ use std::sync::Mutex;
 use anyhow::{anyhow, Result};
 
 use crate::config::AccountCfg;
+pub use crate::harness::limits::Outcome;
 pub use codealong_model::resets::{ResetCredit, ResetUsed, Resets};
-
-/// What the provider said to a use.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Outcome {
-    /// One was spent and the limits it covers were reset.
-    Reset,
-    /// No limit was far enough along to reset, and nothing was spent.
-    NothingToReset,
-    /// The account had none left.
-    NoCredit,
-    /// The same attempt had already gone through.
-    AlreadyRedeemed,
-}
 
 /// Reads one account's resets where its harness keeps them. It can take seconds.
 pub fn read(account: &AccountCfg) -> Resets {

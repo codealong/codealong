@@ -40,6 +40,7 @@ use crate::archived::ArchivedIndex;
 use crate::cleanup::{self, AccountCommand};
 use crate::config::{support_dir, Config};
 use crate::engine::Handle;
+pub use crate::harness::background::Finished;
 use crate::harness::{self, Ctx};
 use crate::model::{Board, Harness, Session};
 use crate::procs;
@@ -59,29 +60,6 @@ const WHAT: &str = "a list of finished jobs that weren't removed";
 
 fn path() -> PathBuf {
     support_dir().join("finished-jobs.json")
-}
-
-/// A background job that isn't at work, by its harness's record of it
-/// (`Background::finished_jobs`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Finished {
-    /// Its short id, as its harness names it.
-    pub job: String,
-    /// The folder its record and its scratch files are in.
-    pub folder: PathBuf,
-    /// The id of the session it ran.
-    pub session: String,
-    /// When its record last changed.
-    pub changed: i64,
-    /// The worktree its record says it holds, whether or not that's still there.
-    pub worktree: Option<PathBuf>,
-    /// A process still runs it, waiting for its next message, or it's the one this process runs in.
-    pub running: bool,
-    /// Why its harness wouldn't let it go as things are, known without asking it. It isn't asked,
-    /// so the job doesn't wait out the day that a refusal costs.
-    pub held: Option<String>,
-    /// What drops it, and its scratch files with it.
-    pub forget: AccountCommand,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

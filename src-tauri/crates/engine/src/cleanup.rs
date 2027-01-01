@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 
 use crate::board::{claude_lock, cleanup, delete_refused, Leaving};
 use crate::config::Config;
+pub use crate::harness::background::AccountCommand;
+pub use crate::harness::starting::Hook;
 use crate::harness::{self, Ctx};
 use crate::model::{Board, Lane, Lost, Origin, Session};
 use crate::procs;
@@ -62,29 +64,6 @@ const MOST_NAMED: usize = 12;
 /// One removal at a time: two of a repo's teardowns at once could trip over each other, and
 /// each is checked again just before it goes.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// A command a repo declares to run as one of its worktrees goes (`Adapter::teardown`): run
-/// through `/bin/sh -c` in `cwd`, with `env` added and `input` on stdin, for up to `timeout`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Hook {
-    pub command: String,
-    pub cwd: PathBuf,
-    pub env: Vec<(String, String)>,
-    pub input: String,
-    pub timeout: Duration,
-}
-
-/// A harness's own command on one of your accounts (Claude Code's `claude rm <job>`), run through
-/// a login shell as a start is: the account's command can be an alias. `env` and `unset` say
-/// which account it reaches, whatever the process asking was started with: an agent's shell names
-/// its own account's folder (`CLAUDE_CONFIG_DIR`), and a plain `claude` would take it for another
-/// account's job.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AccountCommand {
-    pub command: String,
-    pub env: Vec<(String, String)>,
-    pub unset: Vec<&'static str>,
-}
 
 impl AccountCommand {
     /// What it printed, or why it failed: its own reason, after whatever the shell's startup said.

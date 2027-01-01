@@ -1464,6 +1464,49 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(drift(found, allowed, 'Core engine layers flow downward only (`model` <- `config` <- `board` <- `harness`): move shared types down or pass callbacks/traits instead of adding an upward edge.')).toEqual([]);
   });
 
+  it('keeps the harness interface from naming the engine above it', () => {
+    // The interface (harness.rs and harness/: `Adapter`, its traits and the table of adapters) is
+    // what most of the engine asks a harness through, so whatever it names, they all depend on,
+    // and it on them: it held 21 modules in the engine's one dependency loop by itself
+    // (2027-01-01). A type a trait's method takes or gives is beside that trait, and the module
+    // that has the work of it re-exports it (`pub use crate::harness::sides::Recipe`). Counted in
+    // its code outside tests, module by module, as the rule for acp does; acp is below it, and
+    // harness/acp.rs is acp's own.
+    const below = new Set([...belowTheEngine(), 'model', 'acp', 'harness']);
+    const engineModule = (m: string) => [`${m}.rs`, `${m}/mod.rs`].some((f) => `src-tauri/crates/engine/src/${f}` in engineFiles);
+    const found: Record<string, number> = {};
+    for (const [file, text] of Object.entries(engineFiles)) {
+      if (!/^src-tauri\/crates\/engine\/src\/harness(?:\.rs$|\/(?!acp\.rs$))/.test(file)) continue;
+      for (const [m, item] of crateItems(rustRead(untested(text), false))) {
+        if (below.has(m) || !engineModule(m) || (item && fromBelow(m).has(item))) continue;
+        found[`harness -> ${m}`] = (found[`harness -> ${m}`] ?? 0) + 1;
+      }
+    }
+    const allowed: Record<string, number> = {
+      'harness -> antigravity': 1,
+      'harness -> archived': 1,
+      'harness -> artifacts': 1,
+      'harness -> aside': 1,
+      'harness -> board': 4,
+      'harness -> bots': 1,
+      'harness -> chrome': 1,
+      'harness -> claude': 1,
+      'harness -> codex': 1,
+      'harness -> cursor': 1,
+      'harness -> detect': 8,
+      'harness -> engine': 1,
+      'harness -> hygiene': 5,
+      'harness -> opencode': 1,
+      'harness -> send': 2,
+      'harness -> settings': 1,
+      'harness -> state': 2,
+      'harness -> transcript': 2,
+      'harness -> turns': 3,
+      'harness -> usage': 1,
+    };
+    expect(drift(found, allowed, 'The harness interface names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down, or hand in what it has to call, rather than naming an engine module.')).toEqual([]);
+  });
+
   it('keeps the command a client: nothing but it and the entry points names cli', () => {
     // cli.rs and cli/ are the `codealong` command: its words, its request to the server and what
     // it prints. What the server decides (who a caller is, `account check`'s answer, a session's

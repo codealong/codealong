@@ -24,6 +24,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::chrome;
+pub use crate::harness::chrome::Event;
 use crate::model::{BrowserTab, ChromeTabs, TabBrowser};
 
 /// Substrings that identify a browser-tool call line in Claude, Antigravity, or Codex transcripts.
@@ -78,38 +79,6 @@ pub const NEEDLES: [&str; 27] = [
     "providerTabId",
     "\"url\":\"http",
 ];
-
-/// Harness-neutral browser tool call or result decoded by a harness adapter from a transcript
-/// line (`Adapter::browser_events`). Pending call IDs are already scoped by transcript when the
-/// harness uses file-local step indices (such as Antigravity).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Event {
-    Call {
-        id: String,
-        server: Option<String>,
-        tool: String,
-        args: Value,
-    },
-    Result {
-        id: String,
-        text: String,
-        is_error: bool,
-        /// True when the harness itself marked the step successful (e.g. Antigravity `DONE`).
-        succeeded: bool,
-        at: i64,
-    },
-    /// Self-contained call + result on one line (e.g. Codex `item_completed` `McpToolCall`).
-    Complete {
-        id: Option<String>,
-        server: Option<String>,
-        tool: String,
-        args: Value,
-        text: String,
-        is_error: bool,
-        succeeded: bool,
-        at: i64,
-    },
-}
 
 /// Joins text blocks from a tool-result `content` / `output` value (either a string or an array
 /// of `{text}` / string entries). Shared by harness adapters decoding browser events.

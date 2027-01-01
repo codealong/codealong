@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use anyhow::{bail, Result};
+use serde_json::Value;
 
 use super::Base;
 use crate::config::AccountCfg;
@@ -33,7 +34,39 @@ pub trait Chrome: Base {
     /// Decodes one transcript line from this harness into harness-neutral browser events for
     /// `chrometabs`. `scope` uniquely identifies the transcript file so step indices in nested
     /// subagents never collide with their parent.
-    fn browser_events(&self, _line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
+    fn browser_events(&self, _line: &str, _scope: &str) -> Vec<Event> {
         Vec::new()
     }
+}
+
+/// Harness-neutral browser tool call or result decoded by a harness adapter from a transcript
+/// line (`Adapter::browser_events`). Pending call IDs are already scoped by transcript when the
+/// harness uses file-local step indices (such as Antigravity).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Call {
+        id: String,
+        server: Option<String>,
+        tool: String,
+        args: Value,
+    },
+    Result {
+        id: String,
+        text: String,
+        is_error: bool,
+        /// True when the harness itself marked the step successful (e.g. Antigravity `DONE`).
+        succeeded: bool,
+        at: i64,
+    },
+    /// Self-contained call + result on one line (e.g. Codex `item_completed` `McpToolCall`).
+    Complete {
+        id: Option<String>,
+        server: Option<String>,
+        tool: String,
+        args: Value,
+        text: String,
+        is_error: bool,
+        succeeded: bool,
+        at: i64,
+    },
 }

@@ -4,6 +4,7 @@
 //!
 //! A capability of every harness's adapter (`Adapter` extends it).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
@@ -39,7 +40,7 @@ pub trait Training: Base {
     /// Local privacy settings checked offline from the account's config files and `shell`
     /// (error reporting, feedback, analytics, sharing, update checks…). Fast; never makes network
     /// calls or spawns login shells itself.
-    fn local_privacy(&self, _account: &AccountCfg, _shell: &crate::training::ShellEnv) -> Vec<crate::training::PrivacyCheck> {
+    fn local_privacy(&self, _account: &AccountCfg, _shell: &ShellEnv) -> Vec<crate::training::PrivacyCheck> {
         Vec::new()
     }
 
@@ -55,3 +56,6 @@ pub trait Training: Base {
         Vec::new()
     }
 }
+
+/// Pre-fetched login-shell environment variables shared across one local-privacy read pass.
+pub type ShellEnv = HashMap<String, String>;
