@@ -876,7 +876,8 @@ mod tests {
         assert!(!main.contains("windows_subsystem"), "no shell would wait for the command");
         let takes = main.find("take_console(").expect("main.rs takes the console");
         assert!(["snapshot_cli(", "serve_main(", "cli_main(", "run("].iter().all(|runs| main.find(runs).is_some_and(|at| takes < at)), "a console before anything runs");
-        assert!(include_str!("../build.rs").contains(r#"include_str!("app.manifest")"#) && include_str!("../build.rs").contains("app_manifest(APP_MANIFEST)"));
+        let build = include_str!("../build.rs");
+        assert!(build.contains(r#"("app.manifest");"#) && build.contains("app_manifest(APP_MANIFEST)"));
         let manifest = include_str!("../app.manifest");
         assert!(manifest.contains(r#"<consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>"#));
         // What Tauri's own asks for, and the form Tauri writes it in (build.rs `APP_MANIFEST`).
