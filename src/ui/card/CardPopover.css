@@ -28,6 +28,10 @@
   font: var(--type-meta);
   overflow-wrap: anywhere;
 }
+/* A long command wraps with the words around it. */
+.ca-cvp-excerpt .ca-ic {
+  white-space: normal;
+}
 .ca-cvp-meta {
   display: grid;
   gap: 5px;
