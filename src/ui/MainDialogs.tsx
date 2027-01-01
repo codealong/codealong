@@ -65,6 +65,7 @@ function SessionDeleteHost({ board, now, report }: { board: Board | null; now: n
     <DeleteSessionDialog
       session={asked}
       lanes={board?.lanes}
+      schedules={board?.schedules}
       hasArchived={hasArchived}
       now={now}
       onClose={closeSessionDelete}

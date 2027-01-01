@@ -48,12 +48,16 @@ pub const MOST_NOTES: usize = 64 * 1024;
 /// Why this machine can't run a schedule now, past what `check` says of it: its folder or the
 /// session it sends to isn't here, or its account is turned off here.
 pub fn able(s: &Schedule, board: &Board, cfg: &Config, zone: &dyn Zone) -> std::result::Result<(), String> {
-    able_at(s, board, cfg, zone, place(s, board))
+    able_in(s, board, &crate::archived::ArchivedIndex::default(), cfg, zone)
 }
 
-pub(super) fn able_at(s: &Schedule, board: &Board, cfg: &Config, zone: &dyn Zone, lane: Option<&crate::model::Lane>) -> std::result::Result<(), String> {
+pub(super) fn able_in(s: &Schedule, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, zone: &dyn Zone) -> std::result::Result<(), String> {
+    able_at(s, board, archived, cfg, zone, place(s, board))
+}
+
+pub(super) fn able_at(s: &Schedule, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, zone: &dyn Zone, lane: Option<&crate::model::Lane>) -> std::result::Result<(), String> {
     check(s, cfg, timed_at(s), zone)?;
-    if let Some(why) = board_problem_at(s, board, || lane) {
+    if let Some(why) = board_problem_at(s, board, archived, || lane) {
         return Err(why);
     }
     if matches!(s.run.to, To::New | To::Thread) {

@@ -581,7 +581,7 @@ impl HandoverIo for LiveHandoverIo {
     }
 
     fn refresh_archive_caches(&mut self, engine: &mut Engine, from: &str) {
-        let look = Engine::look(&engine.seen, &engine.processes);
+        let look = Engine::look(&engine.seen, &engine.processes, &engine.scheduled_targets);
         if let Some(h) = from.split(':').next().and_then(harness::named).map(|a| a.harness()) {
             for r in engine.readers.iter_mut().filter(|r| r.harness() == h) {
                 r.archives_changed(&harness::accounts_of(&engine.cfg, r.harness()), &look);

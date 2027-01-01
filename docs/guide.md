@@ -313,7 +313,9 @@ background job or closes its agent where Codealong runs it, as Close does, and m
 archives it, so it leaves every list but Done & Archived. There it's Done, with a check for its box,
 while what was made for it is kept (below), and a search finds it without opening the section; then
 it's Archived. News on a PR of a Done session's brings it back (see *PRs*), as does a message from the
-session that marked it done, for a helper (see *Helpers*); an Archived one stays archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
+session that marked it done, for a helper (see *Helpers*); an Archived one stays archived, except
+that a schedule set to send to it (*A session*) unarchives and wakes both Done and Archived
+sessions — Mark as done and Archive note any active schedules still pointing at it in the toast. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
 app has no way for another program to close it.
@@ -328,6 +330,8 @@ When the session has helpers (active or already archived), the dialog lists them
 deletable helper ticked to delete with it (and lets you untick any you'd rather spare: unticked
 unfinished helpers become sessions of your own, finished ones are archived, and already-archived
 ones stay archived; helpers on a harness that can't delete fall back to the same).
+When unfinished schedules still send to the session (*A session*), the dialog warns that their next
+runs will start fresh sessions without its conversation.
 A session that doesn't end (a terminal that won't close) has nothing deleted, and the dialog says
 why; one whose harness won't let go of its conversation (a Codex thread the Codex app has open) is
 archived and says its conversation stays.
@@ -3196,10 +3200,17 @@ from the command, though never while it's at work or waiting on you: the run wai
 end, so nothing it asked you is put away unanswered); a helper the session before started reports
 to the new one and is listed under it; *A session* sends each run to one that's there, found by typing any of its title, worktree,
 project or account, the latest first and those in the schedule's worktree before the rest; picking
-it makes its worktree the schedule's, where its watch and *Only if* run; when that session has
-gone from the board by the time a run comes, a new one takes its place, in the schedule's worktree
-on the account the session was on, told where that session's conversation is (where its harness
-still keeps it), and the later runs go to the new one; *Wakes a bot* (`schedule add --to-bot`)
+it makes its worktree the schedule's, where its watch and *Only if* run. If the session is closed,
+Done or Archived when the run comes, Codealong unarchives it and resumes it out of sight so it
+returns to Your turn; if it moved to another account, the run follows the copy; and while the
+schedule is unfinished, Codealong keeps the session loaded past its 14-day window (note that Claude
+Code's own default 30-day transcript cleanup deletes by age alone unless raised in Claude Code's
+settings). When that session is truly gone (deleted, aged out, or locked in its app's own archive),
+a new one takes its place, in the schedule's worktree (falling back to a surviving checkout of the
+same repo, or a chat if none is on the board) on the account the session was on, told where that
+session's conversation is (where its harness still keeps it), and the later runs go to the new one.
+A schedule or bot whose latest run fails also raises a notice on the board until a later run
+succeeds or two days pass. *Wakes a bot* (`schedule add --to-bot`)
 sends each run to a bot's session as what this schedule wants of it now, or starts one for it
 (*Bots*): where it works, on what account and what it may do are the bot's, and it runs only on the
 bot’s home machine. Moving the bot moves these schedules too. *Run command* (`schedule add --command`) runs a shell command directly through your

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { blankSchedule } from './schedules';
 import * as fx from './testing/fixtures';
-import { allHelpersOf, canDeleteSession, deleteHelpersChoice, helperDeleteSummary, stayedWithKeptParent, uncheckedHelpersNote } from './sessionDelete';
+import { allHelpersOf, canDeleteSession, deleteHelpersChoice, helperDeleteSummary, scheduleDeleteWarning, schedulesTargeting, stayedWithKeptParent, uncheckedHelpersNote } from './sessionDelete';
+import type { ScheduleItem } from './types';
 
 describe('sessionDelete helpers', () => {
   const boss = fx.session({ key: 'claude:claude:boss', harness: 'claude', title: 'Ship release' });
@@ -122,6 +124,38 @@ describe('sessionDelete helpers', () => {
     );
     expect(uncheckedHelpersNote(list, new Set([working.key, finished.key, archived.key]), stayedWithKeptParent(list, new Set([working.key, finished.key, archived.key])))).toBe(
       'Unchecked helpers aren’t deleted: unfinished ones become sessions of your own, finished ones are archived, and archived ones stay archived.',
+    );
+  });
+
+  it('finds unfinished schedules targeting a session and builds clear delete warnings', () => {
+    const sched = (over: Partial<ScheduleItem> & { id: string; name: string }): ScheduleItem => ({
+      ...blankSchedule('/r'),
+      whenWords: 'Daily at 9:00',
+      runs: [],
+      asked: 0,
+      ...over,
+    });
+    const direct = sched({ id: 's1', name: 'Morning follow-up', run: { ...blankSchedule('/r').run, to: 'session', session: boss.key } });
+    const paused = sched({ id: 's2', name: 'Paused check', paused: true, run: { ...blankSchedule('/r').run, to: 'session', session: boss.key } });
+    const moved = sched({ id: 's3', name: 'Moved check', thread: boss.key, run: { ...blankSchedule('/r').run, to: 'session', session: 'claude:claude:old' } });
+    const movedAway = sched({ id: 's4', name: 'Already moved', thread: 'codex:codex:elsewhere', run: { ...blankSchedule('/r').run, to: 'session', session: boss.key } });
+    const done = sched({ id: 's5', name: 'Finished once', finished: 1000, run: { ...blankSchedule('/r').run, to: 'session', session: boss.key } });
+    const thread = sched({ id: 's6', name: 'Thread sched', thread: boss.key, run: { ...blankSchedule('/r').run, to: 'thread' } });
+
+    const hits = schedulesTargeting([direct, paused, moved, movedAway, done, thread], boss.key);
+    expect(hits.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
+    expect(scheduleDeleteWarning([])).toBeNull();
+    expect(scheduleDeleteWarning([direct])).toBe(
+      'The schedule “Morning follow-up” sends to this session. Its next run will start a fresh session without this conversation.',
+    );
+    expect(scheduleDeleteWarning([paused])).toBe(
+      'The paused schedule “Paused check” points at this session. If resumed, its next run will start a fresh session without this conversation.',
+    );
+    expect(scheduleDeleteWarning([direct, paused])).toBe(
+      'These schedules still send to this session: “Morning follow-up” and “Paused check”. Their next runs will start fresh sessions without this conversation.',
+    );
+    expect(scheduleDeleteWarning([direct, paused, moved])).toBe(
+      'These schedules still send to this session: “Morning follow-up”, “Paused check”, and 1 more. Their next runs will start fresh sessions without this conversation.',
     );
   });
 });

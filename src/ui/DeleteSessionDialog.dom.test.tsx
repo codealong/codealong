@@ -2,12 +2,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
+import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
-import type { ArchivedPage, ArchivedQuery, Lane, Session } from '../types';
+import type { ArchivedPage, ArchivedQuery, Lane, ScheduleItem, Session } from '../types';
 import { DeleteSessionDialog } from './DeleteSessionDialog';
 
 interface OpenOpts {
   lanes?: Lane[];
+  schedules?: ScheduleItem[];
   hasArchived?: boolean;
   now?: number;
 }
@@ -18,7 +20,7 @@ function open(session: Session, answer: (args: { key: string; stop: boolean; del
   const onDone = vi.fn();
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
-  act(() => root.render(<DeleteSessionDialog session={session} lanes={opts.lanes} hasArchived={opts.hasArchived} now={opts.now} onClose={onClose} onDone={onDone} />));
+  act(() => root.render(<DeleteSessionDialog session={session} lanes={opts.lanes} schedules={opts.schedules} hasArchived={opts.hasArchived} now={opts.now} onClose={onClose} onDone={onDone} />));
   const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
   const checkboxes = () => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
   return { root, button, checkboxes, onClose, onDone };
@@ -175,6 +177,25 @@ describe('DeleteSessionDialog', () => {
     act(() => button('Delete')?.click());
     await settle();
     expect(engine.sent('session_delete')).toEqual([{ key: session.key, stop: true }]);
+    act(() => root.unmount());
+  });
+
+  it('warns when unfinished schedules still send to the session being deleted', () => {
+    const active: ScheduleItem = {
+      ...blankSchedule('/r'),
+      id: 's-follow',
+      name: 'Monday check-in',
+      whenWords: 'Once 2027-01-04 9:00',
+      run: { ...blankSchedule('/r').run, to: 'session', session: session.key },
+      runs: [],
+      asked: 0,
+    };
+    const finished: ScheduleItem = { ...active, id: 's-done', name: 'Old check', finished: 100 };
+    const { root } = open(session, () => ({ done: true, message: 'Deleted.', at: null }), { schedules: [active, finished] });
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(
+      'The schedule “Monday check-in” sends to this session. Its next run will start a fresh session without this conversation.',
+    );
     act(() => root.unmount());
   });
 });

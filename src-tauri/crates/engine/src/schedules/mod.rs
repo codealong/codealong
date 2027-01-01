@@ -35,6 +35,7 @@ pub mod runner;
 mod shell;
 pub mod spare;
 mod succession;
+pub mod target;
 pub mod unread;
 
 use std::collections::BTreeMap;
@@ -50,6 +51,7 @@ use crate::sharing::team::TeamSessionSummary;
 use rule::Zone;
 pub use codealong_model::schedules::{CatchUp, Check, Checkout, Event, Item, Outcome, Overlap, Pending, Queued, Run, RunRecord, RunsOn, Schedule, To, WatchMode, When};
 pub use succession::{confirmed_successor, keeps_going, kept, next_n, successor, took_over, watched, Ended, PastSession};
+pub use target::{targeting, targeting_note, targeting_note_many};
 
 /// The schedules, as written.
 pub fn path() -> PathBuf {
@@ -587,14 +589,17 @@ fn spare_runs(s: &Schedule, cfg: &Config) -> std::result::Result<(), String> {
 /// Why a schedule can't run on this board now, past what `check` says of it: its folder or its
 /// session isn't there.
 fn board_problem(s: &Schedule, board: &Board) -> Option<String> {
-    board_problem_at(s, board, || place(s, board))
+    board_problem_at(s, board, &crate::archived::ArchivedIndex::default(), || place(s, board))
 }
 
-fn board_problem_at<'a>(s: &Schedule, board: &'a Board, lane: impl FnOnce() -> Option<&'a crate::model::Lane>) -> Option<String> {
+fn board_problem_at<'a>(s: &Schedule, board: &'a Board, archived: &crate::archived::ArchivedIndex, lane: impl FnOnce() -> Option<&'a crate::model::Lane>) -> Option<String> {
     let run = &s.run;
     match run.to {
-        // One whose session has gone starts a new one in its place, in its folder (runner.rs `step`).
-        To::Session if board.session(run.session.trim()).is_some() => None,
+        // A `To::Session` schedule running on this machine wakes its target (even archived) or
+        // starts a replacement in a surviving checkout or a chat (`target::in_place_of`), so a
+        // removed worktree doesn't block it. Shared across machines, a machine still needs the
+        // session (live or archived) or the worktree here to claim it can run.
+        To::Session if !s.runs_on.shared() || target::find(board, archived, run.session.trim()).is_some() => None,
         _ if run.folder.trim().is_empty() => None,
         _ if lane().is_some() => None,
         _ => Some(match &s.checkout {
@@ -708,6 +713,12 @@ pub fn when_words(when: &When) -> String {
 /// What a schedule does, in a few words: "New session in web on claude-work", "Sends to “Fix
 /// the header”".
 pub fn does_words(s: &Schedule, board: &Board) -> String {
+    does_words_with(s, None, board, |_| None)
+}
+
+/// `does_words`, following `resolved` (from `Item::thread` after a move or replacement) and asking
+/// `archived_title` when a `To::Session` target isn't on the live `board`.
+pub fn does_words_with(s: &Schedule, resolved: Option<&str>, board: &Board, archived_title: impl FnOnce(&str) -> Option<(String, bool)>) -> String {
     let run = &s.run;
     let place = || {
         let folder = run.folder.trim();
@@ -718,10 +729,18 @@ pub fn does_words(s: &Schedule, board: &Board) -> String {
     match run.to {
         To::New => format!("New session {}", place()),
         To::Thread => format!("Keeps one session going {}", place()),
-        To::Session => match board.session(run.session.trim()) {
-            Some((_, s)) => format!("Sends to “{}”", s.title),
-            None => format!("Sends to a session that's gone, so a new one starts {}", place()),
-        },
+        To::Session => {
+            let key = resolved.filter(|k| !k.trim().is_empty()).unwrap_or_else(|| run.session.trim());
+            match board.session(key) {
+                Some((_, s)) if s.archived => format!("Sends to “{}” (archived)", s.title),
+                Some((_, s)) => format!("Sends to “{}”", s.title),
+                None => match archived_title(key) {
+                    Some((title, true)) => format!("Sends to “{title}” (archived)"),
+                    Some((title, false)) => format!("Sends to “{title}”"),
+                    None => format!("Sends to a session that's gone, so a new one starts {}", place()),
+                },
+            }
+        }
         // The board's bots, or the file's where the board was read without them (the command with
         // no server).
         To::Bot => match board.bots.iter().find(|b| b.bot.id == run.bot).map(|b| b.bot.name.clone()).or_else(|| crate::bots::load().ok()?.bots.into_iter().find(|b| b.id == run.bot).map(|b| b.name)) {
@@ -788,6 +807,10 @@ pub fn asks_emblem(item: &Item, own: &[String], board: &Board, cfg: &Config, now
 /// The schedules as the Schedules view shows them: one your machines share with where it runs,
 /// and with their runs of it among its own.
 pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zone: &dyn Zone) -> Vec<Item> {
+    items_in(file, runs, board, &crate::archived::ArchivedIndex::default(), cfg, now, zone)
+}
+
+pub fn items_in(file: &File, runs: &Runs, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, now: i64, zone: &dyn Zone) -> Vec<Item> {
     let origins = crate::origins::current();
     let moves = origins.move_index();
     file.schedules
@@ -804,14 +827,14 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
             // are another's to say once that one looks.
             let mut looks_here = true;
             let (mut problem, mut here, runs_on_words) = match &s.runs_on {
-                RunsOn::This => (saved.or_else(|| board_problem_at(s, board, || lane)), None, None),
+                RunsOn::This => (saved.or_else(|| board_problem_at(s, board, archived, || lane)), None, None),
                 // One this machine can't run, the others still do: it's said of this machine alone.
-                RunsOn::Every => match machines::able_at(s, board, cfg, zone, lane).err() {
+                RunsOn::Every => match machines::able_at(s, board, archived, cfg, zone, lane).err() {
                     Some(here) if saved.is_none() && !board.machines.others.is_empty() => (None, Some(here), Some("On every machine".to_string())),
                     here => (saved.or(here), None, Some("On every machine".to_string())),
                 },
                 RunsOn::One { .. } => {
-                    let here = machines::able_at(s, board, cfg, zone, lane).err();
+                    let here = machines::able_at(s, board, archived, cfg, zone, lane).err();
                     let line = machines::line(s, &board.machines, here.is_none(), now);
                     let words = machines::words(s, &line, &board.machines);
                     looks_here = line.first().is_none_or(|seat| seat.me);
@@ -844,7 +867,10 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
                 next_at,
                 bot_paused: s.run.to == To::Bot && board.bots.iter().any(|b| b.bot.id == s.run.bot && (b.bot.paused || b.bot.archived_at.is_some())),
                 thread: match s.run.to {
-                    To::Thread => runner::target_in_index(board, s, track, &moves),
+                    To::Thread => runner::target_in_index(board, archived, s, track, &moves),
+                    To::Session => runner::target_in_index(board, archived, s, track, &moves)
+                        .filter(|k| k != s.run.session.trim())
+                        .or_else(|| track.and_then(|t| t.thread.clone())),
                     _ => track.and_then(|t| t.thread.clone()),
                 },
                 queued: track.and_then(|t| t.queued.clone()),
@@ -1540,6 +1566,26 @@ pub fn dropped_notices(file: &File, runs: &Runs, now: i64) -> Vec<crate::model::
         .collect()
 }
 
+/// What tells you that a schedule's or a bot's latest run failed (`Outcome::Failed`, not dropped,
+/// under two days old), so a missed follow-up or broken command isn't silent until you open
+/// Schedules. Clears once a later run succeeds/skips or after two days.
+pub fn failed_run_notices(file: &File, runs: &Runs, now: i64) -> Vec<crate::model::Notice> {
+    file.schedules
+        .iter()
+        .filter(|s| !s.bot_archived)
+        .filter_map(|s| {
+            let r = runs.of.get(&s.id)?.runs.last().filter(|r| r.outcome == Outcome::Failed && !r.dropped && now - r.at < 2 * crate::util::DAY_MS)?;
+            let (title, who) = if s.bot.is_some() {
+                ("A bot's run failed", format!("The bot “{}”", s.name.trim()))
+            } else {
+                ("A schedule's run failed", format!("The schedule “{}”", s.name.trim()))
+            };
+            let why = if r.said.trim().is_empty() { "It couldn't run." } else { r.said.trim() };
+            Some(crate::model::Notice { key: format!("failed:{}", s.id), title: title.into(), text: format!("{who}: {why}"), ..Default::default() })
+        })
+        .collect()
+}
+
 /// How long a watch fails before you're told: an outage of a few minutes puts itself right.
 const FAILING_MS: i64 = 3_600_000;
 
@@ -1584,8 +1630,12 @@ pub fn busy(board: &Board, key: &str) -> bool {
 /// running in the background (`turn_over`): one hung there would otherwise hold all that's sent to a
 /// bot for a day, and then have it dropped.
 pub fn holds_runs(board: &Board, key: &str, passes: impl Fn(&crate::model::Session) -> bool) -> bool {
+    holds_runs_in(board, &crate::archived::ArchivedIndex::default(), key, passes)
+}
+
+pub(crate) fn holds_runs_in(board: &Board, archived: &crate::archived::ArchivedIndex, key: &str, passes: impl Fn(&crate::model::Session) -> bool) -> bool {
     use crate::model::Need;
-    board.session(key).is_some_and(|(_, s)| {
+    target::find(board, archived, key).is_some_and(|(_, s)| {
         s.live
             && match s.status {
                 Status::Working => !turn_over(s),
@@ -2325,5 +2375,52 @@ mod tests {
             true
         });
         assert!(holds(Session { status: Status::Needs, excerpt: Some("Bash · rm -rf build".into()), ..left }));
+    }
+
+    #[test]
+    fn failed_run_notices_surface_recent_non_dropped_failures_and_clear_on_recovery() {
+        let now = 10 * crate::util::DAY_MS;
+        let sched = Schedule { id: "s-1".into(), name: "Morning follow-up".into(), ..Schedule::default() };
+        let bot = Schedule { id: "b-1".into(), name: "Ops".into(), bot: Some("ops".into()), ..Schedule::default() };
+        let archived_bot = Schedule { id: "b-2".into(), name: "Old".into(), bot: Some("old".into()), bot_archived: true, ..Schedule::default() };
+        let file = File { schedules: vec![sched, bot, archived_bot], ..File::default() };
+        let fail = |at: i64, dropped: bool, said: &str| RunRecord { at, outcome: Outcome::Failed, said: said.into(), dropped, ..RunRecord::default() };
+        let track = |runs: Vec<RunRecord>| Track { runs, ..Track::default() };
+
+        let runs = Runs {
+            of: [
+                ("s-1".into(), track(vec![fail(now - 1_000, false, "Its account is turned off.")])),
+                ("b-1".into(), track(vec![fail(now - 1_000, false, "Couldn't resume.")])),
+                ("b-2".into(), track(vec![fail(now - 1_000, false, "Ignored.")])),
+            ]
+            .into(),
+            ..Runs::default()
+        };
+        let told = failed_run_notices(&file, &runs, now);
+        assert_eq!(told.iter().map(|n| (n.key.as_str(), n.title.as_str())).collect::<Vec<_>>(), vec![("failed:s-1", "A schedule's run failed"), ("failed:b-1", "A bot's run failed")]);
+        assert_eq!(told[0].text, "The schedule “Morning follow-up”: Its account is turned off.");
+
+        // Dropped runs stay under `dropped_notices`, and older or recovered runs clear.
+        let cleared = Runs {
+            of: [
+                ("s-1".into(), track(vec![fail(now - 1_000, true, "Busy for a day.")])),
+                ("b-1".into(), track(vec![fail(now - 1_000, false, "Err"), RunRecord { at: now - 10, outcome: Outcome::Sent, ..RunRecord::default() }])),
+            ]
+            .into(),
+            ..Runs::default()
+        };
+        assert!(failed_run_notices(&file, &cleared, now).is_empty());
+        let old = Runs { of: [("s-1".into(), track(vec![fail(now - 3 * crate::util::DAY_MS, false, "Old")]))].into(), ..Runs::default() };
+        assert!(failed_run_notices(&file, &old, now).is_empty());
+    }
+
+    #[test]
+    fn does_words_with_follows_resolved_target_and_archived_lookup() {
+        let s = Schedule { run: Run { to: To::Session, session: "claude:work:orig".into(), folder: "/r/web".into(), ..Run::default() }, ..Schedule::default() };
+        let copy = crate::fixtures::session("codex:codex:copy");
+        let board = Board { lanes: vec![crate::fixtures::lane("/r/web", vec![crate::model::Session { title: "Moved task".into(), ..copy }])], ..Board::default() };
+        assert_eq!(does_words_with(&s, Some("codex:codex:copy"), &board, |_| None), "Sends to “Moved task”");
+        assert_eq!(does_words_with(&s, None, &Board::default(), |k| (k == "claude:work:orig").then(|| ("Done task".into(), true))), "Sends to “Done task” (archived)");
+        assert!(does_words_with(&s, None, &Board::default(), |_| None).contains("session that's gone"));
     }
 }

@@ -9,7 +9,7 @@ import type { DeleteHelpers } from './api';
 import { DELETES, HARNESS_APP, HARNESS_WORD } from './harness';
 import { standsWords, unfinished } from './lanes';
 import { keptByOrchestrator } from './orchestrators';
-import type { Lane, Session } from './types';
+import type { Lane, ScheduleItem, Session } from './types';
 
 let asked: Session | null = null;
 const listeners = new Set<() => void>();
@@ -153,6 +153,32 @@ export function helperDeleteSummary(h: Session, now: number, deletable: boolean,
     return deletable ? `archived · ${h.account}` : `archived · ${h.account} · stays archived (${holder} can’t delete)`;
   }
   return deletable ? `finished · ${h.account}` : `finished · ${h.account} · archived only (${holder} can’t delete)`;
+}
+
+/** Schedules that still point at `key` (active or paused, not finished), using the resolved
+ *  `thread` when a schedule followed a move or copy, else `run.session`. */
+export function schedulesTargeting(schedules: readonly ScheduleItem[] | undefined, key: string): ScheduleItem[] {
+  return (schedules ?? []).filter((s) => s.run.to === 'session' && s.finished == null && (s.thread ?? s.run.session) === key);
+}
+
+/** Warning shown in the Delete dialog when schedules still send to the session being deleted,
+ *  or null when none do. */
+export function scheduleDeleteWarning(schedules: readonly ScheduleItem[]): string | null {
+  if (schedules.length === 0) return null;
+  if (schedules.length === 1) {
+    const [only] = schedules;
+    return only.paused
+      ? `The paused schedule “${only.name}” points at this session. If resumed, its next run will start a fresh session without this conversation.`
+      : `The schedule “${only.name}” sends to this session. Its next run will start a fresh session without this conversation.`;
+  }
+  const names =
+    schedules.length === 2
+      ? `“${schedules[0].name}” and “${schedules[1].name}”`
+      : `“${schedules[0].name}”, “${schedules[1].name}”, and ${schedules.length - 2} more`;
+  const allPaused = schedules.every((s) => s.paused);
+  return allPaused
+    ? `These paused schedules still point at this session: ${names}. If resumed, their next runs will start fresh sessions without this conversation.`
+    : `These schedules still send to this session: ${names}. Their next runs will start fresh sessions without this conversation.`;
 }
 
 /** Explains what happens to deletable helpers you unchecked in the Delete dialog, or null when

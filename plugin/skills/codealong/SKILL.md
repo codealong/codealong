@@ -641,8 +641,13 @@ Mark as done or `session done`, the next run starts a new one); `--to me` sends 
 housekeeping scripts that don't need an agent; output and errors are logged in `schedule show`).
 A follow-up on your own work ("check back tomorrow", "once the deploy is out, do this") is
 `--to me`: the run comes back to this session, which knows the work, so a line or two of prompt
-will do (a session that's gone by then has a new one take its place, told where its conversation
-is). Add `--once`, so it stops once it has run rather than staying in the list (`schedule run`
+will do. If the session is closed, marked Done or Archived, the run unarchives and resumes it out
+of sight so it comes back to Your turn (and unfinished `--to` targets stay loaded past the 14-day
+window); if it moved to another account, the run follows the copy. If the session is truly gone
+(deleted, aged out — Claude Code deletes transcripts after 30 days by default unless its own
+retention is raised — or locked in its app's archive), a new session starts in its place (in the
+schedule's worktree, falling back to a surviving checkout or a chat if the worktree was removed),
+told where its conversation is if kept. Add `--once`, so it stops once it has run rather than staying in the list (`schedule run`
 doesn't use it up), and wait on what it's for rather than a time where you can: `--watch` on the
 deploy, or `--at "daily 9:00" --only-if <check>` for the first day the check holds.
 `--watch "<command>" --every 5m` runs when a command prints a line it hasn't before (a deploy's id;

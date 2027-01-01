@@ -699,7 +699,7 @@ mod tests {
         session.title = "Original".into();
 
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: 1_795_400_000_000, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: 1_795_400_000_000, ps: Default::default(), keep: None };
         let accounts = std::slice::from_ref(&account);
         let mut reader = Antigravity.reader(std::sync::Arc::new(|| {}));
         reader.scan(accounts, &look);

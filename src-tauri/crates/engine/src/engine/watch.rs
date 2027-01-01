@@ -517,7 +517,7 @@ impl Engine {
                 continue;
             }
             if p == crate::schedules::path() || p == crate::schedules::runs_path() || p == crate::bots::path() {
-                self.load_schedules();
+                self.reload_schedules();
                 self.mark_dirty("schedules file");
                 continue;
             }
@@ -581,7 +581,7 @@ impl Engine {
         // (pulse.rs `written`): here what the readers skip, as subagents' records, and in `take`
         // what they found.
         crate::pulse::written(owned.values().flatten().cloned(), now_ms());
-        let look = Self::look(&self.seen, &self.processes);
+        let look = Self::look(&self.seen, &self.processes, &self.scheduled_targets);
         let mut all = harness::Applied::default();
         let mut asked = Vec::new();
         for ((i, j), paths) in owned {

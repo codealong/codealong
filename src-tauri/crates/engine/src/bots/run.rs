@@ -42,17 +42,18 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
     // Started afresh, a bot goes on in a new session, not in the one it has moved to another account:
     // a move that waits, on you or to be made, is let go. While it's being made, the start is asked
     // for again, and taken once it's over (runner.rs `moving_off`).
-    if cause.fresh && !runner::target(board, s, Some(track)).is_none_or(|key| crate::agentmove::start_instead(engine, &key)) {
+    if cause.fresh && !runner::target(board, &engine.archived(), s, Some(track)).is_none_or(|key| crate::agentmove::start_instead(engine, &key)) {
         let again = Fired { id: schedules::fired_id(), schedule: s.id.clone(), at: now, title: cause.why.clone(), text: messages.join("\n\n"), by_hand: cause.by_hand, fresh: true, codealong: cause.codealong, ..Fired::default() };
         if let Err(e) = schedules::change_runs_in(support, |r| r.fired.push(again)) {
             return Some(Done { record: Some(runner::record(&cause, Outcome::Failed, format!("Its session was moving to another account, and starting it afresh after couldn't be noted: {e:#}"), None)), fired: cause.fired.clone(), ..Done::default() });
         }
         return Some(Done { fired: cause.fired.clone(), ..Done::default() });
     }
+    let archived = engine.archived();
     let moving = waits_for_a_move(board, s, track, asked);
     let crossing = super::cross::read_in(support, &s.id);
     let crossed = super::cross::waiting(&crossing);
-    if runner::starting(board, s, track) || moving || crossed.is_some() {
+    if runner::starting(board, &archived, s, track) || moving || crossed.is_some() {
         if messages.is_empty() {
             return Some(Done { fired: cause.fired.clone(), ..Done::default() });
         }
@@ -85,10 +86,10 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
     let sent = words_for(s, track, &all, support);
     // Started afresh, or on the account you said it may start on across a boundary (cross.rs); a
     // bot on one account goes on where its session was moved while its own is out (switch.rs).
-    let on = super::switch::moved_on(board, cfg, s, &engine.archived(), now);
+    let on = super::switch::moved_on(board, cfg, s, &archived, now);
     let step = match cause.fresh || super::cross::decided(&crossing).is_some() {
         true => runner::start_step(board, cfg, &super::cross::pinned(&on, &crossing), "", &[], now, &crate::util::home()),
-        false => runner::step(board, cfg, &on, track, &sent, &[], now),
+        false => runner::step(board, &archived, cfg, &on, track, &sent, &[], now),
     };
     let step = match step {
         Step::Start { mut spec } => {
@@ -109,10 +110,10 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
         let q = waiting(track, &cause, merged, now);
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
     }
-    let before = runner::target(board, s, Some(track));
+    let before = runner::target(board, &archived, s, Some(track));
     let (ends, full) = ended(track, before.as_deref(), cause.fresh, before.as_deref().is_some_and(|k| runner::full(board, s, k)));
     let name = runner::run_name(s, &cause);
-    let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, name.as_deref(), None, None, support, None);
+    let (mut rec, to, queued) = runner::act(engine, board, &archived, cfg, s, track, step, &sent, &[], &cause, name.as_deref(), None, None, support, None);
     if rec.outcome == Outcome::Started {
         (rec.ends, rec.full) = (ends, full);
     }
@@ -147,13 +148,13 @@ fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: 
 /// Whether you're asked to move the bot's session to another account (bots/switch.rs), as `asked`
 /// says of a session: what's sent to it waits for your answer.
 pub(crate) fn waits_for_a_move(board: &Board, s: &Schedule, track: &Track, asked: impl Fn(&str) -> bool) -> bool {
-    runner::target(board, s, Some(track)).is_some_and(|key| asked(&key))
+    runner::target(board, &crate::archived::ArchivedIndex::default(), s, Some(track)).is_some_and(|key| asked(&key))
 }
 
 /// Whether what holds the bot's messages is its account being signed out, with no question up for
 /// you: it's about to move itself, or to ask (agentmove.rs `leave_signed_out`).
 fn signed_out_unasked(board: &Board, s: &Schedule, track: &Track) -> bool {
-    runner::target(board, s, Some(track)).is_some_and(|key| board.session(&key).is_some_and(|(_, x)| x.signed_out.is_some()) && crate::agentmove::pending_for(&key).is_none())
+    runner::target(board, &crate::archived::ArchivedIndex::default(), s, Some(track)).is_some_and(|key| board.session(&key).is_some_and(|(_, x)| x.signed_out.is_some()) && crate::agentmove::pending_for(&key).is_none())
 }
 
 /// Whether a move waits on you for session `key`, or its bot is making it as nobody answered or
@@ -222,9 +223,9 @@ fn waiting(track: &Track, cause: &Cause, messages: Vec<String>, now: i64) -> Que
 /// boundary group (cross.rs), for a day (runner.rs `takes_waiting` doesn't hand it over meanwhile).
 pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
-    let board = engine.board();
+    let (board, archived) = engine.snapshot();
     let now = now_ms();
-    if runner::starting(&board, s, track) || waits_for_a_move(&board, s, track, asked_to_move) {
+    if runner::starting(&board, &archived, s, track) || waits_for_a_move(&board, s, track, asked_to_move) {
         return back();
     }
     let support = crate::config::support_dir();
@@ -251,14 +252,14 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     let sent = words_for(s, track, &delivered_msgs, &support);
     // On the account you said it may start on across a boundary, a session of its own (cross.rs);
     // on one account, where its session was moved while its own is out (switch.rs).
-    let on = super::switch::moved_on(&board, cfg, s, &engine.archived(), now);
+    let on = super::switch::moved_on(&board, cfg, s, &archived, now);
     let step = match super::cross::decided(&crossing) {
         Some(_) => runner::start_step(&board, cfg, &super::cross::pinned(&on, &crossing), "", &[], now, &crate::util::home()),
-        None => runner::step(&board, cfg, &on, track, &sent, &[], now),
+        None => runner::step(&board, &archived, cfg, &on, track, &sent, &[], now),
     };
     // Into its turn when sent now, or dropped after a day, and you're told (schedules/mod.rs
     // `dropped_notices`), as what waits for a schedule's session is (runner.rs `after_waiting`).
-    let Some((step, dropped)) = runner::after_waiting(step, &board, s, track, &q, now) else { return back() };
+    let Some((step, dropped)) = runner::after_waiting(step, &board, &archived, s, track, &q, now) else { return back() };
     let step = match step {
         Step::Start { mut spec } => {
             spec.prompt = start_prompt(&board, cfg, s, track, &delivered_msgs, &support);
@@ -271,10 +272,10 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     if let Some(held) = super::cross::hold(&board, cfg, s, track, &crossing, &step, now, &support) {
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), delivered: true, ..Done::default() });
     }
-    let before = runner::target(&board, s, Some(track));
+    let before = runner::target(&board, &archived, s, Some(track));
     let (ends, full) = ended(track, before.as_deref(), false, before.as_deref().is_some_and(|k| runner::full(&board, s, k)));
     let name = runner::run_name(s, &cause);
-    let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, name.as_deref(), None, None, &support, None);
+    let (mut rec, went, _) = runner::act(engine, &board, &archived, cfg, s, track, step, &sent, &[], &cause, name.as_deref(), None, None, &support, None);
     if rec.outcome == Outcome::Started {
         (rec.ends, rec.full) = (ends, full);
     }

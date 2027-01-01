@@ -342,7 +342,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
             <small>Runs through your login shell with no agent session. Gets CODEALONG_SCHEDULE, CODEALONG_STATE_DIR, CODEALONG_SINCE and CODEALONG_FINDINGS (when triggered by a watch, event, check or fire).</small>
           </div>
         ) : run.to === 'session' ? (
-          <>
+          <div className="ca-field">
             <FieldPicker
               name="The session it sends to"
               prefix="To"
@@ -355,9 +355,10 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
               // schedule, and where its watch and Only if run.
               onPick={(session) => setRun({ session, folder: sessionFolder(board.lanes, session) })}
             />
+            <small>If it’s Done or Archived, the run wakes it and brings it back to Your turn; if it moved, it follows the copy. If it’s gone, a new session starts in its place, told where its conversation is.</small>
             {worktreeField}
             <BoxText aria-label="What it sends" lines={6} hint="What it sends each time" value={run.prompt} onChange={(e) => setRun({ prompt: e.target.value })} />
-          </>
+          </div>
         ) : (
           startsOwn(run.to) && <>
             <div className="ca-scheddlg-row">

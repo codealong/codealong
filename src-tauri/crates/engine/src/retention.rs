@@ -159,7 +159,7 @@ fn needed(board: &Board, archived: &ArchivedIndex, uses: &Uses, now: i64) -> Has
     keys.extend(uses.seen.pinned.iter().cloned());
     keys.extend(uses.seen.snoozed.iter().filter(|z| z.until > now).map(|z| z.key.clone()));
     keys.extend(board.bots.iter().flat_map(|b| b.session.iter().chain(&b.kept)).cloned());
-    keys.extend(schedules::runner::all_sent_to(board, &uses.schedules, &uses.runs, &uses.origins));
+    keys.extend(schedules::runner::all_sent_to(board, archived, &uses.schedules, &uses.runs, &uses.origins));
     keys
 }
 

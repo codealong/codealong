@@ -8,22 +8,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { archivedSessions, sessionDelete } from '../api';
 import { count } from '../format';
 import { errorText } from '../report';
-import { allHelpersOf, canDeleteSession, deleteHelpersChoice, deleteWords, helperDeleteSummary, stayedWithKeptParent, uncheckedHelpersNote } from '../sessionDelete';
-import type { Lane, Session } from '../types';
-import { Button, CheckBox, cx, Dialog, SessionGlyph } from './primitives';
+import { allHelpersOf, canDeleteSession, deleteHelpersChoice, deleteWords, helperDeleteSummary, scheduleDeleteWarning, schedulesTargeting, stayedWithKeptParent, uncheckedHelpersNote } from '../sessionDelete';
+import type { Lane, ScheduleItem, Session } from '../types';
+import { Button, CheckBox, cx, Dialog, Icon, SessionGlyph } from './primitives';
 
 const NO_LANES: readonly Lane[] = [];
 
 export interface DeleteSessionDialogProps {
   session: Session;
   lanes?: readonly Lane[];
+  schedules?: readonly ScheduleItem[];
   hasArchived?: boolean;
   now?: number;
   onClose: () => void;
   onDone: (said: string) => void;
 }
 
-export function DeleteSessionDialog({ session, lanes = NO_LANES, hasArchived = false, now, onClose, onDone }: DeleteSessionDialogProps) {
+export function DeleteSessionDialog({ session, lanes = NO_LANES, schedules, hasArchived = false, now, onClose, onDone }: DeleteSessionDialogProps) {
   const [openedAt] = useState(() => now ?? Date.now());
   const clock = now ?? openedAt;
   const [busy, setBusy] = useState(false);
@@ -65,6 +66,7 @@ export function DeleteSessionDialog({ session, lanes = NO_LANES, hasArchived = f
   const deletableKeys = useMemo(() => helpers.filter((h) => canDeleteSession(h)).map((h) => h.key), [helpers]);
   const chosen = useMemo(() => deleteHelpersChoice(helpers, kept), [helpers, kept]);
   const uncheckedNote = useMemo(() => uncheckedHelpersNote(helpers, kept, stayed), [helpers, kept, stayed]);
+  const scheduleWarning = useMemo(() => scheduleDeleteWarning(schedulesTargeting(schedules, session.key)), [schedules, session.key]);
   const allChecked = deletableKeys.length > 0 && deletableKeys.every((k) => !kept.has(k));
 
   const toggle = (key: string) =>
@@ -116,8 +118,14 @@ export function DeleteSessionDialog({ session, lanes = NO_LANES, hasArchived = f
         </>
       }
     >
-      {(helpers.length > 0 || archivedErr) && (
+      {(scheduleWarning || helpers.length > 0 || archivedErr) && (
         <div className="ca-dialog-body ca-sessiondelete-helpers">
+          {scheduleWarning && (
+            <div className="ca-schedproblem" role="alert">
+              <Icon name="alert" size={14} />
+              <span>{scheduleWarning}</span>
+            </div>
+          )}
           {helpers.length > 0 && (
             <>
               <div className="ca-sessiondelete-head">

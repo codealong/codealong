@@ -190,12 +190,16 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
                     ..Default::default()
                 }),
             );
-            let message = if archive {
-                "This session will be marked done once this turn finishes cleanly (closed, marked seen, and moved to Done). If there is follow-up work, an error, or something doesn't close cleanly, it stays in Your turn for its user to see."
+            let schedule_note = archive.then(|| crate::schedules::targeting_note(&board.schedules, key, &crate::schedules::rule::Local)).flatten();
+            let mut message = if archive {
+                "This session will be marked done once this turn finishes cleanly (closed, marked seen, and moved to Done). If there is follow-up work, an error, or something doesn't close cleanly, it stays in Your turn for its user to see.".to_string()
             } else {
-                "This session ends once this turn does: its terminal closes, and its last reply stays in Your turn for its user to read and mark done."
+                "This session ends once this turn does: its terminal closes, and its last reply stays in Your turn for its user to read and mark done.".to_string()
             };
-            to_value(api::Done { done: false, message: message.into(), noted: false })
+            if let Some(note) = &schedule_note {
+                message = format!("{message} {note}");
+            }
+            to_value(api::Done { done: false, message, noted: schedule_note.is_some() })
         }
         Whose::Started => {
             let mine = by.and_then(|k| board.session(k).or_else(|| archived_idx.get(k))).map(|(_, me)| me.title.clone()).unwrap_or_else(|| "A session".into());
@@ -261,6 +265,7 @@ pub(super) fn finish_with_cfg(engine: &Handle, cfg: &config::Config, c: &Call, k
         return Err(note.unwrap_or_else(|| "Its turn didn't stop.".into()));
     }
     let title = s.title.clone();
+    let schedule_note = (leave != Leave::Delete && !helpers.hands_over()).then(|| crate::schedules::targeting_note(&board.schedules, key, &crate::schedules::rule::Local)).flatten();
     engine.mark_seen(vec![key.to_string()]);
     let archived = engine.archive(key, true).map_err(words)?;
     let marked = leave.archived(engine, vec![key.to_string()], by.is_some());
@@ -304,9 +309,12 @@ pub(super) fn finish_with_cfg(engine: &Handle, cfg: &config::Config, c: &Call, k
     if let Some(words) = &deleted.words {
         message = format!("{message} {words}");
     }
+    if let Some(words) = &schedule_note {
+        message = format!("{message} {words}");
+    }
     // Helpers made yours are worth saying where the session leaving its list says the rest: a
     // window that couldn't ask what becomes of them says it.
-    let noted = note.is_some() || hint.is_some() || archived.kept.is_some() || worktree.is_some_and(|(_, noted)| noted) || helped.noted || deleted.stayed;
+    let noted = note.is_some() || hint.is_some() || archived.kept.is_some() || worktree.is_some_and(|(_, noted)| noted) || helped.noted || deleted.stayed || schedule_note.is_some();
     let mut answer = to_value(api::Done { done: true, message, noted })?;
     answer["at"] = shown_at(c, at);
     Ok(answer)
@@ -1463,5 +1471,59 @@ mod tests {
         let (_, archived) = engine.snapshot();
         assert!(archived.contains(&helper_key), "archived helper stays archived");
         assert!(res.message.contains("“Claimed helper” isn't deleted: Its turn didn't stop"), "{}", res.message);
+    }
+
+    #[test]
+    fn mark_done_and_archive_note_active_schedules_targeting_the_session() {
+        use crate::model::{Harness, Session, Status};
+        let s = Session {
+            id: "sched-target".into(),
+            key: Session::key_for(Harness::Claude, "claude", "sched-target"),
+            harness: Harness::Claude,
+            account: "claude".into(),
+            title: "Check deploy".into(),
+            status: Status::Idle,
+            live: false,
+            ..crate::fixtures::session("sched-target")
+        };
+        let mut cfg = config::Config::default();
+        cfg.accounts.push(config::AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: crate::fixtures::scratch("done-sched-note").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        });
+        let sched = crate::schedules::Item {
+            schedule: crate::schedules::Schedule {
+                id: "s-follow".into(),
+                name: "Deploy follow-up".into(),
+                run: crate::schedules::Run { to: crate::schedules::To::Session, session: s.key.clone(), ..Default::default() },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let board = crate::model::Board {
+            lanes: vec![crate::fixtures::lane("/Users/me/app", vec![s.clone()])],
+            schedules: vec![sched],
+            ..Default::default()
+        };
+        let engine = Handle::for_tests_extracted(board);
+        let params = Value::Null;
+        let call = Call { key: &s.key, params: &params, from: &From::Here };
+        let res: api::Done = serde_json::from_value(
+            finish_with_cfg(&engine, &cfg, &call, &s.key, Leave::Done, false, Helpers::Sort(Chosen::default()), None).unwrap(),
+        )
+        .unwrap();
+        assert!(res.done);
+        assert!(res.noted, "schedule note should mark the toast worth showing");
+        assert!(res.message.contains("The schedule “Deploy follow-up” still sends to this session and will wake it when it runs."), "{}", res.message);
     }
 }

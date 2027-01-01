@@ -16,9 +16,39 @@ impl Engine {
     /// What a reader goes by as it reads (`harness::Look`), with the processes last listed
     /// (`processes`), or none before the first scan has: never a `ps` of its own. Borrows only
     /// what you've seen, so the readers can be changed meanwhile.
-    pub(super) fn look<'a>(seen: &'a SeenState, processes: &Option<Arc<procs::Listed>>) -> harness::Look<'a> {
+    pub(super) fn look<'a>(seen: &'a SeenState, processes: &Option<Arc<procs::Listed>>, keep: &'a HashSet<String>) -> harness::Look<'a> {
         let now = now_ms();
-        harness::Look { seen, since: now - WINDOW_MS, now, ps: procs::Listing::of(processes.clone().unwrap_or_default()) }
+        harness::Look { seen, since: now - WINDOW_MS, now, ps: procs::Listing::of(processes.clone().unwrap_or_default()), keep: (!keep.is_empty()).then_some(keep) }
+    }
+
+    /// Refreshes the set of session keys kept past `WINDOW_MS` by unfinished `To::Session`
+    /// schedules. Returns true when a newly added target isn't loaded on the published board or
+    /// archive yet (so a runtime edit pointing at a >14-day session rescans once).
+    pub(super) fn refresh_scheduled_targets(&mut self) -> bool {
+        let next = crate::schedules::target::active_session_targets(
+            &self.schedules,
+            &self.schedule_runs,
+            &crate::origins::current(),
+            now_ms(),
+            &crate::schedules::rule::Local,
+        );
+        let added_unloaded = self.got_going
+            && next.iter().any(|k| !self.scheduled_targets.contains(k))
+            && self
+                .published
+                .read()
+                .map(|p| next.iter().any(|k| !self.scheduled_targets.contains(k) && p.board.session(k).is_none() && !p.archived.contains(k)))
+                .unwrap_or(false);
+        self.scheduled_targets = next;
+        added_unloaded
+    }
+
+    /// Reloads schedules/runs/bots and rescans sessions if an unfinished `To::Session` schedule
+    /// now points at a session key that isn't loaded yet.
+    pub(super) fn reload_schedules(&mut self) {
+        if self.load_schedules() {
+            self.scan_sessions();
+        }
     }
 
     /// Takes in what a read came to: the board is to be published again, and the lines sessions
@@ -46,7 +76,7 @@ impl Engine {
 
     /// Has each reader look at what the watcher never hears of (`Reader::glance`).
     pub(super) fn glance_readers(&mut self) {
-        let look = Self::look(&self.seen, &self.processes);
+        let look = Self::look(&self.seen, &self.processes, &self.scheduled_targets);
         let mut all = harness::Applied::default();
         let mut asked = Vec::new();
         for r in &mut self.readers {
@@ -101,7 +131,7 @@ impl Engine {
     /// one). Readers and accounts run concurrently, any panic is isolated, and results fold back
     /// into each reader in deterministic `accounts` order.
     pub(super) fn scan_sessions_with(&mut self, threads: usize) {
-        let mut look = Self::look(&self.seen, &self.processes);
+        let mut look = Self::look(&self.seen, &self.processes, &self.scheduled_targets);
         // At launch nothing has listed the processes yet: warm one listing in parallel with the
         // readers if any reader with accounts needs it, and keep that listing until the first
         // tick's.
@@ -230,7 +260,7 @@ impl Engine {
 
     /// Has each reader read something (`what`, for the log), and takes in what it came to.
     fn read_with_readers(&mut self, what: &str, mut read: impl FnMut(&mut Box<dyn harness::Reader>, &[AccountCfg], &harness::Look) -> harness::Applied) {
-        let look = Self::look(&self.seen, &self.processes);
+        let look = Self::look(&self.seen, &self.processes, &self.scheduled_targets);
         let mut all = harness::Applied::default();
         let mut asked = Vec::new();
         for r in &mut self.readers {
@@ -291,7 +321,7 @@ mod tests {
         let noted = Arc::new(Mutex::new(Vec::new()));
         engine.readers = vec![Box::new(Noting(noted.clone()))];
         // Before anything has listed them, a look has none, and lists none itself.
-        let look = Engine::look(&engine.seen, &engine.processes);
+        let look = Engine::look(&engine.seen, &engine.processes, &engine.scheduled_targets);
         assert_eq!((look.ps.at(), look.ps.all().len()), (Some(0), 0));
         engine.processes_inflight = true;
         engine.list_processes();
@@ -303,7 +333,7 @@ mod tests {
         engine.on_processes(Some(procs::Listed { at: 1_792_000_000_000, lines: vec![row(7, "codex")] }));
         engine.on_processes(Some(procs::Listed { at: 1_792_000_010_000, lines: vec![] }));
         assert_eq!(*noted.lock().unwrap(), [vec![7]], "the readers hear of the one that worked, as it lands");
-        let look = Engine::look(&engine.seen, &engine.processes);
+        let look = Engine::look(&engine.seen, &engine.processes, &engine.scheduled_targets);
         assert_eq!((look.ps.at(), look.ps.all()), (Some(listed.at), &listed.lines[..]));
     }
 

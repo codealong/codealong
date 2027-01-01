@@ -25,6 +25,7 @@
 //! and ran for. Before each look the scheduler takes in the others' copies and notes (`sync`).
 
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender as Tx};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -41,6 +42,10 @@ use crate::util::{now_ms, DAY_MS};
 
 use super::rule::{self, Zone};
 use super::shell::{command_cwd, run_command_at, shell_cwd, watch_look_in, CHECK_WAIT, COMMAND_WAIT, WORDLESS};
+pub use super::target::copy_takes_place;
+pub(crate) use super::target::{all_sent_to, find, in_place_of, target, target_in_index, ReplaceReason};
+#[cfg(test)]
+use super::target::{copy_takes_place_in, follow_copy, in_place, target_in};
 use super::*;
 
 /// How often the scheduler looks.
@@ -416,7 +421,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                 // took over from, now that it's here (`retire` does it for one whose key came with
                 // its start).
                 if hands_over(s) {
-                    if let Some(old) = runs.of.get(&s.id).and_then(|t| target(board, s, Some(t))).filter(|old| *old != key) {
+                    if let Some(old) = runs.of.get(&s.id).and_then(|t| target(board, cx.archived, s, Some(t))).filter(|old| *old != key) {
                         jobs.push(Job::Retire { id: s.id.clone(), key: old, successor: key.clone() });
                     }
                 }
@@ -507,7 +512,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         }
         // Shared with your other machines: whether this one can run it, and for one that runs on
         // one of them, the line it goes by, and whether the others' feeds are still to come.
-        let able_here = !s.runs_on.shared() || machines::able(s, board, cx.cfg, zone).is_ok();
+        let able_here = !s.runs_on.shared() || machines::able_in(s, board, cx.archived, cx.cfg, zone).is_ok();
         let line = matches!(s.runs_on, RunsOn::One { .. }).then(|| machines::line(s, &board.machines, able_here, now));
         let settling = now - cx.woke_at < machines::SETTLE_MS && machines::unheard(&board.machines, &s.id, cx.woke_at);
         // Its watch looks, and its events run, on the first in line alone.
@@ -789,103 +794,6 @@ pub(super) fn shown(board: &Board, p: &Pending, claimed: &HashSet<String>) -> Op
         .map(|s| s.key.clone())
 }
 
-/// The session a schedule's runs go to, as the board has it now: its thread or its session,
-/// followed to where it moved. A thread whose session (where it moved to) has been archived, by
-/// Mark as done or `session done`, is over as one that left the board is, and its next run
-/// starts a new one; a session the schedule was told to send to still gets its runs.
-pub(crate) fn target(board: &Board, s: &Schedule, track: Option<&Track>) -> Option<String> {
-    target_in(board, s, track, &crate::origins::current())
-}
-
-/// `target`, with the record of where sessions moved: a test's own.
-fn target_in(board: &Board, s: &Schedule, track: Option<&Track>, origins: &crate::origins::Store) -> Option<String> {
-    target_in_index(board, s, track, &origins.move_index())
-}
-
-/// `target`, reusing a prebuilt move index (`schedules::items`).
-pub(crate) fn target_in_index(board: &Board, s: &Schedule, track: Option<&Track>, moves: &crate::origins::MoveIndex<'_>) -> Option<String> {
-    let key = match s.run.to {
-        To::New | To::Command | To::Bot => return None,
-        To::Thread => track.and_then(|t| t.thread.clone())?,
-        // Once a resume has gone on with it as a copy (a Claude Code background job's), the copy.
-        To::Session => {
-            let session = s.run.session.trim();
-            track.filter(|t| t.follows.as_deref() == Some(session)).and_then(|t| t.thread.clone()).filter(|k| board.session(k).is_some()).unwrap_or_else(|| session.to_string())
-        }
-    };
-    let key = moves.moved_to(&key, |k| board.session(k).is_some()).unwrap_or(key);
-    // One of a bot's sessions that another has taken over from, sent to by name (a `--to me`
-    // follow-up made before it was a bot's): the bot's session now.
-    let key = match (s.run.to, board.session(&key).filter(|(_, x)| !x.archived)) {
-        (To::Session, None) => crate::bots::had(board, &key).and_then(|b| b.session.clone()).unwrap_or(key),
-        _ => key,
-    };
-    let (_, session) = board.session(&key)?;
-    (s.run.to != To::Thread || !session.archived).then_some(key)
-}
-
-/// Every session the schedules' runs go to, bots' among them, on the board or off it: the one a
-/// schedule names, the one its record has it keeping going, and where that moved to. Once it's off
-/// the board the next run starts a new one, told to read this one's conversation (`in_place`), so
-/// that stays (retention.rs).
-pub(crate) fn all_sent_to(board: &Board, file: &File, runs: &Runs, origins: &crate::origins::Store) -> HashSet<String> {
-    let moves = origins.move_index();
-    let mut keys = HashSet::new();
-    for s in &file.schedules {
-        let track = runs.of.get(&s.id);
-        keys.extend(Some(s.run.session.trim()).filter(|k| s.run.to == To::Session && !k.is_empty()).map(String::from));
-        keys.extend(track.and_then(|t| t.thread.clone()));
-        keys.extend(target_in_index(board, s, track, &moves));
-    }
-    keys
-}
-
-/// The session `key` went on as `copy`, which takes its place (actions.rs `hand_over`): each
-/// schedule whose runs went to it, as its thread or as the session it sends to, goes to the copy
-/// from now on. Not left to `target`, which follows only a move to another account: a copy in the
-/// same account (a Claude Code background job's) can't be told from a fork you made there.
-pub fn copy_takes_place(board: &Board, key: &str, copy: &str) -> anyhow::Result<()> {
-    let origins = crate::origins::current();
-    // A record from before moves took their place here names the session it moved from.
-    copy_takes_place_in(&crate::config::support_dir(), key, copy, |k: &str| origins.moved_to(k, |m| board.session(m).is_some()))
-}
-
-/// `copy_takes_place` for the schedules and runs in `support`.
-fn copy_takes_place_in(support: &std::path::Path, key: &str, copy: &str, moved: impl Fn(&str) -> Option<String>) -> anyhow::Result<()> {
-    // The bots among them: a bot's session goes on as a copy as any kept session does.
-    let file = load_all_in(support)?;
-    crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |runs: &mut Runs| follow_copy(&file, runs, key, copy, moved))?;
-    Ok(())
-}
-
-/// `copy_takes_place` in `runs`, whether it changed anything, with `moved` saying where a session
-/// moved to (`origins::Store::moved_to`). A schedule with no record yet has sent nothing to `key`,
-/// and is left to arm as it would.
-fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl Fn(&str) -> Option<String>) -> bool {
-    let mut changed = false;
-    for s in &file.schedules {
-        let Some(t) = runs.of.get_mut(&s.id) else { continue };
-        let goes_to = match s.run.to {
-            To::New | To::Command | To::Bot => continue,
-            To::Thread => t.thread.clone(),
-            To::Session => {
-                let session = s.run.session.trim();
-                Some(t.thread.clone().filter(|_| t.follows.as_deref() == Some(session)).unwrap_or_else(|| session.to_string()))
-            }
-        };
-        let Some(goes_to) = goes_to else { continue };
-        if goes_to != key && moved(&goes_to).as_deref() != Some(key) {
-            continue;
-        }
-        t.thread = Some(copy.to_string());
-        if s.run.to == To::Session {
-            t.follows = Some(s.run.session.trim().to_string());
-        }
-        changed = true;
-    }
-    changed
-}
-
 /// Whether what waits for a schedule's session goes now: once that session can take it, or after a
 /// day (to be dropped then), but not while a session taking over is starting, nor while you're asked
 /// to move a bot's session to another account: either would only hand it back (`deliver_queued`,
@@ -894,18 +802,20 @@ fn takes_waiting(board: &Board, cx: &Cx, s: &Schedule, track: &Track, q: &Queued
     let moving = s.bot.is_some() && crate::bots::run::waits_for_a_move(board, s, track, cx.moving);
     // Asked whether a bot's next session may cross a boundary, it's taken only to be dropped.
     let crossing = s.bot.is_some() && (cx.crossing)(&s.id);
-    !starting(board, s, track) && !moving && ((!crossing && (sends_now(board, s, track, q) || can_take(board, cx.cfg, s, track, q))) || now - q.at > DAY_MS)
+    !starting(board, cx.archived, s, track)
+        && !moving
+        && ((!crossing && (sends_now(board, cx.archived, s, track, q) || can_take(board, cx.archived, cx.cfg, s, track, q))) || now - q.at > DAY_MS)
 }
 
 /// What a run that waited for its session does, given the step the session would have it take: it
 /// goes into the turn, sent now from under its box (`sends_now`); it waits on (none); it's dropped
 /// after a day, its step a failure saying so (and `true`, `RunRecord::dropped`); or it takes the
 /// step. Both what waited for a schedule and what waited for a bot go by it (bots/run.rs `deliver`).
-pub(crate) fn after_waiting(step: Step, board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i64) -> Option<(Step, bool)> {
+pub(crate) fn after_waiting(step: Step, board: &Board, archived: &ArchivedIndex, s: &Schedule, track: &Track, q: &Queued, now: i64) -> Option<(Step, bool)> {
     match step {
-        Step::Wait { key, .. } if sends_now(board, s, track, q) => Some((Step::SendNow { key }, false)),
+        Step::Wait { key, .. } if sends_now(board, archived, s, track, q) => Some((Step::SendNow { key }, false)),
         Step::Wait { .. } if now - q.at <= DAY_MS => None,
-        Step::Wait { key, .. } => Some((Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", title_of(board, &key)) }, true)),
+        Step::Wait { key, .. } => Some((Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", title_of_in(board, archived, &key)) }, true)),
         other => Some((other, false)),
     }
 }
@@ -913,19 +823,19 @@ pub(crate) fn after_waiting(step: Step, board: &Board, s: &Schedule, track: &Tra
 /// Whether what waits was sent now from under its session's box (`Queued::now`) and can go into
 /// the session's turn: not while it waits on you at a prompt, which what's sent would answer and
 /// so is never typed into (send.rs `ensure_not_waiting`); it waits for that as any run does.
-pub(crate) fn sends_now(board: &Board, s: &Schedule, track: &Track, q: &Queued) -> bool {
-    q.now && target(board, s, Some(track)).and_then(|k| board.session(&k).map(|(_, x)| !x.waits_at_a_prompt())).unwrap_or(true)
+pub(crate) fn sends_now(board: &Board, archived: &ArchivedIndex, s: &Schedule, track: &Track, q: &Queued) -> bool {
+    q.now && target(board, archived, s, Some(track)).and_then(|k| find(board, archived, &k).map(|(_, x)| !x.waits_at_a_prompt())).unwrap_or(true)
 }
 
 /// Whether a waiting run can go to its session: it's there and doesn't hold it back (at work, or
-/// waiting on you for something its harness holds, `holds_runs`), or it's gone, as a thread's is
+/// waiting on you for something its harness holds, `holds_runs_in`), or it's gone, as a thread's is
 /// once archived (a thread then starts a new one). Past a message held for your OK, by how what
 /// waited starts as it's sent, as `step` goes by it: a schedule's with its prompt (`prompt_of`), a
 /// bot's with what was sent to it.
-fn can_take(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, q: &Queued) -> bool {
+fn can_take(board: &Board, archived: &ArchivedIndex, cfg: &crate::config::Config, s: &Schedule, track: &Track, q: &Queued) -> bool {
     let text = if s.bot.is_some() { crate::bots::prompt::send(&q.messages) } else { s.run.prompt.trim().to_string() };
-    match target(board, s, Some(track)) {
-        Some(key) => !holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x, &text)),
+    match target(board, archived, s, Some(track)) {
+        Some(key) => !holds_runs_in(board, archived, &key, |x| takes_past_a_held_message(cfg, x, &text)),
         None => true,
     }
 }
@@ -1412,16 +1322,17 @@ pub enum Step {
 
 /// What a run of `s` would do on this board, with `prompt`: start a session, or send to the one
 /// it goes to, as that session stands.
-pub fn step(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, todos: &[&crate::todos::Todo], now: i64) -> Step {
-    step_in(board, cfg, s, track, prompt, todos, now, &crate::util::home())
+#[allow(clippy::too_many_arguments)]
+pub fn step(board: &Board, archived: &ArchivedIndex, cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, todos: &[&crate::todos::Todo], now: i64) -> Step {
+    step_in(board, archived, cfg, s, track, prompt, todos, now, &crate::util::home())
 }
 
 /// `step`, with the home folder its accounts' places are looked up in: a test's own.
 #[allow(clippy::too_many_arguments)]
-fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, todos: &[&crate::todos::Todo], now: i64, home: &std::path::Path) -> Step {
+fn step_in(board: &Board, archived: &ArchivedIndex, cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, todos: &[&crate::todos::Todo], now: i64, home: &std::path::Path) -> Step {
     let key = match s.run.to {
         To::New => None,
-        To::Thread => match target(board, s, Some(track)) {
+        To::Thread => match target(board, archived, s, Some(track)) {
             // A session kept going (a bot's, a thread's) that has gone on long enough is taken
             // over from once its turn has ended: while it's at work or waiting on you, the run
             // waits for it, so nothing it asked you is put away unanswered and no turn is cut
@@ -1434,9 +1345,9 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
             k => k.filter(|k| !stale(s, track, now) && !full(board, s, k)),
         },
         To::Bot => return Step::Bot { bot: s.run.bot.clone() },
-        To::Session => match target(board, s, Some(track)) {
+        To::Session => match target(board, archived, s, Some(track)) {
             Some(k) => Some(k),
-            None => return in_place_of(board, cfg, s, track, prompt, todos, now, home),
+            None => return in_place_of(board, cfg, s, track, prompt, todos, now, home, ReplaceReason::Gone),
         },
         To::Command => match command_cwd(s, board, home) {
             Ok(cwd) => return Step::Command { command: s.run.command.trim().to_string(), cwd: cwd.to_string_lossy().into_owned() },
@@ -1444,8 +1355,8 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
         },
     };
     let Some(key) = key else { return start_step(board, cfg, s, prompt, todos, now, home) };
-    let Some((_, session)) = board.session(&key) else { return Step::Fail { why: "Its session is gone.".into() } };
-    if holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x, prompt)) {
+    let Some((_, session)) = find(board, archived, &key) else { return Step::Fail { why: "Its session is gone.".into() } };
+    if holds_runs_in(board, archived, &key, |x| takes_past_a_held_message(cfg, x, prompt)) {
         return Step::Wait { needs_you: session.status == crate::model::Status::Needs, key };
     }
     if session.live {
@@ -1457,40 +1368,8 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     let places = crate::start::resume_places(account, home);
     match s.run.place.filter(|p| places.contains(p)).or_else(|| crate::start::resume_out_of_sight(account, home)) {
         Some(place) => Step::Resume { key, place },
-        None => Step::Fail { why: format!("{} isn't running, and {} can't go on with it out of sight.", title_of(board, &key), account.name) },
+        None => Step::Fail { why: format!("{} isn't running, and {} can't go on with it out of sight.", title_of_in(board, archived, &key), account.name) },
     }
-}
-
-/// A run for a session that's no longer on the board: a new session in its place, in the
-/// schedule's folder (the session's worktree, as the schedule was made) on the account the session
-/// was on, while that's yours and not turned off (else as a new schedule's would), told whose place
-/// it takes and where that session's conversation is, if its harness still keeps it. Its later
-/// runs go to the new one (`Track::follows`).
-#[allow(clippy::too_many_arguments)]
-fn in_place_of(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, todos: &[&crate::todos::Todo], now: i64, home: &std::path::Path) -> Step {
-    let (fresh, prompt) = in_place(cfg, s, track, prompt, |a, was| crate::harness::adapter(was.harness).records(a, was).into_iter().find(|p| p.is_file()));
-    start_step(board, cfg, &fresh, &prompt, todos, now, home)
-}
-
-/// `in_place_of`'s new session, as a schedule to start and its prompt, with `record` finding a
-/// session's conversation on an account.
-fn in_place(cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, record: impl Fn(&crate::config::AccountCfg, &crate::model::Session) -> Option<PathBuf>) -> (Schedule, String) {
-    let session = s.run.session.trim();
-    // The copy it went on as, where it did: the latest it sent to.
-    let gone = track.thread.clone().filter(|_| track.follows.as_deref() == Some(session)).unwrap_or_else(|| session.to_string());
-    let mut parts = gone.splitn(3, ':');
-    let (harness, account, id) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
-    let theirs = cfg.accounts.iter().find(|a| a.name == account && !a.disabled && a.harness == harness);
-    let kept = theirs.filter(|_| !id.is_empty()).and_then(|a| record(a, &crate::model::Session::new(crate::model::Harness::from_config(harness), account, id)));
-    let said = match kept {
-        Some(path) => format!("This schedule sends to the session {gone}, which is gone, so it started you in its place and sends its later runs to you. That session's conversation is in {}: read what you need of it first.", path.display()),
-        None => format!("This schedule sends to the session {gone}, which is gone, its conversation with it, so it started you in its place and sends its later runs to you."),
-    };
-    let mut fresh = s.clone();
-    if let Some(a) = theirs {
-        fresh.run.account = a.name.clone();
-    }
-    (fresh, format!("{}\n\n{said}", prompt.trim_end()))
 }
 
 /// A new session's start for a run: in its folder (a chat of its own without one), on its
@@ -1571,72 +1450,132 @@ fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> 
     crate::acp::QueueAuthor::from_sender(&if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) })
 }
 
+/// Result of unarchiving an archived target session before sending or resuming it (`bring_back`).
+enum Woke {
+    /// Ready to send/resume; `Some(board)` holds the freshly published post-unarchive board when
+    /// the session was unarchived, `None` when it was already unarchived.
+    Ready(Option<Arc<Board>>),
+    /// Codealong unarchived it and republished, yet its harness's own archive (e.g. Claude app)
+    /// still holds it archived so it cannot be woken directly.
+    LockedInArchive,
+}
+
+/// Takes an archived session out of the archive before sending or resuming it so its harness
+/// allows resuming (Codex resumes no archived thread) and the session leaves Done/Archived for
+/// Your turn.
+fn bring_back(engine: &Handle, key: &str) -> std::result::Result<Woke, String> {
+    if !engine.find_session(key).is_some_and(|(_, x)| x.archived) {
+        return Ok(Woke::Ready(None));
+    }
+    let shown = engine
+        .archive(key, false)
+        .map_err(|e| format!("It couldn't be taken out of the archive to receive this run: {}", crate::util::words(e)))?;
+    crate::dismissed::undone(key);
+    let fresh = engine.board();
+    if shown.at.is_some() && fresh.session(key).is_none() && engine.archived().contains(key) {
+        return Ok(Woke::LockedInArchive);
+    }
+    Ok(Woke::Ready(Some(fresh)))
+}
+
+/// Launches `Step::Start`, returning the run record and launched key. Shared by normal starts and
+/// the `LockedInArchive` replacement fallback.
+#[allow(clippy::too_many_arguments)]
+fn start_run(engine: &Handle, board: &Board, s: &Schedule, track: &Track, spec: StartSpec, cause: &Cause, name: Option<&str>, support: &std::path::Path, now: i64) -> (RunRecord, Option<String>, Option<Queued>) {
+    let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
+    // A bot's session has its own tools (cli/mcp.rs), numbered as it will be once it shows.
+    let tools = s.bot.as_ref().map(|_| crate::bots::tools::starting(support, board, &s.id, super::next_n(track)));
+    let name = name.and_then(|n| crate::harness::session_name(n).ok());
+    match crate::start::start_here_named(engine, &clean, start_author(s, cause), tools.as_ref(), name.as_deref()).map_err(crate::util::words) {
+        Ok(crate::start::Launched { started, named, .. }) => {
+            let said = format!("On {}{}", spec.account, spec.model.as_deref().map(|m| format!(", {m}")).unwrap_or_default());
+            if let (Some(key), true) = (&started.key, s.quiet) {
+                engine.quiet(vec![key.clone()], true);
+            }
+            let pending = started.key.is_none().then(|| Pending { lane: spec.lane_id.clone(), account: spec.account.clone(), at: now });
+            // One that doesn't go by its name from its start is named once it's had a prompt.
+            let name = name.filter(|_| !named);
+            (RunRecord { pending, name, ..record(cause, Outcome::Started, said, started.key.clone()) }, started.key, None)
+        }
+        Err(e) => (record(cause, Outcome::Failed, e, None), None, None),
+    }
+}
+
+/// Starts a replacement session when a `To::Session` target stayed locked in its app's archive
+/// after `bring_back`, or fails cleanly for non-`To::Session` schedules.
+#[allow(clippy::too_many_arguments)]
+fn fallback_locked(engine: &Handle, board: &Board, archived: &ArchivedIndex, cfg: &crate::config::Config, s: &Schedule, track: &Track, key: &str, prompt: &str, todos: &[&crate::todos::Todo], cause: &Cause, name: Option<&str>, support: &std::path::Path, now: i64) -> (RunRecord, Option<String>, Option<Queued>) {
+    if s.run.to != To::Session {
+        return (record(cause, Outcome::Failed, format!("{} is archived in its app and couldn't be reopened.", title_of_in(board, archived, key)), Some(key.to_string())), Some(key.to_string()), None);
+    }
+    match in_place_of(board, cfg, s, track, prompt, todos, now, &crate::util::home(), ReplaceReason::LockedInArchive) {
+        Step::Start { spec } => start_run(engine, board, s, track, spec, cause, name, support, now),
+        Step::Fail { why } => (record(cause, Outcome::Failed, why, Some(key.to_string())), None, None),
+        _ => (record(cause, Outcome::Failed, "Its session is archived in its app and couldn't be reopened.", Some(key.to_string())), None, None),
+    }
+}
+
 /// Does a step: what it came to, and the session it went to (a copy, where its harness copied
 /// the session to go on with it), and the run left waiting. A session it starts goes by `name`
 /// (`run_name`) from its start where its harness takes one there, and is named once it's had a
 /// prompt where it doesn't (its record's `name`, `plan_in`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, name: Option<&str>, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
+pub(crate) fn act(engine: &Handle, board: &Board, archived: &ArchivedIndex, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, todos: &[&crate::todos::Todo], cause: &Cause, name: Option<&str>, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
     let now = now_ms();
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
-        Step::Start { spec } => {
-            let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
-            // A bot's session has its own tools (cli/mcp.rs), numbered as it will be once it shows.
-            let tools = s.bot.as_ref().map(|_| crate::bots::tools::starting(support, board, &s.id, super::next_n(track)));
-            let name = name.and_then(|n| crate::harness::session_name(n).ok());
-            match crate::start::start_here_named(engine, &clean, start_author(s, cause), tools.as_ref(), name.as_deref()).map_err(crate::util::words) {
-                Ok(crate::start::Launched { started, named, .. }) => {
-                    let said = format!("On {}{}", spec.account, spec.model.as_deref().map(|m| format!(", {m}")).unwrap_or_default());
-                    if let (Some(key), true) = (&started.key, s.quiet) {
-                        engine.quiet(vec![key.clone()], true);
-                    }
-                    let pending = started.key.is_none().then(|| Pending { lane: spec.lane_id.clone(), account: spec.account.clone(), at: now });
-                    // One that doesn't go by its name from its start is named once it's had a prompt.
-                    let name = name.filter(|_| !named);
-                    (RunRecord { pending, name, ..record(cause, Outcome::Started, said, started.key.clone()) }, started.key, None)
-                }
-                Err(e) => (record(cause, Outcome::Failed, e, None), None, None),
-            }
-        }
+        Step::Start { spec } => start_run(engine, board, s, track, spec, cause, name, support, now),
         Step::Wait { key, needs_you } => {
             let mut q = track.queued.clone().unwrap_or(Queued { at: now, ..Queued::default() });
             q.why.push(cause.said.clone());
             q.files.extend(file_ref.map(str::to_string));
             q.todos.extend(cause.found.iter().filter_map(|f| f.todo.clone()));
-            let said = format!("{} is {}: it gets this once its turn ends.", title_of(board, &key), if needs_you { "waiting on you" } else { "at work" });
+            let said = format!("{} is {}: it gets this once its turn ends.", title_of_in(board, archived, &key), if needs_you { "waiting on you" } else { "at work" });
             (record(cause, Outcome::Queued, said, Some(key.clone())), Some(key), Some(q))
         }
         Step::Bot { bot } => crate::bots::run::post_from(board, s, &bot, prompt, cause, support),
-        Step::SendNow { key } => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }, true) {
-            Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
-            Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
-        },
-        Step::Send { key } => match crate::send::send_run(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }) {
-            Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
-            Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
-        },
-        Step::Resume { key, place } => {
-            let sender = if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) };
-            let text = if sender == Sender::Codealong { crate::send::by_codealong(prompt) } else { prompt.to_string() };
-            match crate::start::resume(board, cfg, &key, &ResumeIn { place, model: None, effort: None }, &text, &sender) {
-                Ok(r) => {
-                    let went = r.key.clone().unwrap_or_else(|| key.clone());
-                    // Gone on as a copy (a Claude Code background job's), which takes its place as
-                    // it does for a resume from a window (actions.rs `resume`): left out, the
-                    // session it copied stayed on the board stopped at its last reply, waiting on
-                    // you as if it were the schedule's.
-                    if went != key {
-                        if s.quiet {
-                            engine.quiet(vec![went.clone()], true);
-                        }
-                        crate::actions::hand_over(engine, &key, &went);
-                    }
-                    (record(cause, Outcome::Resumed, r.sent.message, Some(went.clone())), Some(went), None)
-                }
+        Step::SendNow { key } => match bring_back(engine, &key) {
+            Err(why) => (record(cause, Outcome::Failed, why, Some(key.clone())), Some(key), None),
+            Ok(Woke::LockedInArchive) => fallback_locked(engine, board, archived, cfg, s, track, &key, prompt, todos, cause, name, support, now),
+            Ok(Woke::Ready(_)) => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }, true) {
+                Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
                 Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
+            },
+        },
+        Step::Send { key } => match bring_back(engine, &key) {
+            Err(why) => (record(cause, Outcome::Failed, why, Some(key.clone())), Some(key), None),
+            Ok(Woke::LockedInArchive) => fallback_locked(engine, board, archived, cfg, s, track, &key, prompt, todos, cause, name, support, now),
+            Ok(Woke::Ready(_)) => match crate::send::send_run(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }) {
+                Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
+                Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
+            },
+        },
+        Step::Resume { key, place } => match bring_back(engine, &key) {
+            Err(why) => (record(cause, Outcome::Failed, why, Some(key.clone())), Some(key), None),
+            Ok(Woke::LockedInArchive) => fallback_locked(engine, board, archived, cfg, s, track, &key, prompt, todos, cause, name, support, now),
+            Ok(Woke::Ready(fresh)) => {
+                let resume_board = fresh.as_deref().unwrap_or(board);
+                let sender = if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) };
+                let text = if sender == Sender::Codealong { crate::send::by_codealong(prompt) } else { prompt.to_string() };
+                match crate::start::resume(resume_board, cfg, &key, &ResumeIn { place, model: None, effort: None }, &text, &sender) {
+                    Ok(r) => {
+                        let went = r.key.clone().unwrap_or_else(|| key.clone());
+                        // Gone on as a copy (a Claude Code background job's), which takes its place as
+                        // it does for a resume from a window (actions.rs `resume`): left out, the
+                        // session it copied stayed on the board stopped at its last reply, waiting on
+                        // you as if it were the schedule's.
+                        if went != key {
+                            if s.quiet {
+                                engine.quiet(vec![went.clone()], true);
+                            }
+                            crate::actions::hand_over(engine, &key, &went);
+                        }
+                        (record(cause, Outcome::Resumed, r.sent.message, Some(went.clone())), Some(went), None)
+                    }
+                    Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
+                }
             }
-        }
+        },
         Step::Command { command, cwd } => match run_command_at(support, s, &command, track.runs.last().map(|r| r.at), std::path::Path::new(&cwd), file_path, COMMAND_WAIT, shell_override) {
             Ok(out) => (record(cause, Outcome::Ran, crate::util::truncate(out.trim(), COMMAND_SAID), None), None, None),
             Err(why) => (record(cause, Outcome::Failed, why, None), None, None),
@@ -1664,7 +1603,7 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     let on = cause.on.as_ref().map(|on| spare::on(s, on));
     let s = on.as_ref().unwrap_or(s);
     let id = &s.id;
-    let board = engine.board();
+    let (board, archived) = engine.snapshot();
     let now = now_ms();
     if s.bot_archived {
         return skipped(&cause, "The bot is archived.");
@@ -1692,7 +1631,7 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     // One session kept going whose first start hasn't shown yet, or one started in place of a
     // session that's gone: another would be a second one. A bot keeps the session it had while one
     // that takes over is starting (`thread_after`), and waits for that one all the same.
-    if starting(&board, s, track) {
+    if starting(&board, &archived, s, track) {
         return skipped(&cause, "Its session is still starting.");
     }
     if s.run.to == To::New && s.overlap == Overlap::Skip {
@@ -1728,10 +1667,10 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     // Asked to start afresh, its thread takes a new session now whatever the one it has is doing.
     let step = match cause.fresh && s.run.to == To::Thread {
         true => start_step(&board, cfg, s, &prompt, &todos, now, &crate::util::home()),
-        false => step(&board, cfg, s, track, &prompt, &todos, now),
+        false => step(&board, &archived, cfg, s, track, &prompt, &todos, now),
     };
-    let before = target(&board, s, Some(track));
-    let (mut rec, to, queued) = act(engine, &board, cfg, s, track, step, &prompt, &cause, name.as_deref(), file_ref.as_deref(), file_path.as_deref(), support, shell_override);
+    let before = target(&board, &archived, s, Some(track));
+    let (mut rec, to, queued) = act(engine, &board, &archived, cfg, s, track, step, &prompt, &todos, &cause, name.as_deref(), file_ref.as_deref(), file_path.as_deref(), support, shell_override);
     retire(engine, s, before.as_deref(), &mut rec);
     Some(Done {
         thread: thread_after(s, &to),
@@ -1779,21 +1718,21 @@ fn awaiting_bot(board: &Board, archived: &ArchivedIndex, s: &Schedule, track: Op
         && t.thread_since.is_some_and(|since| now.saturating_sub(since) <= PENDING_MS)
         && !archived.contains(key)
         && board.session(key).is_none()
-        && target(board, s, Some(t)).is_none()
+        && target(board, archived, s, Some(t)).is_none()
 }
 
 /// Whether a bot is moving its session to another account now (agentmove.rs `leaving`), for the
 /// minute that takes: what's asked of the bot stays where it is until it's over, a start
 /// afresh among it, and then goes to the copy, or where it stayed.
 fn moving_off(board: &Board, cx: &Cx, s: &Schedule, track: Option<&Track>) -> bool {
-    s.bot.is_some() && target(board, s, track).is_some_and(|key| (cx.leaving)(&key))
+    s.bot.is_some() && target(board, cx.archived, s, track).is_some_and(|key| (cx.leaving)(&key))
 }
 
 /// Whether a schedule that keeps a session going has one starting that hasn't shown: its first,
 /// one in place of a session that's gone, or a bot's that takes over from the one it still has
 /// (`thread_after`). A run then would start another.
-pub(crate) fn starting(board: &Board, s: &Schedule, track: &Track) -> bool {
-    matches!(s.run.to, To::Thread | To::Session) && (hands_over(s) || target(board, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
+pub(crate) fn starting(board: &Board, archived: &ArchivedIndex, s: &Schedule, track: &Track) -> bool {
+    matches!(s.run.to, To::Thread | To::Session) && (hands_over(s) || target(board, archived, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
 }
 
 /// What a run does to the session a schedule keeps going: the one it went to, or for a bot whose
@@ -1900,13 +1839,18 @@ pub(crate) fn prompt_of(s: &Schedule, said: &[String], files: &[String], todos: 
 }
 
 pub(crate) fn title_of(board: &Board, key: &str) -> String {
-    board.session(key).map_or_else(|| key.to_string(), |(_, s)| format!("“{}”", s.title))
+    title_of_in(board, &ArchivedIndex::default(), key)
+}
+
+pub(crate) fn title_of_in(board: &Board, archived: &ArchivedIndex, key: &str) -> String {
+    find(board, archived, key).map_or_else(|| key.to_string(), |(_, s)| format!("“{}”", s.title))
 }
 
 /// Sends a schedule's waiting runs to its session, now that it can take them: one message for all
 /// of them, the todos they're for told and linked. A thread that's gone, or whose session was
-/// archived meanwhile, starts a new session with them. They were taken off the schedule as this was planned (`claim`): one that's busy again by
-/// now gets them back, to wait on.
+/// archived meanwhile, starts a new session with them; a `To::Session` target that was archived
+/// meanwhile is unarchived and woken. They were taken off the schedule as this was planned
+/// (`claim`): one that's busy again by now gets them back, to wait on.
 fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
     let (Ok(file), Ok(runs)) = (load_all(), load_runs()) else { return back() };
@@ -1920,21 +1864,21 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     if s.bot.is_some() {
         return crate::bots::run::deliver(engine, &cfg, &s, &track, q);
     }
-    let board = engine.board();
+    let (board, archived) = engine.snapshot();
     let now = now_ms();
     let cause = Cause { why: if q.why.len() == 1 { q.why[0].clone() } else { format!("{} runs that waited", q.why.len()) }, found: q.todos.iter().map(|t| Found { todo: Some(t.clone()), ..Found::default() }).collect(), ..Cause::default() };
     // What waited goes to the session that takes over, once it has shown.
-    if starting(&board, &s, &track) {
+    if starting(&board, &archived, &s, &track) {
         return back();
     }
     let todos = todos_for(&board, &cause);
     let prompt = prompt_of(&s, &q.why, &q.files, &todos, &board, &crate::config::support_dir(), now);
     // What waited goes now, or it's dropped after a day, and you're told (`dropped_notices`): a
     // session that held it that long isn't coming back for it.
-    let Some((step, dropped)) = after_waiting(step(&board, &cfg, &s, &track, &prompt, &todos, now), &board, &s, &track, &q, now) else { return back() };
+    let Some((step, dropped)) = after_waiting(step(&board, &archived, &cfg, &s, &track, &prompt, &todos, now), &board, &archived, &s, &track, &q, now) else { return back() };
     let name = run_name(&s, &cause);
-    let before = target(&board, &s, Some(&track));
-    let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, name.as_deref(), None, None, &crate::config::support_dir(), None);
+    let before = target(&board, &archived, &s, Some(&track));
+    let (mut rec, went, _) = act(engine, &board, &archived, &cfg, &s, &track, step, &prompt, &todos, &cause, name.as_deref(), None, None, &crate::config::support_dir(), None);
     retire(engine, &s, before.as_deref(), &mut rec);
     rec.dropped = dropped;
     Some(Done { record: Some(rec), thread: thread_after(&s, &went), follows: (s.run.to == To::Session).then(|| s.run.session.trim().to_string()), delivered: true, ..Done::default() })
@@ -1966,9 +1910,9 @@ fn run_once_in(engine: &Handle, id: &str, support: &std::path::Path, cfg: &crate
 /// What a run of a schedule would do now, without doing it: its prompt, and its step (`step`).
 /// For `--snapshot --schedule-plan`; what it was for isn't written out, so the prompt names no
 /// file.
-pub fn plan_now(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, now: i64) -> serde_json::Value {
+pub fn plan_now(board: &Board, archived: &ArchivedIndex, cfg: &crate::config::Config, s: &Schedule, track: &Track, now: i64) -> serde_json::Value {
     let prompt = if s.run.to == To::Command { String::new() } else { prompt_of(s, &["run by hand".to_string()], &[], &[], board, &crate::config::support_dir(), now) };
-    serde_json::json!({ "prompt": prompt, "plan": step(board, cfg, s, track, &prompt, &[], now) })
+    serde_json::json!({ "prompt": prompt, "plan": step(board, archived, cfg, s, track, &prompt, &[], now) })
 }
 
 /// What a schedule's watch, or its check before each run, prints now, and which of its lines
@@ -2052,11 +1996,12 @@ mod tests {
         let b = Board { lanes: vec![crate::model::Lane { sessions: vec![s], ..crate::model::Lane::new("/c", "Elsewhere", "") }], ..board() };
         let pending = RunRecord { pending: Some(Pending { lane: "/c".into(), account: "claude".into(), at: 1 }), outcome: Outcome::Started, ..RunRecord::default() };
         let track = Track { thread: Some("claude:claude:old".into()), runs: vec![pending], ..Track::default() };
-        assert!(starting(&b, &o, &track), "the old one still there, a day's replacement is starting");
-        assert!(!starting(&b, &o, &Track { runs: Vec::new(), ..track.clone() }));
+        let no_arch = ArchivedIndex::default();
+        assert!(starting(&b, &no_arch, &o, &track), "the old one still there, a day's replacement is starting");
+        assert!(!starting(&b, &no_arch, &o, &Track { runs: Vec::new(), ..track.clone() }));
         // Another kind keeps sending to its session while it's there.
         let plain = Schedule { run: Run { to: To::Thread, ..Run::default() }, ..Schedule::default() };
-        assert!(!starting(&b, &plain, &track));
+        assert!(!starting(&b, &no_arch, &plain, &track));
     }
 
     #[test]
@@ -2430,7 +2375,7 @@ mod tests {
             let runs = Runs { of: [("a".to_string(), queued.clone())].into(), ..Runs::default() };
             let jobs = plan_in(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &at, &HashSet::new(), &cx, now, &z).0;
             let delivered = jobs.iter().any(|j| matches!(j, Job::Deliver { .. }));
-            (delivered, step_in(&at, &cfg, &s, &queued, prompt, &[], now, std::path::Path::new(HOME)))
+            (delivered, step_in(&at, cx.archived, &cfg, &s, &queued, prompt, &[], now, std::path::Path::new(HOME)))
         };
         assert!(matches!(goes("Look at the open PRs"), (true, Step::Send { key }) if key == held.key));
         assert!(matches!(goes("! make test"), (false, Step::Wait { needs_you: true, .. })));
@@ -2446,14 +2391,15 @@ mod tests {
         let working = Board { lanes: vec![lane("/r", vec![Session { status: Status::Working, ..session("k") }])], ..board() };
         let wait = |needs_you| Step::Wait { key: "k".into(), needs_you };
         let q = Queued { at: now - 1000, ..Queued::default() };
-        assert!(after_waiting(wait(false), &working, &s, &track, &q, now).is_none(), "it waits on");
+        let no_arch = ArchivedIndex::default();
+        assert!(after_waiting(wait(false), &working, &no_arch, &s, &track, &q, now).is_none(), "it waits on");
         let sent_now = Queued { now: true, ..q.clone() };
-        assert!(matches!(after_waiting(wait(false), &working, &s, &track, &sent_now, now), Some((Step::SendNow { key }, false)) if key == "k"));
+        assert!(matches!(after_waiting(wait(false), &working, &no_arch, &s, &track, &sent_now, now), Some((Step::SendNow { key }, false)) if key == "k"));
         let at_prompt = Board { lanes: vec![lane("/r", vec![Session { status: Status::Needs, excerpt: Some("Bash · rm -rf build".into()), ..session("k") }])], ..board() };
-        assert!(after_waiting(wait(true), &at_prompt, &s, &track, &sent_now, now).is_none(), "never into a prompt that waits on you");
+        assert!(after_waiting(wait(true), &at_prompt, &no_arch, &s, &track, &sent_now, now).is_none(), "never into a prompt that waits on you");
         let day_old = Queued { at: now - DAY_MS - 1, ..q.clone() };
-        assert!(matches!(after_waiting(wait(false), &working, &s, &track, &day_old, now), Some((Step::Fail { .. }, true))));
-        assert!(matches!(after_waiting(Step::Send { key: "k".into() }, &working, &s, &track, &q, now), Some((Step::Send { .. }, false))));
+        assert!(matches!(after_waiting(wait(false), &working, &no_arch, &s, &track, &day_old, now), Some((Step::Fail { .. }, true))));
+        assert!(matches!(after_waiting(Step::Send { key: "k".into() }, &working, &no_arch, &s, &track, &q, now), Some((Step::Send { .. }, false))));
     }
 
     /// Taken while the session taking over is still starting, what waits would only be handed back
@@ -2586,11 +2532,12 @@ mod tests {
     fn a_session_it_sends_to_goes_on_as_its_copy() {
         let s = Schedule { run: Run { to: To::Session, session: "old".into(), prompt: "Look".into(), ..Run::default() }, ..schedule("a", When::Fired) };
         let b = Board { lanes: vec![lane("/r", vec![session("old"), session("copy")])], ..board() };
+        let no_arch = ArchivedIndex::default();
         let copied = Track { thread: Some("copy".into()), follows: Some("old".into()), ..armed(1) };
-        assert_eq!(target(&b, &s, Some(&copied)).as_deref(), Some("copy"));
+        assert_eq!(target(&b, &no_arch, &s, Some(&copied)).as_deref(), Some("copy"));
         // A copy of another session it once sent to isn't this one's.
         let other = Track { follows: Some("elsewhere".into()), ..copied };
-        assert_eq!(target(&b, &s, Some(&other)).as_deref(), Some("old"));
+        assert_eq!(target(&b, &no_arch, &s, Some(&other)).as_deref(), Some("old"));
     }
 
     /// The account `atlas`, in a home of the tests' own, which nothing looks into for what's
@@ -2650,7 +2597,8 @@ mod tests {
         let track = Track { thread: Some("k".into()), thread_since: Some(1), ..armed(1) };
         let now = 2 * DAY_MS;
         let on = |status: Status| Board { lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), ..session("k") }])], ..board() };
-        let step_on = |b: &Board| step_in(b, &atlas(), &s, &track, "Look", &[], now, std::path::Path::new(HOME));
+        let no_arch = ArchivedIndex::default();
+        let step_on = |b: &Board| step_in(b, &no_arch, &atlas(), &s, &track, "Look", &[], now, std::path::Path::new(HOME));
         // At work, or waiting on you: the run waits, so no turn is cut short and nothing asked is
         // put away unanswered.
         assert!(matches!(step_on(&on(Status::Working)), Step::Wait { key, needs_you: false } if key == "k"));
@@ -2659,7 +2607,7 @@ mod tests {
         assert!(matches!(step_on(&on(Status::Idle)), Step::Start { .. }));
         // Not a day on, it's sent to.
         let lately = Track { thread_since: Some(now - 1000), ..track.clone() };
-        assert!(matches!(step_in(&on(Status::Idle), &atlas(), &s, &lately, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+        assert!(matches!(step_in(&on(Status::Idle), &no_arch, &atlas(), &s, &lately, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
     }
 
     /// A bot's session whose context has grown past the cap is taken over from on the bot's next
@@ -2675,7 +2623,8 @@ mod tests {
             lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), context: used.map(|used| crate::model::ContextUse { used, window: Some(1_000_000) }), ..session("k") }])],
             ..board()
         };
-        let step_on = |s: &Schedule, b: &Board| step_in(b, &atlas(), s, &track, "Look", &[], now, std::path::Path::new(HOME));
+        let no_arch = ArchivedIndex::default();
+        let step_on = |s: &Schedule, b: &Board| step_in(b, &no_arch, &atlas(), s, &track, "Look", &[], now, std::path::Path::new(HOME));
         let over = Some(crate::bots::CONTEXT_CAP + 1);
         // Mid-turn, or waiting on you: what's sent waits for that turn, never cutting it short.
         assert!(matches!(step_on(&bot, &on(Status::Working, over)), Step::Wait { key, needs_you: false } if key == "k"));
@@ -2688,8 +2637,8 @@ mod tests {
         assert!(matches!(step_on(&bot, &left), Step::Send { key } if key == "k"), "{:?}", step_on(&bot, &left));
         // One of yours made a bot's hasn't written notes, so it's told what it is first, however full.
         let adopted = Track { adopted: true, ..track.clone() };
-        assert!(matches!(step_in(&on(Status::Idle, over), &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
-        assert!(matches!(step_in(&on(Status::Working, over), &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Wait { key, .. } if key == "k"));
+        assert!(matches!(step_in(&on(Status::Idle, over), &no_arch, &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+        assert!(matches!(step_in(&on(Status::Working, over), &no_arch, &atlas(), &bot, &adopted, "Look", &[], now, std::path::Path::new(HOME)), Step::Wait { key, .. } if key == "k"));
         // Its turn over, the next message starts a new session.
         assert!(matches!(step_on(&bot, &on(Status::Idle, over)), Step::Start { .. }), "{:?}", step_on(&bot, &on(Status::Idle, over)));
         // So it does while its bot asks you something (`bot ask`), which shows it as needing you
@@ -2733,16 +2682,18 @@ mod tests {
         let s = Schedule { run: Run { to: To::Thread, account: "atlas".into(), place: Some(Place::Terminal), prompt: "Look".into(), ..Run::default() }, ..schedule("a", When::Fired) };
         let track = Track { thread: Some("k".into()), thread_since: Some(1), ..armed(1) };
         let on = |s: Session| Board { lanes: vec![lane("/r", vec![Session { account: "atlas".into(), ..s }])], ..board() };
-        let step_on = |b: &Board| step_in(b, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME));
+        let no_arch = ArchivedIndex::default();
+        let step_on = |b: &Board| step_in(b, &no_arch, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME));
         // Not archived, it's sent each run while it runs, and goes on with one once it's stopped.
         assert!(matches!(step_on(&on(session("k"))), Step::Send { key } if key == "k"));
         assert!(matches!(step_on(&on(Session { live: false, ..session("k") })), Step::Resume { key, place: Place::Terminal } if key == "k"));
         // Archived (Mark as done, `session done`), stopped or still running, it's over: the run
         // starts a new session, as for one that left the board.
         for live in [false, true] {
-            let b = on(Session { archived: true, live, ..session("k") });
-            assert_eq!(target(&b, &s, Some(&track)), None);
-            assert!(matches!(step_on(&b), Step::Start { spec } if spec.account == "atlas" && spec.place == Place::Terminal));
+            let mut b = on(Session { archived: true, live, ..session("k") });
+            let extracted = ArchivedIndex::extract(&mut b);
+            assert_eq!(target(&b, &extracted, &s, Some(&track)), None);
+            assert!(matches!(step_in(&b, &extracted, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME)), Step::Start { spec } if spec.account == "atlas" && spec.place == Place::Terminal));
         }
     }
 
@@ -2759,9 +2710,12 @@ mod tests {
         let busy_board = Board { lanes: vec![lane("/r", vec![working.clone()])], ..board() };
         assert!(plan(&file, &runs, &busy_board, &HashSet::new(), 10, &z).0.is_empty());
         // Archived at work, what waited goes now, to a new session rather than the archived one.
-        let archived = Board { lanes: vec![lane("/r", vec![Session { archived: true, ..working }])], ..board() };
-        assert_eq!(plan(&file, &runs, &archived, &HashSet::new(), 10, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited }]);
-        assert!(matches!(step_in(&archived, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME)), Step::Start { .. }));
+        let mut archived_board = Board { lanes: vec![lane("/r", vec![Session { archived: true, ..working }])], ..board() };
+        let extracted = ArchivedIndex::extract(&mut archived_board);
+        let cfg = atlas();
+        let cx = Cx { archived: &extracted, cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, leaving: |_| false, crossing: |_| false, team: &[] };
+        assert_eq!(plan_in(&file, &runs, &archived_board, &HashSet::new(), &cx, 10, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited }]);
+        assert!(matches!(step_in(&archived_board, &extracted, &cfg, &s, &track, "Look", &[], 10, std::path::Path::new(HOME)), Step::Start { .. }));
     }
 
     #[test]
@@ -2828,17 +2782,51 @@ mod tests {
         // The move left the session it moved from archived; its copy is the thread now.
         let moved = |copy: Session| Board { lanes: vec![lane("/r", vec![Session { archived: true, ..session("claude:atlas:s1") }, copy])], ..board() };
         let copy = session("claude:kestrel:s2");
-        assert_eq!(target_in(&moved(copy.clone()), &s, Some(&track), &origins).as_deref(), Some("claude:kestrel:s2"));
-        assert_eq!(target_in(&moved(Session { archived: true, ..copy }), &s, Some(&track), &origins), None);
+        let no_arch = ArchivedIndex::default();
+        assert_eq!(target_in(&moved(copy.clone()), &no_arch, &s, Some(&track), &origins).as_deref(), Some("claude:kestrel:s2"));
+        let mut archived_moved = moved(Session { archived: true, ..copy });
+        let extracted = ArchivedIndex::extract(&mut archived_moved);
+        assert_eq!(target_in(&archived_moved, &extracted, &s, Some(&track), &origins), None);
     }
 
     #[test]
     fn a_session_it_was_told_to_send_to_gets_its_runs_archived_or_not() {
         let s = Schedule { run: Run { to: To::Session, session: "k".into(), prompt: "Look".into(), ..Run::default() }, ..schedule("a", When::Fired) };
         let track = armed(1);
-        let b = Board { lanes: vec![lane("/r", vec![Session { account: "atlas".into(), archived: true, ..session("k") }])], ..board() };
-        assert_eq!(target(&b, &s, Some(&track)).as_deref(), Some("k"));
-        assert!(matches!(step_in(&b, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+        // Built the way production publishes a board: archived sessions extracted into `ArchivedIndex`.
+        let mut live_archived = Board { lanes: vec![lane("/r", vec![Session { account: "atlas".into(), archived: true, live: true, ..session("k") }])], ..board() };
+        let extracted_live = ArchivedIndex::extract(&mut live_archived);
+        assert!(live_archived.session("k").is_none());
+        assert_eq!(target(&live_archived, &extracted_live, &s, Some(&track)).as_deref(), Some("k"));
+        assert!(matches!(step_in(&live_archived, &extracted_live, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+
+        // Stopped Done/Archived session on a production-extracted board resumes out of sight.
+        let mut stopped_archived = Board { lanes: vec![lane("/r", vec![Session { account: "atlas".into(), archived: true, live: false, ..session("k") }])], ..board() };
+        let extracted_stopped = ArchivedIndex::extract(&mut stopped_archived);
+        assert_eq!(target(&stopped_archived, &extracted_stopped, &s, Some(&track)).as_deref(), Some("k"));
+        assert!(matches!(step_in(&stopped_archived, &extracted_stopped, &atlas(), &s, &track, "Look", &[], 10, std::path::Path::new(HOME)), Step::Resume { key, .. } if key == "k"));
+
+        // A queued run on a `To::Session` target that is then marked Done delivers by waking it, not starting a replacement.
+        let z = Fake::utc();
+        let waited = Queued { at: 5, why: vec!["8:00".into()], ..Queued::default() };
+        let queued_track = Track { thread: Some("k".into()), follows: Some("k".into()), queued: Some(waited.clone()), ..armed(1) };
+        let runs = Runs { of: [("a".to_string(), queued_track.clone())].into(), ..Runs::default() };
+        let file = File { schedules: vec![s.clone()], ..File::default() };
+        let cfg = atlas();
+        let cx = Cx { archived: &extracted_stopped, cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, leaving: |_| false, crossing: |_| false, team: &[] };
+        assert_eq!(plan_in(&file, &runs, &stopped_archived, &HashSet::new(), &cx, 10, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited.clone() }]);
+        assert!(matches!(
+            after_waiting(step_in(&stopped_archived, &extracted_stopped, &cfg, &s, &queued_track, "Look", &[], 10, std::path::Path::new(HOME)), &stopped_archived, &extracted_stopped, &s, &queued_track, &waited, 10),
+            Some((Step::Resume { key, .. }, false)) if key == "k"
+        ));
+
+        // `bring_back` unarchives an extracted Done/Archived session back onto the live board.
+        let handle = Handle::for_tests_extracted(Board { lanes: vec![lane("/r", vec![Session { account: "atlas".into(), archived: true, live: false, ..session("k") }])], ..board() });
+        assert!(handle.board().session("k").is_none());
+        assert!(handle.archived().contains("k"));
+        let Woke::Ready(Some(fresh)) = bring_back(&handle, "k").unwrap() else { panic!("expected unarchived board") };
+        assert!(fresh.session("k").is_some_and(|(_, x)| !x.archived));
+        assert!(!handle.archived().contains("k"));
     }
 
     /// A follow-up sent with `--to me` to a session gone by the time it ran failed, the session
@@ -2882,7 +2870,7 @@ mod tests {
         assert_eq!(notes, vec![Note::Shown { id: "a".into(), run_at: now - 5000, key: "new".into(), thread: true }]);
         let mut runs = runs;
         apply(&mut runs, &notes[0]);
-        assert_eq!(target(&b, &s, runs.of.get("a")).as_deref(), Some("new"));
+        assert_eq!(target(&b, &ArchivedIndex::default(), &s, runs.of.get("a")).as_deref(), Some("new"));
     }
 
     /// A run's session goes by the schedule's name, with what it's for where it's one thing of a
@@ -3313,26 +3301,27 @@ mod tests {
             once: true,
             ..Schedule::default()
         };
-        let planned = step_in(&board, &cfg, &cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u"));
+        let no_arch = ArchivedIndex::default();
+        let planned = step_in(&board, &no_arch, &cfg, &cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u"));
         match planned {
             Step::Command { command, cwd } => assert_eq!((command.as_str(), cwd.as_str()), ("echo pruned 2", dir_str.as_str())),
             other => panic!("expected Step::Command, got {other:?}"),
         }
         // Missing worktree fails before running.
         let missing = Schedule { run: Run { folder: "/work/gone".into(), ..cmd.run.clone() }, ..cmd.clone() };
-        assert!(matches!(step_in(&board, &cfg, &missing, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")), Step::Fail { .. }));
+        assert!(matches!(step_in(&board, &no_arch, &cfg, &missing, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")), Step::Fail { .. }));
         // A worktree still listed on the board whose directory vanished on disk fails rather than
         // falling back to home.
         let vanished = "/nonexistent/codealong-vanished-worktree";
         let stale_board = Board { lanes: vec![crate::fixtures::lane(vanished, Vec::new())], ..Board::default() };
         let vanished_cmd = Schedule { run: Run { folder: vanished.into(), ..cmd.run.clone() }, ..cmd.clone() };
-        match step_in(&stale_board, &cfg, &vanished_cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")) {
+        match step_in(&stale_board, &no_arch, &cfg, &vanished_cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")) {
             Step::Fail { why } => assert!(why.contains("doesn't exist on disk"), "{why}"),
             other => panic!("expected Step::Fail for vanished dir, got {other:?}"),
         }
         // Empty folder runs in home without requiring any worktree or account.
         let home_cmd = Schedule { run: Run { folder: String::new(), ..cmd.run.clone() }, ..cmd.clone() };
-        match step_in(&board, &cfg, &home_cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")) {
+        match step_in(&board, &no_arch, &cfg, &home_cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")) {
             Step::Command { command, cwd } => assert_eq!((command.as_str(), cwd.as_str()), ("echo pruned 2", "/home/u")),
             other => panic!("expected home Step::Command, got {other:?}"),
         }
@@ -3352,7 +3341,7 @@ mod tests {
         // Command schedules never name or start a session thread.
         assert_eq!(run_name(&cmd, &Cause::default()), None);
         assert_eq!(thread_after(&cmd, &None), None);
-        assert!(!starting(&board, &cmd, &Track::default()));
+        assert!(!starting(&board, &no_arch, &cmd, &Track::default()));
     }
 
     #[test]

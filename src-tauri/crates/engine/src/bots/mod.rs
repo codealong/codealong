@@ -1263,7 +1263,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
             let notes = notes(&bot.id);
             let problem = check(bot, cfg).err().or_else(|| (!bot.folder.trim().is_empty() && lane.is_none()).then(|| format!("{} isn't a worktree Codealong knows.", bot.folder.trim())));
             Item {
-                session: schedules::runner::target_in_index(board, &s, track, &moves),
+                session: schedules::runner::target_in_index(board, &crate::archived::ArchivedIndex::default(), &s, track, &moves),
                 kept: track.and_then(|t| t.thread.clone()),
                 // The engine's, from the emblems it keeps (publish.rs).
                 face: None,

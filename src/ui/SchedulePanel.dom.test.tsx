@@ -129,9 +129,15 @@ describe('a schedule’s panel says what it does as its kind has it', () => {
     expect(sessEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦜');
 
     const { el: movedEl } = render(
-      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: movedOrig.key }, emblem: { emoji: '🦅', name: 'eagle' } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
+      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: movedOrig.key }, thread: parrot.key, emblem: { emoji: '🦅', name: 'eagle' } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
     );
     expect(movedEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦅');
+    // Moved `To::Session` shows one "Sends to" button pointing at the resolved copy, and explains Done/Archived waking.
+    const kins = [...movedEl.querySelectorAll('.ca-insp-sec .ca-sessinsp-kin')];
+    expect(kins).toHaveLength(1);
+    expect(kins[0].textContent).toContain('Sends to');
+    expect(kins[0].textContent).toContain('Parrot');
+    expect(movedEl.textContent).toContain('If it’s Done or Archived, the run wakes it and brings it back to Your turn.');
 
     const harness: HarnessSchedule = { id: 'loop-1', key: 'claude:loop:1', harness: 'claude', account: 'claude', kind: 'Cron job', name: 'Loop', prompt: 'Check', whenWords: 'Every 15m', paused: false, session: parrot.key, lasts: '' };
     const { el: harnessEl } = render(<HarnessSchedulePanel item={harness} now={fx.NOW} sessionOf={(k) => parrotHomes.get(k) ?? null} onShowSession={vi.fn()} onOpen={vi.fn()} />);

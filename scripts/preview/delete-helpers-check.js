@@ -71,6 +71,27 @@
           }
         });
       });
+      if (picked.length > 0) {
+        board.schedules = (board.schedules || []).concat([{
+          id: 's-delete-warn',
+          name: 'Monday check-in',
+          paused: false,
+          when: { kind: 'time', rule: 'once 2027-01-04 9:00' },
+          whenWords: 'Once 2027-01-04 9:00',
+          onlyIf: '',
+          run: { to: 'session', session: picked[0].key, folder: picked[0].lane, worktree: false, account: '', model: null, effort: null, place: null, prompt: 'Check in on the release.', freshAfter: '' },
+          quiet: false,
+          overlap: 'skip',
+          catchUp: 'once',
+          perDay: null,
+          notes: false,
+          createdAt: now - 3600e3,
+          updatedAt: now - 3600e3,
+          once: true,
+          runs: [],
+          asked: 0,
+        }]);
+      }
       return board;
     });
   };
@@ -100,6 +121,8 @@
     .then(function () {
       var d = dialog();
       var titles = Array.prototype.map.call(d.querySelectorAll('.ca-donehelpers-title'), function (el) { return el.textContent; });
+      var alert = d.querySelector('[role="alert"]');
+      check('warns when an unfinished schedule sends to the session', !!alert && alert.textContent.indexOf('The schedule “Monday check-in” sends to this session.') >= 0, alert ? alert.textContent : 'no alert');
       check('lists active unfinished, finished, archived, and non-deletable helpers', titles.join('|') === 'Bump dependencies|Review the diff|Check changelog|Polish styles', titles.join('|'));
       check('every deletable helper starts ticked', boxes().every(function (b) { return b.checked; }));
       check('non-deletable helper says archived only', /archived only \(Cursor can’t delete\)/.test(d.textContent), d.textContent);

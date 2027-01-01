@@ -85,7 +85,7 @@ function settingsWords(s: ScheduleItem): string[] {
     out.push(`On ${on}, ${r.place ? `in ${r.place.replace('-', ' ')}` : 'out of sight'}${r.worktree ? ', in a new worktree each time' : ''}.`);
   }
   if (r.to === 'thread' && r.freshAfter.trim()) out.push(`A new session once its session is ${r.freshAfter.trim()} old.`);
-  if (r.to === 'session') out.push('If that session is gone, a new one starts in its place, told where its conversation is.');
+  if (r.to === 'session') out.push('If it’s Done or Archived, the run wakes it and brings it back to Your turn. If that session is gone, a new one starts in its place, told where its conversation is.');
   if (s.once) out.push('Stops after its first run. Run now doesn’t count.');
   if (r.to !== 'command' && r.to !== 'bot' && s.quiet) out.push('Its sessions are quiet: they wait on you only when they need you.');
   if (r.to !== 'command' && r.to !== 'bot' && s.notes) out.push('Each run reads and adds to its notes.');
@@ -277,7 +277,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
   const sessionOf: SessionOf = (key) => homes.get(key) ?? null;
   const maker = s.createdBy ? sessionOf(s.createdBy) : null;
   const thread = s.thread ? sessionOf(s.thread) : null;
-  const target = s.run.to === 'session' ? sessionOf(s.run.session) : null;
+  const target = s.run.to === 'session' ? (thread ?? sessionOf(s.run.session)) : null;
   const bot = s.run.to === 'bot' ? botOf?.(s.run.bot ?? '') : undefined;
   const archived = bot?.archivedAt != null;
   // The worktree it runs in, where a session of its is there to say it.
@@ -375,12 +375,12 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
         {s.run.to === 'command' ? (
           <p className="ca-schedinsp-line">Runs a shell command, with no agent session.</p>
         ) : s.run.to === 'session' ? (
-          target ? sessionButton(target, 'Sends to') : thread ? null : <p className="ca-schedinsp-line">Sends to a session that’s no longer on the board, so its next run starts a new one in its place.</p>
+          target ? sessionButton(target, 'Sends to') : <p className="ca-schedinsp-line">Sends to a session that’s no longer on the board, so its next run starts a new one in its place.</p>
         ) : (
           startsWords(s.run.to)
         )}
         {s.run.to === 'bot' && <WakesBot bot={bot} sessionOf={sessionOf} onShowSession={onShowSession} />}
-        {thread && sessionButton(thread, 'Its session')}
+        {s.run.to !== 'session' && thread && sessionButton(thread, 'Its session')}
         <ul className="ca-schedinsp-settings">
           {settingsWords(s).map((w) => (
             <li key={w}>{w}</li>

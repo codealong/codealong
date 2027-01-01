@@ -88,7 +88,7 @@ impl Reader {
 
     pub(super) fn closed_copies_with(&self, a: &AccountCfg, known: &HashSet<&str>, origins: &crate::origins::Store, look: &Look, archived: &crate::state::ArchivedLookup<'_>) -> Vec<Session> {
         let prefix = format!("{}:{}:", Harness::Claude.config(), a.name);
-        let pinned = look.seen.pinned_ids("claude", &a.name);
+        let pinned = look.kept_ids("claude", &a.name);
         let launching = origins.launching_keys();
         let mut out = Vec::new();
         for key in origins.sessions.keys() {
@@ -207,7 +207,7 @@ impl crate::harness::Reader for Reader {
         jobs.push(PrepJob::AppLog);
         for (idx, a) in accounts.iter().enumerate() {
             let forks = self.forks.remove(&a.name).unwrap_or_default();
-            jobs.push(PrepJob::Account { idx, account: a.clone(), pinned: look.seen.pinned_ids("claude", &a.name), since: look.since, now: look.now, forks });
+            jobs.push(PrepJob::Account { idx, account: a.clone(), pinned: look.kept_ids("claude", &a.name), since: look.since, now: look.now, forks });
         }
         let prepped = pool.map(jobs, |job| match job {
             PrepJob::AppRecords(mut records) => {
@@ -305,7 +305,7 @@ impl crate::harness::Reader for Reader {
             out.dirty = true;
             out.added = true;
         }
-        let pinned = look.seen.pinned_ids("claude", &account.name);
+        let pinned = look.kept_ids("claude", &account.name);
         for p in paths.iter().filter(|p| p.starts_with(&projects) && p.extension().and_then(|x| x.to_str()) == Some("jsonl")) {
             if p.parent().and_then(Path::parent) == Some(projects.as_path()) {
                 let prev = self.transcripts.remove(p).map(|(_, parsed)| parsed);
@@ -404,7 +404,7 @@ impl crate::harness::Reader for Reader {
             }
         }
         let archived = look.seen.archived_lookup(Harness::Claude.config(), &a.name);
-        let pinned = look.seen.pinned_ids("claude", &a.name);
+        let pinned = look.kept_ids("claude", &a.name);
         let live: HashSet<&str> = by_id.iter().filter(|(_, (r, _))| r.is_some()).map(|(id, _)| *id).collect();
         let said: HashMap<&str, &TranscriptInfo> = by_id.iter().filter_map(|(id, (_, t))| t.map(|(_, t)| (*id, t))).collect();
         let moves = session::claude_moves(&live, &said);
@@ -733,7 +733,7 @@ mod tests {
         reader.transcripts.insert(PathBuf::from("/tmp/p/old-archived.jsonl"), (acct.name.clone(), tr("old-archived", "/work/old", Some("old"), None, false, now - 2_000)));
 
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: crate::procs::Listing::default() };
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: crate::procs::Listing::default(), keep: None };
 
         let got = reader.live_unlisted(&acct, &look);
         let listed: HashSet<String> = reader.sessions(&acct, &look).into_iter().filter(|s| s.live).map(|s| s.id).collect();
@@ -769,9 +769,9 @@ mod tests {
         let mut seen = crate::state::SeenState::default();
         let now = ms("2026-12-30T13:00:00.000Z");
         let mut reader = Reader::default();
-        reader.apply(&account, std::slice::from_ref(&transcript), &Look { seen: &seen, since: 0, now, ps: crate::procs::Listing::default() });
+        reader.apply(&account, std::slice::from_ref(&transcript), &Look { seen: &seen, since: 0, now, ps: crate::procs::Listing::default(), keep: None });
         let retired = |reader: &Reader, account: &AccountCfg, seen: &crate::state::SeenState| {
-            let found = reader.sessions(account, &Look { seen, since: 0, now, ps: crate::procs::Listing::default() });
+            let found = reader.sessions(account, &Look { seen, since: 0, now, ps: crate::procs::Listing::default(), keep: None });
             assert_eq!((found.len(), found[0].live, found[0].signed_out.is_some()), (1, false, true));
             found[0].retired
         };
@@ -790,5 +790,39 @@ mod tests {
         assert!(retired(&reader, &account, &seen));
         seen.set_archived(&Session::key_for(Harness::Claude, "claude", id), true, now, false);
         assert!(!retired(&reader, &account, &seen), "archived");
+    }
+
+    #[test]
+    fn old_unpinned_session_stays_loaded_when_kept_by_an_active_schedule() {
+        let home = crate::fixtures::scratch("claude-keep-scheduled");
+        let id = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+        let project = home.join("projects/-Users-me-projects-northwind-app");
+        std::fs::create_dir_all(&project).unwrap();
+        let said = [
+            serde_json::json!({ "type": "user", "sessionId": id, "cwd": "/Users/me/projects/northwind-app", "entrypoint": "cli", "timestamp": "2026-12-01T10:00:00.000Z", "origin": { "kind": "human" }, "message": { "role": "user", "content": "Follow up next month" } }),
+            serde_json::json!({ "type": "assistant", "sessionId": id, "timestamp": "2026-12-01T10:05:00.000Z", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Ready." }] } }),
+        ];
+        let transcript = project.join(format!("{id}.jsonl"));
+        std::fs::write(&transcript, said.map(|l| l.to_string() + "\n").concat()).unwrap();
+        let old_ms = crate::util::parse_rfc3339_ms("2026-12-01T10:05:00.000Z").unwrap();
+        let written = std::time::UNIX_EPOCH + Duration::from_millis(old_ms as u64);
+        std::fs::File::options().write(true).open(&transcript).unwrap().set_modified(written).unwrap();
+        let account = AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let seen = crate::state::SeenState::default();
+        // 25 days later: past the 14-day window (`since`), and unpinned.
+        let now = old_ms + 25 * crate::util::DAY_MS;
+        let since = now - 14 * crate::util::DAY_MS;
+
+        let mut reader = Reader::default();
+        let plain = Look { seen: &seen, since, now, ps: crate::procs::Listing::default(), keep: None };
+        reader.scan(std::slice::from_ref(&account), &plain);
+        assert!(reader.sessions(&account, &plain).is_empty(), "unpinned >14d session drops without schedule keep");
+
+        let keep = HashSet::from([Session::key_for(Harness::Claude, "claude", id)]);
+        let kept = Look { seen: &seen, since, now, ps: crate::procs::Listing::default(), keep: Some(&keep) };
+        reader.scan(std::slice::from_ref(&account), &kept);
+        let found = reader.sessions(&account, &kept);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, id);
     }
 }

@@ -242,7 +242,7 @@ mod tests {
 
         fn look(&self) -> Look<'_> {
             let app = PsLine { pid: 4_200_041, ppid: 1, tty: "??".into(), cpu: None, command: "/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone".into() };
-            Look { seen: &self.seen, since: 0, now: NOW, ps: Listing::of(Arc::new(Listed { at: NOW, lines: vec![app] })) }
+            Look { seen: &self.seen, since: 0, now: NOW, ps: Listing::of(Arc::new(Listed { at: NOW, lines: vec![app] })), keep: None }
         }
 
         /// A step of `c1`'s starts to wait on you, its summary staying as it was.

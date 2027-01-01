@@ -1110,7 +1110,7 @@ fn already_archived(codex_home: &Path, id: &str) -> anyhow::Result<bool> {
 /// Archived lists as it lists the ones in Codex's archive (`archived_rollout_files`), whatever
 /// their age. One that's been active since its archive is any other thread again.
 fn read_now(home: &Path, look: &Look, account: &str) -> Vec<(PathBuf, i64)> {
-    let pinned = look.seen.pinned_ids("codex", account);
+    let pinned = look.kept_ids("codex", account);
     let shelved = look.seen.archived_only_here_at("codex", account);
     read_now_with(home, look.since, &pinned, &shelved)
 }
@@ -1378,7 +1378,7 @@ mod tests {
         reader.rollouts.insert(path.clone(), ("codex".into(), Some((th.clone(), 3))));
         let seen = crate::state::SeenState::default();
         let ps = Listing::of(std::sync::Arc::new(Listed { at: listed_at, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] }));
-        reader.let_go = reader.let_go_now(&Look { seen: &seen, since: 0, now: listed_at + 5_000, ps });
+        reader.let_go = reader.let_go_now(&Look { seen: &seen, since: 0, now: listed_at + 5_000, ps, keep: None });
         assert_eq!(reader.held(&path, &th), Some(false));
         assert!(session::codex_tasks(&th, reader.held(&path, &th), None, listed_at + 5_000).is_empty());
         // Loaded again by a process that started since, it runs none of the earlier one's, as
@@ -1405,7 +1405,7 @@ mod tests {
         let quiet = ThreadInfo { terminals: background::Terminals::default(), ..th.clone() };
         reader.rollouts.insert(path.clone(), ("codex".into(), Some((quiet.clone(), 3))));
         let ps = Listing::of(std::sync::Arc::new(Listed { at: listed_at, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] }));
-        reader.let_go = reader.let_go_now(&Look { seen: &seen, since: 0, now: listed_at + 5_000, ps });
+        reader.let_go = reader.let_go_now(&Look { seen: &seen, since: 0, now: listed_at + 5_000, ps, keep: None });
         assert_eq!(reader.held(&path, &quiet), Some(true));
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -1427,7 +1427,7 @@ mod tests {
         reader.rollouts.insert(path.clone(), ("codex".into(), Some((th, 3))));
         let seen = crate::state::SeenState::default();
         let account: AccountCfg = serde_json::from_value(serde_json::json!({ "name": "codex", "harness": "codex", "home": home.to_string_lossy() })).unwrap();
-        let look = |at: i64| Look { seen: &seen, since: 0, now: at + 5_000, ps: Listing::of(std::sync::Arc::new(Listed { at, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] })) };
+        let look = |at: i64| Look { seen: &seen, since: 0, now: at + 5_000, ps: Listing::of(std::sync::Arc::new(Listed { at, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] })), keep: None };
         assert!(reader.processes(std::slice::from_ref(&account), &look(listed_at)).dirty, "found held by none, it lists the terminal no more");
         assert_eq!(reader.terminals_since(&path), Some(listed_at));
         // Found so again later, nothing it lists has changed: the board isn't redrawn for it.
@@ -1493,12 +1493,12 @@ mod tests {
         let seen = crate::state::SeenState::default();
         // Something runs, so the listing worked; no Codex among it.
         let ps = Listing::of(std::sync::Arc::new(Listed { at: listed_at, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] }));
-        let look = Look { seen: &seen, since: 0, now: listed_at + 5_000, ps };
+        let look = Look { seen: &seen, since: 0, now: listed_at + 5_000, ps, keep: None };
         reader.let_go = reader.let_go_now(&look);
         assert_eq!(reader.held(&path, &th), Some(true));
         // A later listing still without it lets the same rollout go, now as of a time after its
         // last write: that changes what the board shows, and says so.
-        let later = Look { seen: &seen, since: 0, now: listed_at + 15_000, ps: Listing::of(std::sync::Arc::new(Listed { at: listed_at + 10_000, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] })) };
+        let later = Look { seen: &seen, since: 0, now: listed_at + 15_000, ps: Listing::of(std::sync::Arc::new(Listed { at: listed_at + 10_000, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] })), keep: None };
         let next = reader.let_go_now(&later);
         assert_eq!(next.as_ref().map(|(_, gone)| gone), reader.let_go.as_ref().map(|(_, gone)| gone));
         assert!(reader.let_go_differs(&next));
@@ -1586,7 +1586,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-09-24T18:35:00.000Z").unwrap();
-        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default(), keep: None };
         // A startup scan has the previous completed turn. No filesystem events follow.
         let mut reader = Reader::default();
         reader.rollouts.insert(path.clone(), ("studio".into(), parse_rollout(&path, 0, None)));
@@ -1697,7 +1697,7 @@ mod tests {
         let ended = parse_rfc3339_ms("2026-11-18T23:05:00.000Z").unwrap();
         // Each read is a fresh scan; `since` after the rollout was written makes it an old one.
         let archived = |seen: &crate::state::SeenState, since: i64| {
-            let look = Look { seen, since, now, ps: Default::default() };
+            let look = Look { seen, since, now, ps: Default::default(), keep: None };
             let mut reader = Reader::default();
             reader.scan(accounts, &look);
             reader.sessions(&account, &look).into_iter().map(|s| s.archived).collect::<Vec<_>>()
@@ -1734,7 +1734,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-10-22T20:31:00.000Z").unwrap();
-        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.index.insert("studio".into(), HashMap::new());
         let meta = r#"{"type":"session_meta","payload":{"id":"helper","cwd":"/codealong-test-missing-repo","originator":"codealong"}}"#;
@@ -1780,7 +1780,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-10-22T20:31:00.000Z").unwrap();
-        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default(), keep: None };
 
         // Start with an empty queue DB, then insert a row right after `queue::read` finishes and
         // before `scan_in_hook` folds results.
@@ -1858,7 +1858,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-10-17T22:30:00.000Z").unwrap();
-        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: now - 14 * crate::util::DAY_MS, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.scan(accounts, &look);
         let session = |r: &Reader| r.sessions(&account, &look).into_iter().next().unwrap();
@@ -1894,7 +1894,7 @@ mod tests {
         let key = Session::key_for(Harness::Codex, "studio", id);
         let now = crate::util::now_ms();
         let seen = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false, by_starter: false }], ..Default::default() };
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.scan(accounts, &look);
         reader.archives_changed(accounts, &look);
@@ -1922,7 +1922,7 @@ mod tests {
         let now = crate::util::now_ms();
         let shelved = crate::state::SeenState { archived: vec![crate::state::ArchivedSession { key: key.clone(), at: now, only_here: false, done: false, by_starter: false }], ..Default::default() };
         // Every file here is older than the look reads by itself.
-        let look = Look { seen: &shelved, since: now + crate::util::DAY_MS, now, ps: Default::default() };
+        let look = Look { seen: &shelved, since: now + crate::util::DAY_MS, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.archives_changed(accounts, &look);
         let listed = |r: &Reader, look: &Look| r.sessions(&account, look).iter().map(|s| (s.key.clone(), s.archived)).collect::<Vec<_>>();
@@ -1959,7 +1959,7 @@ mod tests {
         let key = |id: &str| Session::key_for(Harness::Codex, "studio", id);
         let now = crate::util::now_ms();
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.scan(accounts, &look);
         let listed = |r: &Reader, look: &Look| {
@@ -1993,7 +1993,7 @@ mod tests {
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = crate::util::now_ms();
-        let look = Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.scan(accounts, &look);
 

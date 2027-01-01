@@ -158,7 +158,7 @@ pub(super) struct ScheduleOptions {
     /// With --thread: start a new session once its session started this long ago (`1d`, `12h`), so it doesn't carry weeks of runs.
     #[arg(long)]
     pub(super) fresh_after: Option<String>,
-    /// Send each run to this session instead of starting one: its key, or `me` for the session running this command. From a bot's session, `me` is its bot, so a follow-up reaches whichever session the bot keeps going then.
+    /// Send each run to this session instead of starting one: its key, or `me` for the session running this command. If it's closed, Done or Archived, the run unarchives and resumes it out of sight so it comes back to Your turn; if it moved to another account, the run follows the copy. If the session is gone (deleted, aged out, or locked in its app's archive), a new session starts in its place (in the schedule's worktree, falling back to a surviving checkout or a chat), told where its conversation is if kept. From a bot's session, `me` is its bot, so a follow-up reaches whichever session the bot keeps going then.
     #[arg(long)]
     pub(super) to: Option<String>,
     /// Wake this bot with each run (`codealong bot list`): its prompt goes to the bot's session, as what this schedule wants of it now, or starts one. The bot's own standing prompt, notes, account and folder are the bot's. Its --watch and --only-if commands are told `CODEALONG_BOT_DIR`, the bot's own folder (`bot notes` names it), to find what the bot keeps there wherever it's moved.
@@ -285,6 +285,7 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
                 return print_json(&listed(&items, &unread));
             }
             let board = c.board()?.clone();
+            let mut archived_titles: std::collections::HashMap<String, Option<(String, bool)>> = std::collections::HashMap::new();
             let rows = items
                 .iter()
                 .map(|i| {
@@ -295,7 +296,13 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
                         _ => String::new(),
                     };
                     let last = i.runs.first().map(|r| format!("{:?} {}", r.outcome, ago(now - r.at)).to_lowercase()).unwrap_or_default();
-                    vec![i.schedule.name.clone(), i.when_words.clone(), schedules::does_words(&i.schedule, &board), next, i.problem.clone().unwrap_or(last)]
+                    let does = schedules::does_words_with(&i.schedule, i.thread.as_deref(), &board, |k| {
+                        archived_titles
+                            .entry(k.to_string())
+                            .or_insert_with(|| c.archived_by_key(k).ok().flatten().map(|(s, _)| (s.title, s.archived)))
+                            .clone()
+                    });
+                    vec![i.schedule.name.clone(), i.when_words.clone(), does, next, i.problem.clone().unwrap_or(last)]
                 })
                 .collect();
             print!("{}", table_text(&["NAME", "WHEN", "DOES", "NEXT", "LAST RUN"], rows));
@@ -315,12 +322,15 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
                 return print_json(item);
             }
             let board = c.board()?.clone();
+            let does = schedules::does_words_with(&item.schedule, item.thread.as_deref(), &board, |k| {
+                c.archived_by_key(k).ok().flatten().map(|(s, _)| (s.title, s.archived))
+            });
             println!("{} ({})", item.schedule.name, item.schedule.id);
             println!("When: {}{}{}", item.when_words, if item.schedule.once { ", then stops" } else { "" }, if item.schedule.paused { " (paused)" } else { "" });
             if let Some(at) = item.finished {
                 println!("Finished: {}. Only `schedule run` runs it now.", schedules::clock_text(at, &Local));
             }
-            println!("Does: {}", schedules::does_words(&item.schedule, &board));
+            println!("Does: {does}");
             if let Some(words) = &item.runs_on_words {
                 println!("Runs on: {words}{}", item.here.as_deref().map(|h| format!(" (not here: {h})")).unwrap_or_default());
             }

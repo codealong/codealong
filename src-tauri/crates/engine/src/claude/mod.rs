@@ -1496,7 +1496,7 @@ mod tests {
         std::fs::write(&transcript, r#"{"type":"user","sessionId":"s1","cwd":"/Users/me/app","timestamp":"2026-09-23T15:00:00.000Z","message":{"role":"user","content":"Fix the build"}}
 "#).unwrap();
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap(), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap(), ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.apply(&from, std::slice::from_ref(&transcript), &look);
         let moved = |key: &str, how| Some(SessionOrigin { key: key.into(), how });
@@ -1550,7 +1550,7 @@ mod tests {
             path
         });
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-09T12:00:00.000Z").unwrap(), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-09T12:00:00.000Z").unwrap(), ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.apply(&account, &paths, &look);
         let board = |reader: &Reader| reader.sessions(&account, &look).into_iter().map(|s| (s.id.clone(), (s.title.clone(), s.origin.map(|o| (o.key, o.how))))).collect::<HashMap<_, _>>();
@@ -1590,7 +1590,7 @@ mod tests {
         let now = parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap();
         let mut seen = crate::state::SeenState::default();
         seen.mark("claude:claude:s1", now - 60_000);
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.apply(&from, std::slice::from_ref(&transcript), &look);
         let noted = |key: &str, from: &str, how| (key.to_string(), Entry { from: from.into(), how, at: 0, helper: false, report: false, known: false });
@@ -1652,7 +1652,7 @@ mod tests {
         errored.push_str(r#"{"type":"assistant","sessionId":"s1","cwd":"/Users/me/app","timestamp":"2026-09-23T15:02:00.000Z","error":"server_error","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"}]}}"#);
         errored.push('\n');
         std::fs::write(&transcript, errored).unwrap();
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         reader.apply(&from, std::slice::from_ref(&transcript), &look);
         let source = reader.moved_copy("claude2", origins.origin_of("claude:claude2:c0")).unwrap();
@@ -1682,7 +1682,7 @@ mod tests {
         let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap();
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         let transcript = project.join("s1.jsonl");
         assert!(reader.owns(&account, &transcript) && reader.owns(&account, &home.join("sessions/41.json")));
@@ -1777,7 +1777,7 @@ mod tests {
         let since = now - 14 * crate::util::DAY_MS;
         let mut seen = crate::state::SeenState::default();
         seen.set_pinned(vec!["claude:claude9:old-pinned".into()]);
-        let look = Look { seen: &seen, since, now, ps: Default::default() };
+        let look = Look { seen: &seen, since, now, ps: Default::default(), keep: None };
 
         let mut reader = Reader::default();
         reader.scan(std::slice::from_ref(&account), &look);
@@ -1794,7 +1794,7 @@ mod tests {
 
         // Once the 14-day window advances past `recent`'s last activity, it ages out too.
         let later = parse_rfc3339_ms("2026-12-20T12:00:00.000Z").unwrap();
-        let later_look = Look { seen: &seen, since: later - 14 * crate::util::DAY_MS, now: later, ps: Default::default() };
+        let later_look = Look { seen: &seen, since: later - 14 * crate::util::DAY_MS, now: later, ps: Default::default(), keep: None };
         let mut later_ids: Vec<String> = reader.sessions(&account, &later_look).into_iter().map(|s| s.id).collect();
         later_ids.sort();
         assert_eq!(later_ids, ["old-live", "old-pinned"]);
@@ -1813,7 +1813,7 @@ mod tests {
         let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap();
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
 
         // A partial first line emits nothing until its newline lands.
