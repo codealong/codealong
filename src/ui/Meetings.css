@@ -51,7 +51,7 @@
   cursor: default;
 }
 .ca-meetings-row:hover {
-  background: var(--neutral-tint);
+  background: var(--surface-hover);
 }
 .ca-meetings-row.is-on {
   background: var(--surface-selected);

@@ -12,7 +12,7 @@ import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER } from '../quick';
 import { errorText } from '../report';
 import type { Attachment, Talk } from '../types';
 import { AttachmentStrip } from './DescriptionEditor';
-import { cx, Icon, Kbd } from './primitives';
+import { cx, Icon, IconButton, Kbd } from './primitives';
 import { Level } from './Said';
 import type { Heard } from './useQuickDictation';
 
@@ -141,11 +141,12 @@ export function QuickInput(props: QuickInputProps) {
  *  the key held to talk going down and coming up. */
 export function QuickMic({ talking, talk, talkKeys, setError }: { talking: boolean; talk: Talk | null; talkKeys: string | null; setError: (e: string | null) => void }) {
   return (
-    <button
-      type="button"
+    <IconButton
       className={cx('ca-quick-tool', 'ca-quick-mic', talking && 'is-on')}
+      icon="microphone"
+      iconSize={15}
+      label={talking ? 'Stop listening' : 'Dictate'}
       aria-pressed={talking}
-      aria-label={talking ? 'Stop listening' : 'Dictate'}
       title={keysIn(
         talking
           ? 'Listening: click, or let go of the key, and what you said is typed here. With Shift held as you do, it starts a session with it at once.'
@@ -155,7 +156,7 @@ export function QuickMic({ talking, talk, talkKeys, setError }: { talking: boole
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => void talkTo(!talking).catch((e: unknown) => setError(errorText(e)))}
     >
-      {talking && talk ? <Level level={talk.level} /> : <Icon name="microphone" size={15} />}
-    </button>
+      {talking && talk ? <Level level={talk.level} /> : undefined}
+    </IconButton>
   );
 }

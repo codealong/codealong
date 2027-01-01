@@ -424,28 +424,14 @@
 }
 
 .ca-ws-shelve-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 18px;
   height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--ink-3);
   opacity: 0;
-  cursor: pointer;
 }
 
 .ca-ws-panel-row:hover .ca-ws-shelve-btn,
 .ca-ws-shelve-btn:focus-visible {
   opacity: 1;
-}
-
-.ca-ws-shelve-btn:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 
 .ca-ws-chip {
@@ -637,21 +623,8 @@
 }
 
 .ca-ws-panel-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 24px;
   height: 24px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-
-.ca-ws-panel-close:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 
 .ca-ws-panel-stats {
@@ -798,28 +771,17 @@
   height: 28px;
   min-width: 28px;
   padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink-2);
   font: var(--type-meta-strong);
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .ca-ws-tool.is-wide {
   padding: 0 9px;
 }
 
-.ca-ws-tool:hover:not(:disabled),
-.ca-ws-zoom:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
 .ca-ws-tool:disabled {
   opacity: 0.42;
-  cursor: default;
 }
 
 .ca-ws-tool-count {

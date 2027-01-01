@@ -62,7 +62,7 @@
   cursor: pointer;
 }
 .ca-botask-more-about:hover {
-  background: var(--surface-hover);
+  background: linear-gradient(var(--control-hover), var(--control-hover)), var(--surface);
   color: var(--ink);
 }
 .ca-botask-tray .ca-question-steps {

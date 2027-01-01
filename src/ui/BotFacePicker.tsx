@@ -15,7 +15,7 @@ import { errorText } from '../report';
 import { drawingAccountFor } from '../setup';
 import type { AccountCfg, Bot, BotItem, DrawnFace, Emblem, Harness } from '../types';
 import { PickerBox } from './LabelPicker';
-import { Button, cx, Icon, Seg, SessionEmblem } from './primitives';
+import { Button, cx, Icon, IconButton, Seg, SessionEmblem } from './primitives';
 
 /** How long a name stands still before an emoji is picked for it. */
 const NAME_SETTLES_MS = 700;
@@ -228,9 +228,7 @@ function EmojiPane({ draft, face, onClose }: { draft: Bot; face: BotFace; onClos
       {face.suggests && (
         <div className="ca-facepick-head">
           <span>For its name</span>
-          <button type="button" className="ca-facepick-again" title="Pick again, for its name and standing prompt as they are" aria-label="Pick again" disabled={!named || face.picking} onClick={() => void face.ask()}>
-            <Icon name="refresh" size={12} />
-          </button>
+          <IconButton icon="refresh" iconSize={12} label="Pick again" title="Pick again, for its name and standing prompt as they are" disabled={!named || face.picking} onClick={() => void face.ask()} />
         </div>
       )}
       {shown.length > 0 && (
@@ -242,7 +240,7 @@ function EmojiPane({ draft, face, onClose }: { draft: Bot; face: BotFace; onClos
               role="option"
               aria-label={e}
               aria-selected={e === draft.emoji}
-              className={cx('ca-facepick-emoji', e === draft.emoji && 'is-on')}
+              className={cx('ca-quiet', 'ca-facepick-emoji', e === draft.emoji && 'is-on')}
               onClick={() => {
                 face.choose(e);
                 onClose();
@@ -304,7 +302,7 @@ function PicturePane({ draft, face }: { draft: Bot; face: BotFace }) {
               role="option"
               aria-label={p.face ? `Drawn: ${p.emblem.name}` : `Its own: ${p.emblem.name}`}
               aria-selected={face.chosen === p.face}
-              className={cx('ca-facepick-emoji', face.chosen === p.face && 'is-on')}
+              className={cx('ca-quiet', 'ca-facepick-emoji', face.chosen === p.face && 'is-on')}
               onClick={() => face.pick(p.face)}
             >
               <SessionEmblem emblem={p.emblem} of={draft.id} size={32} />

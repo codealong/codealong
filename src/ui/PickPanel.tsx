@@ -6,7 +6,7 @@
 
 import type { ReactNode } from 'react';
 import { PanelHead } from './PanelHead';
-import { cx, Icon } from './primitives';
+import { cx, Icon, IconButton } from './primitives';
 import { keysIn } from '../platform';
 
 interface PickPanelProps {
@@ -102,9 +102,7 @@ export function PickRow({ n, lead, name, title, onShow, onLeaveOut, dim = false,
         {name}
       </button>
       {children}
-      <button type="button" className="ca-pick-out" aria-label={`Leave out ${name}`} title="Leave it out" onClick={onLeaveOut}>
-        <Icon name="x" size={10} stroke={2.25} />
-      </button>
+      <IconButton className="ca-pick-out" icon="x" iconSize={10} stroke={2.25} label={`Leave out ${name}`} title="Leave it out" onClick={onLeaveOut} />
     </li>
   );
 }

@@ -3,7 +3,8 @@
 // (ListBar.css, PanelHead.css), that Next is as quiet as the actions beside it, with nothing
 // drawn behind it, that the head's buttons keep to its one line from wide to narrow, no key under
 // its icon, a key that isn't shown being in its tooltip, that its buttons are as far from each
-// other, by what's drawn, their keys as far from their icons (`uneven`, prelude.js), and that
+// other, by what's drawn, their keys as far from their icons (`uneven`, prelude.js), and what's lit
+// behind one that's an icon alone a circle (asked 2027-01-01), and that
 // what's under a title comes close under it, a session's helpers above all, and a list's first
 // group under the page's, with little room over either (asked 2026-12-23).
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/heads-check.js
@@ -62,6 +63,14 @@
     var s = spacing();
     check(what + ' comes close under its title, with little room over it', s.under >= 1 && s.under <= 12 && s.over <= 14.5, JSON.stringify(s));
     check('and its buttons clear of the head’s keys', s.tools === null || s.tools >= 4, JSON.stringify(s));
+  };
+  // The head's buttons that are an icon alone at the width it has, whose ground isn't a circle.
+  var oval = function (head) {
+    return all('.ca-hotkey.is-act', head).filter(function (b) {
+      var words = all('kbd, span:not(.ca-sr)', b).some(function (x) { return x.getBoundingClientRect().width > 1; });
+      return !words && !b.closest('.ca-hotkey-split') && b.getBoundingClientRect().width > 0;
+    }).map(function (b) { var g = getComputedStyle(b, '::before'); return { of: b.getAttribute('aria-label') || b.textContent, w: parseFloat(g.width), h: parseFloat(g.height) }; })
+      .filter(function (g) { return !(Math.abs(g.w - g.h) < 0.6); }).map(function (g) { return g.of + ' ' + g.w + 'x' + g.h; }).join(', ');
   };
   // What of the head's buttons isn't on its title's line at the width it has, or null.
   var offLine = function () {
@@ -139,6 +148,7 @@
         head.style.width = w + 'px';
         var bad = uneven(head);
         check('at ' + w + 'px its buttons are as far from each other, by what’s drawn, and level', !bad, bad);
+        check('at ' + w + 'px what’s lit behind an icon alone is a circle', !oval(head), oval(head));
       });
       head.style.width = '';
       check('and its buttons on that one line, however narrow, their keys beside them or in their tooltips', !off && !offLine(), off || offLine());

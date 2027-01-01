@@ -8,7 +8,7 @@
     if (++tries < 400) setTimeout(f, 50);
   };
   var plus = function () {
-    var add = document.querySelector('.ca-termdrawer-act[aria-label="New terminal"]');
+    var add = document.querySelector('[aria-label="New terminal"]');
     if (add) add.click();
     else later(plus);
   };

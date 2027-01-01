@@ -10,7 +10,7 @@ import { shortOf } from '../../devices';
 import { errorText } from '../../report';
 import { setDrawer, setSessionView, useDrawer, usePoppedTerminals, type SessionView } from '../../terminals';
 import type { TerminalGlance } from '../../types';
-import { Button, Icon, Seg } from '../primitives';
+import { Button, IconButton, Seg } from '../primitives';
 import { TerminalView } from './TerminalView';
 
 const VIEWS = [
@@ -38,9 +38,7 @@ export function SessionViewSwitch({ sessionKey, home, view }: { sessionKey: stri
         </span>
       )}
       {view === 'terminal' && !away && !shortOf(home.id) && (
-        <button type="button" className="ca-termdrawer-act" aria-label="Pop it out" title="Pop its terminal out into a window of its own" onClick={() => void terminalWindow(sessionKey, home.id, true).catch((e: unknown) => setError(errorText(e)))}>
-          <Icon name="picture-in-picture-on" size={14} />
-        </button>
+        <IconButton icon="picture-in-picture-on" label="Pop it out" title="Pop its terminal out into a window of its own" onClick={() => void terminalWindow(sessionKey, home.id, true).catch((e: unknown) => setError(errorText(e)))} />
       )}
     </div>
   );

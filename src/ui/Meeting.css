@@ -169,5 +169,5 @@
   font: var(--type-meta-strong);
 }
 .ca-meeting-soon.is-pill:hover {
-  background: var(--surface-hover);
+  background: var(--control-hover);
 }

@@ -5,7 +5,7 @@
 import { ruleWords, type BoardDoc } from '../boards/model';
 import { keysIn } from '../platform';
 import type { Label } from '../types';
-import { Icon, Seg } from './primitives';
+import { Icon, IconButton, Seg } from './primitives';
 
 export type BoardLayout = 'kanban' | 'canvas';
 export type BoardBarLayout = 'kanban' | 'map' | 'canvas';
@@ -32,7 +32,7 @@ interface BoardBarProps {
 export function BoardBar({ board, project, layout, labels, onLayout, onMenu, onEdit }: BoardBarProps) {
   return (
     <div className="ca-boardbar" role="toolbar" aria-label="Board">
-      <button type="button" className="ca-boardbar-name" title="Show another board, or make one" aria-haspopup="menu" onClick={onMenu} onContextMenu={(e) => (e.preventDefault(), onMenu())}>
+      <button type="button" className="ca-quiet ca-boardbar-name" title="Show another board, or make one" aria-haspopup="menu" onClick={onMenu} onContextMenu={(e) => (e.preventDefault(), onMenu())}>
         <span>{board.name}</span>
         <Icon name="chevron-down" size={12} />
       </button>
@@ -50,15 +50,6 @@ export function BoardBar({ board, project, layout, labels, onLayout, onMenu, onE
 /** Right-edge toggle in ListBar to hide or show the Board view's inspector panel. */
 export function BoardPanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <button
-      type="button"
-      className="ca-boardbar-panel"
-      aria-label="Inspector panel"
-      aria-pressed={open}
-      title={open ? 'Hide inspector panel' : 'Show inspector panel'}
-      onClick={onToggle}
-    >
-      <Icon name="layout-sidebar-right" size={17} />
-    </button>
+    <IconButton className="ca-boardbar-panel" icon="layout-sidebar-right" iconSize={17} label="Inspector panel" aria-pressed={open} title={open ? 'Hide inspector panel' : 'Show inspector panel'} onClick={onToggle} />
   );
 }

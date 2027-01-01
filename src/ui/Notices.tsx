@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { count } from '../format';
 import { noticeAction, noticeId, noticeLabel, untilPhrase, type NoticeAction } from '../notices';
 import type { Notice } from '../types';
-import { Button, Icon } from './primitives';
+import { Button, Icon, IconButton } from './primitives';
 import { useDismiss } from './useDismiss';
 
 interface NoticesProps {
@@ -43,9 +43,7 @@ export function Notices({ notices, now, onDismiss, onAction }: NoticesProps) {
         <Icon name="alert" size={13} />
         <span>{several ? count(notices.length, 'problem') : noticeLabel(notices[0], now)}</span>
       </button>
-      <button type="button" className="ca-notice-x" aria-label={several ? 'Dismiss all' : `Dismiss: ${notices[0].title}`} title={several ? 'Dismiss all' : 'Dismiss'} onClick={() => notices.forEach(onDismiss)}>
-        <Icon name="x" size={12} />
-      </button>
+      <IconButton className="ca-notice-x" icon="x" iconSize={12} label={several ? 'Dismiss all' : `Dismiss: ${notices[0].title}`} title={several ? 'Dismiss all' : 'Dismiss'} onClick={() => notices.forEach(onDismiss)} />
       {open && chip.current && (
         <NoticeCard
           notices={notices}

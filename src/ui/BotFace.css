@@ -206,25 +206,6 @@ button.ca-botmark:focus-visible {
   font: var(--type-meta-strong);
   color: var(--ink-2);
 }
-.ca-facepick-again {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-facepick-again:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-facepick-again:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
 .ca-facepick-grid {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
@@ -234,16 +215,10 @@ button.ca-botmark:focus-visible {
   display: grid;
   place-items: center;
   aspect-ratio: 1;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  cursor: pointer;
+  color: var(--ink);
 }
-.ca-facepick-emoji:hover {
-  background: var(--surface-hover);
-}
-.ca-facepick-emoji.is-on {
+.ca-facepick-emoji.is-on,
+.ca-facepick-emoji.is-on:hover:not(:disabled) {
   background: var(--surface-selected);
   box-shadow: inset 0 0 0 1.5px var(--focus);
 }

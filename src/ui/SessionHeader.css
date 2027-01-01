@@ -486,18 +486,12 @@
 /* Under the tree, pinned below the scrolling rows: the way to show or hide what's finished,
    its elbow continuing the vertical stem when rows sit above it. */
 .ca-sessinsp-kids-more {
-  appearance: none;
   display: flex;
   align-items: center;
   gap: 6px;
   justify-self: start;
   height: 20px;
-  margin: 0;
   padding: 0 4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
   font: var(--type-caption);
   white-space: nowrap;
   cursor: default;
@@ -509,10 +503,6 @@
   left: 0;
   height: 8px;
   border-left: 1.5px solid var(--line-strong);
-}
-.ca-sessinsp-kids-more:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 .ca-sessinsp-kids-more:focus-visible {
   outline: none;

@@ -168,15 +168,9 @@
   width: 20px;
   height: 20px;
   margin: -2px -4px -2px -2px;
-  border-radius: var(--radius-sm);
-  color: var(--ink-3);
 }
 .ca-picker-opt:not(.is-on, [aria-expanded='true']) > .ca-picker-open {
   visibility: hidden;
-}
-.ca-picker-open:not(:empty):hover {
-  background: var(--neutral-tint);
-  color: var(--ink);
 }
 /* The account stays over its models while they scroll under it. */
 .ca-picker.is-agents .ca-picker-head {

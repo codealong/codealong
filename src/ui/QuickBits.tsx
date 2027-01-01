@@ -165,7 +165,7 @@ export function QuickNotes({ error, info, improveNote, addCodealongProject, calm
 export function QuickFold({ chip, words, shortcut }: { chip: RefObject<HTMLDivElement | null>; words: string; shortcut: string | null }) {
   return (
     <div ref={chip} className="ca-quick-fold">
-      <button type="button" className="ca-quick-fold-open" title="Go on with your prompt" onClick={() => void showQuick({ keep: true })}>
+      <button type="button" className="ca-quiet ca-quick-fold-open" title="Go on with your prompt" onClick={() => void showQuick({ keep: true })}>
         <Icon name="pencil" size={14} />
         <span className="ca-quick-fold-words">{words}</span>
         {shortcut && <span className="ca-quick-hotkey">{shortcut}</span>}

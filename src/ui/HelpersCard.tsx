@@ -14,7 +14,7 @@ import type { HelperCount } from '../boardLists';
 import { absolute, agoPhrase, duration } from '../format';
 import { helperName, helperStands, type HelperGlance, type SideStatus } from '../lanes';
 import { HoverCard, type HoverCardState } from './HoverCard';
-import { Button, Icon, Rich, SessionGlyph, SideGlyph } from './primitives';
+import { Button, Icon, IconButton, Rich, SessionGlyph, SideGlyph } from './primitives';
 
 /** What the card does with a helper, by its session's key. */
 export interface HelperActions {
@@ -129,9 +129,7 @@ export function HelpersCard({ card, helpers: h, now, shown, onToggle, actions, k
                 </span>
               </button>
               {actions.open && (
-                <button type="button" className="ca-helperscard-open" aria-label="Open where it runs" title="Open it where it runs" onClick={() => act(() => actions.open?.(g.key))}>
-                  <Icon name="arrow-up-right" size={12} />
-                </button>
+                <IconButton className="ca-helperscard-open" icon="arrow-up-right" iconSize={12} label="Open where it runs" title="Open it where it runs" onClick={() => act(() => actions.open?.(g.key))} />
               )}
             </div>
           );

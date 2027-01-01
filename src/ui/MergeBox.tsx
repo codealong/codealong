@@ -462,7 +462,7 @@ export function MethodChip({ box, method, busy = false, pick, onError }: { box: 
       <span>Merge by</span>
       <button
         type="button"
-        className="ca-modelmenu-chip"
+        className="ca-quiet ca-modelmenu-chip"
         aria-haspopup="menu"
         title="How it merges: kept for this repo"
         disabled={busy}
@@ -542,7 +542,7 @@ export function CommitFields({ box, mode, method, commit, busy, titleRef, onKey,
       )}
       <div className="ca-merge-opts">
         {writes && box.emails.length > 1 && (
-          <button type="button" className="ca-modelmenu-chip" title="The email the commit goes under" aria-haspopup="menu" disabled={busy} onClick={(e) => emailMenu(e.currentTarget)}>
+          <button type="button" className="ca-quiet ca-modelmenu-chip" title="The email the commit goes under" aria-haspopup="menu" disabled={busy} onClick={(e) => emailMenu(e.currentTarget)}>
             <span>{email ?? 'Email'}</span>
             <Icon name="chevron-down" size={12} />
           </button>

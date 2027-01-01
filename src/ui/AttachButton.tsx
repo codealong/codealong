@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { pickAttachments } from '../attachInput';
 import { errorText } from '../report';
 import type { Attachment } from '../types';
-import { Icon } from './primitives';
+import { IconButton } from './primitives';
 
 /** Whether a dialog would put this window away (main.tsx says which it is on the page). */
 function goesAway(): boolean {
@@ -32,8 +32,6 @@ export function AttachButton({ onAttached, onError, disabled = false }: { onAtta
   };
   return (
     // The keyboard stays in the box.
-    <button type="button" className="ca-composer-attach" aria-label="Attach files" title="Attach files, or paste or drop them here" disabled={disabled || picking} onMouseDown={(e) => e.preventDefault()} onClick={pick}>
-      <Icon name="plus" size={16} />
-    </button>
+    <IconButton className="ca-composer-attach" icon="plus" iconSize={16} label="Attach files" title="Attach files, or paste or drop them here" disabled={disabled || picking} onMouseDown={(e) => e.preventDefault()} onClick={pick} />
   );
 }

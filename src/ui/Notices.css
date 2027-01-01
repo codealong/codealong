@@ -36,16 +36,13 @@
   text-underline-offset: 2px;
 }
 .ca-notice-x {
-  justify-content: center;
   width: 18px;
   height: 18px;
   margin-right: 2px;
-  padding: 0;
   border-radius: 50%;
   opacity: 0.7;
 }
 .ca-notice-x:hover {
-  background: var(--surface);
   opacity: 1;
 }
 .ca-notice-open:focus-visible,

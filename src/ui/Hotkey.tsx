@@ -10,7 +10,7 @@ import { cx, Icon } from './primitives';
  *  place, dimmed, so the row holds still from one to the next. */
 export function Hotkey({ label, icon, keys, title, run }: { label: string; icon?: string; keys?: string; title: string; run: (() => void) | undefined }) {
   return (
-    <button type="button" className="ca-hotkey" title={title} disabled={!run} onClick={() => run?.()}>
+    <button type="button" className="ca-quiet ca-hotkey" title={title} disabled={!run} onClick={() => run?.()}>
       {icon && <Icon name={icon} size={12} />}
       <span>{label}</span>
       {keys && <kbd>{keysSaid(keys)}</kbd>}
@@ -45,7 +45,7 @@ export interface StripAction {
 export function SplitHotkey({ label, hint, icon, keys, title, menuTitle, run, menu, className }: { label: string; hint?: string; icon?: string; keys?: string; title: string; menuTitle?: string; run: (() => void) | undefined; menu: MenuSpec | undefined; className?: string }) {
   return (
     <span className={cx('ca-hotkey-split', className)}>
-      <button type="button" className="ca-hotkey is-split-main" title={title} disabled={!run} onClick={() => run?.()}>
+      <button type="button" className="ca-quiet ca-hotkey is-split-main" title={title} disabled={!run} onClick={() => run?.()}>
         {icon && <Icon name={icon} size={12} />}
         <span>{label}</span>
         {hint && <span className="ca-hotkey-hint">· {hint}</span>}
@@ -53,7 +53,7 @@ export function SplitHotkey({ label, hint, icon, keys, title, menuTitle, run, me
       </button>
       <button
         type="button"
-        className="ca-hotkey is-split-more"
+        className="ca-quiet ca-hotkey is-split-more"
         title={menuTitle ?? `More ${label.toLowerCase()} options`}
         aria-label={menuTitle ?? `More ${label.toLowerCase()} options`}
         aria-haspopup="menu"

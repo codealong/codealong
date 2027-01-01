@@ -96,7 +96,7 @@
 }
 .ca-suggestchip:hover {
   border-style: solid;
-  background: var(--surface-hover);
+  background: var(--control-hover);
   color: var(--ink);
 }
 .ca-tag.ca-suggestchip {

@@ -143,7 +143,7 @@ export function AcceptAllToggle({ on, disabled, onToggle }: { on: boolean; disab
   return (
     <button
       type="button"
-      className={cx('ca-acceptall', on && 'is-on')}
+      className={cx('ca-quiet', 'ca-acceptall', on && 'is-on')}
       aria-pressed={on}
       disabled={disabled}
       title={on ? ACCEPT_ALL_ON_TITLE : ACCEPT_ALL_OFF_TITLE}

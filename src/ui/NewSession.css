@@ -87,11 +87,6 @@
   margin-left: var(--space-2);
   vertical-align: bottom;
 }
-/* Incognito's toggle is as tall as the chips beside it. */
-.ca-newsess .ca-composer-who .ca-quick-tool {
-  width: 22px;
-  height: 22px;
-}
 /* While ⏎ goes to a bot or a session, which has settings of its own, the new session's stand back,
    and ↑, which starts one all the same, is the second way to send. */
 .ca-newsess .ca-composer-footrow :is(.ca-modemenu, .ca-modelmenu) {
@@ -100,7 +95,7 @@
 .ca-newsess .ca-composer-footrow.is-aside :is(.ca-modemenu, .ca-modelmenu, .ca-quick-incognito):not(:hover, :focus-within) {
   opacity: 0.4;
 }
-.ca-newsess .ca-composer-footrow.is-aside .ca-composer-send:not(.ca-composer-mic, :disabled) {
+.ca-newsess .ca-composer-footrow.is-aside .ca-composer-send:not(:disabled) {
   background: var(--neutral-tint);
   color: var(--ink-2);
 }

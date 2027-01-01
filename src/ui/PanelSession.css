@@ -73,22 +73,13 @@
   margin-left: -4px;
 }
 .ca-pslines-link {
-  appearance: none;
   display: flex;
   align-items: center;
   gap: 6px;
   height: 20px;
   padding: 0 4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
   font: var(--type-caption);
   cursor: default;
-}
-.ca-pslines-link:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 .ca-pslines-link:focus-visible {
   outline: none;
@@ -175,25 +166,13 @@
   color: var(--ink-3);
 }
 .ca-psess-open {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
   width: 24px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
+  height: auto;
   opacity: 0;
 }
 .ca-psess:hover .ca-psess-open,
 .ca-psess-open:focus-visible {
   opacity: 1;
-}
-.ca-psess-open:hover {
-  color: var(--ink);
-  background: var(--surface-selected);
 }
 /* A session with nowhere here to open it (another Mac's) keeps the arrow's room, so the ages line
    up, and never shows it. */

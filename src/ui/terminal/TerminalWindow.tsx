@@ -13,7 +13,7 @@ import { followBoard } from '../../followBoard';
 import { terminalName } from '../../terminals';
 import type { Board, TerminalGlance } from '../../types';
 import { errorText } from '../../report';
-import { Icon } from '../primitives';
+import { Icon, IconButton } from '../primitives';
 import { useTheme } from '../ThemeSwitch';
 import { useSizeGrips } from '../useSizeGrips';
 import { TerminalView } from './TerminalView';
@@ -72,19 +72,9 @@ export function TerminalWindow() {
           {session && <span className="ca-termwin-session">{session.title}</span>}
           <span className="ca-termdrawer-gap" />
           {mine && (
-            <button type="button" className="ca-termdrawer-act" aria-label="Put it back under the session" title="Put it back under the session" onClick={() => void keptClose()}>
-              <Icon name="picture-in-picture-off" size={14} />
-            </button>
+            <IconButton icon="picture-in-picture-off" label="Put it back under the session" onClick={() => void keptClose()} />
           )}
-          <button
-            type="button"
-            className="ca-termdrawer-act"
-            aria-label="Close the terminal"
-            title={glance.running && glance.program ? `Close it, ending ${glance.program}` : 'Close it'}
-            onClick={() => void terminalClose(glance.id).finally(() => void keptClose())}
-          >
-            <Icon name="x" size={14} />
-          </button>
+          <IconButton icon="x" label="Close the terminal" title={glance.running && glance.program ? `Close it, ending ${glance.program}` : 'Close it'} onClick={() => void terminalClose(glance.id).finally(() => void keptClose())} />
         </div>
         {/* ⌃` puts a session's back where it came from; one that's no session's stays. */}
         <TerminalView id={glance.id} focusAt={focusAt} onLeave={() => mine && void keptClose()} session={mine && !glance.hosts ? session : undefined} />

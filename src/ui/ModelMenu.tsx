@@ -76,7 +76,7 @@ export function BoxChip({ kind, className, chipClassName, icon, label, detail, t
   useMenuRoom(chip, open && !down);
   return (
     <div ref={chip} className={cx(BOX_MENU[kind][0], className)}>
-      <button type="button" data-picker-trigger className={cx(BOX_MENU[kind][1], chipClassName)} title={title} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={onClick}>
+      <button type="button" data-picker-trigger className={cx('ca-quiet', BOX_MENU[kind][1], chipClassName)} title={title} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={onClick}>
         {icon}
         <span>{label}</span>
         {detail && <span className="ca-modelmenu-detail">{detail}</span>}

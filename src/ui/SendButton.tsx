@@ -12,7 +12,7 @@ import { advanceClickHint, type QueueAdvance } from '../queue';
 import { shortcutLabel } from '../quick';
 import { errorText } from '../report';
 import { dropBegunIn, talkedInto, talkInto, talksHere, useGoing } from '../talk';
-import { cx, Icon, Kbd } from './primitives';
+import { cx, Icon, IconButton, Kbd } from './primitives';
 import { Level } from './Said';
 import { useDismiss, useEscape } from './useDismiss';
 
@@ -228,11 +228,12 @@ export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaEleme
   const keys = shortcutLabel(voice.talkKeys);
   const fail = (err: unknown) => onFailed(errorText(err));
   return (
-    <button
-      type="button"
-      className={cx('ca-composer-send', 'ca-composer-mic', mine && 'is-on')}
+    <IconButton
+      className={cx('ca-composer-mic', mine && 'is-on')}
+      icon="microphone"
+      stroke={2}
+      label={mine ? 'Stop listening' : 'Dictate'}
       aria-pressed={!!mine}
-      aria-label={mine ? 'Stop listening' : 'Dictate'}
       title={keysIn(
         mine
           ? 'Listening: click again, or ⏎, and what you said is typed here, to read over before it’s sent.'
@@ -245,8 +246,8 @@ export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaEleme
         void (mine ? talkedInto(field) : talkInto(field)).catch(fail);
       }}
     >
-      {mine ? <Level level={mine.level} /> : <Icon name="microphone" size={14} stroke={2} />}
-    </button>
+      {mine ? <Level level={mine.level} /> : undefined}
+    </IconButton>
   );
 }
 
@@ -256,16 +257,15 @@ function CallButton({ who, onFailed }: { who: string | null; onFailed: (text: st
   const voice = useVoice();
   if (!voice.on || !who) return null;
   return (
-    <button
-      type="button"
-      className="ca-composer-send ca-composer-mic"
-      aria-label="Talk"
+    <IconButton
+      className="ca-composer-mic"
+      icon="waveform"
+      stroke={2}
+      label="Talk"
       title="Talk with it out loud, hands free. What you say goes to it as you say it, and its replies are read out."
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => void openCall(who).catch((err: unknown) => onFailed(errorText(err)))}
-    >
-      <Icon name="waveform" size={14} stroke={2} />
-    </button>
+    />
   );
 }
 

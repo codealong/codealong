@@ -164,6 +164,45 @@ describe('the stylesheets', () => {
     expect(problems, problems.join('\n\n')).toEqual([]);
   });
 
+  // A quiet control (an icon alone, a chip in a box's foot) has its ground under the pointer, its
+  // corners and its focus from controls.css `.ca-quiet`. A file that gives one a hover of its own
+  // is how + and the chips beside it came to differ. What one looks like on (`is-on`, pressed) is
+  // its file's to say, pointed at or not.
+  it('leave how a quiet control looks under the pointer to controls.css', () => {
+    const code = walk(src, (f) => /\.tsx$/.test(f) && !/\.test\.tsx$/.test(f))
+      .map(read)
+      .join('\n');
+    const quiet = new Set(
+      [
+        ...code.matchAll(/["']ca-quiet(?: is-icon)?(?:', '| )(ca-[\w-]+)/g),
+        ...code.matchAll(/<IconButton\s+(?:role="\w+"\s+)?className=(?:"|\{cx\('|\{\w+ \? ')(ca-[\w-]+)/g),
+        // Named by a table (ModelMenu.tsx `BOX_MENU`).
+        ...code.matchAll(/\['[\w -]+', '(ca-[\w-]+-chip)'\]/g),
+      ].map((m) => m[1]),
+    );
+    // Found at all: the + in a box's foot, a chip beside it, a head's button and a list's arrow.
+    for (const c of ['ca-composer-attach', 'ca-quick-chip', 'ca-modemenu-chip', 'ca-hotkey', 'ca-psess-open', 'ca-sidetoggle']) expect(quiet, `${c} is a quiet control`).toContain(c);
+    const problems: string[] = [];
+    for (const file of sheets) {
+      if (file === join(src, 'styles/controls.css')) continue;
+      const text = read(file).replace(/\/\*[\s\S]*?\*\//g, (c: string) => c.replace(/[^\n]/g, ' '));
+      for (const m of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+        const fill = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/.exec(m[2])?.[1].trim();
+        if (!fill || fill === 'transparent' || fill === 'none') continue;
+        for (const whole of splitTop(m[1])) {
+          // What's pointed at inside it isn't it: a split button is lit as one (PanelHead.css).
+          let sel = whole;
+          while (/:has\(/.test(sel)) sel = sel.replace(/:has\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/, '');
+          const last = sel.split(/[\s>+~]+(?![^(]*\))/).pop()!;
+          const own = classesIn([last]).find((c) => quiet.has(c));
+          if (!own || !last.includes(':hover') || /\.is-|\[aria-/.test(last)) continue;
+          problems.push(`${short(file)}:${text.slice(0, m.index + m[1].length - m[1].trimStart().length).split('\n').length} gives .${own} a ground of its own under the pointer (${fill}): it's a quiet control, which controls.css \`.ca-quiet\` gives one.`);
+        }
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+  });
+
   it('define no class that nothing renders', () => {
     const code = walk(src, (f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.endsWith('.d.ts'))
       .concat([join(root, 'index.html')])

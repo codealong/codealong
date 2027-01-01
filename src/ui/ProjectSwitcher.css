@@ -11,24 +11,12 @@
   gap: var(--space-2);
   height: 30px;
   padding: 0 10px 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--ink);
   font: var(--type-heading);
   white-space: nowrap;
-  cursor: pointer;
-}
-.ca-projswitch-btn:hover,
-.ca-projswitch-btn[aria-expanded='true'] {
-  background: var(--surface-hover);
 }
 .ca-projswitch-btn > .ca-icon {
   color: var(--ink-3);
-}
-.ca-projswitch-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 .ca-projswitch-menu {
   min-width: 320px;
@@ -91,29 +79,11 @@
   min-width: 0;
 }
 .ca-projswitch-newwin {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
   width: 28px;
   height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
   opacity: 0;
 }
 .ca-projswitch-row:hover .ca-projswitch-newwin,
 .ca-projswitch-newwin:focus-visible {
   opacity: 1;
-}
-.ca-projswitch-newwin:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-projswitch-newwin:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }

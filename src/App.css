@@ -68,12 +68,6 @@
   box-shadow: none;
   background: var(--surface-sunken);
 }
-/* What's hovered on the chrome takes a shade of it, as the sidebar's rows do (nav.css), rather
-   than the white's that's meant for the card. */
-.ca-win-bar,
-.ca-statusbar {
-  --surface-hover: var(--nav-hover);
-}
 /* The traffic lights' room is the left end's own, so the bar's padding stays even and its middle
    is the window's. */
 .ca-win--app .ca-win-bar-start {
@@ -93,22 +87,9 @@
 }
 /* The sidebar's toggle, beside the traffic lights as in the Finder. */
 .ca-sidetoggle {
-  flex: none;
-  display: grid;
-  place-items: center;
   width: 28px;
   height: 28px;
   margin-right: calc(-1 * var(--space-2));
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-sidetoggle:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 .ca-sidetoggle.is-on {
   color: var(--ink-2);
@@ -124,25 +105,13 @@
   display: flex;
   margin-right: calc(-1 * var(--space-2));
 }
+/* Close to each other, and each lit as far round its arrow as the toggle beside them is. */
 .ca-histnav button {
-  display: grid;
-  place-items: center;
-  width: 24px;
+  width: 28px;
   height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-histnav button:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
+  margin: 0 -2px;
 }
 .ca-histnav button[aria-disabled='true'] {
-  background: transparent;
-  color: var(--ink-3);
   opacity: 0.4;
   cursor: default;
 }

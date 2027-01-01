@@ -370,11 +370,13 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
 - A session's, worktree's, PR's or todo's right-click menu is defined once, in `src/menus.ts`,
   and every window builds it from there, from the row it's for, never from the selection. A
   right-click on a row opens its menu and doesn't select it.
-- A dialog, a list row, a segmented control, a checkbox and a chip are each one component in
-  `ui/primitives.tsx` (`Dialog`, `Row`, `Seg`, `CheckBox`, `Chip`; `HarnessChip`,
-  `WorktreeChip`, `PrChip`), a dismissal one hook (`ui/useDismiss.ts`), and a class list goes
-  through `cx`. A row's chips go in a `.ca-chips` lane, which never cuts one off. A session's
-  account is said last, never before its title (asked 2026-10-01).
+- A dialog, a list row, a button, a segmented control, a checkbox and a chip are each one component
+  in `ui/primitives.tsx` (`Dialog`, `Row`, `Button`, `IconButton`, `Seg`, `CheckBox`, `Chip`;
+  `HarnessChip`, `WorktreeChip`, `PrChip`), a dismissal one hook (`ui/useDismiss.ts`), and a class
+  list goes through `cx`. A button with nothing behind it until it's pointed at is `.ca-quiet`
+  (`styles/controls.css`), the one place that says how it hovers. A row's chips go in a `.ca-chips`
+  lane, which never cuts one off. A session's account is said last, never before its title (asked
+  2026-10-01).
 - Styles are plain global CSS, every class named `ca-…`; a component's styles go in a file
   beside it and what several share in `src/styles/` (read those before styling something new).
   `src/styles/app.css` is the one stylesheet code imports, and its order is the cascade (its

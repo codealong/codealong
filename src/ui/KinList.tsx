@@ -65,7 +65,7 @@ export function KinList({ label, rows, children }: { label: string; rows: string
  *  session's tree it hangs too: `on` from the rows above, or `alone` from the title. */
 export function FinishedFold({ open, folded, onToggle, hangs }: { open: boolean; folded: string[]; onToggle: () => void; hangs?: 'on' | 'alone' }) {
   return (
-    <button type="button" className={cx('ca-sessinsp-kids-more', hangs === 'on' && 'has-above')} aria-expanded={open} title={open ? 'Hide what’s finished' : folded.join('\n')} onClick={onToggle}>
+    <button type="button" className={cx('ca-quiet', 'ca-sessinsp-kids-more', hangs === 'on' && 'has-above')} aria-expanded={open} title={open ? 'Hide what’s finished' : folded.join('\n')} onClick={onToggle}>
       {hangs && <span className="ca-sessinsp-elbow" aria-hidden="true" />}
       <Icon name={open ? 'chevron-up' : 'chevron-down'} size={11} />
       {open ? 'Hide finished' : `Show ${folded.length} finished`}

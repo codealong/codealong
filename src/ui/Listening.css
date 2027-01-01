@@ -292,7 +292,7 @@
     color var(--dur-fast) ease-out;
 }
 .ca-live-btn:hover {
-  background: var(--surface-hover);
+  background: linear-gradient(var(--control-hover), var(--control-hover)), var(--surface-raised);
   color: var(--ink);
 }
 .ca-live-btn[aria-pressed='true'] {

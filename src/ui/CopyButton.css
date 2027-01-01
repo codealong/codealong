@@ -20,6 +20,7 @@
   cursor: pointer;
 }
 .ca-copybtn:hover {
+  background: linear-gradient(var(--control-hover), var(--control-hover)), var(--surface-raised);
   color: var(--ink);
   border-color: var(--line-strong);
 }

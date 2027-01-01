@@ -286,7 +286,7 @@ function PickerLine({ o, on, chosen, open, onPoint, onPick, onOpen }: PickerLine
       {o.trail}
       {open !== null && (
         <span
-          className="ca-picker-open"
+          className={cx('ca-picker-open', opens && 'ca-quiet')}
           title={opens ? o.inside?.title : undefined}
           onClick={(e) => {
             if (!opens) return;

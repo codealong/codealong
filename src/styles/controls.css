@@ -13,9 +13,8 @@
 :root:not([data-keys]) :is(.ca-kbds, .ca-hotkey > kbd, .ca-keyhint):not(:is(.ca-tip-text, .ca-working-tip, .ca-empty, .ca-nav, .ca-dialog, .ca-menu) *) { display: none !important; }
 
 .ca-btn { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: var(--type-body-strong); white-space: nowrap; cursor: pointer; transition: background var(--dur-fast) ease-out, color var(--dur-fast) ease-out; }
-/* Laid over the button's white, which a see-through surface-hover (on the glass, styles/glass.css)
-   would otherwise show through. */
-.ca-btn:hover { background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--surface); }
+/* Laid over the button's white, which see-through control-hover would otherwise replace. */
+.ca-btn:hover { background: linear-gradient(var(--control-hover), var(--control-hover)), var(--surface); }
 .ca-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .ca-btn:disabled { color: var(--ink-3); cursor: default; }
 .ca-btn--sm { height: 24px; padding: 0 8px; font: var(--type-meta-strong); gap: 5px; }
@@ -25,11 +24,53 @@
 .ca-btn--primary:hover { background: var(--fill-strong); opacity: 0.9; }
 .ca-btn--primary .ca-kbd { background: transparent; border-color: currentColor; color: inherit; opacity: 0.75; }
 .ca-btn--ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
-.ca-btn--ghost:hover { background: var(--surface-hover); color: var(--ink); }
+.ca-btn--ghost:disabled:hover { background: transparent; }
 .ca-btn--ghost .ca-kbd { margin-left: 2px; }
 /* After .ca-btn, which it overrides: of two rules alike the later wins. */
 @media (prefers-reduced-motion: reduce) {
   .ca-btn { transition: none; }
+}
+
+/* A quiet control: an icon alone (primitives.tsx `IconButton`), a chip in a box's foot, a ghost
+   button. Nothing is behind one until it's pointed at or the menu it opens is up, and then all of
+   them show it one way, in a button's corners (asked 2027-01-01: each had a fill and a shape of its
+   own). Its own file gives it a size, a place and its words' style, and says how it looks on, never
+   how it hovers. What's drawn round rounds it there: a head's, the floating bar's. Filled at rest
+   (Send, a head's pills, a chip) it isn't one, nor is a list's row. */
+:where(.ca-quiet) {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+:where(.ca-quiet.is-icon) {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+:is(.ca-quiet, .ca-btn--ghost):hover:not(:disabled, [aria-disabled='true']),
+:is(.ca-quiet, .ca-btn--ghost)[aria-haspopup][aria-expanded='true'] {
+  /* By name, for the one whose ground isn't its own box (a head's icon, PanelHead.css). */
+  --lit: var(--control-hover);
+  background: var(--lit);
+  color: var(--ink);
+}
+.ca-quiet:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-quiet:disabled {
+  cursor: default;
+}
+/* Words that can't be picked are gray; an icon is already, so it fades. */
+.ca-quiet.is-icon:disabled {
+  opacity: 0.4;
 }
 
 .ca-segctl { display: inline-flex; padding: 2px; border-radius: var(--radius-sm); background: var(--neutral-tint); }

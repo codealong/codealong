@@ -224,13 +224,8 @@
 /* The microphone (`TalkButton`): quiet beside Send, as the quick panel's is beside its box, and
    tinted while it listens, its bars showing how loud. */
 .ca-composer-mic {
-  background: transparent;
-  color: var(--ink-3);
-}
-.ca-composer-mic:hover:not(:disabled) {
-  background: var(--neutral-tint);
-  color: var(--ink);
-  opacity: 1;
+  width: 26px;
+  height: 26px;
 }
 .ca-composer-mic.is-on,
 .ca-composer-mic.is-on:hover:not(:disabled) {
@@ -239,29 +234,9 @@
 /* The + that attaches files (AttachButton.tsx), quiet as the microphone is, first at the left of the
    box's foot, its icon in line with the text above. */
 .ca-composer-attach {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  margin: 0 -2px 0 -6px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-composer-attach:hover:not(:disabled) {
-  background: var(--neutral-tint);
-  color: var(--ink);
-}
-.ca-composer-attach:disabled {
-  cursor: default;
-}
-.ca-composer-attach:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  width: 26px;
+  height: 26px;
+  margin: 0 -4px 0 -8px;
 }
 .ca-composer-foot {
   display: flex;

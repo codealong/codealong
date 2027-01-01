@@ -27,7 +27,7 @@ import { strings, useStored } from '../stored';
 import type { AutoReview, Draft, DraftComment, Lane, LineComment, PrDetail, PrItem, Session, TeamFile, WrittenReview } from '../types';
 import { Markdown } from './Markdown';
 import { usePeekOnHover, type ShowSession } from './PanelSession';
-import { BoxText, Button, cx, Icon, Seg } from './primitives';
+import { BoxText, Button, cx, Icon, IconButton, Seg } from './primitives';
 import { prIsOpen } from './PrsView';
 import { cmd, keysIn } from '../platform';
 
@@ -355,7 +355,7 @@ function Written({ pr, review, detail, now, sessions, onShowSession }: { pr: PrI
         <div className="ca-agentrev-rounds">
           <Seg label="The review of which commit" look="text" options={rounds.map((w, i) => ({ id: roundKey(w), label: short(w.head), note: ago(w.at, now), title: `${i === 0 ? 'The latest, reviewed' : 'Reviewed'} ${agoPhrase(w.at, now)}` }))} value={roundKey(shown)} onPick={setPicked} />
           {hidden > 0 && (
-            <button type="button" className="ca-agentrev-more" title={hidden === 1 ? 'The review of an earlier commit' : `The reviews of ${hidden} earlier commits`} onClick={() => setAllOf(pr.key)}>
+            <button type="button" className="ca-quiet ca-agentrev-more" title={hidden === 1 ? 'The review of an earlier commit' : `The reviews of ${hidden} earlier commits`} onClick={() => setAllOf(pr.key)}>
               +{hidden}
             </button>
           )}
@@ -430,9 +430,7 @@ function TeamOffer({ file, onDismiss }: { file: TeamFile; onDismiss: () => void 
         </Button>
         {error && <p className="ca-form-error">{error}</p>}
       </div>
-      <button type="button" className="ca-agentrev-offer-x" aria-label="Dismiss" title="Don’t say this again, unless the team comes to suggest something else" onClick={onDismiss}>
-        <Icon name="x" size={12} />
-      </button>
+      <IconButton className="ca-agentrev-offer-x" icon="x" iconSize={12} label="Dismiss" title="Don’t say this again, unless the team comes to suggest something else" onClick={onDismiss} />
     </div>
   );
 }

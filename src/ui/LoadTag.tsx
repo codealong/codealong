@@ -32,7 +32,7 @@ export function LoadTag({ load, name, bar, plain, others }: LoadTagProps) {
     <>
       <span
         ref={(el) => void (card.anchor.current = el)}
-        className={cx('ca-load', `is-${bar ? loadWorst(load) : load.level}`, bar && 'is-bar', bar && !alert && 'is-quiet')}
+        className={cx('ca-load', `is-${bar ? loadWorst(load) : load.level}`, bar && 'is-bar', bar && !alert && 'ca-quiet is-quiet')}
         title={plain ? loadSentence(load, name) : undefined}
         // Its card opens from the keyboard too, as the usage bar's chips do: on a Tab to it.
         tabIndex={plain ? undefined : 0}

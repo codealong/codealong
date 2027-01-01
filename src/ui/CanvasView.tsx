@@ -52,7 +52,7 @@ import { LABEL_COLORS, type Label, type LabelColor, type Pr, type Theme, type To
 import { CanvasCard } from './CanvasCard';
 import { CardDetail, CardPopover } from './card/CardPopover';
 import { cardData, cardSig } from './card/data';
-import { cx, Icon } from './primitives';
+import { cx, Icon, IconButton } from './primitives';
 import { FIND_REVEAL } from './WindowFind';
 import { chordMod, cmd, keysIn } from '../platform';
 import { scaleOf } from '../zoom';
@@ -1110,16 +1110,12 @@ export function CanvasView(props: CanvasViewProps) {
         </CardPopover>
       )}
       <div className="ca-cv-toolbar" role="toolbar" aria-label="Canvas tools" onDoubleClick={(e) => e.stopPropagation()}>
-        <button type="button" className={cx('ca-cv-tool', tool === 'note' && 'is-on')} title="Note (N): click where it goes" aria-pressed={tool === 'note'} onClick={() => setTool(tool === 'note' ? 'select' : 'note')}>
-          <Icon name="note" size={16} />
-        </button>
-        <button type="button" className={cx('ca-cv-tool', tool === 'frame' && 'is-on')} title="Frame (F): drag to draw one" aria-pressed={tool === 'frame'} onClick={() => setTool(tool === 'frame' ? 'select' : 'frame')}>
-          <Icon name="frame" size={16} />
-        </button>
+        <IconButton className={cx('ca-cv-tool', tool === 'note' && 'is-on')} icon="note" iconSize={16} label="Note" title="Note (N): click where it goes" aria-pressed={tool === 'note'} onClick={() => setTool(tool === 'note' ? 'select' : 'note')} />
+        <IconButton className={cx('ca-cv-tool', tool === 'frame' && 'is-on')} icon="frame" iconSize={16} label="Frame" title="Frame (F): drag to draw one" aria-pressed={tool === 'frame'} onClick={() => setTool(tool === 'frame' ? 'select' : 'frame')} />
         <span className="ca-cv-sep" />
         <button
           type="button"
-          className="ca-cv-tool is-wide"
+          className="ca-quiet ca-cv-tool is-wide"
           title="Lay the canvas out again, by worktree or by day, with what the board shows"
           aria-haspopup="menu"
           onClick={(e) => {
@@ -1133,7 +1129,7 @@ export function CanvasView(props: CanvasViewProps) {
         </button>
         <button
           type="button"
-          className="ca-cv-tool is-wide"
+          className="ca-quiet ca-cv-tool is-wide"
           title="Add a worktree, session, todo or PR"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
@@ -1144,19 +1140,13 @@ export function CanvasView(props: CanvasViewProps) {
           <Icon name="plus" size={15} />
           <span>Add</span>
         </button>
-        <button type="button" className="ca-cv-tool" title="Board settings: what comes onto its Kanban and its canvas by itself" aria-label="Board settings" onClick={onSettings}>
-          <Icon name="settings" size={16} />
-        </button>
+        <IconButton className="ca-cv-tool" icon="settings" iconSize={16} label="Board settings" title="Board settings: what comes onto its Kanban and its canvas by itself" onClick={onSettings} />
         <span className="ca-cv-sep" />
-        <button type="button" className="ca-cv-tool" title="Zoom out (−)" onClick={() => zoomBy(0.8)}>
-          <Icon name="zoom-out" size={16} />
-        </button>
-        <button ref={zoomLabel} type="button" className="ca-cv-zoom" title={keysIn('Zoom to fit (⇧1). ⇧2 zooms to the selection, ⇧0 to 100%.')} onClick={fitAll}>
+        <IconButton className="ca-cv-tool" icon="zoom-out" iconSize={16} label="Zoom out" title="Zoom out (−)" onClick={() => zoomBy(0.8)} />
+        <button ref={zoomLabel} type="button" className="ca-quiet ca-cv-zoom" title={keysIn('Zoom to fit (⇧1). ⇧2 zooms to the selection, ⇧0 to 100%.')} onClick={fitAll}>
           {Math.round(cam.current.zoom * 100)}%
         </button>
-        <button type="button" className="ca-cv-tool" title="Zoom in (+)" onClick={() => zoomBy(1.25)}>
-          <Icon name="zoom-in" size={16} />
-        </button>
+        <IconButton className="ca-cv-tool" icon="zoom-in" iconSize={16} label="Zoom in" title="Zoom in (+)" onClick={() => zoomBy(1.25)} />
       </div>
       {glError && <div className="ca-cv-glerror">{glError}</div>}
     </div>

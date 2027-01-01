@@ -142,7 +142,6 @@
 
 /* The session it started or sent to, at its line's end. */
 .ca-schedlog-session {
-  appearance: none;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -151,7 +150,6 @@
   height: 20px;
   margin-right: 3px;
   padding: 0 5px;
-  border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
@@ -166,10 +164,6 @@
 }
 .ca-schedlog-session > .ca-glyph {
   flex: none;
-}
-.ca-schedlog-session:hover {
-  background: var(--surface-selected);
-  color: var(--ink);
 }
 .ca-schedlog-session.is-pending,
 .ca-schedlog-session.is-pending:hover {

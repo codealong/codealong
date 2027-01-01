@@ -91,7 +91,7 @@ function GroupToggle({ collapsed, label, onCollapse }: { collapsed: boolean; lab
     <div className="ca-seg ca-seg-glyph">
       <button
         type="button"
-        className="ca-grouphead-toggle"
+        className="ca-quiet is-icon ca-grouphead-toggle"
         aria-expanded={!collapsed}
         aria-label={collapsed ? `Expand ${label}` : `Collapse ${label}`}
         onPointerDown={(e) => e.stopPropagation()}

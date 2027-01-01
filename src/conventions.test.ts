@@ -41,6 +41,17 @@ const called = (n: unknown, name: string | Set<string>) => isNode(n) && n.type =
 const KEYS = new Set(['metaKey', 'ctrlKey']);
 const WHOSE = new Set(['Mine', 'Yours', 'Others']);
 
+/** What an element is called on the page: `button`, `Icon`. */
+const tagOf = (n: Node): unknown => ((n.openingElement as Node).name as Node).name;
+/** An icon, or one of two, or one that's there at times. */
+const anIcon = (n: unknown): boolean => {
+  if (!isNode(n)) return false;
+  if (n.type === 'JSXElement') return /Icon$/.test(String(tagOf(n)));
+  if (n.type === 'JSXExpressionContainer' || n.type === 'ParenthesizedExpression') return anIcon(n.expression);
+  if (n.type === 'ConditionalExpression') return anIcon(n.consequent) && anIcon(n.alternate);
+  return n.type === 'LogicalExpression' && n.operator === '&&' && anIcon(n.right);
+};
+
 /** Where a node keeps types, which say nothing of what runs. */
 const TYPES = new Set(['typeAnnotation', 'typeArguments', 'typeParameters', 'returnType', 'superTypeArguments', 'implements']);
 
@@ -198,11 +209,12 @@ function tsCognitiveIn(program: Node): Record<string, number> {
  *    property someone named so;
  *  - `whose`: a word for whose something is, alone, as a choice or a heading says it (`Mine`),
  *    quoted or on the page;
+ *  - `iconButtons`: a `<button>` with an icon in it and nothing else, whichever icon it is now;
  *  - `complexity`: cognitive complexity of each top-level function, component, hook, or method. */
-function uses(file: string, source: string): { keys: number; chords: number; storage: number; whose: number; complexity: Record<string, number> } {
+function uses(file: string, source: string): { keys: number; chords: number; storage: number; whose: number; iconButtons: number; complexity: Record<string, number> } {
   const { program, errors } = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' });
   if (errors.length) throw new Error(`${file} doesn't parse: ${errors[0].message}`);
-  const found = { keys: 0, chords: 0, storage: 0, whose: 0, complexity: tsCognitiveIn(program as unknown as Node) };
+  const found = { keys: 0, chords: 0, storage: 0, whose: 0, iconButtons: 0, complexity: tsCognitiveIn(program as unknown as Node) };
   const walk = (n: unknown, parent?: Node, grand?: Node) => {
     if (Array.isArray(n)) return n.forEach((each) => walk(each, parent, grand));
     if (!isNode(n) || n.type === 'TSTypeAliasDeclaration' || n.type === 'TSInterfaceDeclaration') return;
@@ -217,6 +229,10 @@ function uses(file: string, source: string): { keys: number; chords: number; sto
       if (written) found.chords++;
     }
     if ((n.type === 'Literal' || n.type === 'JSXText') && typeof n.value === 'string' && WHOSE.has(n.value.trim())) found.whose++;
+    if (n.type === 'JSXElement' && tagOf(n) === 'button') {
+      const inside = (n.children as Node[]).filter((c) => !(c.type === 'JSXText' && !String(c.value).trim()) && !(c.type === 'JSXExpressionContainer' && (c.expression as Node).type === 'JSXEmptyExpression'));
+      if (inside.length > 0 && inside.every(anIcon)) found.iconButtons++;
+    }
     if (taken && called(n.key, 'localStorage')) found.storage++;
     // The name as a key (`{ localStorage: 1 }`), or said twice by a `{ localStorage }` taken
     // out, which is counted above, isn't a use of its own.
@@ -1008,6 +1024,9 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     // A word for whose something is, by itself: not in a sentence, nor what an id says.
     expect(count("const tab = { id: 'mine', label: 'Yours' }; const b = <button title=\"Others\">\n  Mine\n</button>;").whose).toBe(3);
     expect(count("// Mine\nconst says = 'Yours and everyone else’s'; const a = <p>Mine is picked</p>; type T = 'Mine';").whose).toBe(0);
+    // A button with an icon alone in it, whichever it is now; not one with words too, nor a Button.
+    expect(count('const a = <button>\n  <Icon name="x" />\n</button>; const b = <button>{on ? <Icon name="a" /> : <HeadIcon name="b" />}</button>;').iconButtons).toBe(2);
+    expect(count('const a = <button><Icon name="x" /><span>Close</span></button>; const b = <Button icon="x" />; const c = <button>{icon}</button>; const d = <button />;').iconButtons).toBe(0);
     // A glob in a label isn't a comment's start: what follows it is still read.
     expect(count("const a = <p>github.com/owner/*</p>;\nfunction clear() { window.localStorage.clear(); }\nconst b = <i>{/* later */}</i>;").storage).toBe(1);
   });
@@ -1305,6 +1324,42 @@ describe('the windows', { timeout: 300_000 }, () => {
     const allowed: Record<string, number> = {};
     const found = counted(files(), within('src/whose.ts'), (file) => inWindows()[file].whose);
     expect(drift(found, allowed, 'Whose rows a list shows is ListBar.tsx `Whose`, and a heading over them has its word from src/whose.ts `WHOSE_WORDS`, so every list says it alike.')).toEqual([]);
+  });
+
+  it('draw a button that’s an icon alone with IconButton', () => {
+    // Twenty-five of them had a style each, in four colors and three shapes under the pointer
+    // (2027-01-01). What's left isn't one: it's filled, raised or in a chip at rest, or it's half
+    // of a button with words.
+    const allowed: Record<string, number> = {
+      // Send, and what stands in its place.
+      'src/ui/AwayBox.tsx': 1,
+      'src/ui/BotFace.tsx': 1,
+      'src/ui/NewSession.tsx': 1,
+      'src/ui/PrBox.tsx': 1,
+      'src/ui/SendButton.tsx': 5,
+      'src/ui/TeamThread.tsx': 1,
+      'src/ui/TeammateSession.tsx': 1,
+      // Over a picture or a call, raised off it, and a file shown by its icon.
+      'src/ui/Call.tsx': 2,
+      'src/ui/Listening.tsx': 2,
+      'src/ui/SentFiles.tsx': 1,
+      'src/ui/filePreview/FileViews.tsx': 2,
+      // The × in a chip, and on a thumbnail's corner.
+      'src/ui/DescriptionEditor.tsx': 2,
+      'src/ui/Meeting.tsx': 1,
+      'src/ui/primitives/chips.tsx': 1,
+      // The ⌄ of a split button, and a head's own (PanelHead.tsx), sized with its keys.
+      'src/ui/Hotkey.tsx': 1,
+      'src/ui/Inspector.tsx': 1,
+      'src/ui/MergeBox.tsx': 1,
+      'src/ui/PanelHead.tsx': 3,
+      'src/ui/QuickStart.tsx': 1,
+      // A group's ⌄, which shows with its row, and the mark on suggested replies.
+      'src/ui/LaneRow.tsx': 1,
+      'src/ui/SuggestedReplies.tsx': 1,
+    };
+    const found = counted(files(), within(), (file) => inWindows()[file].iconButtons);
+    expect(drift(found, allowed, 'A button that’s an icon alone is primitives.tsx `IconButton`, which looks and hovers as every other does; its `className` gives it a size and a place.')).toEqual([]);
   });
 });
 

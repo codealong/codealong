@@ -142,7 +142,7 @@ function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed
           v.menu(listed);
         }}
       >
-        <button type="button" className="ca-boardbar-name ca-dash-title" title="Show another dashboard, or make one" aria-haspopup="menu" onClick={(e) => v.menu(null, below(e.currentTarget))}>
+        <button type="button" className="ca-quiet ca-boardbar-name ca-dash-title" title="Show another dashboard, or make one" aria-haspopup="menu" onClick={(e) => v.menu(null, below(e.currentTarget))}>
           <span>{listed.name}</span>
           <Icon name="chevron-down" size={12} />
         </button>

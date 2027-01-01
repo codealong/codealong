@@ -28,7 +28,7 @@ import { TeammateBadge } from './DeviceBadge';
 import { WaitChip } from './InsightBits';
 import { FinishedFold, KinIcon, KinList } from './KinList';
 import { LaneName } from './LaneName';
-import { chipHandlers, cx, Icon, SessionEmblem, SessionGlyph, STATUS_WORD, type ClickWait, type HoverHandlers } from './primitives';
+import { chipHandlers, cx, IconButton, SessionEmblem, SessionGlyph, STATUS_WORD, type ClickWait, type HoverHandlers } from './primitives';
 import { ProjectSaidHere } from './ProjectSaid';
 
 /** What the Primary tag on a todo's session means. */
@@ -134,9 +134,7 @@ export function PanelSession({ lane, session: s, now, onShow, onOpen, onMenu, pr
           </span>
         </span>
       </button>
-      <button type="button" className="ca-psess-open" aria-label="Open where it runs" title="Open it where it runs" disabled={!opens} onClick={() => onOpen(lane, s)}>
-        <Icon name="arrow-up-right" size={12} />
-      </button>
+      <IconButton className="ca-psess-open" icon="arrow-up-right" iconSize={12} label="Open where it runs" title="Open it where it runs" disabled={!opens} onClick={() => onOpen(lane, s)} />
     </div>
   );
 }

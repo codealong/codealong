@@ -23,15 +23,10 @@
   gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
-  height: 22px;
+  height: 26px;
   padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
   font: var(--type-caption);
   white-space: nowrap;
-  cursor: pointer;
 }
 .ca-modemenu-chip > span {
   overflow: hidden;
@@ -39,22 +34,6 @@
 }
 .ca-modemenu-chip > .ca-icon {
   flex: none;
-  color: var(--ink-3);
-}
-.ca-modemenu-chip:hover,
-.ca-modemenu-chip[aria-expanded='true'] {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-modemenu-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.ca-modemenu-chip:disabled {
-  cursor: default;
-}
-.ca-modemenu-chip:disabled:hover {
-  background: transparent;
   color: var(--ink-3);
 }
 /* While Accept all is active, the mode chip itself turns into an alert-tinted pill so a session
@@ -156,15 +135,10 @@
   gap: var(--space-1);
   flex: 0 1 auto;
   min-width: 0;
-  height: 22px;
+  height: 26px;
   padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-3);
   font: var(--type-caption);
   white-space: nowrap;
-  cursor: pointer;
 }
 .ca-acceptall > span {
   overflow: hidden;
@@ -173,14 +147,6 @@
 .ca-acceptall > .ca-icon {
   flex: none;
   color: var(--ink-3);
-}
-.ca-acceptall:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-.ca-acceptall:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 .ca-acceptall.is-on {
   flex: none;
@@ -196,7 +162,6 @@
   box-shadow: inset 0 0 0 1px var(--alert);
 }
 .ca-acceptall:disabled {
-  cursor: default;
   opacity: 0.6;
 }
 .ca-acceptall-badge {

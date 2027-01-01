@@ -119,7 +119,7 @@ export function Pulse({ order, onOpen, load, machines }: Props) {
       <button
         type="button"
         ref={(el) => void (card.anchor.current = el)}
-        className={cx('ca-pulse', read.perMinute === 0 && 'is-flat', !!error && 'is-stale', level && `is-${level}`)}
+        className={cx('ca-quiet', 'ca-pulse', read.perMinute === 0 && 'is-flat', !!error && 'is-stale', level && `is-${level}`)}
         aria-label={`Heartbeat: ${said}.${machine} Show Analytics`}
         onClick={() => {
           card.close();

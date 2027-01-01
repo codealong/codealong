@@ -273,7 +273,7 @@ export function TodoPanel({ item, todos, onShowTodo, labels, lanes, now, onRun, 
             onOpenSession={onOpenSession}
             onSessionMenu={onSessionMenu}
           >
-            <button type="button" className="ca-pslines-link" title="Link another worktree or session" onClick={link}>
+            <button type="button" className="ca-quiet ca-pslines-link" title="Link another worktree or session" onClick={link}>
               <Icon name="link" size={11} />
               Link
             </button>

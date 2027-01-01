@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import type { LogoStatus, ProjectSummary } from '../types';
-import { cx, Icon, Mark, StatusGlyph } from './primitives';
+import { cx, Icon, IconButton, Mark, StatusGlyph } from './primitives';
 import { ProjectIcon } from './ProjectSaid';
 import { useDismiss } from './useDismiss';
 import { LOGO_LABEL } from '../logo';
@@ -85,19 +85,17 @@ export function ProjectSwitcher({ logoStatus, projects, current, total, actions,
           <span className="ca-projswitch-key">{key}</span>
           <span className="ca-projswitch-check">{name === current ? <Icon name="check" size={14} /> : null}</span>
         </button>
-        <button
-          type="button"
+        <IconButton
           role="menuitem"
           className="ca-projswitch-newwin"
-          aria-label={`Open ${name} in a new window`}
+          icon="external"
+          label={`Open ${name} in a new window`}
           title={keysIn(name === current ? 'Open in a new window (⌘⇧N)' : 'Open in a new window')}
           onClick={() => {
             setOpen(false);
             onOpenWindow(name);
           }}
-        >
-          <Icon name="external" size={14} />
-        </button>
+        />
       </div>
     );
   };
@@ -106,7 +104,7 @@ export function ProjectSwitcher({ logoStatus, projects, current, total, actions,
     <div className="ca-projswitch" ref={ref}>
       <button
         type="button"
-        className="ca-projswitch-btn"
+        className="ca-quiet ca-projswitch-btn"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${current}. Switch project${badgeTitle ? `. ${badgeTitle}` : ''}. Codealong: ${LOGO_LABEL[logoStatus]}`}

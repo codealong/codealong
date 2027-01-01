@@ -170,19 +170,9 @@
 
 /* Add column: after the last column, as narrow as a rail. */
 .ca-kb-add {
-  flex: none;
   align-self: flex-start;
-  display: grid;
-  place-items: center;
   width: 32px;
   height: 32px;
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.ca-kb-add:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
 }

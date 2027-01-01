@@ -19,7 +19,7 @@
   cursor: pointer;
 }
 .ca-setup-row:hover {
-  background: var(--neutral-tint);
+  background: var(--surface-hover);
 }
 .ca-setup-row > .ca-checkbox {
   margin-top: 2px;
