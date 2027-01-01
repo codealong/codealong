@@ -1520,7 +1520,7 @@ calls! {
 
     /// A window's colors, for a terminal it shows. Another Mac's terminal keeps its own windows'.
     fn terminal_theme(c, id: String, theme: terminals::Theme) -> Result<(), String> {
-        terminal::theme(c, id, theme)
+        terminal::theme(id, theme)
     }
 
     /// The text selected in a terminal.

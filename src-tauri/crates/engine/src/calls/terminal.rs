@@ -63,7 +63,7 @@ pub(super) fn resize(c: &Ctx, id: String, size: terminals::Size) -> Result<(), S
     terminals::resize(&id, size)
 }
 
-pub(super) fn theme(c: &Ctx, id: String, theme: terminals::Theme) -> Result<(), String> {
+pub(super) fn theme(id: String, theme: terminals::Theme) -> Result<(), String> {
     if remote_terminals::is_theirs(&id) {
         return Ok(());
     }
