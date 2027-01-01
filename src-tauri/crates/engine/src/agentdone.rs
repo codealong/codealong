@@ -254,7 +254,13 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
     }
     let titles: Vec<String> = changed.iter().map(|s| s.title.clone()).collect();
     let toast_message = (!changed.is_empty()).then(|| archive_toast_message(by_title.as_deref(), archived, &titles));
-    let message = outcome_message(toast_message.as_deref(), archived, &already, &kept);
+    let mut message = outcome_message(toast_message.as_deref(), archived, &already, &kept);
+    if archived && !changed.is_empty() {
+        let changed_keys: Vec<&str> = changed.iter().map(|s| s.key.as_str()).collect();
+        if let Some(note) = crate::schedules::targeting_note_many(&board.schedules, &changed_keys, &crate::schedules::rule::Local) {
+            message = format!("{message} {note}");
+        }
+    }
     Ok(ArchiveOutcome { archived, changed, already, kept, message })
 }
 
@@ -1570,5 +1576,30 @@ mod tests {
         let err = end_due_on(&w, &engine, &b, 1_600).unwrap_err();
         assert!(err.contains("poisoned"), "{err}");
         assert!(w.lock().unwrap().asked.contains_key("claude:claude:poison-keep"), "poisoned snapshot must not drop waiting entry");
+    }
+
+    #[test]
+    fn archive_batch_notes_active_schedules_targeting_archived_session() {
+        let mut s = session("claude:claude:sched-arch", Status::Idle);
+        s.title = "Release check".into();
+        let sched = crate::schedules::Item {
+            schedule: crate::schedules::Schedule {
+                id: "s-check".into(),
+                name: "Monday check-in".into(),
+                run: crate::schedules::Run { to: crate::schedules::To::Session, session: s.key.clone(), ..Default::default() },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut b = board(vec![s.clone()]);
+        b.schedules = vec![sched];
+        let engine = Handle::for_tests_extracted(b);
+        let outcome = archive_batch(&engine, &From::Here, std::slice::from_ref(&s.key), true).unwrap();
+        assert_eq!(outcome.changed.len(), 1);
+        assert!(
+            outcome.message.contains("The schedule “Monday check-in” still sends to this session and will wake it when it runs."),
+            "{}",
+            outcome.message
+        );
     }
 }

@@ -35,7 +35,7 @@ pub(super) struct Asked {
 
 impl Asked {
     pub(super) fn of(a: &AccountCfg, look: &Look) -> Asked {
-        Asked { account: a.clone(), since: look.since, pinned: look.seen.pinned_ids("antigravity", &a.name) }
+        Asked { account: a.clone(), since: look.since, pinned: look.kept_ids("antigravity", &a.name) }
     }
 }
 

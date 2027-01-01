@@ -83,7 +83,7 @@ export function scheduleWakes(s: Pick<ScheduleItem, 'run' | 'thread'>, sessionTi
   if (r.to === 'bot') return botName(r.bot ?? '') ?? 'a bot that’s gone';
   if (r.to === 'command') return 'a script';
   if (r.to !== 'session') return null;
-  const title = sessionTitle(r.session) ?? (s.thread ? sessionTitle(s.thread) : null);
+  const title = (s.thread ? sessionTitle(s.thread) : null) ?? sessionTitle(r.session);
   return title && `to “${title}”`;
 }
 

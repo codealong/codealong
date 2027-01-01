@@ -746,7 +746,7 @@ impl Engine {
     /// A session of harness `h` deleted for good (`Msg::Deleted`): its reader reads its archive
     /// again, as it does when one is archived, and drops what's gone from it.
     pub(super) fn on_deleted(&mut self, h: Harness) {
-        let look = Self::look(&self.seen, &self.processes);
+        let look = Self::look(&self.seen, &self.processes, &self.scheduled_targets);
         let accounts = harness::accounts_of(&self.cfg, h);
         for r in self.readers.iter_mut().filter(|r| r.harness() == h) {
             r.archives_changed(&accounts, &look);
@@ -768,7 +768,7 @@ impl Engine {
     }
 
     pub(super) fn build_sessions_with_wakes(&self, now: i64, wakes: &mut crate::acp::OverlayWakes) -> Vec<Session> {
-        let look = harness::Look { now, ..Self::look(&self.seen, &self.processes) };
+        let look = harness::Look { now, ..Self::look(&self.seen, &self.processes, &self.scheduled_targets) };
         let mut out = Vec::new();
         // In config.toml's order of accounts, plus managed integrations, each read by its reader.
         for a in &harness::all_accounts(&self.cfg) {
@@ -820,7 +820,7 @@ impl Engine {
     /// Live processes of zero-turn sessions kept off the board (`(cwd, pid)`), for worktree
     /// cleanup occupancy and lock checks.
     pub(super) fn live_unlisted(&self, now: i64) -> Vec<(String, Option<u32>)> {
-        let look = harness::Look { now, ..Self::look(&self.seen, &self.processes) };
+        let look = harness::Look { now, ..Self::look(&self.seen, &self.processes, &self.scheduled_targets) };
         let mut out = Vec::new();
         for a in &harness::all_accounts(&self.cfg) {
             let Some(h) = harness::of(a).map(|x| x.harness()) else { continue };

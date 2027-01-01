@@ -57,11 +57,13 @@ describe('schedules', () => {
   });
 
   it('says what one does', () => {
-    const title = (k: string) => (k === 'claude:claude:a' ? 'Fix the header' : null);
+    const title = (k: string) => (k === 'claude:claude:a' ? 'Fix the header' : k === 'claude:claude:old' ? 'Old title' : null);
     expect(doesWords(item({}), title)).toBe('New session in northwind-app on Auto');
     expect(doesWords(item({ run: { ...item({}).run, to: 'thread', account: 'reviewers' } }), title)).toBe('Keeps one session going in northwind-app on reviewers');
     expect(doesWords(item({ run: { ...item({}).run, folder: '', worktree: true } }), title)).toBe('New session in a chat, a new worktree each time, on Auto');
     expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'claude:claude:a' } }), title)).toBe('Sends to “Fix the header”');
+    // Moved or replaced: prefers the resolved `thread` over the original `run.session`.
+    expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'claude:claude:old' }, thread: 'claude:claude:a' }), title)).toBe('Sends to “Fix the header”');
     // Gone, a new session takes its place (runner.rs `in_place_of`), and the next runs go to that.
     expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'gone' } }), title)).toBe('Sends to a session that’s gone, so a new one starts in northwind-app');
     expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'gone' }, thread: 'claude:claude:a' }), title)).toBe('Sends to “Fix the header”');

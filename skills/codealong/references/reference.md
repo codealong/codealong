@@ -2193,8 +2193,13 @@ Options:
 
       --to <TO>
           Send each run to this session instead of starting one: its key, or `me` for
-          the session running this command. From a bot's session, `me` is its bot, so a
-          follow-up reaches whichever session the bot keeps going then
+          the session running this command. If it's closed, Done or Archived, the run
+          unarchives and resumes it out of sight so it comes back to Your turn; if it
+          moved to another account, the run follows the copy. If the session is gone
+          (deleted, aged out, or locked in its app's archive), a new session starts in
+          its place (in the schedule's worktree, falling back to a surviving checkout or
+          a chat), told where its conversation is if kept. From a bot's session, `me` is
+          its bot, so a follow-up reaches whichever session the bot keeps going then
 
       --to-bot <TO_BOT>
           Wake this bot with each run (`codealong bot list`): its prompt goes to the
@@ -2409,8 +2414,13 @@ Options:
 
       --to <TO>
           Send each run to this session instead of starting one: its key, or `me` for
-          the session running this command. From a bot's session, `me` is its bot, so a
-          follow-up reaches whichever session the bot keeps going then
+          the session running this command. If it's closed, Done or Archived, the run
+          unarchives and resumes it out of sight so it comes back to Your turn; if it
+          moved to another account, the run follows the copy. If the session is gone
+          (deleted, aged out, or locked in its app's archive), a new session starts in
+          its place (in the schedule's worktree, falling back to a surviving checkout or
+          a chat), told where its conversation is if kept. From a bot's session, `me` is
+          its bot, so a follow-up reaches whichever session the bot keeps going then
 
       --to-bot <TO_BOT>
           Wake this bot with each run (`codealong bot list`): its prompt goes to the

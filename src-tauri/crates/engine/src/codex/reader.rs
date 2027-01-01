@@ -290,7 +290,12 @@ impl Reader {
             let jobs: Vec<_> = accounts
                 .iter()
                 .enumerate()
-                .map(|(idx, a)| (idx, a.clone(), look.since, look.now, look.seen.pinned_ids("codex", &a.name), look.seen.archived_only_here_at("codex", &a.name), look.seen.archived_ids("codex", &a.name)))
+                .map(|(idx, a)| {
+                    let kept = look.kept_ids("codex", &a.name);
+                    let mut archived_ids = look.seen.archived_ids("codex", &a.name);
+                    archived_ids.extend(kept.iter().cloned());
+                    (idx, a.clone(), look.since, look.now, kept, look.seen.archived_only_here_at("codex", &a.name), archived_ids)
+                })
                 .collect();
             let prepped = pool.map(jobs, move |(idx, a, since, now, pinned, shelved, archived_ids)| {
                 let home = a.home_path();

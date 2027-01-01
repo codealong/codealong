@@ -158,8 +158,8 @@ export function doesWords(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'thread'>, se
     case 'thread':
       return `Keeps one session going in ${name} on ${on}`;
     case 'session': {
-      // Gone, it went on as a copy, or a new session took its place (runner.rs `in_place_of`).
-      const title = sessionTitle(r.session) ?? (s.thread ? sessionTitle(s.thread) : null);
+      // Gone, moved, or went on as a copy: prefer the resolved `thread` when set.
+      const title = (s.thread ? sessionTitle(s.thread) : null) ?? sessionTitle(r.session);
       return title ? `Sends to “${title}”` : `Sends to a session that’s gone, so a new one starts in ${name}`;
     }
     case 'bot': {
@@ -345,7 +345,7 @@ export function scheduleBySession(items: ScheduleItem[] | undefined): Map<string
       if (!had || had.at < at) out.set(key, { id: s.id, name: s.name, at });
     };
     for (const r of s.runs) if (r.outcome === 'started' || r.outcome === 'resumed') note(r.session, r.at);
-    note(s.thread, 0);
+    if (s.run.to !== 'session' || s.runs.length > 0) note(s.thread, 0);
   }
   return new Map([...out].map(([k, { id, name }]) => [k, { id, name }]));
 }

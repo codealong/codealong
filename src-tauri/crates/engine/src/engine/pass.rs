@@ -42,6 +42,7 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     crate::session_target::refresh_once(&e.cfg);
     e.load_state();
     e.load_todos();
+    e.load_schedules();
     lap("config", &t);
     e.scan_sessions();
     lap("sessions", &t);
@@ -107,6 +108,7 @@ pub fn light_snapshot_with_occupancy() -> (Board, std::collections::BTreeMap<Str
     crate::session_target::refresh_once(&e.cfg);
     e.load_state();
     e.load_todos();
+    e.load_schedules();
     e.scan_sessions();
     e.load_repos();
     e.load_previews();

@@ -360,9 +360,10 @@ fn schedule_named(rest: &[String]) -> Result<(crate::schedules::Schedule, crate:
 /// the account picked now) or send to, and how.
 fn schedule_plan(_: &Args, rest: &[String]) -> Done {
     let (s, track) = schedule_named(rest)?;
-    let board = engine::snapshot(true, false);
+    let mut board = engine::snapshot(true, false);
+    let archived = crate::archived::ArchivedIndex::extract(&mut board);
     let cfg = config::current().map_err(failed)?;
-    let mut plan = crate::schedules::runner::plan_now(&board, &cfg, &s, &track, util::now_ms());
+    let mut plan = crate::schedules::runner::plan_now(&board, &archived, &cfg, &s, &track, util::now_ms());
     if matches!(s.when, crate::schedules::When::Spare { .. }) {
         plan["spare"] = crate::schedules::spare::plan(&s, &track, &cfg, &with_kept_usage(board, &cfg), util::now_ms(), &crate::schedules::rule::Local);
     }

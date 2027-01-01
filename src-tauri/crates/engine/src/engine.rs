@@ -659,6 +659,9 @@ struct Engine {
     /// last read, for the Schedules view; the scheduler (schedules/runner.rs) keeps the runs.
     schedules: crate::schedules::File,
     schedule_runs: crate::schedules::Runs,
+    /// Session keys kept loaded past `WINDOW_MS` by unfinished `To::Session` schedules, refreshed
+    /// whenever schedules or their runs reload (`load_schedules`).
+    scheduled_targets: HashSet<String>,
     /// The bots (`bots.json`), as last read: the scheduler runs them as schedules of their own.
     bots: crate::bots::File,
     /// Each bot's open asks to you, oldest first, by the bot's id (bots/voice.rs `open_asks`),
@@ -878,6 +881,7 @@ impl Engine {
             review_warning: None,
             schedules: crate::schedules::File::default(),
             schedule_runs: crate::schedules::Runs::default(),
+            scheduled_targets: HashSet::new(),
             bots: crate::bots::File::default(),
             bot_asks: HashMap::new(),
             bot_silent: HashMap::new(),
@@ -959,6 +963,8 @@ impl Engine {
         self.remember_accounts();
         self.save_state();
         self.load_todos();
+        // Before `scan_sessions`: active `To::Session` targets stay loaded past `WINDOW_MS`.
+        self.load_schedules();
         // Only after reading every source of kept images. An unreadable file would make its
         // pictures look unused.
         if let (false, None, Some(pictures)) = (self.todos_unreadable, self.trouble(Trouble::Config), self.emblems.pictures()) {
@@ -992,7 +998,7 @@ impl Engine {
         self.refresh_visitors(false);
         self.load_pr_links();
         self.reload_reviews_if_changed();
-        self.load_schedules();
+        self.reload_schedules();
         self.scan_pr_marks(false);
         self.load_previews();
         self.load_reusable();
@@ -1293,7 +1299,7 @@ impl Engine {
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let _ = self.on_set_archived_with(&mut handover::LiveHandoverIo, &keys, archived, &only_here);
                     // A harness with an archive of its own reads what's in it now.
-                    let look = Self::look(&self.seen, &self.processes);
+                    let look = Self::look(&self.seen, &self.processes, &self.scheduled_targets);
                     let harnesses: HashSet<_> = keys.iter().filter_map(|k| k.split(':').next().and_then(harness::named)).map(|a| a.harness()).collect();
                     for r in self.readers.iter_mut().filter(|r| harnesses.contains(&r.harness())) {
                         r.archives_changed(&harness::accounts_of(&self.cfg, r.harness()), &look);
@@ -1866,7 +1872,7 @@ impl Engine {
 
     /// schedules.json, schedule-runs.json and bots.json as they are now. One that doesn't read
     /// leaves what was read before, and says why.
-    fn load_schedules(&mut self) {
+    pub(super) fn load_schedules(&mut self) -> bool {
         let file = crate::schedules::load().map(|f| self.schedules = f);
         let runs = crate::schedules::load_runs().map(|r| self.schedule_runs = r);
         let bots = crate::bots::load().map(|b| self.bots = b);
@@ -1879,6 +1885,7 @@ impl Engine {
         }
         self.load_bot_asks();
         self.schedules_problem = file.and(runs).and(bots).err().map(crate::util::words);
+        self.refresh_scheduled_targets()
     }
 
     /// Each bot's open asks to you, and which of its sessions' last turns weren't yours, from its
@@ -2120,7 +2127,7 @@ mod tests {
             let accounts = harness::accounts_of(&e.cfg, r.harness());
             let (mut tick, mut processes, mut glance) = (0.0, 0.0, 0.0);
             for _ in 0..runs {
-                let look = Engine::look(&e.seen, &e.processes);
+                let look = Engine::look(&e.seen, &e.processes, &e.scheduled_targets);
                 let t = Instant::now();
                 r.tick(&accounts, &look);
                 tick += ms(t);
@@ -2132,7 +2139,7 @@ mod tests {
                 glance += ms(t);
             }
             let t = Instant::now();
-            r.scan(&accounts, &Engine::look(&e.seen, &e.processes));
+            r.scan(&accounts, &Engine::look(&e.seen, &e.processes, &e.scheduled_targets));
             eprintln!("{:<12} tick {:.1} ms, processes {:.1} ms, glance {:.1} ms, reading every session {:.1} ms", r.harness().config(), tick / n, processes / n, glance / n, ms(t));
         }
         let t = Instant::now();

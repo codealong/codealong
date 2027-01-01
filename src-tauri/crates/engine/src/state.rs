@@ -1760,7 +1760,7 @@ mod tests {
         let claude_arch = s.archived_lookup("claude", "k");
         let codex_arch = s.archived_only_here_lookup("codex", "c");
         for at in [50, 100, 150, 200, 300, 350, 450] {
-            let look = crate::harness::Look { seen: &s, since: 0, now: 1_000, ps: crate::procs::Listing::default() };
+            let look = crate::harness::Look { seen: &s, since: 0, now: 1_000, ps: crate::procs::Listing::default(), keep: None };
             assert_eq!(claude_arch.archived_here("claude:k:a", at), look.archived_here("claude:k:a", at), "at={at}");
             assert_eq!(claude_arch.archived_only_here("claude:k:a", at), look.archived_only_here("claude:k:a", at), "at={at}");
             assert_eq!(claude_arch.archived_here("claude:k:missing", at), look.archived_here("claude:k:missing", at), "at={at}");

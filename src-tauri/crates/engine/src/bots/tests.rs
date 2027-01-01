@@ -421,7 +421,7 @@ fn an_agents_bot_is_sent_as_codealongs_and_its_sessions_are_the_bots() {
     assert_eq!(runner::sender_for(&schedule(&theirs), false), crate::send::Sender::Codealong);
     // Its sessions aren't its maker's, as an agent's own schedule's are.
     let board = Board { lanes: vec![lane("/r", vec![session(maker)])], github_polled: true, ..Board::default() };
-    let from = |s: &Schedule| match runner::step(&board, &atlas(), s, &Track::default(), "x", &[], DAY_MS) {
+    let from = |s: &Schedule| match runner::step(&board, &crate::archived::ArchivedIndex::default(), &atlas(), s, &Track::default(), "x", &[], DAY_MS) {
         Step::Start { spec } => spec.from,
         _ => panic!("no start"),
     };
@@ -478,15 +478,16 @@ fn a_bots_session_that_has_gone_on_long_enough_is_taken_over_from_only_once_its_
     let track = Track { thread: Some("k".into()), thread_since: Some(DAY_MS), n: 3, armed_at: 1, ..Track::default() };
     let on = |status: Status| Board { lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), ..session("k") }])], github_polled: true, ..Board::default() };
     let cfg = atlas();
-    assert!(matches!(runner::step(&on(Status::Working), &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: false } if key == "k"));
-    assert!(matches!(runner::step(&on(Status::Needs), &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: true } if key == "k"));
-    assert!(matches!(runner::step(&on(Status::Idle), &cfg, &s, &track, "x", &[], now), Step::Start { .. }));
+    let no_arch = crate::archived::ArchivedIndex::default();
+    assert!(matches!(runner::step(&on(Status::Working), &no_arch, &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: false } if key == "k"));
+    assert!(matches!(runner::step(&on(Status::Needs), &no_arch, &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: true } if key == "k"));
+    assert!(matches!(runner::step(&on(Status::Idle), &no_arch, &cfg, &s, &track, "x", &[], now), Step::Start { .. }));
     // Not a day on, it's sent to.
     let lately = Track { thread_since: Some(now - 1000), ..track.clone() };
-    assert!(matches!(runner::step(&on(Status::Idle), &cfg, &s, &lately, "x", &[], now), Step::Send { key } if key == "k"));
+    assert!(matches!(runner::step(&on(Status::Idle), &no_arch, &cfg, &s, &lately, "x", &[], now), Step::Send { key } if key == "k"));
     // A new bot's goes on for good, its harness compacting it: two days on, it's sent to.
     let kept = schedule(&Bot { account: "atlas".into(), ..bot("b-1", "security") });
-    assert!(matches!(runner::step(&on(Status::Idle), &cfg, &kept, &track, "x", &[], now), Step::Send { key } if key == "k"));
+    assert!(matches!(runner::step(&on(Status::Idle), &no_arch, &cfg, &kept, &track, "x", &[], now), Step::Send { key } if key == "k"));
 }
 
 #[test]

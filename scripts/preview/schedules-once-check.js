@@ -67,7 +67,7 @@
     .then(function () {
       var panel = q('.ca-schedinsp');
       check('its panel says it stops after its first run', panel.textContent.indexOf('Stops after its first run. Run now doesn’t count.') >= 0, panel.textContent.slice(0, 400));
-      check('and that a new session takes its session’s place if it’s gone', panel.textContent.indexOf('If that session is gone, a new one starts in its place') >= 0, panel.textContent.slice(0, 400));
+      check('and that it wakes Done or Archived sessions and replaces one that’s gone', panel.textContent.indexOf('If it’s Done or Archived, the run wakes it and brings it back to Your turn. If that session is gone, a new one starts in its place') >= 0, panel.textContent.slice(0, 400));
       all('.ca-schedinsp > .ca-reply-queue .ca-hotkey').filter(function (b) { return b.textContent === 'Edit'; })[0].click();
       return until(function () { return q('.ca-scheddlg'); }, 3000, 'its dialog');
     })

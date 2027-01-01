@@ -562,7 +562,7 @@ impl Reader {
         if self.looked_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(2)) {
             self.look_at_processes(look);
         }
-        let keep = look.seen.pinned_ids("cursor", &a.name);
+        let keep = look.kept_ids("cursor", &a.name);
         let before: HashMap<String, Chat> = self.chats.remove(&a.name).unwrap_or_default().into_iter().map(|c| (c.id.clone(), c)).collect();
         let metas = self.metas.remove(&a.name).unwrap_or_default();
         let known_names: HashSet<String> = self.names.keys().cloned().collect();
@@ -641,7 +641,7 @@ impl crate::harness::Reader for Reader {
             .iter()
             .map(|a| {
                 let metas = self.metas.remove(&a.name).unwrap_or_default();
-                (a.clone(), look.since, look.now, look.seen.pinned_ids("cursor", &a.name), processes.clone(), metas, known_names.clone(), names_stale, names_missing)
+                (a.clone(), look.since, look.now, look.kept_ids("cursor", &a.name), processes.clone(), metas, known_names.clone(), names_stale, names_missing)
             })
             .collect();
         let empty = HashMap::new();
@@ -1950,7 +1950,7 @@ mod tests {
         fixture.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
         let account = AccountCfg { name: "cursor".into(), harness: "cursor".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: 10_000, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: 10_000, ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         let mode = |reader: &Reader| reader.chats["cursor"].iter().find(|c| c.id == "c2").and_then(|c| c.mode.clone());
         reader.reread(&account, &look);

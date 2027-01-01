@@ -2,6 +2,7 @@
 //! `Adapter::reader` makes and the engine keeps without looking inside, what it reads by
 //! (`Look`), and what a read comes to (`Applied`, `NewLines`). harness.rs re-exports them.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,19 +15,33 @@ use super::ScanPool;
 /// Tells the engine a reader has something new that no file change will say (`Adapter::reader`).
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// What a reader goes by as it reads: how far back sessions go, and what you've seen, pinned
-/// and archived in Codealong.
+/// What a reader goes by as it reads: how far back sessions go, and what you've seen, pinned,
+/// archived, or targeted by an active schedule in Codealong.
 pub struct Look<'a> {
     pub seen: &'a SeenState,
-    /// Sessions quiet since before then aren't read, unless they're pinned.
+    /// Sessions quiet since before then aren't read, unless they're pinned or kept (`kept_ids`).
     pub since: i64,
     pub now: i64,
     /// The processes on this Mac, listed once for every reader that looks (`procs::Listing`):
     /// in the engine, as of its last tick, listed off its thread.
     pub ps: crate::procs::Listing,
+    /// Additional session keys (`<harness>:<account>:<id>`) kept loaded past `since` alongside
+    /// pinned sessions (unfinished `To::Session` schedule targets).
+    pub keep: Option<&'a HashSet<String>>,
 }
 
 impl Look<'_> {
+    /// Session ids to keep loaded past `since` for one account: pinned sessions plus any extra
+    /// keys carried in `keep` (such as active `To::Session` schedule targets).
+    pub fn kept_ids(&self, harness: &str, account: &str) -> HashSet<String> {
+        let mut ids = self.seen.pinned_ids(harness, account);
+        if let Some(keep) = self.keep {
+            let prefix = format!("{harness}:{account}:");
+            ids.extend(keep.iter().filter_map(|k| k.strip_prefix(&prefix).map(str::to_string)));
+        }
+        ids
+    }
+
     /// Whether a session was archived in Codealong and hasn't been active since.
     pub fn archived_here(&self, key: &str, last_activity: i64) -> bool {
         self.seen.archived_at(key).is_some_and(|at| last_activity <= at)

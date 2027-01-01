@@ -2018,7 +2018,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default(), keep: None };
         let mut reader = Reader::default();
         assert!(reader.reread(&account, &look).added, "a conversation that's new may need a lane");
         assert!(!reader.reread(&account, &look).added);
@@ -2129,7 +2129,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default(), keep: None };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         let status = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap().status;
         reader.reread(&account, &look);
@@ -2188,7 +2188,7 @@ mod tests {
         let seen = crate::state::SeenState::default();
         let now = on_14th("18:00:00.000");
         let opened = now - 16 * 3_600_000;
-        let look = Look { seen: &seen, since: now - crate::util::DAY_MS / 2, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: now - crate::util::DAY_MS / 2, now, ps: Default::default(), keep: None };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], started: Some(opened), ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.track_logs();
         let session = |reader: &Reader, now: i64| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, now);
@@ -2482,7 +2482,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: at + 60_000, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: at + 60_000, ps: Default::default(), keep: None };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         let failed = |reader: &mut Reader| {
             reader.looked_at = Some(Instant::now());
@@ -2538,7 +2538,7 @@ mod tests {
         Connection::open(dir.join("conversations/c2.db")).unwrap().execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);").unwrap();
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-15T01:00:00Z").unwrap(), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-15T01:00:00Z").unwrap(), ps: Default::default(), keep: None };
         let mut reader = Reader { looked_at: Some(Instant::now()), ..Reader::default() };
         reader.reread(&account, &look);
         let read_again: Vec<(&str, bool)> = reader.conversations["antigravity"].iter().map(|c| (c.id.as_str(), c.read_again)).collect();
@@ -2576,7 +2576,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: on_14th("17:50:00.000"), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: on_14th("17:50:00.000"), ps: Default::default(), keep: None };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.track_logs();
         let session = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap();
@@ -2659,7 +2659,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: on_14th("18:00:00.000"), ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: on_14th("18:00:00.000"), ps: Default::default(), keep: None };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversations: vec!["c1".into()], terminal: true, logs: vec![log.clone()], ..Process::default() }], ..Reader::default() };
         reader.track_logs();
         let session = |reader: &mut Reader| {
@@ -2750,7 +2750,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { seen: &seen, since: 0, now: prompt + 60_000, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now: prompt + 60_000, ps: Default::default(), keep: None };
         let mut reader = Reader { processes: vec![Process { pid: 999_999, conversations: vec!["c1".into()], terminal: true, ..Process::default() }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.reread(&account, &look);
         let c = &reader.conversations["antigravity"][0];
@@ -2959,7 +2959,7 @@ mod tests {
         let seen = crate::state::SeenState::default();
         let look = || {
             let now = crate::util::now_ms();
-            Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default() }
+            Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default(), keep: None }
         };
         use crate::harness::{Adapter as _, Conversation as _};
         let mut reader = Antigravity.reader(std::sync::Arc::new(|| {}));
@@ -3291,7 +3291,7 @@ mod tests {
 
         let mut reader = Reader::default();
         let seen = crate::state::SeenState::default();
-        let look = Look { since: 0, now, seen: &seen, ps: Default::default() };
+        let look = Look { since: 0, now, seen: &seen, ps: Default::default(), keep: None };
         reader.reread(&account, &look);
         let ids: Vec<&str> = reader.conversations.get(&account.name).unwrap().iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, vec!["keep1"]);
@@ -3359,7 +3359,7 @@ mod tests {
 
         let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join(APP_DIR).to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
-        let look = Look { since: 0, now, seen: &seen, ps: Default::default() };
+        let look = Look { since: 0, now, seen: &seen, ps: Default::default(), keep: None };
 
         let mut reader = Reader::default();
         reader.looked_at = Some(Instant::now());

@@ -1583,7 +1583,7 @@ mod tests {
             effort: None,
         };
         let seen = crate::state::SeenState::default();
-        let look = crate::harness::Look { seen: &seen, since: now - 3_600_000, now, ps: Default::default() };
+        let look = crate::harness::Look { seen: &seen, since: now - 3_600_000, now, ps: Default::default(), keep: None };
         use crate::harness::Adapter;
         let mut reader = crate::claude::ClaudeCode.reader(std::sync::Arc::new(|| {}));
         reader.scan(std::slice::from_ref(&acct), &look);

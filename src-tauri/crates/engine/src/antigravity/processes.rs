@@ -293,7 +293,7 @@ mod tests {
         reader.conversations.insert("antigravity".into(), vec![c.clone()]);
         let row = |pid: u32, ppid: u32, command: &str| PsLine { pid, ppid, tty: "??".into(), cpu: Some(10), command: command.into() };
         let seen = crate::state::SeenState::default();
-        let look_at = |lines: Vec<PsLine>| Look { seen: &seen, since: 0, now, ps: Listing::of(std::sync::Arc::new(Listed { at: now, lines })) };
+        let look_at = |lines: Vec<PsLine>| Look { seen: &seen, since: 0, now, ps: Listing::of(std::sync::Arc::new(Listed { at: now, lines })), keep: None };
         // The newest process under the one that has it, and what its shell runs; nobody else's.
         let shell = vec![row(agy, 1, "agy -i Land the fix"), row(agy + 1, agy, "sleep 600"), row(agy + 2, agy, "/bin/zsh -c npm test && scripts/land.sh"), row(other + 1, other, "zsh -c gh run watch")];
         let look = look_at(shell);
@@ -432,7 +432,7 @@ mod tests {
         let account = crate::config::AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join(APP_DIR).to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let now = crate::util::parse_rfc3339_ms("2026-12-21T18:52:00Z").unwrap();
-        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default(), keep: None };
         let mut reader = Reader {
             processes: vec![Process { pid: 80_485, conversations: vec!["c-ext".into()], terminal: false, acp: true, logs: Vec::new(), started: None }],
             looked_at: Some(std::time::Instant::now()),

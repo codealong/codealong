@@ -1142,7 +1142,7 @@ impl Reader {
 
     /// Reads an account's database again. True when a session is there that wasn't.
     fn reread(&mut self, a: &AccountCfg, look: &Look) -> bool {
-        let rows = read_sessions(&a.home_path(), look.since, &look.seen.pinned_ids("opencode", &a.name));
+        let rows = read_sessions(&a.home_path(), look.since, &look.kept_ids("opencode", &a.name));
         let before: HashSet<&str> = self.sessions.get(&a.name).map(|v| v.iter().map(|r| r.id.as_str()).collect()).unwrap_or_default();
         let added = rows.iter().any(|r| !before.contains(r.id.as_str()));
         self.sessions.insert(a.name.clone(), rows);
@@ -1168,7 +1168,7 @@ impl crate::harness::Reader for Reader {
         if accounts.is_empty() {
             return Vec::new();
         }
-        let jobs: Vec<_> = accounts.iter().map(|a| (a.name.clone(), a.home_path(), look.seen.pinned_ids("opencode", &a.name), look.since)).collect();
+        let jobs: Vec<_> = accounts.iter().map(|a| (a.name.clone(), a.home_path(), look.kept_ids("opencode", &a.name), look.since)).collect();
         let results = pool.map(jobs, |(name, home, pinned, since)| (name, read_sessions(&home, since, &pinned)));
         let mut failed = Vec::new();
         for (slot, result) in results.into_iter().enumerate() {

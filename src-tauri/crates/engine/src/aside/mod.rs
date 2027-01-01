@@ -463,7 +463,7 @@ impl Reader {
     }
 
     fn read_account(&mut self, a: &AccountCfg, look: &Look) -> Vec<db::SessionRow> {
-        let (rows, turns) = read_account_rows(a, look.since, &look.seen.pinned_ids("aside", &a.name));
+        let (rows, turns) = read_account_rows(a, look.since, &look.kept_ids("aside", &a.name));
         for (key, t) in turns {
             self.live_turns.insert(key, t);
         }
@@ -576,7 +576,7 @@ impl crate::harness::Reader for Reader {
         self.live_turns.clear();
         let mut failed = Vec::new();
         if !accounts.is_empty() {
-            let jobs: Vec<_> = accounts.iter().map(|a| (a.clone(), look.since, look.seen.pinned_ids("aside", &a.name))).collect();
+            let jobs: Vec<_> = accounts.iter().map(|a| (a.clone(), look.since, look.kept_ids("aside", &a.name))).collect();
             let results = pool.map(jobs, |(a, since, pinned)| {
                 let (rows, turns) = read_account_rows(&a, since, &pinned);
                 (a.name, rows, turns)
@@ -807,7 +807,7 @@ mod tests {
         };
         let seen = crate::state::SeenState::default();
         let now = 1_796_086_610_000_i64;
-        let look = |t: i64| Look { seen: &seen, since: now - 3_600_000, now: t, ps: crate::procs::Listing::default() };
+        let look = |t: i64| Look { seen: &seen, since: now - 3_600_000, now: t, ps: crate::procs::Listing::default(), keep: None };
 
         let mut reader = Reader::new();
         crate::harness::Reader::scan(&mut reader, std::slice::from_ref(&acct), &look(now));

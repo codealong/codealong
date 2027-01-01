@@ -215,8 +215,10 @@ impl Engine {
         board.notices.extend(crate::start::cli_unavailable_notices(&self.cfg.accounts, &crate::util::home()));
         board.notices.extend(crate::autoreview::failure_streak_notices(&self.reviews, &self.cfg.accounts, now));
         perf::doing("schedules' notices");
-        // What waited a day for a schedule's or a bot's session and was dropped.
-        board.notices.extend(crate::schedules::dropped_notices(&crate::bots::with_bots(self.schedules.clone(), &self.bots), &self.schedule_runs, now));
+        // What waited a day for a schedule's or a bot's session and was dropped, or failed to run.
+        let all_schedules = crate::bots::with_bots(self.schedules.clone(), &self.bots);
+        board.notices.extend(crate::schedules::dropped_notices(&all_schedules, &self.schedule_runs, now));
+        board.notices.extend(crate::schedules::failed_run_notices(&all_schedules, &self.schedule_runs, now));
         // Schedules this version can't read, which don't run.
         board.notices.extend(crate::schedules::unread::notice(&self.schedules));
         perf::doing("dashboards");
@@ -653,7 +655,7 @@ fn apply_schedule_emblems(board: &mut Board, cfg: &Config, emblems: &crate::embl
                 let track = runs.of.get(&i.schedule.id);
                 let key = moves
                     .as_ref()
-                    .and_then(|m| crate::schedules::runner::target_in_index(board, &i.schedule, track, m))
+                    .and_then(|m| crate::schedules::runner::target_in_index(board, &crate::archived::ArchivedIndex::default(), &i.schedule, track, m))
                     .or_else(|| i.thread.clone());
                 key.and_then(|k| board.session(&k)).and_then(|(_, s)| s.emblem.clone())
             }
