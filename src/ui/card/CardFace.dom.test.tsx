@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from '../../testing/dom';
 import * as fx from '../../testing/fixtures';
+import { summaryOf } from '../../canvas/workingSet';
+import type { Session } from '../../types';
+import { WorkingSetClusterPanel } from '../WorkingSetClusterPanel';
 import { CardFace } from './CardFace';
 
 describe('CardFace detail presets', () => {
@@ -76,5 +79,46 @@ describe('CardFace detail presets', () => {
 
     act(() => root.unmount());
     el.remove();
+  });
+});
+
+/** A session's line where the Map shows it: on its card, and in its cluster's overview. */
+function onTheMap(fields: Partial<Session>): HTMLElement[] {
+  const session = fx.session({ key: 'claude:northwind:map1', title: 'Map the canvas', ...fields });
+  const lane = fx.lane({ id: '/r/northwind/app', repo: 'northwind-app', callsign: 'app', sessions: [session] });
+  const action = { tier: 'quiet' as const, label: 'Idle', rank: 4 };
+  const summary = summaryOf(session, fx.NOW);
+  const node = { kind: 'session' as const, id: 'session:map1', key: session.key, session, lane, action, summary, timers: [], helpers: [], prs: [], pinned: false };
+  const cluster = { id: 'c', title: 'Canvas', color: 'gray' as const, nodeIds: [node.id], x: 0, y: 0, w: 0, h: 0, urgentCount: 0, actionCount: 0, workingCount: 0, custom: false };
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  act(() =>
+    root.render(
+      <>
+        <CardFace item={{ ref: 'session', key: session.key, title: session.title }} data={{ ref: 'session', lane, session }} now={fx.NOW} detail="rich" meta={{ action, summary }} />
+        <WorkingSetClusterPanel cluster={cluster} nodes={[node]} now={fx.NOW} onSelectSession={vi.fn()} onOpenSession={vi.fn()} onShelve={vi.fn()} onRename={vi.fn()} onClose={vi.fn()} />
+      </>,
+    ),
+  );
+  const drawn = [el.querySelector<HTMLElement>('.ca-cv-summary')!, el.querySelector<HTMLElement>('.ca-ws-panel-row-note')!].map((line) => line.cloneNode(true) as HTMLElement);
+  act(() => root.unmount());
+  return drawn;
+}
+
+describe('a session’s line on the Map', () => {
+  it('has its command as code, without the backticks', () => {
+    for (const line of onTheMap({ status: 'needs', need: 'approval', detail: 'Bash · `git push origin canvas-minimap`' })) {
+      expect(line.textContent).toBe('Bash · git push origin canvas-minimap');
+      expect(line.querySelector('code.ca-ic')?.textContent).toBe('git push origin canvas-minimap');
+    }
+  });
+
+  it('says when, where the engine left a time to fill in', () => {
+    for (const line of onTheMap({ status: 'idle', detail: `last turn {ago:${fx.NOW - 3_600_000}}` })) {
+      expect(line.textContent).toBe('last turn 1h ago');
+    }
+    for (const line of onTheMap({ status: 'needs', need: 'stuck', detail: `Stuck on \`cargo build\` for {for:${fx.NOW - 12 * 60_000}}` })) {
+      expect(line.textContent).toBe('Stuck on cargo build for 12m');
+    }
   });
 });

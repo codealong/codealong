@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { ago, duration } from '../format';
 import type { WorkingCluster, WorkingNode } from '../canvas/workingSet';
-import { cx, Icon, PrChip, SessionEmblem, SessionGlyph } from './primitives';
+import { cx, Icon, PrChip, Rich, SessionEmblem, SessionGlyph } from './primitives';
 
 interface WorkingSetClusterPanelProps {
   cluster: WorkingCluster;
@@ -131,7 +131,9 @@ export function WorkingSetClusterPanel({
                 <SessionEmblem emblem={s.emblem} of={s.key} size={15} />
                 <span className="ca-ws-panel-row-title">{s.title}</span>
               </button>
-              <p className="ca-ws-panel-row-note">{node.summary}</p>
+              <p className="ca-ws-panel-row-note">
+                <Rich text={node.summary} now={now} />
+              </p>
               <div className="ca-ws-panel-row-foot">
                 <span className="ca-ws-chip">{node.lane.repo || node.lane.callsign}</span>
                 {node.prs.slice(0, 2).map((pr) => (

@@ -24,6 +24,7 @@ export interface SessionCardMeta {
     label: string;
     deadline?: string;
   };
+  /** As the engine writes a line, its commands in backticks and its times to fill in (`Rich`). */
   summary: string;
   scheduleName?: string;
   pinned?: boolean;
@@ -150,7 +151,9 @@ export function CardFace({ item, data, now, detail = 'compact', meta, style, cla
               <span className="ca-cv-title">{s.title}</span>
               {data.lane.device && <DeviceBadge device={data.lane.device} now={now} />}
             </div>
-            <div className="ca-cv-summary">{meta ? meta.summary : <Rich text={sessionLine(s)} now={now} />}</div>
+            <div className="ca-cv-summary">
+              <Rich text={meta ? meta.summary : sessionLine(s)} now={now} />
+            </div>
             <div className="ca-cv-foot">
               <span className="ca-cv-chip">{data.lane.repo || data.lane.callsign}</span>
               {s.hostApp && <span className="ca-cv-chip">{s.hostApp.name}</span>}

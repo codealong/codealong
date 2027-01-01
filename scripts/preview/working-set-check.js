@@ -68,6 +68,13 @@
       }
       check('zero overlapping cards on map', overlapCount === 0, overlapCount + ' overlaps');
 
+      // A card's line has its command as code, on lines as tall as any other's, none cut at the edge
+      var sums = all('.ca-ws-card .ca-cv-summary');
+      var off = sums.filter(function (s) {
+        return s.textContent.indexOf('`') >= 0 || s.scrollWidth > s.clientWidth || s.scrollHeight % parseFloat(getComputedStyle(s).lineHeight) !== 0;
+      });
+      check('a card’s commands are code, and keep to its lines', off.length === 0 && !!q('.ca-ws-card .ca-cv-summary .ca-ic'), off.map(function (s) { return s.textContent + ' (' + s.scrollWidth + ' by ' + s.scrollHeight + ')'; }).join('; ') || sums.length + ' lines');
+
       // Hovering a connected card renders readable edge labels in the top layer above all cards
       var findLabeled = function (idx) {
         if (idx >= cards.length) return Promise.resolve(null);

@@ -12,6 +12,7 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { plain } from '../bar';
 import type { BoardDoc } from '../boards/model';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { arrowhead, connector, pathOf } from '../lineage';
@@ -801,11 +802,11 @@ export function WorkingSetCanvas({
       if (!qNorm) return true;
       const hay =
         n.kind === 'session'
-          ? `${n.session.title} ${n.summary} ${n.lane.repo} ${n.lane.callsign} ${n.session.account}`.toLowerCase()
+          ? `${n.session.title} ${plain(n.summary, now)} ${n.lane.repo} ${n.lane.callsign} ${n.session.account}`.toLowerCase()
           : `${n.schedule.name} ${n.nextLabel}`.toLowerCase();
       return qNorm.split(/\s+/).every((w) => hay.includes(w));
     },
-    [filtering, matches, qNorm],
+    [filtering, matches, qNorm, now],
   );
 
   const selectedCluster = selectedClusterId ? clusterById.get(selectedClusterId) ?? null : null;
