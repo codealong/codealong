@@ -1,7 +1,7 @@
 // Checks going from one of the quick panel's menus to another (Quick.tsx, Picker.tsx): a press on
 // another menu's button closes the open one and opens that one, with the keyboard in its filter,
 // even when the click comes before the next frame, when the closed menu hands focus back to the
-// prompt; and a press on its own button closes it. The repo menu's foot goes on to the project
+// prompt; and a press on its own button closes it. From the repo menu ⌘P goes on to the project
 // menu, and a project picked there is said over the list, a press on which brings the menu back;
 // and every menu of the box is within the card, the widest too, under a prompt at its tallest.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-menus-check.js
@@ -14,7 +14,6 @@
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
   };
   var filter = function () { return q('.ca-picker-filter'); };
-  var repoAt = null;
   var picked;
 
   say('quick menus check: waiting for the panel');
@@ -33,7 +32,7 @@
     })
     .then(function () {
       var open = all('.ca-picker');
-      check('one menu is open, the repo menu', open.length === 1 && !!filter() && filter().placeholder === 'Repo, a worktree by name, or a folder’s path', open.length + ' open');
+      check('one menu is open, the repo menu', open.length === 1 && !!filter() && filter().placeholder === 'Repo or worktree', open.length + ' open');
       check('with the keyboard in its filter', document.activeElement === filter(), document.activeElement ? document.activeElement.className : 'nothing');
       var before = input().value;
       type(filter(), 'zzqx');
@@ -52,19 +51,15 @@
       check('the buttons at the list’s head are clear of the box over them and the row under them', clear.length === 2 && clear.every(function (c) { return c[0] >= 4 && c[1] >= 4; }), JSON.stringify(clear));
       check('the list says it’s in all projects, with no way back to them', quickBox.project() === 'All projects' && !q('.ca-quick-scope-all'), quickBox.project());
       worktree().click();
-      return until(function () { return !!q('.ca-picker-foot .ca-quick-chip'); }, 3000, 'the project at the repo menu’s foot');
+      return until(function () { return !!filter() && filter().placeholder === 'Repo or worktree'; }, 3000, 'the repo menu');
     })
     .then(function () {
-      var foot = q('.ca-picker-foot .ca-quick-chip');
-      repoAt = q('.ca-picker').getBoundingClientRect();
-      check('the repo menu’s foot says the project', foot.textContent === 'All projects', foot.textContent);
-      press(foot);
-      foot.click();
+      check('the repo menu is where a session starts, not what’s listed', !/project/i.test(q('.ca-picker').textContent), q('.ca-picker').textContent);
+      key(filter(), { key: 'p', code: 'KeyP', metaKey: true });
       return until(function () { return filter() && filter().placeholder === 'Project'; }, 3000, 'the project menu from the repo menu');
     })
     .then(function () {
-      var at = q('.ca-picker').getBoundingClientRect();
-      check('it opens where the repo menu was', Math.abs(at.left - repoAt.left) < 1 && Math.abs(at.top - repoAt.top) < 1 && all('.ca-picker').length === 1, JSON.stringify([at.left - repoAt.left, at.top - repoAt.top]));
+      check('⌘P goes on to the project menu', all('.ca-picker').length === 1, all('.ca-picker').length + ' open');
       picked = all('.ca-picker-opt')[0];
       var name = q('.ca-picker-title', picked).textContent;
       picked.click();

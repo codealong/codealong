@@ -108,7 +108,7 @@
       return until(function () { return !!chipSays('Repo (⌘T)') && !!chipSays('(⌘L)'); }, 5000, 'what it starts on');
     })
     .then(function () {
-      check('its box says the repo, the worktree and the agent', /^northwind-/.test(chipSays('Repo (⌘T)')) && !!chipSays('Worktree (⌘B)') && !!chipSays('(⌘L)'), [chipSays('Repo (⌘T)'), chipSays('Worktree (⌘B)'), chipSays('(⌘L)')].join(' | '));
+      check('its box says where it starts and the agent', /^northwind-/.test(chipSays('Repo (⌘T)')) && chip('Repo (⌘T)') === chip('Worktree (⌘B)') && !!chipSays('(⌘L)'), [chipSays('Repo (⌘T)'), chipSays('(⌘L)')].join(' | '));
       check('Start is off while the box is empty', !ready());
       check('over it are the bots you write to and the todos ready to start', heads().join().indexOf('Or write to') === 0 && over()[0] === 'Security obligations' && over()[1] === 'Release captain' && heads().join().indexOf('Ready todos') > 0, heads().join(' | ') + ': ' + over().join(' | '));
       var last = all('.ca-newsess-list .ca-quick-row').pop().getBoundingClientRect();
@@ -306,7 +306,7 @@
       // The quick panel's Start with nothing typed: its box's settings come along.
       var lane = board.lanes.filter(function (l) { return l.repo === 'northwind-api' && !l.device; })[0];
       window.__emit('reveal', { kind: 'new', ask: { project: 'Northwind', laneId: lane.id, agent: 'codex|', effort: null, place: 'codealong', newWorktree: false, todos: [] } });
-      return until(function () { return !!panel() && chipSays('(⌘L)') === 'codex' && chipSays('Repo (⌘T)') === 'northwind-api'; }, 3000, 'New session as the quick panel’s box was set');
+      return until(function () { return !!panel() && chipSays('(⌘L)') === 'codex' && chipSays('Repo (⌘T)') === 'northwind-api' + (lane.origin === 'main' ? '' : ' / ' + lane.callsign); }, 3000, 'New session as the quick panel’s box was set');
     })
     .then(function () {
       check('the quick panel’s Start opens it as its box was set', true);

@@ -1,5 +1,5 @@
-// Checks starting a general chat from the quick panel (Quick.tsx): the repo picker offers
-// General chat ahead of the repos, picking it says so on the chip, leaves no worktree to pick and
+// Checks starting a general chat from the quick panel (Quick.tsx): the repo menu keeps
+// General chat in sight under the repos, picking it says so on the chip, leaves no worktree to pick and
 // words Start for a chat, and ⌘⏎ starts in Codealong's chats lane with no
 // worktree. Opened as the chat shortcut opens it, the panel is on General chat, its project too,
 // also when it opened before the first scan finished and the board came after, and its hint names
@@ -29,8 +29,7 @@
       var opts = options();
       var o = generalChat();
       check('the picker offers General chat', !!o, opts.map(function (x) { return x.textContent; }).join(' | '));
-      check('ahead of the repos', !!o && opts[0] === o, opts.length + ' options');
-      check('in a folder of its own', !!o && /In no repo: a folder of its own/.test(o.textContent), o && o.textContent);
+      check('in sight under the repos', !!o && !!o.closest('.ca-picker-apart') && o.getBoundingClientRect().bottom <= q('.ca-picker').getBoundingClientRect().bottom, opts.length + ' options');
       o.click();
       return wait(300);
     })

@@ -11,14 +11,9 @@ import { useFolderLook } from './useFolderLook';
 const found = (typed: string, over: Partial<FolderLook> = {}): FolderLook => ({ typed, path: typed.replace('~', '/Users/me'), shown: typed, name: typed.split('/').pop() ?? '', exists: true, completions: [], ...over });
 const lookedAt = () => engine.sent('look_folder').map((a) => a.typed);
 
-interface Menu {
-  picker: string | null;
-  deviceNow: string | null;
-}
-
-/** The panel with the repo menu open (or another, or none), starting on this machine or another. */
-async function menu(picker: string | null = 'repo', deviceNow: string | null = null) {
-  const w = mountHook((m: Menu) => useFolderLook(m.picker, m.deviceNow), { picker, deviceNow });
+/** The repo menu open, where a session starts on this machine or another. */
+async function menu(deviceNow: string | null = null) {
+  const w = mountHook(() => useFolderLook(deviceNow));
   await settle();
   return {
     get now() {
@@ -27,11 +22,6 @@ async function menu(picker: string | null = 'repo', deviceNow: string | null = n
     /** What the menu's filter holds, as it's typed. */
     type: async (typed: string) => {
       act(() => w.current.setFolderTyped(typed));
-      await settle();
-    },
-    open: async (which: string | null) => {
-      picker = which;
-      w.rerender({ picker, deviceNow });
       await settle();
     },
   };
@@ -105,43 +95,11 @@ describe('a folder’s path typed in the quick panel’s repo menu', () => {
     expect(m.now.looked).toEqual({ typed: '/Volumes/kestrel', path: '', shown: '/Volumes/kestrel', name: '', exists: false, refused: 'No such disk', completions: [] });
   });
 
-  it('isn’t looked at for another machine, whose folders aren’t this one’s, nor with another menu open', async () => {
+  it('isn’t looked at for another machine, whose folders aren’t this one’s', async () => {
     engine.answer('look_folder', (args: Record<string, unknown>) => found(String(args.typed)));
-    const elsewhere = await menu('repo', 'a1b2c3d4e5');
+    const elsewhere = await menu('a1b2c3d4e5');
     await elsewhere.type('~/atlas');
     expect([elsewhere.now.folderTyped, elsewhere.now.typingFolder, elsewhere.now.looked]).toEqual(['~/atlas', false, null]);
-    const agent = await menu('agent');
-    await agent.type('~/atlas');
-    expect(agent.now.looked).toBeNull();
     expect(lookedAt()).toEqual([]);
-  });
-
-  it('forgets what was typed once the menu is put away, and looks afresh the next time', async () => {
-    engine.answer('look_folder', (args: Record<string, unknown>) => found(String(args.typed)));
-    const m = await menu();
-    await m.type('~/atlas');
-    await m.open(null);
-    expect([m.now.folderTyped, m.now.typingFolder, m.now.looked]).toEqual(['', false, null]);
-    await m.open('repo');
-    expect([m.now.folderTyped, m.now.looked]).toEqual(['', null]);
-    await m.type('~/atlas');
-    expect([m.now.looked?.typed, lookedAt()]).toEqual(['~/atlas', ['~/atlas', '~/atlas']]);
-    // Another menu opened over it puts it away too.
-    await m.open('worktree');
-    expect(m.now.folderTyped).toBe('');
-  });
-
-  it('drops an answer that comes after the menu is put away', async () => {
-    let answer: (l: FolderLook) => void = () => {};
-    engine.answer('look_folder', () => new Promise<FolderLook>((resolve) => (answer = resolve)));
-    const m = await menu();
-    await m.type('~/atlas');
-    await m.open(null);
-    answer(found('~/atlas'));
-    await settle();
-    await m.open('repo');
-    await m.type('~/atlas');
-    // Asked again, and not offered from the answer that came while it was away.
-    expect([lookedAt().length, m.now.looked]).toEqual([2, null]);
   });
 });

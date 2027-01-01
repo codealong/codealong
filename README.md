@@ -524,8 +524,8 @@ Press **⌥⌘/** in any app. With nothing typed, it lists what needs you. Start
 sessions (by title, branch or PR, or by what was said in them), todos and pull requests. Or keep
 typing a prompt and start it, choosing:
 
-- **the repo** (⌘T), which starts where new work goes in it, and **the worktree** in it (⌘B): a
-  new one, one ready for new work, the main checkout, or one with work under way;
+- **the repo** (⌘T), which starts where new work goes in it, and in the same menu **the worktree** in
+  it (⌘B): a new one, one ready for new work, the main checkout, or one with work under way;
 - **the account, model and effort** (⌘L), or leave it on *Auto*;
 - **where it runs** (⌘O, in the same menu): a terminal tab, in the background, the Claude or Codex
   app, or inside Codealong itself. Each account starts where Settings › Accounts says unless you

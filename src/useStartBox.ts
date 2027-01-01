@@ -274,7 +274,6 @@ export function useStartBox({ settings, board, devices, options, shown, now, imp
       inNewWorktree,
       harnessMakesWorktree: makesWorktree,
       codealongMakesWorktree: chosen.codealongMakesWorktree,
-      isolatesIn,
       accounts,
       routingGroups: groups,
       models,

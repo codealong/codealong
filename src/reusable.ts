@@ -14,7 +14,7 @@ export const REUSE_WORDS: Record<Reuse, string> = {
 };
 
 /** What a reusable worktree holds, in a few words beside its name: Settings › Projects, the quick
- *  panel's worktree menu. */
+ *  panel's repo menu. */
 export const REUSE_STATE: Record<Reuse, string> = { free: 'Ready for new work', open: 'Work under way', review: 'In review', landed: 'Landed' };
 
 /** Whether new work can start in a worktree without joining other work: reusable, and holding

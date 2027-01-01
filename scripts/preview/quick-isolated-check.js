@@ -10,10 +10,7 @@
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };
-  var chipFor = function (keys) { return function () { return all('.ca-quick-chip').filter(function (b) { return b.title.indexOf(keys) >= 0; })[0]; }; };
-  var repoChip = chipFor('Repo (⌘T)');
-  var treeChip = chipFor('Worktree (⌘B)');
-  var said = function (chip) { var c = chip(); return c ? c.querySelector('span').textContent : null; };
+  var repoChip = quickBox.at;
   var agentChip = function () { return q('.ca-quick-agent .ca-quick-chip'); };
   var placeNow = quickBox.place;
   var placeRow = function () { return all('.ca-quick-agent .ca-picker-foot-row').filter(function (r) { var l = q('.ca-picker-foot-label', r); return l && l.textContent === 'Runs in'; })[0]; };
@@ -82,24 +79,22 @@
       return wait(100);
     })
     .then(function () {
-      var row = options().filter(function (o) { var t = o.querySelector('.ca-picker-title').textContent; return t === found.main.repo || t === found.main.project + ' · ' + found.main.repo; })[0];
+      var row = options().filter(function (o) { var t = o.querySelector('.ca-picker-title').textContent; return t === found.main.repo; })[0];
       if (!row) throw new Error('no row for ' + found.main.repo + ': ' + titles().join(' | '));
-      var detail = row.querySelector('.ca-picker-detail');
-      check('the repo menu says it starts in main on ' + found.isolating, !!detail && /^main/.test(detail.textContent), detail ? detail.textContent : '(no detail)');
       row.click();
       return closed();
     })
     .then(function () {
-      check('on ' + found.isolating + ' the repo picked starts in main, work under way there or not', said(repoChip) === found.main.repo && said(treeChip) === 'main', said(repoChip) + ' / ' + said(treeChip));
+      check('on ' + found.isolating + ' the repo picked starts in main, work under way there or not', quickBox.repo() === found.main.repo && quickBox.tree() === 'main', quickBox.repo() + ' / ' + quickBox.tree());
       check('and Start names the checkout', startTitle() === 'Start in ' + found.main.callsign + ' (main)', startTitle());
       return pickPlace(found.plain);
     })
     .then(function () {
-      check('in the ' + found.plain + ' it follows to a worktree ready for new work', found.ready.indexOf(said(treeChip)) >= 0, said(treeChip) + ' (ready: ' + found.ready.join(', ') + ')');
+      check('in the ' + found.plain + ' it follows to a worktree ready for new work', found.ready.indexOf(quickBox.tree()) >= 0, quickBox.tree() + ' (ready: ' + found.ready.join(', ') + ')');
       return pickPlace(found.isolating);
     })
     .then(function () {
-      check('and back to main on ' + found.isolating, said(treeChip) === 'main', said(treeChip));
+      check('and back to main on ' + found.isolating, quickBox.tree() === 'main', quickBox.tree());
       done();
     })
     .catch(stopped);

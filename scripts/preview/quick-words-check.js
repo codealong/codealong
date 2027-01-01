@@ -19,8 +19,7 @@
       check('Start says where it starts, what it does and its key', /^Start .+ · .+\n.+\.\n.*⌘⏎ starts it$/.test(quickBox.does()), quickBox.does());
       note('start: ' + quickBox.does().replace(/\n/g, ' / '));
       note('agent chip: ' + agentChip().textContent);
-      var tree = all('.ca-quick-chip').filter(function (b) { return /Worktree \(⌘B\)/.test(b.title); })[0];
-      note('worktree: ' + (tree ? tree.textContent + ' / ' + tree.title.replace(/\n/g, ' / ') : 'none'));
+      note('starts in: ' + quickBox.at().textContent + ' / ' + quickBox.at().title.replace(/\n/g, ' / '));
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box(), 'Fix the login page so it remembers the account');
       box().dispatchEvent(new Event('input', { bubbles: true }));
       return until(function () { return suggestions().length > 0; }, 10000);
