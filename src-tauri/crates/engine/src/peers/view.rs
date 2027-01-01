@@ -314,6 +314,40 @@ pub(super) fn repos_here(lanes: &[Lane]) -> HashMap<String, String> {
     here
 }
 
+/// A session on another device, or a bot of its, as its feed last had it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Found {
+    /// The key it has there, a bot's by its id.
+    pub(crate) own: String,
+    pub(crate) title: String,
+    /// The account it's on there; empty for a bot.
+    pub(crate) account: String,
+    pub(crate) archived: bool,
+    /// It isn't running, and takes a message only by being resumed.
+    pub(crate) stopped: bool,
+}
+
+impl Peers {
+    /// The session `own` of the linked device `short`, by the key that device knows it by, or its
+    /// bot `bot:<id or slug>`.
+    pub(crate) fn find_there(&self, short: &str, own: &str) -> Option<Found> {
+        let st = self.0.lock();
+        let link = st.linked.iter().find(|l| short_of(&l.key) == short && !l.watches())?;
+        let cached = st.replicas.get(&link.key)?;
+        if let Some(bot) = own.strip_prefix(crate::bots::PREFIX) {
+            let b = cached.replica.bots.iter().find(|b| b.id == bot || b.slug == bot)?;
+            return Some(Found { own: format!("{}{}", crate::bots::PREFIX, b.id), title: b.name.clone(), account: String::new(), archived: false, stopped: false });
+        }
+        let s = cached.display().lanes.iter().flat_map(|l| &l.sessions).find(|s| s.key == own)?;
+        Some(Found { own: own.to_string(), title: s.title.clone(), account: s.account.clone(), archived: s.archived, stopped: !s.live && !s.hosted && s.host_app.is_none() })
+    }
+
+    /// Whether your other devices may send this one's sessions anything: remote control, here.
+    pub(crate) fn takes_messages(&self) -> bool {
+        self.0.lock().cfg.remote_control
+    }
+}
+
 impl Inner {
     pub(super) fn view(&self, st: &State) -> DevicesView {
         let (key, short) = self.me.get().map(|m| (m.hex.clone(), m.short.clone())).unwrap_or_default();

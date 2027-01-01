@@ -1403,9 +1403,11 @@ fn ran_on(i: &Item) -> impl Iterator<Item = &str> {
     sessions.filter_map(crate::boundary::account_of_key)
 }
 
-/// The accounts bot `i` may start on and those its sessions ran on, whose boundaries keep it.
-pub(crate) fn ran_or_starts_on<'a>(cfg: &'a Config, i: &'a Item) -> Vec<&'a str> {
-    crate::boundary::target_members(cfg, &i.bot.account).unwrap_or_default().into_iter().chain(ran_on(i)).collect()
+/// The boundary all of bot `i` is in: it can't start outside it, nor has a session of its run
+/// there. None for one that may, as an Auto bot may, whatever it ran on last.
+pub(crate) fn boundary_of<'a>(cfg: &'a Config, i: &Item) -> Option<&'a crate::config::BoundaryCfg> {
+    let first = crate::boundary::target_members(cfg, &i.bot.account)?.into_iter().next()?;
+    crate::boundary::group_of(cfg, first).filter(|b| crate::boundary::stays_inside(cfg, b, &i.bot.account) && ran_on(i).all(|a| crate::boundary::lists(b, a)))
 }
 
 /// Whether an alert may link to bot `i`'s session: every boundary it has been in, by where it

@@ -4973,7 +4973,8 @@ decisions = "jev"
       you again. Only pictures go to another machine, so a message with another file isn't held: its
       agent is told. The card has that session's account, and whether a boundary there keeps it: the
       one of the same name (each machine has its own), another, none, or not known, where that
-      machine is away or has an older Codealong.
+      machine is away or has an older Codealong. A bot counts as in one only where its next session
+      is sure to be too.
     - *Send* or *Don't send*, on this machine or from your phone: no agent answers it, not even to
       turn it down, nor another machine, where the card is only to read, nor a voice. An older
       Codealong for iPhone shows the line and the text without the rest.

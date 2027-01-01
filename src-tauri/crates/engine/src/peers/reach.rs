@@ -1,7 +1,6 @@
 //! Asking one linked device for something: the request, and, where no answer comes, whether the
-//! device ever had it (`NoAnswer`), since what it may have done isn't asked twice. And what a
-//! message you let out of a boundary for a session there (letout/there.rs) goes by beside that: the
-//! session as its device's feed last had it.
+//! device ever had it (`NoAnswer`), since what it may have done isn't asked twice: a message you let
+//! out of a boundary for a session there (letout/there.rs), say.
 
 use super::*;
 
@@ -20,19 +19,6 @@ impl NoAnswer {
             NoAnswer::Not(why) | NoAnswer::Lost(why) => why,
         }
     }
-}
-
-/// A session on another device, or a bot of its, as its feed last had it.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Found {
-    /// The key it has there, a bot's by its id.
-    pub(crate) own: String,
-    pub(crate) title: String,
-    /// The account it's on there; empty for a bot.
-    pub(crate) account: String,
-    pub(crate) archived: bool,
-    /// It isn't running, and takes a message only by being resumed.
-    pub(crate) stopped: bool,
 }
 
 impl Peers {
@@ -56,7 +42,11 @@ impl Peers {
             let id = inner.ids.fetch_add(1, Ordering::SeqCst);
             let (s, r) = channel();
             st.pending.insert(id, (key, PendingTx::One(s)));
-            let _ = tx.send(Msg::Req { id, method: method.to_string(), params });
+            // Turned away here, it never left.
+            if let Err(why) = tx.send(Msg::Req { id, method: method.to_string(), params }) {
+                st.pending.remove(&id);
+                return Err(NoAnswer::Not(format!("{name}: {why}.")));
+            }
             (id, r, name)
         };
         match rx.recv_timeout(timeout) {
@@ -66,25 +56,6 @@ impl Peers {
                 Err(NoAnswer::Lost(format!("{name} didn't answer in time.")))
             }
         }
-    }
-
-    /// The session `own` of the linked device `short`, by the key that device knows it by, or its
-    /// bot `bot:<id or slug>`.
-    pub(crate) fn find_there(&self, short: &str, own: &str) -> Option<Found> {
-        let st = self.0.lock();
-        let link = st.linked.iter().find(|l| short_of(&l.key) == short && !l.watches())?;
-        let cached = st.replicas.get(&link.key)?;
-        if let Some(bot) = own.strip_prefix(crate::bots::PREFIX) {
-            let b = cached.replica.bots.iter().find(|b| b.id == bot || b.slug == bot)?;
-            return Some(Found { own: format!("{}{}", crate::bots::PREFIX, b.id), title: b.name.clone(), account: String::new(), archived: false, stopped: false });
-        }
-        let s = cached.display().lanes.iter().flat_map(|l| &l.sessions).find(|s| s.key == own)?;
-        Some(Found { own: own.to_string(), title: s.title.clone(), account: s.account.clone(), archived: s.archived, stopped: !s.live && !s.hosted && s.host_app.is_none() })
-    }
-
-    /// Whether your other devices may send this one's sessions anything: remote control, here.
-    pub(crate) fn takes_messages(&self) -> bool {
-        self.0.lock().cfg.remote_control
     }
 }
 
@@ -236,6 +207,32 @@ mod tests {
             let _ = std::fs::remove_dir_all(&d.dir);
         }
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// Asked over a connection whose writer is gone, nothing left here, so it may be asked again;
+    /// asked and not heard of, it may have been done.
+    #[test]
+    fn what_never_left_is_told_from_what_was_never_answered() {
+        let (a, b) = (device("Book", vec![]), device("Mini", vec![]));
+        join(&a, &b);
+        link(&a, &b);
+        let (mini, short) = (key_of(&b), short_of(&key_of(&b)).to_string());
+        let ask = |wait: u64| a.peers.ask_sure(&short, "nothing-knows-this", json!({}), Duration::from_secs(wait)).unwrap_err();
+        assert!(matches!(ask(30), NoAnswer::Not(_)), "turned down");
+        // Taken by a writer that never gets it there, then by none.
+        let (tx, rx) = sync_channel(1);
+        {
+            let mut st = a.peers.0.lock();
+            let conn = st.conns.get_mut(&mini).unwrap();
+            conn.tx = Out::new(tx, conn.close.clone());
+        }
+        assert!(matches!(ask(0), NoAnswer::Lost(why) if why.contains("didn't answer")));
+        drop(rx);
+        assert!(matches!(ask(0), NoAnswer::Not(why) if why.contains("the connection is closed")));
+        assert!(a.peers.0.lock().pending.is_empty(), "nothing waits for an answer");
+        for d in [&a, &b] {
+            let _ = std::fs::remove_dir_all(&d.dir);
+        }
     }
 
     fn remote_key(short: &str, key: &str) -> String {
