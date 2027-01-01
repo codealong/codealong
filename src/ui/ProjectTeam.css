@@ -63,7 +63,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ca-team button[aria-pressed="true"] { color: var(--ink); background: var(--surface-selected); }
+.ca-team button[aria-pressed="true"],
+.ca-team button[aria-pressed="true"]:hover:not(:disabled) { color: var(--ink); background: var(--surface-selected); }
 /* Its forms' own fields. A box's text (BoxText) and a menu's filter (Picker.tsx) are drawn as
    everywhere else. */
 .ca-team input:not([type="checkbox"], .ca-picker-filter), .ca-team textarea:not(.ca-composer-text > textarea) {

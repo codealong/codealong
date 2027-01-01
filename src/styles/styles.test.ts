@@ -172,31 +172,55 @@ describe('the stylesheets', () => {
     const code = walk(src, (f) => /\.tsx$/.test(f) && !/\.test\.tsx$/.test(f))
       .map(read)
       .join('\n');
+    // The ones that are an icon alone.
+    const icons = new Set([...code.matchAll(/<IconButton\s+(?:role="\w+"\s+)?className=(?:"|\{cx\('|\{\w+ \? ')(ca-[\w-]+)/g)].map((m) => m[1]));
     const quiet = new Set(
       [
         ...code.matchAll(/["']ca-quiet(?: is-icon)?(?:', '| )(ca-[\w-]+)/g),
-        ...code.matchAll(/<IconButton\s+(?:role="\w+"\s+)?className=(?:"|\{cx\('|\{\w+ \? ')(ca-[\w-]+)/g),
         // Named by a table (ModelMenu.tsx `BOX_MENU`).
         ...code.matchAll(/\['[\w -]+', '(ca-[\w-]+-chip)'\]/g),
       ].map((m) => m[1]),
     );
+    for (const c of icons) quiet.add(c);
     // Found at all: the + in a box's foot, a chip beside it, a head's button and a list's arrow.
+    // A ghost button hovers by the same rule.
+    for (const m of code.matchAll(/variant="ghost"[^>]*?className=(?:"|\{cx\(')([\w -]+)/g)) for (const c of m[1].split(' ')) if (c.startsWith('ca-')) quiet.add(c);
     for (const c of ['ca-composer-attach', 'ca-quick-chip', 'ca-modemenu-chip', 'ca-hotkey', 'ca-psess-open', 'ca-sidetoggle']) expect(quiet, `${c} is a quiet control`).toContain(c);
+    // A ghost button given a ground at rest is a filled one (a list's New todo), lit as those are.
+    const filledAtRest = new Set<string>();
+    for (const file of sheets) {
+      for (const m of read(file).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{[^{}]*?background\s*:\s*var\(/g)) {
+        for (const sel of splitTop(m[1])) if (!/:|\.is-|\[/.test(sel)) for (const c of classesIn([sel.split(/[\s>+~]+/).pop()!])) filledAtRest.add(c);
+      }
+    }
     const problems: string[] = [];
     for (const file of sheets) {
       if (file === join(src, 'styles/controls.css')) continue;
       const text = read(file).replace(/\/\*[\s\S]*?\*\//g, (c: string) => c.replace(/[^\n]/g, ' '));
       for (const m of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
-        const fill = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/.exec(m[2])?.[1].trim();
-        if (!fill || fill === 'transparent' || fill === 'none') continue;
-        for (const whole of splitTop(m[1])) {
+        const says = (prop: string) => new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`).exec(m[2])?.[1].trim();
+        const fill = says('background(?:-color)?');
+        const filled = !!fill && fill !== 'transparent' && fill !== 'none';
+        const line = text.slice(0, m.index + m[1].length - m[1].trimStart().length).split('\n').length;
+        const all = splitTop(m[1]);
+        for (const whole of all) {
           // What's pointed at inside it isn't it: a split button is lit as one (PanelHead.css).
           let sel = whole;
           while (/:has\(/.test(sel)) sel = sel.replace(/:has\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/, '');
           const last = sel.split(/[\s>+~]+(?![^(]*\))/).pop()!;
           const own = classesIn([last]).find((c) => quiet.has(c));
-          if (!own || !last.includes(':hover') || /\.is-|\[aria-/.test(last)) continue;
-          problems.push(`${short(file)}:${text.slice(0, m.index + m[1].length - m[1].trimStart().length).split('\n').length} gives .${own} a ground of its own under the pointer (${fill}): it's a quiet control, which controls.css \`.ca-quiet\` gives one.`);
+          if (!own) continue;
+          const at = `${short(file)}:${line}`;
+          const on = /\.is-(?:on|acceptall)|\[aria-pressed/.test(last);
+          // The hover is three classes' worth: an on look that's less gives way to it, so it names
+          // itself pointed at too, or turning one on shows nothing until the pointer leaves.
+          const weight = (sel.match(/\.[\w-]+|\[[^\]]*\]|:(?!:|not\(|is\(|where\()[\w-]+/g) ?? []).length;
+          if (filled && on && !last.includes(':hover') && weight < 3 && !all.some((s) => s.startsWith(`${sel}:hover`)) && !text.includes(`${sel}:hover`)) problems.push(`${at} gives .${own} a look while it's on (${sel}) that the hover covers: name ${sel}:hover:not(:disabled) beside it.`);
+          if (filled && last.includes(':hover') && !/\.is-|\[aria-/.test(last) && !filledAtRest.has(own)) problems.push(`${at} gives .${own} a ground of its own under the pointer (${fill}): it's a quiet control, which controls.css \`.ca-quiet\` gives one.`);
+          const ring = says('outline');
+          if (last.includes(':focus-visible') && ring && ring !== 'none') problems.push(`${at} gives .${own} an outline beside the ring controls.css \`.ca-quiet\` draws: where that's cut off, draw it inside (box-shadow: inset 0 0 0 2px var(--focus)).`);
+          const laid = says('display');
+          if (icons.has(own) && laid && !/grid|none/.test(laid) && says('justify-content') !== 'center') problems.push(`${at} lays out .${own} as ${laid}, which leaves its icon off center: an \`IconButton\` centers its own.`);
         }
       }
     }

@@ -14,8 +14,7 @@
   color: var(--alert);
   white-space: nowrap;
 }
-.ca-notice-open,
-.ca-notice-x {
+.ca-notice-open {
   display: inline-flex;
   align-items: center;
   border: 0;
@@ -40,13 +39,13 @@
   height: 18px;
   margin-right: 2px;
   border-radius: 50%;
+  color: inherit;
   opacity: 0.7;
 }
 .ca-notice-x:hover {
   opacity: 1;
 }
-.ca-notice-open:focus-visible,
-.ca-notice-x:focus-visible {
+.ca-notice-open:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
