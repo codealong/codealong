@@ -116,7 +116,7 @@
       return wait(100);
     })
     .then(function () {
-      var row = named(left.repo);
+      var row = quickBox.line(left.repo);
       if (!row) throw new Error('no row for ' + left.repo + ': ' + titles().join(' | '));
       row.click();
       return closed();
