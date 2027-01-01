@@ -114,9 +114,14 @@
     .then(function () {
       var d = detail();
       var dr = d.getBoundingClientRect();
+      var modelNode = Array.prototype.slice.call(d.childNodes).filter(function (n) { return n.nodeType === 3 && n.textContent.trim(); }).pop();
+      if (!modelNode) throw new Error('Model text node missing in agent chip detail');
+      var range = document.createRange();
+      range.selectNodeContents(modelNode);
+      var textW = range.getBoundingClientRect().width;
       var tight = bar().dataset.tight;
-      note('crowded: tight=' + tight + ' chip="' + agentChip().textContent + '" detailW=' + Math.round(dr.width) + ' scroll=' + d.scrollWidth + '/' + d.clientWidth);
-      check('even at its tightest, the model stays whole and visible on one line', visible(d) && d.scrollWidth <= d.clientWidth && /Gemini Neon \(XHigh\)/.test(d.textContent) && fitsOneLine(), 'tight=' + tight + ' detail=' + Math.round(dr.width) + ' (' + d.scrollWidth + '/' + d.clientWidth + ') bar=' + bar().scrollWidth + '/' + bar().clientWidth);
+      note('crowded: tight=' + tight + ' chip="' + agentChip().textContent + '" detailW=' + dr.width.toFixed(3) + ' textW=' + textW.toFixed(3));
+      check('even at its tightest, the model stays whole and visible on one line', visible(d) && textW <= dr.width && /Gemini Neon \(XHigh\)/.test(modelNode.textContent) && fitsOneLine(), 'tight=' + tight + ' textW=' + textW.toFixed(3) + ' detailW=' + dr.width.toFixed(3) + ' bar=' + bar().scrollWidth + '/' + bar().clientWidth);
     })
     .then(done)
     .catch(stopped);
