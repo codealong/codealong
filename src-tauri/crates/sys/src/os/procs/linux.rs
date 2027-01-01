@@ -286,6 +286,11 @@ pub(crate) fn listed(pid: u32) -> Option<Listed> {
     Some(Listed { ppid: s.ppid, name: s.name, tdev: if s.tty_nr == 0 { u32::MAX } else { s.tty_nr }, tpgid: s.tpgid })
 }
 
+/// A process's parent and name, for any process.
+pub(crate) fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    stat(pid).map(|s| (s.ppid, s.name))
+}
+
 /// The device a terminal's number names, as `ps` names it: a pseudo-terminal's `/dev/pts/<n>`
 /// (majors 136 to 143), else the one the kernel's table of terminal drivers has for it
 /// (`/proc/tty/drivers`: a console's `/dev/tty<n>`, a serial line's `/dev/ttyS<n>`), checked
@@ -327,6 +332,11 @@ fn named_by_driver(drivers: &str, major: u32, minor: u32) -> Vec<PathBuf> {
 pub fn tty(pid: u32) -> Option<PathBuf> {
     let s = stat(pid)?;
     (s.tty_nr != 0).then(|| tty_path(s.tty_nr)).flatten()
+}
+
+/// `tty`, which waits on no process here, whoever's it is.
+pub fn your_tty(pid: u32) -> Option<PathBuf> {
+    tty(pid)
 }
 
 /// A listening socket in `/proc/net/tcp` or `tcp6`: its inode, port and address.

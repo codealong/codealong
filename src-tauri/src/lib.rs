@@ -410,13 +410,8 @@ fn watch_main_thread(app: tauri::AppHandle) {
     use std::time::{Duration, Instant};
     // A probe still waiting this long means the main thread is stuck right now.
     const STUCK: Duration = Duration::from_secs(1);
-    // Stuck this long is a freeze, sampled again whenever the last sample was.
-    const HUNG: Duration = Duration::from_secs(10);
-    // Sampling costs the Mac a few seconds of work, so a stuck main thread is sampled at most
-    // this often.
-    const SAMPLE_GAP: Duration = Duration::from_secs(300);
     std::thread::spawn(move || {
-        let mut sampled: Option<Instant> = None;
+        let mut sampling = perf::Sampling::default();
         loop {
             std::thread::sleep(Duration::from_secs(1));
             if !perf::enabled() {
@@ -426,12 +421,11 @@ fn watch_main_thread(app: tauri::AppHandle) {
             // A right-click menu runs its own loop on the main thread until it closes: a wait
             // one was open in is the menu, not a stall, so it's neither sampled nor logged.
             let menus = MENU_LOOP.mark();
-            let waited = perf::probe(post, STUCK, HUNG, |after| {
+            let waited = perf::probe(post, STUCK, perf::HUNG, |after| {
                 if MENU_LOOP.since(menus) {
                     return;
                 }
-                if after >= HUNG || sampled.is_none_or(|s| s.elapsed() >= SAMPLE_GAP) {
-                    sampled = Some(Instant::now());
+                if sampling.due(after, Instant::now()) {
                     perf::sample_stall(format!("main thread stuck for {} s", after.as_secs()));
                 }
             });

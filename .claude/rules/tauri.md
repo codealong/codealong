@@ -19,9 +19,14 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
 
 - A click in a non-activating panel leaves the app inactive, so the bar asks macOS to bring the
   app it opened forward: `front.rs` (`bring_forward`).
-- `proc_pidinfo` answers only for your own processes, `sysctl` KERN_PROC_PID for any, and a
-  killed process stuck in the kernel is reaped on a thread of its own: `procs.rs` (`listed`,
-  `run`). KERN_PROCARGS2 gives your own processes' environments, but not those of Apple's own
+- `proc_pidinfo` answers fully (PROC_PIDTBSDINFO: its terminal and start among it) only for your
+  own processes, and in short (PROC_PIDT_SHORTBSDINFO: parent, state, a name cut to 15 characters)
+  for any, a zombie too when asked with an `arg` of 1; `sysctl` KERN_PROC_PID answers for any,
+  but waits for one in the middle of an exec (below), so it's asked last, for another user's
+  terminal: `os/procs/macos.rs` (`listed`, `parent_and_name`). A process can give itself another
+  `pbi_name` (the simulator's `SimMetalHost (iPhone …)`), which `ps` doesn't show. A killed
+  process stuck in the kernel is reaped on a thread of its own: `procs.rs` (`run`).
+  KERN_PROCARGS2 gives your own processes' environments, but not those of Apple's own
   programs, which only root sees: `procs.rs` (`environment`). A process working on exiting
   (`P_WEXIT` in KERN_PROC_PID's `p_flag`, not yet a zombie) is refused by `proc_pidinfo` while
   `kill(pid, 0)` still finds it, and `proc_listchildpids` still lists its children, a worker
@@ -34,7 +39,10 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
   beside a thread in the background class, 300 more such threads busy: its exec took 25.4 s, and
   KERN_PROC_ALL, KERN_PROC_PID of it and every `ps`, of it or of all, took 25.4 s with it, while
   `proc_listallpids`, `proc_pidinfo`, `proc_pid_rusage`, `proc_pidpath` and KERN_PROCARGS2, asked
-  of it too, answered within 7 ms, and KERN_PROC_PID of every other process within 2 ms. `ps -p`
+  of it too, answered within 7 ms, and KERN_PROC_PID of every other process within 2 ms. A thread
+  in one long read does as well as a busy Mac (2 GB of `/dev/random`, 4 to 6 s: `os/procs/macos.rs`
+  `an_exec_holds_up_only_what_asks_kern_proc_pid`, 2027-01-01), while a program with one thread
+  becoming one never run before held it 0.6 ms at most. `ps -p`
   asks of one process, so it waits for that one alone; `ps -t` waits as the whole table does. On
   2026-12-25 the board's `ps` ran out of its 20 s 33 times, ten in a row at the worst, from 4 s
   after an iOS simulator booted; in another such run, the one process of 1,400 whose KERN_PROC_PID

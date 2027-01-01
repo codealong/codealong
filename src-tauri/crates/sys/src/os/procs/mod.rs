@@ -122,6 +122,14 @@ pub(crate) struct Listed {
     pub tpgid: i32,
 }
 
+#[cfg(any(test, feature = "in-tests"))]
+thread_local! {
+    /// How many times this thread has asked the kernel of a process in a way that waits for one in
+    /// the middle of an exec (macOS's `kinfo_proc`; nothing does elsewhere): what a test holds work
+    /// that mustn't wait to.
+    pub static WAITING_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Maximum bytes kept for stdout's rolling tail once a bounded command overflows its head cap,
 /// so a stdout-only failure still keeps its final diagnostic line without unbounded memory.
 const OUT_TAIL_MAX: usize = 8 * 1024;

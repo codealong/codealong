@@ -125,8 +125,15 @@ impl Engine {
         self.compose_with_occupancy_wakes(&mut crate::acp::OverlayWakes::default())
     }
 
+    /// Everything here waits on nothing that could take long: a change to any session waits on
+    /// this thread to reach the windows. What's asked of a process is asked in a way that doesn't
+    /// wait for it (`procs::parent_and_name`, `procs::your_tty`), what a program would have to be
+    /// run for is as it was last read, and a lock another thread holds as it starts one isn't
+    /// waited for (side.rs `live_glances`). Each part says what it is (`perf::doing`), for the
+    /// log to name one that waits all the same.
     fn compose_with_occupancy_wakes(&self, wakes: &mut crate::acp::OverlayWakes) -> (Board, std::collections::BTreeMap<String, usize>) {
         let now = now_ms();
+        perf::doing("apps and editors");
         let apps = AppNames {
             session_target: self.cfg.apps.session_target.as_ref().map(|target| target.shown()),
             terminal: launch::terminal_name(&self.cfg.apps.terminal),
@@ -139,27 +146,38 @@ impl Engine {
             run_in: self.cfg.apps.run_in,
         };
         let order: Vec<String> = self.cfg.projects.iter().map(|p| p.name.clone()).collect();
+        perf::doing("notices");
         let notices = self.notices();
+        perf::doing("usage");
         let usage = self.compose_usage(now);
+        perf::doing("PRs' links");
         let pr_links = self.pr_links();
+        perf::doing("team files");
         let repo_settings = self.team_files.settings(&self.cfg.repos);
+        perf::doing("side conversations");
         let mut sides = crate::side::glances();
+        perf::doing("listenings");
         // This Mac's listenings, then the ones of sessions on other Macs that hear with this Mac's
         // ear (farear.rs).
         let mut listenings = crate::listen::glances();
         listenings.extend(crate::farear::glances());
+        perf::doing("worktrees' heads");
         let merged = self.github.merged_heads();
         let at_merged: HashSet<PathBuf> = self.heads_now().into_iter().filter(|(_, head)| merged.contains(head)).map(|(path, _)| path).collect();
+        perf::doing("sessions left off the board");
         let unlisted_live = self.live_unlisted(now);
         let unlisted_running = board::unlisted_running_by_lane(&self.seeds, &unlisted_live);
+        perf::doing("machines");
         let load = self.load.now();
         let machines = self.machines.with_my_load(load.as_ref().map(|l| l.level));
         let seeds = self.seeds_now();
+        let sessions = self.sessions_with_wakes(now, &usage, &sides, &listenings, wakes);
+        perf::doing("the board's rules");
         let mut board = board::compose_with_occupancy(board::Inputs {
             now,
             apps: &apps,
             seeds: &seeds,
-            sessions: self.sessions_with_wakes(now, &usage, &sides, &listenings, wakes),
+            sessions,
             git: &self.git,
             prs: self.github.prs(),
             requested: self.github.requested(),
@@ -182,6 +200,7 @@ impl Engine {
             working_elsewhere: &self.working_elsewhere,
             repo_names: self.github.repo_names(),
         }, &crate::harness::board_hooks(), &unlisted_live);
+        perf::doing("starts under way");
         // Starts whose sessions aren't here yet: a line under the session that asked for each, and
         // a notice for one in a terminal that never made its session, with what its tab shows.
         let word_of = |account: &str| self.harness_word(account);
@@ -192,15 +211,19 @@ impl Engine {
         board.usage = usage;
         let signed_out = board::signed_out_notices(&board);
         board.notices.extend(signed_out);
+        perf::doing("command lines");
         board.notices.extend(crate::start::cli_unavailable_notices(&self.cfg.accounts, &crate::util::home()));
         board.notices.extend(crate::autoreview::failure_streak_notices(&self.reviews, &self.cfg.accounts, now));
+        perf::doing("schedules' notices");
         // What waited a day for a schedule's or a bot's session and was dropped.
         board.notices.extend(crate::schedules::dropped_notices(&crate::bots::with_bots(self.schedules.clone(), &self.bots), &self.schedule_runs, now));
         // Schedules this version can't read, which don't run.
         board.notices.extend(crate::schedules::unread::notice(&self.schedules));
+        perf::doing("dashboards");
         if self.cfg.experimental.dashboards {
             board.notices.extend(crate::dashboards::stale_notices(now, &self.bots));
         }
+        perf::doing("accounts' settings");
         board.training = training::compose_all(&self.training.list(&self.cfg.accounts), &self.local_privacy.list(&self.cfg.accounts), &self.cfg);
         board.resets = crate::expiring::said(self.resets.list(&self.cfg.accounts), self.cfg.limits.use_expiring_resets);
         if self.cfg.updates.check {
@@ -214,10 +237,12 @@ impl Engine {
                 board::settle_sides(s, of, self.seen.seen_at(&s.key));
             }
         }
+        perf::doing("Codealong's terminals");
         board.sides = sides;
-        adopt_terminals(&board.lanes, |pid| crate::procs::tty(pid).map(|t| t.to_string_lossy().into_owned()));
+        adopt_terminals(&board.lanes, |pid| crate::procs::your_tty(pid).map(|t| t.to_string_lossy().into_owned()));
         board.terminals = crate::terminals::glances();
         board.listenings = listenings;
+        perf::doing("meetings");
         board.meeting = crate::meetings::offered();
         board.meeting_soon = crate::meetings::soon();
         board.load = load;
@@ -227,7 +252,9 @@ impl Engine {
         board.when_limited = self.cfg.limits.when_hit;
         board.nudge_about = self.cfg.pull_requests.nudge_about;
         board.merged_here = self.merged_here.iter().filter(|(_, at)| now - **at < 15 * 60_000).map(|(k, _)| k.clone()).collect();
+        perf::doing("sessions stopped on their PRs");
         board.pr_stopped = crate::nudges::stopped_primaries(&board, &self.running_elsewhere, self.cfg.sessions.resume_for_pr_news, now, |s| crate::send::reaches_stopped(&self.cfg, s));
+        perf::doing("settings and team files");
         board.reviews = self.cfg.reviews.clone();
         board.repos = self.cfg.repos.clone();
         board.repo_settings = repo_settings;
@@ -263,6 +290,7 @@ impl Engine {
         board.talk_shortcut = in_use.talk;
         board.talk_orchestrator_shortcut = in_use.talk_orchestrator;
         board.listen_shortcut = in_use.listen;
+        perf::doing("Codealong's own worktrees");
         // Codealong's own source's worktrees, and where a session that improves it goes.
         let sources: HashSet<PathBuf> = self.codealong_sources.iter().map(|(root, _)| root.clone()).collect();
         crate::improve_model::mark(&mut board.lanes, &self.lane_checkout, &sources);
@@ -278,6 +306,7 @@ impl Engine {
         }
         board.devices = self.cfg.devices.clone();
         board.project_rules = self.cfg.projects.clone();
+        perf::doing("projects' icons");
         let project_owners = crate::orgavatars::project_owners(&self.cfg.projects, &self.seeds, |slug| self.github.renamed(slug).map(String::as_str));
         for p in &mut board.projects {
             use crate::model::ProjectIcon;
@@ -298,6 +327,7 @@ impl Engine {
             lane.repo_slug_now = lane.repo_slug.as_deref().and_then(|slug| self.github.renamed(slug).cloned());
         }
         board.perf_log = perf::enabled();
+        perf::doing("todos");
         board.todos = todos::awake_at(self.todos.todos.clone(), now);
         board.today = crate::util::day_key(crate::util::today_local());
         board.todo_clock = todos::todo_clock(&self.todos.todos, now);
@@ -309,23 +339,28 @@ impl Engine {
             board.todo_hints = self.jev_todos.hints(&board, &self.todos.todos);
         }
         board.machines = std::sync::Arc::new(machines);
+        perf::doing("bots");
         // Before the schedules, whose words say the bot each wakes by its name.
         board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));
         board.bots.iter_mut().for_each(|i| i.asks = self.bot_asks.get(&i.bot.id).cloned().unwrap_or_default());
         board.bots.iter_mut().for_each(|i| i.wrote = self.bot_wrote.get(&i.bot.id).copied());
         board.bots.iter_mut().for_each(|i| i.asked_about = self.bot_asked.get(&i.bot.id).cloned().unwrap_or_default());
+        perf::doing("bots moved between machines");
         crate::bots::home::carried(&crate::config::support_dir(), &mut board.bots);
         board.bots.iter_mut().for_each(|i| i.attached = self.seen.attached_to_bot(&i.bot.id));
+        perf::doing("who has each PR");
         // Once the bots have what you put under them, and the PRs their primary sessions.
         board.pr_bots = crate::bots::owner::of_prs(&board, &crate::bots::handover::kept().hand_overs);
         let Board { prs, bots, pr_bots, .. } = &mut board;
         board::who_asks(prs, bots, |pr| pr_bots.get(pr).map(|b| b.id.clone()), &crate::pranswers::kept(), now);
+        perf::doing("dashboards");
         // The dashboards each keeps, a click from its settings, while there are dashboards.
         if self.cfg.experimental.dashboards {
             let mut kept = crate::dashboards::kept_by_bots(now);
             board.bots.iter_mut().for_each(|i| i.dashboards = kept.remove(&i.bot.id).unwrap_or_default());
         }
+        perf::doing("schedules");
         board.schedules = crate::schedules::items(&self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.notices.extend(crate::schedules::failing_notices(&board.schedules, now, &crate::schedules::rule::Local));
         apply_schedule_emblems(&mut board, &self.cfg, &self.emblems, &self.schedule_runs, &crate::origins::current());
@@ -339,6 +374,7 @@ impl Engine {
         });
         board.schedules_problem = self.schedules_problem.clone();
         board.unread_schedules = self.schedules.unread.iter().map(crate::schedules::unread::Unread::shown).collect();
+        perf::doing("the todo queue");
         // Once the board has its worktrees, its todos, the day and `[queue]`.
         board.todo_queue = crate::barfeed::todo_queue(&board);
         (board, unlisted_running)
@@ -364,25 +400,31 @@ impl Engine {
 
     pub(super) fn publish(&mut self) {
         let t = Instant::now();
+        let timed = perf::enabled().then(|| perf::Timed::begin("compose"));
+        perf::doing("files that don't parse");
         self.store_warnings = crate::store::problems(&config::support_dir());
         let mut wakes = crate::acp::OverlayWakes::default();
         let (mut board, mut unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         // Rare, so the board is composed again rather than patched. Before the todos' starts take
         // their sessions, so that a helper whose start an app made is known for one and isn't
         // taken (`todos::SessionRef::helper`).
+        perf::doing("starts linked to their sessions");
         if self.link_origins(&board) {
             (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
+        perf::doing("todos linked to their sessions");
         if self.link_pending(&board) {
             board.todos = todos::awake_at(self.todos.todos.clone(), board.generated_at);
             board.todo_queue = crate::barfeed::todo_queue(&board);
         }
+        perf::doing("origins kept");
         self.keep_run_origins(&board);
         // Where each session came from, for the ledger to keep (began.rs).
         if self.cfg.experimental.analytics && crate::began::due() {
             crate::began::note(crate::began::noted_on(&board, &crate::schedules::own_sessions(&self.schedules, &self.schedule_runs, &board)));
         }
         // The board already leaves them out.
+        perf::doing("spent marks");
         self.forget_stale_suggestions(&board);
         self.forget_stale_tags(&board);
         self.forget_spent_agent_seen(&board);
@@ -400,14 +442,19 @@ impl Engine {
         }
         // A turn that just ended, whose reply Jev was just asked to read, waits for it with what's
         // working (`insights::ReadHolds`), rather than showing as Your turn first.
+        perf::doing("decision models asked");
         if self.jev_look(&board) {
             (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
         // Rare too: a schedule's emblem coming, or a session of it showing.
+        perf::doing("emblems asked for");
         if self.look_emblems(&board) {
             (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
         let composed = t.elapsed();
+        if let Some(line) = timed.and_then(perf::Timed::over) {
+            perf::log(&line);
+        }
         self.dirty = false;
         self.dirty_git = false;
         let since_last = self.last_publish.map(|t| t.elapsed());
@@ -1411,5 +1458,84 @@ mod tests {
         assert!(shared_of("s-new").is_some(), "new schedule shares its own emblem");
         assert!(shared_of("s-bot").is_none(), "converted bot schedule does not share a stale emblem");
         assert!(shared_of("s-cmd").is_none(), "converted command schedule does not share a stale emblem");
+    }
+}
+
+/// What composing a board waits on: nothing that could hold the engine's thread, and a part that
+/// does is named.
+#[cfg(test)]
+mod waits {
+    use super::*;
+
+    /// A reader with one live session in a terminal, its process `pid`, whose look at it takes
+    /// `look`, on the thread's made-up clock.
+    struct Live {
+        pid: u32,
+        look: Duration,
+    }
+
+    impl crate::harness::Reader for Live {
+        fn harness(&self) -> Harness { Harness::Codex }
+        fn scan(&mut self, _: &[config::AccountCfg], _: &crate::harness::Look) {}
+        fn watch(&self, _: &config::AccountCfg) -> Vec<(PathBuf, bool)> { Vec::new() }
+        fn owns(&self, _: &config::AccountCfg, _: &Path) -> bool { false }
+        fn apply(&mut self, _: &config::AccountCfg, _: &[PathBuf], _: &crate::harness::Look) -> crate::harness::Applied {
+            crate::harness::Applied::default()
+        }
+        fn sessions(&self, _: &config::AccountCfg, _: &crate::harness::Look) -> Vec<Session> {
+            perf::pass(self.look);
+            let plan = crate::model::SessionMode { kind: crate::model::ModeKind::Plan, label: "Plan".into(), detail: String::new(), id: "plan".into(), expected: false };
+            vec![Session {
+                account: "codex".into(),
+                harness: Harness::Codex,
+                surface: crate::model::Surface::Cli,
+                status: crate::model::Status::Working,
+                cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+                live: true,
+                turn_open: true,
+                pid: Some(self.pid),
+                modes: vec![plan],
+                ..crate::fixtures::session("codex:codex:1")
+            }]
+        }
+        fn cwds(&self) -> Vec<String> { Vec::new() }
+    }
+
+    fn engine_with(reader: Live) -> Engine {
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.cfg.accounts = vec![toml::from_str("name = \"codex\"\nharness = \"codex\"\nhome = \"/nowhere/codex\"").unwrap()];
+        e.readers = vec![Box::new(reader)];
+        e
+    }
+
+    /// Composing asks the kernel nothing of a session's process, or of those above it, that
+    /// waits for one in the middle of an exec: the mode it can be switched to, whether it can be
+    /// stopped or steered, and whose terminal it's in are all asked for each board. One that was
+    /// held the engine's thread for as long as the exec took (os/procs/macos.rs
+    /// `an_exec_holds_up_only_what_asks_kern_proc_pid`).
+    #[test]
+    #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
+    fn composing_asks_nothing_that_waits_for_another_process() {
+        // One of Codealong's terminals that's no session's yet: whose process is in it is asked.
+        let g = crate::terminals::open(crate::terminals::Open { folder: std::env::temp_dir(), command: Some("sleep 30".into()), size: Some(crate::terminals::DEFAULT_SIZE), ..Default::default() }).unwrap();
+        let e = engine_with(Live { pid: std::process::id(), look: Duration::ZERO });
+        let before = crate::os::procs::WAITING_LOOKUPS.get();
+        let sessions = e.sessions_with_wakes(now_ms(), &[], &Default::default(), &Default::default(), &mut Default::default());
+        let _ = e.compose();
+        assert_eq!(sessions.iter().map(|s| (s.live, s.pid)).collect::<Vec<_>>(), [(true, Some(std::process::id()))], "the session was looked at");
+        assert_eq!(crate::os::procs::WAITING_LOOKUPS.get() - before, 0);
+        crate::terminals::close(&g.id).unwrap();
+    }
+
+    /// A slow board's line names what it waited on: here the harness whose sessions took 20 s to
+    /// read, by the thread's made-up clock.
+    #[test]
+    fn a_slow_board_names_the_part_that_took_its_time() {
+        let e = engine_with(Live { pid: std::process::id(), look: Duration::from_secs(20) });
+        let timed = perf::Timed::begin("compose");
+        let _ = e.compose();
+        let line = timed.over().expect("a board that took 20 s");
+        assert!(line.starts_with("slow compose, 2") && line.contains(" ms: codex 2"), "{line}");
     }
 }

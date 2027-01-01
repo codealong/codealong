@@ -15,7 +15,7 @@ use crate::util::{home, now_ms, program_and_rest, program_name};
 
 // The kernel's process table (os/procs).
 use crate::os::procs::listed;
-pub use crate::os::procs::{cwd_of, environment, listeners, open_files, open_kinds, parent_pid, proc_start_ms, refresh_snapshot, sockets_on, tree, tty, Socket, Tree};
+pub use crate::os::procs::{cwd_of, environment, listeners, open_files, open_kinds, parent_pid, proc_start_ms, refresh_snapshot, sockets_on, tree, tty, your_tty, Socket, Tree};
 
 /// This process's binary, as its path reads once links are followed.
 pub fn this_binary() -> Option<PathBuf> {
@@ -27,9 +27,10 @@ pub fn pid_alive(pid: u32) -> bool {
 }
 
 /// A process's parent and name as `ps -c` shows them (its executable's file name, cut to 16
-/// characters), for any process. None once it's gone.
+/// characters, or to 15 for another user's on macOS), for any process. None once it's gone. Waits
+/// on no process: it's asked of every session's, and those above it, for each board.
 pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
-    listed(pid).map(|p| (p.ppid, p.name))
+    crate::os::procs::parent_and_name(pid)
 }
 
 /// The process group in the foreground of the terminal a process runs in: the one Ctrl-C there

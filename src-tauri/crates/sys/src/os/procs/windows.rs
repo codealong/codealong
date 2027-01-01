@@ -206,9 +206,18 @@ pub(crate) fn listed(pid: u32) -> Option<Listed> {
     Some(Listed { ppid: e.ppid, name: e.name, tdev: u32::MAX, tpgid: -1 })
 }
 
+/// A process's parent and name, for any process.
+pub(crate) fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    entry(pid).map(|e| (e.ppid, e.name))
+}
+
 /// Windows has no terminal devices: a console is no file a session is known by.
 pub fn tty(_pid: u32) -> Option<PathBuf> {
     None
+}
+
+pub fn your_tty(pid: u32) -> Option<PathBuf> {
+    tty(pid)
 }
 
 /// Whether a process runs in your session, which is how far "yours" is told on Windows without

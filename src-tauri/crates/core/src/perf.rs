@@ -5,9 +5,11 @@
 //! of the repos: `took`), and what each window reports through `perf_mark`. Every line carries the
 //! wall-clock time and the one-minute load average, so a slow moment can be matched to what
 //! the Mac was doing. A main thread stuck for a second is sampled while it's stuck
-//! (`sample_stall`), into `stalls/` beside the log, and so is a server slow to become a new build
-//! (`sample_handover`), that one with the log off too. Off, nothing here costs more than an atomic
-//! load. The log is cut as it passes `CUT_AT` (`keep_bounded`).
+//! (`sample_stall`), into `stalls/` beside the log, and so are the engine's thread stuck for three
+//! (`watch_engine`) and a server slow to become a new build (`sample_handover`), that one with the
+//! log off too. A board slow to compose says which of its parts took the time (`parts`). Off,
+//! nothing here costs more than an atomic load. The log is cut as it passes `CUT_AT`
+//! (`keep_bounded`).
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -15,10 +17,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::model::Board;
 use crate::util::home;
+
+mod parts;
+pub use parts::*;
 
 static ARMED: AtomicBool = AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -152,7 +157,7 @@ pub type Probe = Box<dyn FnOnce() + Send>;
 /// `hung_after`: the moments the main thread is stuck, and a sample shows on what.
 pub fn probe(post: impl FnOnce(Probe) -> bool, stuck_after: Duration, hung_after: Duration, mut stuck: impl FnMut(Duration)) -> Option<Duration> {
     use std::sync::mpsc::RecvTimeoutError;
-    let t = std::time::Instant::now();
+    let t = Instant::now();
     let (tx, rx) = std::sync::mpsc::channel();
     let ran: Probe = Box::new(move || {
         let _ = tx.send(t.elapsed());
@@ -216,8 +221,112 @@ pub fn stalls_dir() -> PathBuf {
     crate::config::logs_dir().join("stalls")
 }
 
-/// Samples kept; the oldest go as new ones come.
+/// Samples kept of each kind of stuck thread; the oldest go as new ones come.
 const KEEP_STALLS: usize = 20;
+
+/// Stuck this long is a freeze, sampled again whenever the last sample was.
+pub const HUNG: Duration = Duration::from_secs(10);
+
+/// Sampling costs the Mac a few seconds of work, so a stuck thread is sampled at most this often.
+const SAMPLE_GAP: Duration = Duration::from_secs(300);
+
+/// When a watched thread that's stuck is sampled: the first time in `SAMPLE_GAP` it is, and
+/// whenever it's `HUNG`.
+#[derive(Default)]
+pub struct Sampling {
+    last: Option<Instant>,
+}
+
+impl Sampling {
+    /// Whether to sample now a thread that has been stuck for `after`.
+    pub fn due(&mut self, after: Duration, now: Instant) -> bool {
+        let due = after >= HUNG || self.last.is_none_or(|at| now.saturating_duration_since(at) >= SAMPLE_GAP);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// The engine's thread, by the name it's started with.
+pub const ENGINE_THREAD: &str = "codealong-engine";
+
+/// A probe the engine's thread hasn't got to in this long: everything that changes waits on it
+/// with the probe. Its own work is a few hundred milliseconds at most.
+const ENGINE_STUCK: Duration = Duration::from_secs(3);
+
+/// What `watch_engine` knows of the engine's thread between probes.
+#[derive(Default)]
+struct EngineWatch {
+    /// It has answered a probe, so its first scan is over: that one takes as long as it takes,
+    /// with nothing waiting on it yet, and each launch would be sampled for it.
+    going: bool,
+    sampling: Sampling,
+}
+
+impl EngineWatch {
+    /// What to say of an engine whose probe has waited `after`, when it's to be sampled: how
+    /// long, and the part of its work it's on, if it's in one that's timed (`doing`).
+    fn stuck(&mut self, after: Duration, on: Option<&str>, now: Instant) -> Option<String> {
+        if !self.going || !self.sampling.due(after, now) {
+            return None;
+        }
+        let on = on.map_or(String::new(), |part| format!(", composing the board ({part})"));
+        Some(format!("engine stuck for {} s{on}", after.as_secs()))
+    }
+}
+
+/// Every second while the log is on, hands the engine's thread a probe (`post`) and logs how long
+/// it waited there: what its lag was, a line for each wait however long. One still waiting after
+/// `ENGINE_STUCK` has the server sampled while it's stuck (`sample_engine`). Ends with the engine.
+pub fn watch_engine(post: impl Fn(Probe) -> bool + Send + 'static) {
+    crate::throttle::spawn_worker("engine watch", move || {
+        let mut watch = EngineWatch::default();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if !enabled() {
+                continue;
+            }
+            let waited = probe(&post, ENGINE_STUCK, HUNG, |after| {
+                if let Some(why) = watch.stuck(after, now_doing(), Instant::now()) {
+                    sample_engine(why);
+                }
+            });
+            let Some(waited) = waited else { return };
+            watch.going = true;
+            lag("engine", waited);
+        }
+    });
+}
+
+/// Records what the server's threads are doing while its engine's is stuck, `why` saying for how
+/// long and on what: each one's state and stack, as of a server slow to become a new build
+/// (`threads_report`), into `stalls/engine-<time>.txt`, and a line here saying where the engine's
+/// thread was. Off the calling thread.
+fn sample_engine(why: String) {
+    crate::throttle::spawn_worker("engine sample", move || {
+        let dir = stalls_dir();
+        let read = |program: &str, args: &[&str]| crate::procs::run(program, args, None, THREADS_READ_WAIT);
+        let found = match threads_report(ENGINE_REPORTS, std::process::id(), &why, &dir, (&stamp(), &file_stamp()), &read) {
+            Ok(file) => {
+                prune(&dir, ENGINE_REPORTS, KEEP_STALLS);
+                engine_found(&std::fs::read_to_string(&file).unwrap_or_default(), &file)
+            }
+            Err(e) => format!("what its threads were doing couldn't be written down: {e:#}"),
+        };
+        log(&format!("{why}: {found}"));
+    });
+}
+
+/// What an engine's report comes to, for the log: where its thread was, when there are stacks to
+/// tell it by (macOS), and the file with the rest.
+fn engine_found(report: &str, file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    match thread_path(report, |t| t.contains(&format!(": {ENGINE_THREAD}"))) {
+        Some(path) => format!("{}; every thread in stalls/{name}", path.describe()),
+        None => format!("what its threads were doing is in stalls/{name}"),
+    }
+}
 
 /// Records what every thread of the app does for two seconds, with `/usr/bin/sample`, into a
 /// file in `stalls/`, and logs where the main thread spent them, after `why`. It's called while
@@ -251,9 +360,13 @@ pub fn sample_stall(why: String) {
 /// Reports of a server slow to become a new build kept; the oldest go as new ones come.
 const KEEP_HANDOVERS: usize = 10;
 
+/// What the reports of a server slow to become a new build are named by, and of a stuck engine.
+const HANDOVER_REPORTS: &str = "handover-";
+const ENGINE_REPORTS: &str = "engine-";
+
 /// How long a read of a stuck server's threads may take: `sample` symbolicates after it samples,
 /// which takes a while at the loads hand-overs have got stuck under.
-const HANDOVER_READ_WAIT: Duration = Duration::from_secs(120);
+const THREADS_READ_WAIT: Duration = Duration::from_secs(120);
 
 /// Records what a server asked to become a new build in place (serve.rs `hand_over_from`) is
 /// doing while it takes far longer than one does, `why` saying how long: each of its threads'
@@ -272,10 +385,10 @@ pub fn sample_handover(pid: u32, why: String) {
     // the log and goes on.
     crate::throttle::spawn_worker("handover sample", move || {
         let dir = stalls_dir();
-        let read = |program: &str, args: &[&str]| crate::procs::run(program, args, None, HANDOVER_READ_WAIT);
-        let line = match handover_report(pid, &why, &dir, (&stamp(), &file_stamp()), &read) {
+        let read = |program: &str, args: &[&str]| crate::procs::run(program, args, None, THREADS_READ_WAIT);
+        let line = match threads_report(HANDOVER_REPORTS, pid, &why, &dir, (&stamp(), &file_stamp()), &read) {
             Ok(file) => {
-                prune(&dir, "handover-", KEEP_HANDOVERS);
+                prune(&dir, HANDOVER_REPORTS, KEEP_HANDOVERS);
                 format!("{why}: what its threads were doing is in {}", crate::util::tilde(&file))
             }
             Err(e) => format!("{why}, and what its threads were doing couldn't be written down: {e:#}"),
@@ -296,14 +409,14 @@ pub fn note_handover(line: &str) {
 type ThreadRead<'a> = &'a (dyn Fn(&str, &[&str]) -> anyhow::Result<String> + Sync);
 
 /// Writes what reading `pid`'s threads found (`thread_readers`), under `why` and the time it was
-/// noticed (`at`, as the log and a file name write it), into `handover-<file_stamp>.txt` in
+/// noticed (`at`, as the log and a file name write it), into `<kind><file_stamp>.txt` in
 /// `dir`, and says where, or why it couldn't. The time is the caller's, not the end of the reads,
 /// which a `ps` held up by the stuck process can put off by minutes.
-fn handover_report(pid: u32, why: &str, dir: &Path, (at, file_stamp): (&str, &str), read: ThreadRead) -> anyhow::Result<PathBuf> {
+fn threads_report(kind: &str, pid: u32, why: &str, dir: &Path, (at, file_stamp): (&str, &str), read: ThreadRead) -> anyhow::Result<PathBuf> {
     use anyhow::Context;
     std::fs::create_dir_all(dir).with_context(|| format!("couldn't make {}", dir.display()))?;
-    let file = dir.join(format!("handover-{file_stamp}.txt"));
-    let sampled = dir.join(format!("handover-{file_stamp}.sample"));
+    let file = dir.join(format!("{kind}{file_stamp}.txt"));
+    let sampled = dir.join(format!("{kind}{file_stamp}.sample"));
     let readers = thread_readers(crate::os::current(), pid, &sampled);
     // The reads start together: a `ps` held up by the process it reads mustn't put off `sample`,
     // whose stacks are what the report is for, until the hand-over is over or given up on.
@@ -312,7 +425,7 @@ fn handover_report(pid: u32, why: &str, dir: &Path, (at, file_stamp): (&str, &st
             .iter()
             .map(|(program, args)| {
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                std::thread::Builder::new().name(format!("handover {program}")).spawn_scoped(scope, move || read(program, &args))
+                std::thread::Builder::new().name(format!("read threads {program}")).spawn_scoped(scope, move || read(program, &args))
             })
             .collect();
         running
@@ -382,11 +495,11 @@ fn prune(dir: &Path, prefix: &str, keep: usize) {
     }
 }
 
-/// The main thread's heaviest path in a `sample` report: from the thread down to the frame
-/// most of its samples were in.
+/// A thread's heaviest path in a `sample` report: from the thread down to the frame most of its
+/// samples were in.
 #[derive(Debug, PartialEq)]
 pub struct StallPath {
-    /// The main thread's samples in all.
+    /// The thread's samples in all.
     pub total: u32,
     /// The samples in the path's last frame.
     pub on: u32,
@@ -395,7 +508,7 @@ pub struct StallPath {
 }
 
 impl StallPath {
-    /// Where the main thread was, innermost frame first, for the log.
+    /// Where the thread was, innermost frame first, for the log.
     pub fn describe(&self) -> String {
         let share = if self.total > 0 { self.on * 100 / self.total } else { 0 };
         let inner: Vec<&str> = self.frames.iter().rev().take(12).map(String::as_str).collect();
@@ -406,10 +519,16 @@ impl StallPath {
     }
 }
 
-/// Finds the main thread's heaviest path in a `sample` report. The call graph lists each
-/// thread's frames as a tree whose children come heaviest first, so the path is the thread's
-/// first line and each line after it that sits deeper than the one before.
+/// Finds the main thread's heaviest path in a `sample` report.
 pub fn main_thread_path(report: &str) -> Option<StallPath> {
+    thread_path(report, |name| name.ends_with(": main") || name.contains("com.apple.main-thread"))
+}
+
+/// Finds the heaviest path of the first thread whose line in a `sample` report `is` the one
+/// wanted. The call graph lists each thread's frames as a tree whose children come heaviest
+/// first, so the path is the thread's first line and each line after it that sits deeper than the
+/// one before.
+fn thread_path(report: &str, is: impl Fn(&str) -> bool) -> Option<StallPath> {
     let graph = report.split("Call graph:").nth(1)?;
     let mut lines = graph.lines();
     let (mut depth, total) = loop {
@@ -417,7 +536,7 @@ pub fn main_thread_path(report: &str) -> Option<StallPath> {
             Some(l) => l,
             None => continue,
         };
-        if text.ends_with(": main") || text.contains("com.apple.main-thread") {
+        if is(text) {
             break (indent, count);
         }
     };
@@ -771,7 +890,7 @@ Total number in stack (recursive counted multiple, when >=5):
             sample_started.lock().unwrap().recv_timeout(Duration::from_secs(60)).map_err(|_| anyhow::anyhow!("sample hadn't started"))?;
             Ok("USER PID STAT\nme   981 U\n".into())
         };
-        let file = crate::os::as_if(crate::os::Os::MacOs, || handover_report(981, "Codealong's server (pid 981) hadn't become this build 15 s after it was asked", &dir, ("2026-12-01 10:31:17.402", "2026-12-01-103117"), &read)).unwrap();
+        let file = crate::os::as_if(crate::os::Os::MacOs, || threads_report(HANDOVER_REPORTS, 981, "Codealong's server (pid 981) hadn't become this build 15 s after it was asked", &dir, ("2026-12-01 10:31:17.402", "2026-12-01-103117"), &read)).unwrap();
         assert_eq!(file, dir.join("handover-2026-12-01-103117.txt"));
         let sampled = dir.join("handover-2026-12-01-103117.sample");
         let mut ran = ran.into_inner().unwrap();
@@ -795,7 +914,7 @@ Total number in stack (recursive counted multiple, when >=5):
         // A read that fails says so in the report rather than leaving it out.
         let dir = crate::fixtures::scratch("handover-failed");
         let failed = |_: &str, _: &[&str]| -> anyhow::Result<String> { Err(anyhow::anyhow!("ps timed out")) };
-        let file = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &dir, ("t", "t"), &failed)).unwrap();
+        let file = crate::os::as_if(crate::os::Os::Linux, || threads_report(HANDOVER_REPORTS, 981, "slow", &dir, ("t", "t"), &failed)).unwrap();
         assert!(std::fs::read_to_string(file).unwrap().contains("It failed: ps timed out"));
     }
 
@@ -807,8 +926,57 @@ Total number in stack (recursive counted multiple, when >=5):
         let not_a_folder = dir.join("stalls");
         std::fs::write(&not_a_folder, "").unwrap();
         let read = |_: &str, _: &[&str]| -> anyhow::Result<String> { Ok(String::new()) };
-        let e = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &not_a_folder, ("t", "t"), &read)).unwrap_err();
+        let e = crate::os::as_if(crate::os::Os::Linux, || threads_report(HANDOVER_REPORTS, 981, "slow", &not_a_folder, ("t", "t"), &read)).unwrap_err();
         assert!(format!("{e:#}").starts_with(&format!("couldn't make {}", not_a_folder.display())), "{e:#}");
+    }
+
+    /// A stuck thread is sampled once in five minutes, and once more when it's a freeze, whenever
+    /// the last sample was.
+    #[test]
+    fn a_stuck_thread_is_sampled_now_and_then_and_a_frozen_one_always() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut sampling = Sampling::default();
+        assert!(sampling.due(ENGINE_STUCK, at(0)));
+        assert!(sampling.due(HUNG, at(7)), "still stuck: a freeze");
+        assert!(!sampling.due(ENGINE_STUCK, at(60)), "stuck again soon after");
+        assert!(!sampling.due(ENGINE_STUCK, at(306)));
+        assert!(sampling.due(ENGINE_STUCK, at(307)), "five minutes since the last");
+    }
+
+    /// The first scan isn't a stall: the engine is watched from its first answer on. Then what's
+    /// said names the part of the board it's on, when it's composing one.
+    #[test]
+    fn a_stuck_engine_is_said_with_what_its_on_once_it_has_got_going() {
+        let t = Instant::now();
+        let mut watch = EngineWatch::default();
+        assert_eq!(watch.stuck(ENGINE_STUCK, None, t), None);
+        assert_eq!(watch.stuck(HUNG, None, t), None, "however long the first scan takes");
+        watch.going = true;
+        assert_eq!(watch.stuck(ENGINE_STUCK, Some("modes"), t).as_deref(), Some("engine stuck for 3 s, composing the board (modes)"));
+        assert_eq!(watch.stuck(ENGINE_STUCK, Some("modes"), t), None, "sampled just now");
+        assert_eq!(watch.stuck(HUNG, None, t).as_deref(), Some("engine stuck for 10 s"));
+    }
+
+    /// The log says where a stuck engine's own thread was, found among the server's by its name;
+    /// where there are no stacks (Linux), which file has the threads' states.
+    #[test]
+    fn a_stuck_engines_line_says_where_its_thread_was() {
+        let file = Path::new("/logs/stalls/engine-2027-01-02-103901.txt");
+        let report = "engine stuck for 3 s, at 2027-01-02 10:39:01.000.
+
+$ /usr/bin/sample 981 2 5
+Call graph:
+    310 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 310 start  (in dyld) + 6992  [0x184d804e4]
+    310 Thread_2: codealong-engine
+    + 310 thread_start  (in libsystem_pthread.dylib) + 8  [0x18514ab80]
+    +   310 ???  (in codealong)  load address 0x10092c000 + 0x1054  [0x10092d054]
+    +     310 sysctl  (in libsystem_c.dylib) + 20  [0x185107c34]
+    +       310 __sysctl  (in libsystem_kernel.dylib) + 8  [0x185107c38]
+";
+        assert_eq!(engine_found(report, file), "100% of 310 samples in __sysctl < sysctl < codealong+0x1054 < thread_start; every thread in stalls/engine-2027-01-02-103901.txt");
+        assert_eq!(engine_found("$ /bin/ps -L -p 981\n", file), "what its threads were doing is in stalls/engine-2027-01-02-103901.txt");
     }
 
     /// Each kind of report keeps its own last few, and leaves the other's be.
@@ -837,6 +1005,22 @@ Total number in stack (recursive counted multiple, when >=5):
         let p = main_thread_path(&report).expect("a main thread");
         assert!(p.total > 0 && !p.frames.is_empty(), "{p:?}");
         println!("{}", p.describe());
+    }
+
+    /// Reads this process with the real `ps` and `sample` while a thread of the engine's name waits,
+    /// and finds where it was: `cargo test reads_a_stuck_engines_thread -- --ignored`.
+    #[test]
+    #[ignore = "samples this process for some seconds"]
+    fn reads_a_stuck_engines_thread() {
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let engine = std::thread::Builder::new().name(ENGINE_THREAD.into()).spawn(move || held.recv()).unwrap();
+        let dir = crate::fixtures::scratch("engine-report");
+        let read = |program: &str, args: &[&str]| crate::procs::run(program, args, None, THREADS_READ_WAIT);
+        let file = threads_report(ENGINE_REPORTS, std::process::id(), "engine stuck for 3 s", &dir, (&stamp(), &file_stamp()), &read).unwrap();
+        let _ = (go.send(()), engine.join());
+        let said = engine_found(&std::fs::read_to_string(&file).unwrap(), &file);
+        println!("{said}");
+        assert!(said.contains(" samples in ") && said.contains("; every thread in stalls/engine-"), "{said}");
     }
 
     #[test]

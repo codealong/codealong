@@ -17,6 +17,27 @@ fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
     }
 }
 
+/// What the kernel says in short of any process, another user's too, and of one that has exited
+/// and waits to be reaped: its parent, its state and its name, cut to 15 characters. None once
+/// it's gone, or has begun to exit. Answers at once, whatever the process is in the middle of.
+fn short_info(pid: u32) -> Option<libc::proc_bsdshortinfo> {
+    // Zombies are looked for only when asked (`proc_pidinfo`'s `arg`).
+    const ZOMBIES_TOO: u64 = 1;
+    // SAFETY: proc_pidinfo fills a plain-old-data struct of the size we pass.
+    unsafe {
+        let mut info: libc::proc_bsdshortinfo = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+        let n = libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDT_SHORTBSDINFO, ZOMBIES_TOO, &mut info as *mut libc::proc_bsdshortinfo as *mut libc::c_void, size);
+        (n == size).then_some(info)
+    }
+}
+
+/// A name the kernel keeps in a fixed number of bytes, ending at the first NUL.
+fn name_in(bytes: &[libc::c_char]) -> String {
+    let name: Vec<u8> = bytes.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+    String::from_utf8_lossy(&name).into_owned()
+}
+
 /// Process start time in epoch milliseconds, read from the kernel.
 pub fn proc_start_ms(pid: u32) -> Option<i64> {
     let info = bsd_info(pid)?;
@@ -280,12 +301,20 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
 /// Raw `struct kinfo_proc` (648 bytes on 64-bit macOS) from `sysctl` KERN_PROC_PID, verifying
 /// `p_pid` matches `pid`. Returns `Some` for live AND zombie processes alike (unlike
 /// `proc_pidinfo(PROC_PIDTBSDINFO)`, which fails on zombies).
+///
+/// It waits for a process in the middle of becoming another program (an exec) until it has,
+/// seconds or minutes on a busy Mac (`table`), which `proc_pidinfo` doesn't, asked of the same
+/// process. So it's the last to be asked, for what only it says: the terminal of another user's
+/// process, and a process working on exiting. The engine's thread asks it nothing as it composes
+/// a board (engine/publish.rs).
 fn kinfo_proc(pid: u32) -> Option<[u8; 648]> {
     const SIZE: usize = 648;
     const P_PID: usize = 40;
     let mut buf = [0u64; SIZE / 8];
     let mut len: libc::size_t = SIZE;
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
+    #[cfg(any(test, feature = "in-tests"))]
+    super::WAITING_LOOKUPS.set(super::WAITING_LOOKUPS.get() + 1);
     // SAFETY: sysctl writes at most `len` bytes into `buf`, which holds that many.
     let r = unsafe { libc::sysctl(mib.as_mut_ptr(), 4, buf.as_mut_ptr() as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) };
     if r != 0 || len != SIZE {
@@ -311,7 +340,7 @@ const P_WEXIT: i32 = 0x0000_2000;
 
 /// Whether `pid` has exited and is waiting to be reaped (zombie, `SZOMB == 5` in `sys/proc.h`).
 pub fn is_zombie(pid: u32) -> bool {
-    kinfo_proc(pid).is_some_and(|bytes| bytes[P_STAT] == SZOMB)
+    short_info(pid).is_some_and(|info| info.pbsi_status == u32::from(SZOMB))
 }
 
 /// Whether a process's `kinfo_proc` says it has exited (a zombie) or has begun to (`P_WEXIT`):
@@ -337,14 +366,42 @@ fn kinfo_start(kinfo: &[u8; 648]) -> u64 {
     (i64::from_ne_bytes(secs) as u64).saturating_mul(1_000_000).saturating_add(kinfo_int(kinfo, P_STARTTIME + 8) as u64)
 }
 
-/// A process's entry in the kernel's process table (`sysctl` KERN_PROC_PID), which `ps` reads
-/// too, for any process: `proc_pidinfo` refuses other users', such as the root `login` between
-/// a Ghostty tab's shell and Ghostty. Asking starts no process and reads nothing of the
-/// process's own, so it answers at once however busy the Mac is: `ps`, asked the same on a Mac
-/// that had stalled, took minutes, and a send waiting on it gave up on the session's terminal.
-/// None once it's gone.
+/// A process's entry in the kernel's process table, for any process. None once it's gone. Of
+/// one of your own, `proc_pidinfo` says it, at once whatever the process is doing. It doesn't say
+/// another user's terminal (a `sudo`'s in a run), so of those KERN_PROC_PID is asked
+/// (`kinfo_proc`), which waits for a process in the middle of an exec. Until 2027-01-01 that was
+/// asked of every process, yours too, several times for each session of each board: one whose exec
+/// took 5 s held a board 5 s. Asking either starts no process: `ps`, asked the same on a Mac that
+/// had stalled, took minutes, and a send waiting on it gave up on the session's terminal.
 pub(crate) fn listed(pid: u32) -> Option<Listed> {
-    Some(listed_in(&kinfo_proc(pid)?))
+    listed_by(pid, your_listed, |pid| Some(listed_in(&kinfo_proc(pid)?)))
+}
+
+/// `listed`, by what's known at once of your own processes (`yours`), then by what may wait
+/// (`any`).
+fn listed_by(pid: u32, yours: impl FnOnce(u32) -> Option<Listed>, any: impl FnOnce(u32) -> Option<Listed>) -> Option<Listed> {
+    yours(pid).or_else(|| any(pid))
+}
+
+/// `listed` of one of your own processes, without waiting. None for another user's, and for one
+/// that has ended or begun to.
+fn your_listed(pid: u32) -> Option<Listed> {
+    let info = bsd_info(pid)?;
+    Some(Listed { ppid: info.pbi_ppid, name: comm_of(&info.pbi_comm, &info.pbi_name), tdev: info.e_tdev, tpgid: info.e_tpgid as i32 })
+}
+
+/// A process's name as `ps` and `kinfo_proc` have it, 16 characters of its program's: `comm` has
+/// 15 of them, and `name` more, unless the process has named itself something else since (the
+/// simulator's `SimMetalHost (iPhone …)`), which `ps` doesn't say.
+fn comm_of(comm: &[libc::c_char], name: &[libc::c_char]) -> String {
+    let full = comm.iter().take_while(|&&c| c != 0).count() == comm.len() - 1;
+    name_in(if full && name.starts_with(&comm[..comm.len() - 1]) { &name[..comm.len()] } else { comm })
+}
+
+/// A process's parent and name, for any process and without waiting: another user's name is cut
+/// to 15 characters, where yours has 16 (`short_info`).
+pub(crate) fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    your_listed(pid).map(|l| (l.ppid, l.name)).or_else(|| short_info(pid).map(|i| (i.pbsi_ppid, name_in(&i.pbsi_comm))))
 }
 
 /// `listed`, from a process's `kinfo_proc`.
@@ -363,6 +420,12 @@ fn listed_in(bytes: &[u8; 648]) -> Listed {
 /// terminal, such as a background job, or once it's gone.
 pub fn tty(pid: u32) -> Option<std::path::PathBuf> {
     tty_of(listed(pid)?.tdev)
+}
+
+/// The terminal one of your own processes runs in, without waiting (`listed`): what's asked of a
+/// session's process. None for another user's.
+pub fn your_tty(pid: u32) -> Option<std::path::PathBuf> {
+    tty_of(bsd_info(pid)?.e_tdev)
 }
 
 /// The terminal with device number `dev`; None for NODEV, all ones, which a process without a
@@ -1120,6 +1183,123 @@ mod tests {
         }
         assert!(snapshot_descendants(pid).complete);
         let _ = child.wait();
+    }
+
+    /// What may wait for a process in the middle of an exec is asked only of one that what
+    /// doesn't wait says nothing of.
+    #[test]
+    fn what_may_wait_is_asked_last() {
+        let login = || Listed { ppid: 1, name: "login".into(), tdev: 268_435_462, tpgid: 11_479 };
+        let slow = |_: u32| -> Option<Listed> { panic!("its exec would be waited for") };
+        assert_eq!(listed_by(7, |_| Some(login()), slow).map(|l| l.name), Some("login".to_string()));
+        assert_eq!(listed_by(7, |_| None, |pid| (pid == 7).then(login)).map(|l| l.tpgid), Some(11_479));
+
+        // Of your own processes, and of anyone's parent and name, nothing that waits is asked; only
+        // another user's terminal takes it. launchd is root's.
+        let waited = |ask: &dyn Fn()| {
+            let before = crate::os::procs::WAITING_LOOKUPS.get();
+            ask();
+            crate::os::procs::WAITING_LOOKUPS.get() - before
+        };
+        let me = std::process::id();
+        let mut ended = crate::os::procs::spawn(&mut std::process::Command::new("/usr/bin/true")).expect("spawn true");
+        while !is_zombie(ended.id()) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(waited(&|| assert!(listed(me).is_some() && tty(me) == your_tty(me))), 0);
+        assert_eq!(waited(&|| assert_eq!(parent_and_name(1), Some((0, "launchd".into())))), 0);
+        assert_eq!(waited(&|| assert_eq!(parent_and_name(ended.id()).map(|p| p.0), Some(me))), 0);
+        assert_eq!(waited(&|| assert!(is_zombie(ended.id()) && !is_zombie(me) && !is_zombie(1))), 0);
+        assert_eq!(waited(&|| assert!(listed(1).is_some() && your_tty(1).is_none())), 1);
+        let _ = ended.wait();
+        assert_eq!(parent_and_name(ended.id()), None);
+    }
+
+    #[test]
+    fn a_process_is_named_as_ps_has_it() {
+        let named = |comm: &str, name: &str| {
+            let fixed = |s: &str, len: usize| -> Vec<libc::c_char> { s.bytes().map(|b| b as libc::c_char).chain(std::iter::repeat(0)).take(len).collect() };
+            comm_of(&fixed(comm, 16), &fixed(name, 32))
+        };
+        assert_eq!(named("sleep", "sleep"), "sleep");
+        assert_eq!(named("northwind-app-w", "northwind-app-worker"), "northwind-app-wo", "the one character it cuts");
+        assert_eq!(named("SimMetalHost", "SimMetalHost (iPhone 18)"), "SimMetalHost", "one that named itself");
+        assert_eq!(named("northwind-app-w", "kestrel"), "northwind-app-w");
+    }
+
+    /// What's said at once of one of your processes is what KERN_PROC_PID says of it, a name
+    /// longer than either keeps included.
+    #[test]
+    fn your_processes_read_the_same_either_way() {
+        let dir = std::env::temp_dir().join(format!("codealong-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = dir.join("northwind-app-worker");
+        std::os::unix::fs::symlink("/bin/sleep", &long).unwrap();
+        for program in [std::path::Path::new("/bin/sleep"), &long] {
+            let mut child = crate::os::procs::spawn(std::process::Command::new(program).arg("30")).expect("spawn sleep");
+            let all = |l: Listed| (l.ppid, l.name, l.tdev, l.tpgid);
+            let (at_once, by_sysctl) = (your_listed(child.id()).map(all), kinfo_proc(child.id()).map(|k| all(listed_in(&k))));
+            let _ = (child.kill(), child.wait());
+            assert!(at_once.is_some());
+            assert_eq!(at_once, by_sysctl, "{}", program.display());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The program of the test below: becomes `sleep` beside a thread in one read of two
+    /// gigabytes, which its exec waits for. Run by it alone.
+    #[test]
+    #[ignore = "the other half of an_exec_holds_up_only_what_asks_kern_proc_pid"]
+    fn becomes_sleep_beside_a_long_read() {
+        if std::env::var_os("CODEALONG_LONG_EXEC").is_none() {
+            return;
+        }
+        use std::os::{fd::AsRawFd, unix::process::CommandExt};
+        std::thread::spawn(|| {
+            let from = std::fs::File::open("/dev/random").unwrap();
+            let mut into = vec![0u8; 2 << 20];
+            let one = libc::iovec { iov_base: into.as_mut_ptr().cast(), iov_len: into.len() };
+            // SAFETY: each of them is the whole of `into`, which outlives the read.
+            unsafe { libc::readv(from.as_raw_fd(), [one; 1023].as_ptr(), 1023) };
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        panic!("{}", std::process::Command::new("/bin/sleep").arg("60").exec());
+    }
+
+    /// What was behind boards held for 15 and 28 s, as far as could be shown (2027-01-01): a
+    /// process in the middle of an exec holds KERN_PROC_PID of it until it's over, 5 s here, and
+    /// nothing else that's asked of it. Prints what each took:
+    ///
+    ///   scripts/cargo.sh test -p codealong-sys --lib an_exec_holds_up -- --ignored --nocapture
+    #[test]
+    #[ignore = "holds a process of its own in an exec for some seconds, reading 2 GB of /dev/random"]
+    fn an_exec_holds_up_only_what_asks_kern_proc_pid() {
+        let mut itself = std::process::Command::new(std::env::current_exe().unwrap());
+        itself.args(["--exact", "os::procs::macos::tests::becomes_sleep_beside_a_long_read", "--ignored"]).env("CODEALONG_LONG_EXEC", "1").stdout(std::process::Stdio::null());
+        let mut held = crate::os::procs::spawn(&mut itself).expect("this test's own program");
+        let pid = held.id();
+        // Under way: a while past when it asks for it.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let (over, is_over) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        std::thread::spawn(move || over.send((kinfo_proc(pid).is_some(), began.elapsed())));
+        let mut looks = 0u32;
+        let mut longest = std::time::Duration::ZERO;
+        let (listed_it, held_for) = loop {
+            if let Ok(said) = is_over.try_recv() {
+                break said;
+            }
+            let t = std::time::Instant::now();
+            assert!(parent_and_name(pid).is_some() && listed(pid).is_some() && !is_zombie(pid));
+            let _ = (your_tty(pid), proc_start_key(pid), procargs(pid), cpu_ticks(pid));
+            longest = longest.max(t.elapsed());
+            looks += 1;
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        let _ = (held.kill(), held.wait());
+        println!("KERN_PROC_PID {held_for:?}; {looks} looks at everything else meanwhile, the longest {longest:?}");
+        assert!(listed_it, "it answered once the exec was over");
+        assert!(looks > 10, "the rest was asked {looks} times while it waited");
     }
 
     /// `kinfo_proc`'s start key is `proc_pidinfo`'s, so a parent read by one when it was queued

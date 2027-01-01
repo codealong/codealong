@@ -22,7 +22,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use super::{fresh_line, tty_of, Closing, HostKind, Key, Placement, Submit, Tab, Terminal, TerminalHost, Typed, CLEAR_WAIT};
+use super::{fresh_line, your_tty_of, Closing, HostKind, Key, Placement, Submit, Tab, Terminal, TerminalHost, Typed, CLEAR_WAIT};
 use crate::terminals;
 
 const NAME: &str = "Codealong";
@@ -45,13 +45,14 @@ pub fn show_own_terminals_by(show: fn(Value)) {
     let _ = SHOWS.set(show);
 }
 
-/// The terminal a live session's process runs in, by the process's terminal device. None when
-/// there's no terminal of Codealong's at all, without asking the kernel.
+/// The terminal a live session's process runs in, by the process's terminal device, asked
+/// without waiting (`your_tty_of`), as it is for each board. None when there's no terminal of
+/// Codealong's at all, without asking the kernel.
 pub(super) fn hosting(pid: u32) -> Option<terminals::Glance> {
     if !terminals::any() {
         return None;
     }
-    terminals::on_tty(&tty_of(pid)?.to_string_lossy())
+    terminals::on_tty(&your_tty_of(pid)?.to_string_lossy())
 }
 
 /// Asks the windows to show terminal `id`. True when there's such a terminal. `wait`: it was

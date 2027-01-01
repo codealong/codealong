@@ -774,6 +774,7 @@ impl Engine {
         for a in &harness::all_accounts(&self.cfg) {
             let Some(h) = harness::of(a).map(|x| x.harness()) else { continue };
             if let Some(r) = self.readers.iter().find(|r| r.harness() == h) {
+                perf::doing(h.config());
                 out.extend(r.sessions(a, &look));
             }
         }
@@ -790,13 +791,21 @@ impl Engine {
         // sessions in terminals to (cycle.rs), the permission requests Claude Code's hook holds
         // here, and the commands agents ask to run in your terminal (terminal.rs).
         for s in &mut out {
+            perf::doing("sessions Codealong runs");
             crate::acp::overlay_at_defer_wake(s, self.seen.seen_at(&s.key), now, asks_first.contains(s.key.as_str()), wakes);
+            perf::doing("modes");
             crate::cycle::overlay(s);
+            perf::doing("held approvals");
             harness::adapter(s.harness).overlay_held(s);
+            perf::doing("commands to run");
             crate::terminal::overlay(s);
+            perf::doing("moves asked for");
             crate::agentmove::overlay(s);
+            perf::doing("boundaries");
             crate::letout::overlay(s);
+            perf::doing("wakes asked for");
             crate::wakeask::overlay(s);
+            perf::doing("held messages");
             crate::outbox::overlay(s);
             // Another session's message it holds says whose it is, and Codealong's own what its
             // card says, as the conversation will.
@@ -836,43 +845,58 @@ impl Engine {
     /// come after both, over whatever a turn is doing; and a usage limit, a lost connection and a
     /// sign-in turned down are read off where all of that left the session.
     fn laid_over(&self, built: Vec<Session>, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
+        perf::doing("where sessions run");
         let seen = self.seen.index();
         let sessions = with_terminals(built);
         let sessions = self.with_host_app(sessions);
+        perf::doing("where sessions came from");
         let mut sessions = self.with_origins(sessions, &seen);
         crate::worktree::attach_own(&mut sessions);
+        perf::doing("helpers");
         let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());
         let all_accounts = harness::all_accounts(&self.cfg);
         for a in harness::all() {
             a.link_children(&mut sessions, &all_accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
         }
+        perf::doing("messages between sessions");
         let sessions = self.with_chatter(sessions, now);
+        perf::doing("what started headless runs");
         let sessions = self.with_run_origins(sessions);
         // Once where every session came from is known: a group is whom its sessions started.
         let sessions = crate::incognito::mark(sessions, &origins::current());
+        perf::doing("Chrome, artifacts and emblems");
         let sessions = self.with_chrome(sessions);
         let sessions = self.with_artifacts(sessions);
         let sessions = self.with_emblems(sessions);
         // An orchestrator's session is known as one before Jev reads it, and quieted after
         // (board.rs `quiet_orchestrator`), so its lane and the board go by what it waits on.
         let sessions = self.with_orchestrators(sessions);
+        perf::doing("bots' sessions");
         let sessions = self.with_bots(sessions);
+        perf::doing("decision models' reads");
         let mut sessions = self.with_insights(sessions, now);
         sessions.iter_mut().for_each(board::quiet_orchestrator);
         // A bot's open question to you, after an orchestrator's quieting, which would take it back.
         self.with_bot_asks(&mut sessions);
+        perf::doing("runs and starts");
         let sessions = with_runs(sessions, now);
         let sessions = self.with_starts(sessions, now);
         // A turn gone quiet for hours, once everything that explains a long wait has had its say.
         let sessions = self.with_stalled_turns(sessions, now);
+        perf::doing("your marks");
         let sessions = self.with_suggestions(sessions);
         let sessions = self.with_snoozes_with(sessions, sides, listenings, now, &seen);
         let sessions = self.with_done_with(sessions, &seen);
+        perf::doing("usage limits");
         let sessions = self.with_limits(sessions, usage, now);
+        perf::doing("connections and sign-ins");
         let sessions = self.with_connections(sessions, now);
         let sessions = self.with_sign_ins(sessions, now);
+        perf::doing("helpers");
         let sessions = self.with_waiting_helpers(sessions, now);
+        perf::doing("what sessions can be asked");
         let sessions = self.settled(sessions);
+        perf::doing("decision models' reads");
         self.with_read_waits(sessions, now)
     }
 
