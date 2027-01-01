@@ -1,5 +1,5 @@
 //! Native file and folder picker dialogs: AppKit's `NSOpenPanel` on macOS, GTK's
-//! `FileChooserNative` on Linux, and Windows' `IFileOpenDialog` through `rfd`.
+//! `FileChooserNative` on Linux, and Windows' `IFileOpenDialog`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -67,6 +67,19 @@ pub fn tilde_paths(paths: Vec<PathBuf>, home: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows' picker said Open where the others say Attach, Add or Save here: it was never given
+    /// the button's name, which only a build for Windows could tell. Read here, so any machine can.
+    #[test]
+    fn every_os_shows_all_of_what_a_picker_is_for() {
+        // A part added to `Picks` has to be named here to compile, and so in the list.
+        let Picks { title: _, button: _, many: _, files: _ } = TO_ADD;
+        for (os, code) in [("macos", include_str!("macos.rs")), ("linux", include_str!("linux.rs")), ("windows", include_str!("windows.rs"))] {
+            for part in ["title", "button", "many", "files"] {
+                assert!(code.contains(&format!("picks.{part}")), "{os}.rs never reads a picker's `{part}`");
+            }
+        }
+    }
 
     #[test]
     fn picked_paths_use_tilde_and_drop_duplicates() {
