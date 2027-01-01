@@ -520,6 +520,7 @@ both (`os/procs`, `os/pty`), and the flat modules pick by `cfg(unix)` and `cfg(w
 | `os/windows/` | borderless windows kept on top through Tauri; screens, the pointer and opacity through Win32 |
 | `os/procs/` | a Toolhelp snapshot, `GetProcessTimes`, the TCP table, and each process's PEB for its folder, environment and command line; no `ps`, so `procs::list` reads that table |
 | `os/sock.rs` | the server's socket is AF_UNIX there too (uds_windows) |
+| `os/console.rs` | the app and the server have a console with no window, which what they run inherits; the command has its terminal's (`app.manifest`) |
 | `os/pty/` | Codealong's own terminals aren't on Windows yet (no ConPTY), and say so |
 | `os/system/`, `os/exits/` | `GlobalMemoryStatusEx`, thread priorities, process handles waited on |
 | `os/sound/` | `PlaySound`, the sounds in `C:\Windows\Media` |

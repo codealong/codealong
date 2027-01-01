@@ -58,6 +58,21 @@ the app's windows, not this. Paths are under
 - Windows Terminal (`wt.exe`) takes a `;` on its command line for one of its own commands, takes
   no scripts and no keys from outside, and says nothing of its tabs: a new terminal runs its
   command from a script file (`launch/windows.rs`), and nothing can type into one or find it.
+- The app, the server and the `codealong` command are one console program: no shell waits for one
+  marked as windowed (`windows_subsystem`), so the command would print after the prompt and lose its
+  exit code. Windows opens a window for a console program that inherits no console, and the app's
+  stayed open beside it (issue 1381's report, 2026-12). From 11 24H2 the manifest's
+  `consoleAllocationPolicy` has it open none, and the program takes its own with
+  `AllocConsoleWithOptions` (`os/console.rs`), for what it runs to inherit: started without one, git
+  or gh gets a window each. The spec puts the policy before every flag of the starter's,
+  `CREATE_NO_WINDOW` too, so the server and a command an agent starts that way ask as well: they get
+  the console they'd have had, or the one they have. Read on 2027-01-01 in
+  Microsoft's docs, Windows Terminal's spec 7335 and its author's review of the same change to
+  PowerShell (27111); datlechin/pitboard measured on GitHub's runners of that build that a program
+  with the policy gets no window and still attaches to its parent's console. Two ways not taken: a
+  second, windowed program to open (the setup's shortcuts, its updates and open at login would each
+  have to name it), and starting itself again without a window, which Windows Defender took for
+  malware in another app (ludusavi).
 - A read-only file can't be deleted on Windows, and a folder's read-only flag stops nothing:
   `os::files::set_mode` sets the flag from the owner's write bit, and `mode_of` reads it back.
   Making a link takes Developer Mode or an administrator (`os::files::symlink`).
@@ -117,10 +132,12 @@ the app's windows, not this. Paths are under
 - Tauri drops a resource's drive (tauri-utils `resources.rs` `normalize`) and looks for it on the
   build's, so a resource in `%TEMP%` (C:) isn't found by a build on D:, where GitHub's x64 runner
   has the checkout (`scripts/installers.sh`).
-- Tauri embeds its manifest, the one asking for Common Controls 6, in the app's binary alone, and
-  the engine imports `TaskDialogIndirect`, which only that comctl32.dll has: a test binary without
-  it isn't started (STATUS_ENTRYPOINT_NOT_FOUND), so build.rs has the linker write it into every
-  binary (`/MANIFESTDEPENDENCY`, which link.exe and lld-link both take without merging files).
+- Tauri writes the manifest it's given into every binary of the crate that builds the app, the tests'
+  too (tauri-build 2.8.1 `compile_for_everything`; before, in the app's alone), so ours is one file,
+  `src-tauri/app.manifest` (build.rs). The crate imports `TaskDialogIndirect`, which only the
+  comctl32.dll that the manifest asks for (Common Controls 6) has: a binary without it isn't started
+  (STATUS_ENTRYPOINT_NOT_FOUND). It goes in as a resource, which no linker has to merge, each line
+  after a space, and Windows refuses a manifest whose `<?xml …?>` isn't the very first thing in it.
 - Windows PowerShell 5.1, SSH's shell in the VM: `Invoke-RestMethod` hands a JSON array on as one
   object (in parentheses it goes one item at a time); `~` is expanded for its own commands only,
   never for a program's arguments (tar.exe gets `$HOME`); and it runs no local script, npm's
@@ -183,6 +200,11 @@ the app's windows, not this. Paths are under
   it finds none; store.rs's writes are a rename, so a write cut short leaves the last one.
 
 ## Unchecked
+
+- 2027-01-01: the console (`os/console.rs`), on any Windows: that no window opens beside the app or as
+  it and the server run git, and that the command prints, takes its input and gives its exit code
+  in cmd, in PowerShell, piped and run by an agent. Before 24H2, that the window is hidden, or
+  minimized where Windows Terminal opens consoles (its source says so).
 
 - 2026-11-14: an update, end to end; the setup has only been built (CI), never run.
 
