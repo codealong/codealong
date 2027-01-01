@@ -104,7 +104,11 @@ export function CardDetail({ item, data, now, terminal, todos, homes, onShowPr, 
           <p className="ca-cvp-headline">
             <Rich text={l.headline} now={now} />
           </p>
-          {l.detail && <p className="ca-cvp-excerpt">{l.detail}</p>}
+          {l.detail && (
+            <p className="ca-cvp-excerpt">
+              <Rich text={l.detail} now={now} />
+            </p>
+          )}
           <div className="ca-cvp-meta">
             {l.branch && (
               <div className="ca-cvp-row">
