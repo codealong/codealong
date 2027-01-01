@@ -312,7 +312,7 @@ pub(super) fn all(local: &Local, board: &Board, now: i64) -> Open {
         }
         let by = drafts::drafter(board, project);
         for (pr, ask) in room.asked_of(project, &local.me) {
-            // A card has its answers with it: a bot asks you what it makes of them itself (pranswers.rs).
+            // A card already comes with answers to pick from over the PR's box, so it isn't held for a drafting bot.
             let ask = if ask.card.is_some() { ask } else { room.with_draft(ask, by.as_ref(), now) };
             out.asks.entry(pr).or_default().push(ask);
         }

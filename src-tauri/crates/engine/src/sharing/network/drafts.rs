@@ -383,6 +383,18 @@ mod tests {
     }
 
     #[test]
+    fn a_card_comes_straight_to_you_without_being_held_or_given_to_the_drafting_bot() {
+        let mut l = local(1);
+        let q: codealong_peer::pr::PrQuestion = serde_json::from_value(serde_json::json!({ "question": { "question": "Three retries?", "options": [{ "label": "Yes" }] }, "replies": ["Yes."] })).unwrap();
+        l.rooms.get_mut("Kestrel").unwrap().direct[0].post.carries = Some(Box::new(Carried { asks: Some(codealong_peer::pr::AskCard { text: None, by: None, questions: vec![q] }), ..Default::default() }));
+        let b = board(&l, vec![bot("b-1")]);
+        let open = requests::all(&l, &b, NOW);
+        let ask = only(open.clone());
+        assert!(ask.card.is_some() && ask.draft.is_none() && ask.waits());
+        assert!(next(&l, &open, &b, NOW).is_none());
+    }
+
+    #[test]
     fn one_teammates_agents_start_so_many_turns_a_day() {
         let mut l = local(DAILY as u64 + 3);
         // Shown past the most at once, so only this cap is at play.

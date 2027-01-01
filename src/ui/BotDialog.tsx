@@ -733,7 +733,7 @@ function DraftsReplies({ draft, setDraft, project, other, linked }: DraftsReplie
   const on = !!draft.draftsReplies && !!project;
   const cannot = linked ? 'Change it on the computer the bot runs on.' : !project ? 'It drafts them for its project: pick a worktree in a project first.' : other && !on ? `${other} drafts them for ${project}. Turn that off first.` : null;
   return (
-    <label className="ca-check" title={cannot ?? `When an agent on ${project}’s team asks you about a PR, it gets the question first and drafts a reply. Only you post it.`}>
+    <label className="ca-check" title={cannot ?? `When an agent on ${project}’s team asks you a worded question about a PR, it gets the question first and drafts a reply. Cards with choices come straight to you. Only you post it.`}>
       <CheckBox checked={on} disabled={!!cannot} onChange={(draftsReplies) => setDraft({ ...draft, draftsReplies })} />
       <span>Draft my replies to teammates’ agents</span>
     </label>
@@ -746,7 +746,7 @@ function AgentsAsk(props: DraftsRepliesProps) {
     <section className="ca-botdlg-team">
       <DraftsReplies {...props} />
       <p className="ca-schedinsp-note">
-        When a teammate’s agent asks you about a PR, this bot gets the question first, for up to ten minutes. It reads the PR and leaves you a reply to post, change or ignore. Nothing is posted until you do. Each question is a turn on your accounts.
+        When a teammate’s agent asks you a worded question about a PR, this bot gets the question first, for up to ten minutes. It reads the PR and leaves you a reply to post, change or ignore. Cards with choices come straight to you. Nothing is posted until you do. Each question is a turn on your accounts.
       </p>
       {props.other && !props.draft.draftsReplies && <p className="ca-schedinsp-note">{props.other} does this for {props.project} now.</p>}
     </section>

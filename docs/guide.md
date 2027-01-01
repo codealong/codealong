@@ -9710,9 +9710,8 @@ does it, and the others' settings say which.
   nothing written in the box. **Edit** puts the draft in the box to change first. **Done** puts the
   question away and the draft with it. A line *Only for you* under the draft is the bot's note to
   you, which isn't posted: what it couldn't check, or why it has no reply.
-- **A card is the bot's to ask you.** For a card with answers to pick from, the bot leaves no draft.
-  It's told the questions and has ten minutes to put them to you in a card of its own, with the
-  answer it would pick, before they show as they came.
+- **Cards come straight to you.** A card with answers to pick from already offers replies over the
+  PR's box, so it isn't held for or sent to the drafting bot.
 - **It answers one question.** Posting a draft answers the question it's under and leaves any other
   on the PR waiting. A comment you write yourself answers them all, as before, and that's what the
   reply is to your other computers, which don't know it was posted for one question: they put away

@@ -807,8 +807,7 @@ export type AskingBot = {
  */
 id: string, name: string, 
 /**
- * It hasn't asked yet: it was told of the questions, and has a while to put them to you
- * itself (pranswers.rs) before the reviewer's words do.
+ * Legacy flag from v0.68–v0.69 while a bot was preparing answers; no longer populated.
  */
 preparing?: boolean, };
 
@@ -5696,7 +5695,8 @@ session?: string,
  */
 from?: AskedBy, 
 /**
- * Legacy wire field kept for compatibility with earlier builds; no longer populated.
+ * Retire after v0.70: kept while linked Macs and iPhones on v0.68–v0.69 still send or read
+ * `PrAsked::bot`; no longer populated.
  */
 bot?: AskingBot, };
 
