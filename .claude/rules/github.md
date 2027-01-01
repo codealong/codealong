@@ -93,6 +93,14 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   lost connection's words; a 502 with no body that isn't JSON is `gh: HTTP 502`. Two polls had ended
   so in a day by then. The poll's reads are asked once more for it too (`github/lib.rs` `CUT_OFF`), but
   not one whose status says it was turned down.
+- `gh api` on a REST path reads none of an answer but a refusal's: a 200 that's empty or stops partway
+  is printed as it came, with exit 0 and nothing on stderr, and the words above are a refusal with no
+  body. With `--paginate --slurp` an empty page is a gap in the list (`[[…],]`, or `[]` when it's the
+  only one), where a list with nothing in it is `[[]]`; `-i` there prints each page's headers inside the
+  list. `gh pr diff` exits 0 with nothing for an empty diff too, and its one request is REST's (all tried
+  on 2027-01-01 as above). So what's read of a PR outside the poll, for its panel and for a review of it,
+  is checked for being whole (`github/lib.rs` `query_pr`, `rest`), asked once more when it isn't, and
+  then said as `DIDNT_ANSWER`, which an automatic review tries again a few minutes later.
 - `gh api graphql` exits 1 when any part of a query failed (a repo you can't see is `null` under
   its alias, with a `NOT_FOUND` error) and still prints the rest: `github/poll.rs` (`glance_some`).
   A PR number a repo doesn't have is `{"pullRequest": null}` under its alias, `NOT_FOUND` too.

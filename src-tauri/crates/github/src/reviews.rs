@@ -182,8 +182,7 @@ const DROP_COMMENT: &str = "mutation($id: ID!) { deletePullRequestReviewComment(
 
 /// Your review of PR `number` on GitHub (one query, a point).
 pub fn your_review(slug: &str, number: u64) -> Result<YourReview> {
-    let (owner, name) = slug.split_once('/').ok_or_else(|| anyhow!("bad repo {slug}"))?;
-    your_review_of(&graphql(DRAFT_QUERY, serde_json::json!({ "owner": owner, "name": name, "number": number }))?)
+    your_review_of(&crate::query_pr(DRAFT_QUERY, slug, number, Duration::from_secs(60))?)
 }
 
 /// `your_review` from GitHub's answer.
