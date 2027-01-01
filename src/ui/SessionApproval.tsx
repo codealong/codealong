@@ -20,6 +20,7 @@ import { CodeBlock } from './CopyButton';
 import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
 import { HeldMessages, useHeldMessages } from './HeldMessages';
+import { LetOutThere, thereCopy } from './LetOutThere';
 import { Markdown, MarkdownLine } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
 import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionDraftSync, useQuestionPicks, writeAnswersDraft } from './QuestionList';
@@ -37,6 +38,13 @@ export function remoteAnswerWhere(s: Session, deviceName?: string): string | nul
   if (!on) return null;
   const place = s.hosted ? null : s.hostApp ? s.hostApp.name : s.surface === 'app' ? HARNESS_APP[s.harness] : s.terminal;
   return place ? `Answer in ${place} on ${on}` : `Answer on ${on}`;
+}
+
+/** Why `pending` isn't answered in this window: its harness takes no answer from Codealong, or it's
+ *  a message leaving a boundary for another machine, which only the machine it's on and your phone
+ *  answer (letout/there.rs). */
+function cannotHere(pending: Pending, s: Session): string | null {
+  return pending.cannot ?? (pending.leaves?.there && shortOf(s.key) ? 'Only you send it, on its own machine or from your phone.' : null);
 }
 
 /** Footer for a read-only prompt answered outside Codealong: shows where to go on another device,
@@ -382,8 +390,9 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
 
   const where = sessionPlace(s, terminal);
   const remoteWhere = remoteAnswerWhere(s, deviceName);
+  const cannot = pending && cannotHere(pending, s);
   // Questions that can only be answered where it runs still show here, to read before you go.
-  if (pending?.cannot && pending.questions?.length) {
+  if (pending && cannot && pending.questions?.length) {
     return (
       <QuestionsCard owner={s.key} card={pending.id} folded={folded} className="is-elsewhere">
         {folded ? (
@@ -399,7 +408,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
               <QuestionList questions={pending.questions} suggested={picked?.picks} why={picked?.why} />
             </ImagesFrom.Provider>
             <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
-            <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={pending.cannot} note={note} onOpen={onOpen} />
+            <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={cannot} note={note} onOpen={onOpen} />
           </>
         )}
       </QuestionsCard>
@@ -407,12 +416,12 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   }
   // A held message or a call that can only be answered where it runs still shows here, to read
   // first: the Claude app's own approvals (its browser's sites) are answered only there.
-  if (pending?.cannot) {
+  if (pending && cannot) {
     return (
       <div className="ca-composer is-approval is-elsewhere">
-        <ApprovalRequest key={pending.id} pending={pending} session={s} icon={pending.message ? 'message-circle' : 'alert'} prose={pending.message} />
+        <ApprovalRequest key={pending.id} pending={pending} session={s} icon={pending.message ? 'message-circle' : pending.leaves ? 'lock' : 'alert'} prose={pending.message} />
         <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
-        <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={pending.cannot} note={note} onOpen={onOpen} />
+        <ElsewhereFoot session={s} where={where} remoteWhere={remoteWhere} cannot={cannot} note={note} onOpen={onOpen} />
       </div>
     );
   }
@@ -462,13 +471,13 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   // A confirmed move stays to follow its copy in place on plain click; ⌘-click / ⌘⏎ advances.
   const promptAllow = !pending.moveTo;
   return (
-    <div className="ca-composer is-approval">
+    <div className={cx('ca-composer is-approval', pending.leaves?.there && 'is-there')}>
       <ApprovalRequest key={pending.id} pending={pending} session={s} icon={copy.icon} head={copy.head} prose={copy.prose} />
       <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', (note?.error || (!note?.text && copy.warn)) && 'is-error')}>{busy ? copy.busy : (note?.text ?? copy.says)}</span>
         <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={advanceClickHint(copy.denies, advance, false)} onClick={(e) => answer('deny', nextStep(clickAdvances(advance, e, false)))}>
-          Deny
+          {copy.denyLabel ?? 'Deny'}
         </Button>
         {pending.always && (
           <Button size="sm" disabled={busy} title={pending.alwaysRule ?? advanceClickHint('Allows this call, and calls like it from now on.', advance, true)} onClick={(e) => answer('always', nextStep(clickAdvances(advance, e, true)))}>
@@ -527,9 +536,9 @@ function refreshRemoteRun(key: string, answer: 'allow' | 'deny' | 'always', term
 
 /** The copy for what would leave the boundary its session is in: a message to a session outside it,
  *  which resumes that session where it has stopped (`wake`), as a message held on the stopped
- *  session itself does (`Pending.wake`), or a question to a teammate, which names no session
- *  (letout.rs `Question`). */
-function leavesCopy({ key, group, wake }: NonNullable<Pending['leaves']>): ReturnType<typeof approvalCopy> {
+ *  session itself does (`Pending.wake`), or to another of your machines (`there`), or a question
+ *  to a teammate, which names no session (letout.rs `Question`). */
+function leavesCopy({ key, group, wake, there }: NonNullable<Pending['leaves']>): ReturnType<typeof approvalCopy> {
   const shared = { icon: 'lock', head: null, prose: true, warn: false, alwaysLabel: 'Always', allowIcon: 'send' } as const;
   if (!key) {
     return {
@@ -542,6 +551,7 @@ function leavesCopy({ key, group, wake }: NonNullable<Pending['leaves']>): Retur
     };
   }
   const denies = 'Keep it in the boundary: its agent is told it wasn’t sent, or write below what to do instead';
+  if (there) return { ...shared, denies, ...thereCopy(there, Date.now()) };
   if (wake) {
     const why = wake.escalates ? 'It skips permission prompts (this session doesn’t).' : 'It isn’t running.';
     return {
@@ -577,6 +587,7 @@ function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?
   denies: string;
   allows: string;
   allowLabel: string;
+  denyLabel?: string;
   alwaysLabel: string;
   allowIcon: 'check' | 'send' | 'external';
   busy: string;
@@ -750,6 +761,7 @@ function ApprovalRequest({ pending, session, icon, head, prose }: {
 }) {
   const [raw, setRaw] = useState(false);
   const input = pending.input !== pending.label ? pending.input : null;
+  const there = pending.leaves?.there;
   const call = session.hosted && !head && !prose && input ? codeRequest(pending.label, input) : null;
   return (
     <>
@@ -773,7 +785,9 @@ function ApprovalRequest({ pending, session, icon, head, prose }: {
           </Button>
         )}
       </div>
-      {input && (prose ? (
+      {there ? (
+        <LetOutThere there={there} text={pending.input ?? ''} from={shortOf(session.key)} />
+      ) : input && (prose ? (
         <Plan session={session} text={input} runnable={!!pending.plan} />
       ) : (
         <CodeBlock key={raw ? 'raw' : 'input'} text={call && !raw ? call.code : input} className="ca-approval-input" />

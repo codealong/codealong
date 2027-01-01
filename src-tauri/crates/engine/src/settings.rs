@@ -1355,10 +1355,11 @@ start = \" terminal \"
         assert_eq!(check(&cfg), Ok(()));
         // What's in config.toml alone stays through a save.
         cfg.boundaries[0].session_link = true;
+        cfg.boundaries[0].send_to_machines = true;
         cfg.boundaries[0].share_teams = vec![cfg.projects[0].name.clone()];
         assert_eq!(check(&cfg), Ok(()));
         let out = with_config(&out, &cfg).unwrap();
-        assert!(out.contains("session_link = true"), "{out}");
+        assert!(out.contains("session_link = true") && out.contains("send_to_machines = true"), "{out}");
         assert!(out.contains("share_teams = [\""), "{out}");
         assert_eq!(parse(&out).unwrap(), cfg);
         cfg.boundaries[0].share_teams = vec!["Unknown".into()];

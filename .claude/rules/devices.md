@@ -112,6 +112,24 @@ against both boards and the bot's current session for display only.
 and `app_only` / `require_window` on the sending window). Boundary bots and boundary sessions stay
 on their home machine.
 
+## Messages out of a boundary to another machine
+
+A boundary member's `api::AGENT_MESSAGE` is never forwarded: `actions/linked.rs` `forward` has
+letout/there.rs hold it, and a click here or on the phone sends it (`send_let_out`) with `letOut`.
+The receiving Mac takes an agent's message into a boundary of its own only with that mark, from a
+Mac that says `proto::LET_OUT` (its word that its command never sends the mark: `forward` takes it
+out, and peers/answer.rs drops it from any other), or as the answer to a message let out there
+(`Replies`). To a session in no boundary it's an agent's message like any, so older Macs take it.
+
+- `api::SESSION_BOUNDARY` is asked as the message is held, and again as its card is read while the
+  answer isn't known. Same boundary means same name: config.toml is each machine's own.
+- `Peers::ask_sure` tells a request that wasn't done (`NoAnswer::Not`, held again) from one that
+  went unanswered (`NoAnswer::Lost`, never held again). A send cut off by the server stopping reads
+  as the second as the next one starts (`There::sending`).
+- A session's key from another machine starts with `@<short>:`, so `boundary::account_of_key` reads
+  its harness as its account. `send.rs` `leaves_boundary` leaves those out for that reason.
+- `peers/reach.rs` has the test between two machines; nothing here has run between two real Macs.
+
 ## Terminals between Macs
 
 A Mac takes typing into its terminals, opening, sizing, reading and closing them

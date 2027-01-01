@@ -307,6 +307,31 @@ describe('BoundariesPane', () => {
     expect(document.querySelector('.ca-ucard')?.textContent).not.toContain('Team sharing');
   });
 
+  it('asks you to send its messages to your other machines only once you turn that on', async () => {
+    const saved: Config[] = [];
+    renderBoundaries(async (next) => {
+      saved.push(next);
+      return true;
+    });
+    await settle();
+    const flip = async () => {
+      act(() => button('Edit').click());
+      const modal = document.querySelector<HTMLFormElement>('.ca-routingdlg')!;
+      const check = Array.from(modal.querySelectorAll<HTMLLabelElement>('label.ca-check'))
+        .find((l) => l.textContent?.includes('messages there'))!
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      const was = check.checked;
+      act(() => check.click());
+      act(() => button('Save boundary', modal).click());
+      await settle();
+      return was;
+    };
+    expect(await flip()).toBe(false);
+    expect(saved[0].boundaries?.[0]).toMatchObject({ send_to_machines: true });
+    expect(await flip()).toBe(true);
+    expect(saved[1].boundaries?.[0]).not.toHaveProperty('send_to_machines');
+  });
+
   it('lists unconfigured share_teams entries so they can be cleared in Settings', async () => {
     const saved: Config[] = [];
     const withStale = () => ({

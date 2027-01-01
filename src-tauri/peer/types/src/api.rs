@@ -84,6 +84,10 @@ pub const START_PICK: &str = "start-pick";
 pub const HELPER_START: &str = "helper-start";
 /// A session's words and its return address, always attributed to an agent.
 pub const AGENT_MESSAGE: &str = "agent-message";
+/// Which of its boundaries keeps a session or a bot (`key`), for the card of a message leaving
+/// another machine's boundary for it (`CrossingThere::kept`), answering `SessionBoundary`. Only a
+/// machine that says `proto::LET_OUT` has it.
+pub const SESSION_BOUNDARY: &str = "session-boundary";
 pub const HELPER_DONE: &str = "helper-done";
 /// A user-requested move or edit of a wake schedule from another linked computer.
 pub const BOT_HOME: &str = "bot-home";
@@ -463,7 +467,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 114] = [
+pub const REQUESTS: [(&str, Reach); 115] = [
     // A listening tells its session what's heard, as a prompt would.
     (SESSION_LISTEN, Reach::Control),
     // Hearing for a listening on the Mac that asks: the Mac asked turns its microphone on only for
@@ -482,6 +486,7 @@ pub const REQUESTS: [(&str, Reach); 114] = [
     (HELPER_DONE, Reach::Control),
     (HELPER_START, Reach::Control),
     (AGENT_MESSAGE, Reach::Control),
+    (SESSION_BOUNDARY, Reach::Read),
     (BOT_DESKTOP, Reach::Control),
     (BOT_HOME, Reach::Control),
     (SESSION_PAGE, Reach::Read),
@@ -1017,6 +1022,71 @@ pub struct Crossing {
     /// `label` says both too, for devices that don't know this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeAsk>,
+    /// That session is on another of your machines (`Pending::leaves`): what the card says of it
+    /// there. `label` names the machine too, for devices that don't know this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub there: Option<CrossingThere>,
+}
+
+/// What the card of a message leaving a boundary for a session on another of your machines says
+/// beyond its text (the engine's letout/there.rs).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CrossingThere {
+    /// What that machine is called.
+    pub machine: String,
+    /// The account that session is on there; empty for a bot's.
+    pub account: String,
+    /// Whether a boundary there keeps that session.
+    pub kept: KeptThere,
+    /// It isn't running there, so that machine may ask you to resume it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+    /// The pictures that go with the message, as they were when it was held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileGoing>,
+    /// Why it didn't go when you last sent it: it's held still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    /// How long it's held for you (epoch ms).
+    #[cfg_attr(feature = "ts-bindings", ts(type = "number"))]
+    pub until: i64,
+}
+
+/// Which boundary keeps a session a message would go to on another machine, beside the one it
+/// would leave here. Each machine has boundaries of its own, so they're the same by name.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(tag = "is", rename_all = "lowercase")]
+pub enum KeptThere {
+    Same { name: String },
+    Other { name: String },
+    None,
+    /// That machine hasn't said: it's away, or from before `proto::LET_OUT`.
+    #[default]
+    #[serde(other)]
+    Unsaid,
+}
+
+/// A picture a held message takes with it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct FileGoing {
+    /// Its own name, as the message has it.
+    pub name: String,
+    /// How the message refers to it: `images/<hash>.<ext>`.
+    pub path: String,
+    #[cfg_attr(feature = "ts-bindings", ts(type = "number"))]
+    pub size: u64,
+}
+
+/// What `SESSION_BOUNDARY` answers: the boundary that keeps it there, by name, if one does.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionBoundary {
+    #[serde(default)]
+    pub boundary: Option<String>,
 }
 
 /// Where a session's agent asks to move it (`Pending::move_to`).

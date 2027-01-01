@@ -4515,7 +4515,11 @@ Commands:
               it's held; don't send it again). A helper your session marked done
               (`session done`) comes back from Done for its message, with its
               conversation and worktree, while those are kept. One its user marked done
-              or archived never is, nor is it held
+              or archived never is, nor is it held. From a session in a boundary
+              (`[[boundaries]]`), a message to one outside it is held for your user to
+              read and let out; to one on another machine only where the boundary says
+              `send_to_machines`, else it's turned down. You're told what came of it:
+              don't send it again
   pending     What a session waits on its user for, when Codealong can see it
               (`pending`): the tool call it asks to run (`id`, which `session answer`
               names; `label`, the call in a line; `input`, all of it; `cannot`, why
@@ -4888,7 +4892,11 @@ session doesn't), Codealong's server holds the message for up to a day and puts 
 & send confirmation on the target session for its user to approve or decline (the answer
 says it's held; don't send it again). A helper your session marked done (`session done`)
 comes back from Done for its message, with its conversation and worktree, while those
-are kept. One its user marked done or archived never is, nor is it held
+are kept. One its user marked done or archived never is, nor is it held. From a session
+in a boundary (`[[boundaries]]`), a message to one outside it is held for your user to
+read and let out; to one on another machine only where the boundary says
+`send_to_machines`, else it's turned down. You're told what came of it: don't send it
+again
 
 Usage: codealong session send [OPTIONS] <KEY> [MESSAGE]
 

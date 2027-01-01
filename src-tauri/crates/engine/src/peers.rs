@@ -48,11 +48,13 @@ mod dashboards;
 mod kept;
 mod personal;
 mod phones;
+mod reach;
 mod replication;
 mod terms;
 mod view;
 pub use kept::Talk;
 pub(crate) use phones::Phone;
+pub(crate) use reach::NoAnswer;
 pub use view::{AskView, CutOff, DeviceFound, DeviceView, DevicesView, FoundView, MeView, DeviceScreen, ProjectThere, COLORS};
 use view::{caught_up, color_of, project_here, repos_here, short_of};
 #[cfg(test)]
@@ -334,7 +336,7 @@ const ARCHIVED_RPC_MAX: usize = 4;
 const ARCHIVED_RPC_TIMEOUT: Duration = Duration::from_secs(4);
 
 enum PendingTx {
-    One(Sender<std::result::Result<Value, String>>),
+    One(Sender<std::result::Result<Value, NoAnswer>>),
     Tagged(usize, Sender<(usize, std::result::Result<Value, String>)>),
     /// Archived RPC whose caller returned early (peer error/timeout); stays in `st.pending` so
     /// per-peer `archived_peer_in_flight` capacity is held until `Msg::Res` or disconnect.
@@ -346,13 +348,13 @@ impl PendingTx {
         !matches!(self, PendingTx::One(_))
     }
 
-    fn send(self, res: std::result::Result<Value, String>) {
+    fn send(self, res: std::result::Result<Value, NoAnswer>) {
         match self {
             PendingTx::One(tx) => {
                 let _ = tx.send(res);
             }
             PendingTx::Tagged(idx, tx) => {
-                let _ = tx.send((idx, res));
+                let _ = tx.send((idx, res.map_err(NoAnswer::words)));
             }
             PendingTx::Abandoned => {}
         }
@@ -854,33 +856,7 @@ impl Peers {
 
     /// Asks a linked device, by its short id, to run a request, and waits for its answer.
     pub fn ask(&self, short: &str, method: &str, params: Value, timeout: Duration) -> std::result::Result<Value, String> {
-        let inner = &self.0;
-        let (id, rx, name) = {
-            let mut st = inner.lock();
-            let Some(key) = st.linked.iter().find(|l| short_of(&l.key) == short).map(|l| l.key.clone()) else {
-                return Err("That device isn't linked with this one any more.".into());
-            };
-            let name = inner.name_of(&st, &key);
-            let Some(tx) = st.conns.get(&key).map(|c| c.tx.clone()) else {
-                let seen = st.replicas.get(&key).map(|c| c.last_seen).filter(|t| *t > 0);
-                return Err(match seen {
-                    Some(t) => format!("{name} isn't connected; it was last seen {}.", crate::util::ago_words(t, now_ms())),
-                    None => format!("{name} isn't connected."),
-                });
-            };
-            let id = inner.ids.fetch_add(1, Ordering::SeqCst);
-            let (s, r) = channel();
-            st.pending.insert(id, (key, PendingTx::One(s)));
-            let _ = tx.send(Msg::Req { id, method: method.to_string(), params });
-            (id, r, name)
-        };
-        match rx.recv_timeout(timeout) {
-            Ok(r) => r,
-            Err(_) => {
-                inner.lock().pending.remove(&id);
-                Err(format!("{name} didn't answer in time."))
-            }
-        }
+        self.ask_sure(short, method, params, timeout).map_err(NoAnswer::words)
     }
 
     /// Searches what was said on every linked device that's connected, at once, each answer with
@@ -1093,7 +1069,7 @@ fn retire_pending(st: &mut State, peer: Option<&str>, why: &str) {
             if s.is_archived() {
                 if let Some(n) = st.archived_peer_in_flight.get_mut(&k) { *n = n.saturating_sub(1); }
             }
-            s.send(Err(why.to_string()));
+            s.send(Err(NoAnswer::Lost(why.to_string())));
         }
     }
     match peer { Some(p) => { st.archived_peer_in_flight.remove(p); } None => st.archived_peer_in_flight.clear(), }
@@ -1618,7 +1594,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
                             *n = n.saturating_sub(1);
                         }
                     }
-                    s.send(if ok { Ok(result.unwrap_or(Value::Null)) } else { Err(error.unwrap_or_else(|| "The other device said no.".into())) });
+                    s.send(if ok { Ok(result.unwrap_or(Value::Null)) } else { Err(NoAnswer::Not(error.unwrap_or_else(|| "The other device said no.".into()))) });
                 }
             }
             return;
@@ -2090,9 +2066,11 @@ mod tests {
         pub(super) peers: Peers,
         pub(super) board: Arc<Mutex<Board>>,
         views: Arc<Mutex<Vec<DevicesView>>>,
-        asked: Arc<Mutex<Vec<(String, Value)>>>,
+        pub(super) asked: Arc<Mutex<Vec<(String, Value)>>>,
         /// The side conversations of other devices' sessions its windows were handed.
         sides: Arc<Mutex<Vec<Side>>>,
+        /// An engine that answers for it, in place of the made-up answers.
+        pub(super) engine: Arc<Mutex<Option<crate::engine::Handle>>>,
         pub(super) dir: PathBuf,
     }
 
@@ -2129,6 +2107,8 @@ mod tests {
         let views = Arc::new(Mutex::new(Vec::new()));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let sides = Arc::new(Mutex::new(Vec::new()));
+        let engine: Arc<Mutex<Option<crate::engine::Handle>>> = Arc::default();
+        let answers = engine.clone();
         let (b, b_ans, v, a, sd) = (board.clone(), board.clone(), views.clone(), asked.clone(), sides.clone());
         let hooks = Hooks {
             snapshot: Box::new(move || {
@@ -2138,6 +2118,10 @@ mod tests {
             }),
             answer: Box::new(move |method, params, watching| {
                 a.lock().unwrap().push((method.to_string(), json!({ "params": params, "watching": watching })));
+                let engine = answers.lock().unwrap().clone();
+                if let Some(engine) = engine {
+                    return crate::actions::answer(&engine, method, params, watching);
+                }
                 match method {
                     "machine-pulse" => Ok(json!(crate::pulse::Pulse { per_minute: 3, network: Some(Default::default()), ..Default::default() })),
                     "machine-pulse-card" => Ok(json!(crate::pulse::Card::default())),
@@ -2203,7 +2187,7 @@ mod tests {
         let peers = Peers::with_key(dir.clone(), SecretKey::generate(), hooks);
         peers.configure(&cfg);
         peers.0.lock().my_user = Some("sam@example.com".into());
-        Device { peers, board, views, asked, sides, dir }
+        Device { peers, board, views, asked, sides, engine, dir }
     }
 
     /// Joins two devices over a loopback TCP connection, as the tailnet would, both machines Sam's.
@@ -3731,7 +3715,7 @@ mod tests {
 
     /// Sends a request over `from`'s connection to `to` as `ask` would, without `ask`'s check that
     /// they're linked, and gives back where its answer arrives.
-    fn ask_anyway(from: &Device, to: &Device, id: u64, method: &str) -> std::sync::mpsc::Receiver<std::result::Result<Value, String>> {
+    fn ask_anyway(from: &Device, to: &Device, id: u64, method: &str) -> std::sync::mpsc::Receiver<std::result::Result<Value, NoAnswer>> {
         let to_key = key_of(to);
         let (s, r) = channel();
         let mut st = from.peers.0.lock();
@@ -3749,7 +3733,7 @@ mod tests {
         // Its key proved, but not linked: every request is answered no, and no thread is started.
         let answers: Vec<_> = (0..200).map(|i| ask_anyway(&c, &a, 1_000_000 + i, "session-page")).collect();
         for r in answers {
-            assert_eq!(r.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err(), "Book isn't linked with this device.");
+            assert_eq!(r.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err().words(), "Book isn't linked with this device.");
         }
         assert_eq!(a.peers.0.requests.load(Ordering::SeqCst), 0);
         assert!(a.asked.lock().unwrap().is_empty());
@@ -3801,7 +3785,7 @@ mod tests {
         let answers: Vec<_> = (0..REQUESTS_MAX as u64 + 8).map(|i| ask_anyway(&a, &b, 1_000_000 + i, "slow")).collect();
         until("the Mini to let it go", || b.peers.0.lock().conns.is_empty());
         assert_eq!(b.peers.0.requests.load(Ordering::SeqCst), REQUESTS_MAX as u64, "no more than that ran");
-        assert!(answers.iter().any(|r| r.recv_timeout(Duration::from_secs(5)).unwrap().is_err_and(|e| e.ends_with("went away."))));
+        assert!(answers.iter().any(|r| r.recv_timeout(Duration::from_secs(5)).unwrap().is_err_and(|e| e.words().ends_with("went away."))));
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }
@@ -4388,7 +4372,7 @@ mod tests {
             let peers = Peers::with_key(dir_b.to_path_buf(), SecretKey::generate(), hooks);
             peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
             peers.0.lock().my_user = Some("sam@example.com".into());
-            Device { dir: dir_b.to_path_buf(), peers, board: b_board, views, asked: Arc::default(), sides: Arc::default() }
+            Device { dir: dir_b.to_path_buf(), peers, board: b_board, views, asked: Arc::default(), sides: Arc::default(), engine: Arc::default() }
         };
         join(&a, &b);
         link(&a, &b);
@@ -4455,7 +4439,7 @@ mod tests {
             let peers = Peers::with_key(dir_c.to_path_buf(), SecretKey::generate(), hooks);
             peers.configure(&DevicesCfg { enabled: true, name: "FailMac".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
             peers.0.lock().my_user = Some("sam@example.com".into());
-            Device { dir: dir_c.to_path_buf(), peers, board, views, asked: Arc::default(), sides: Arc::default() }
+            Device { dir: dir_c.to_path_buf(), peers, board, views, asked: Arc::default(), sides: Arc::default(), engine: Arc::default() }
         };
         join(&a, &c_fail);
         link(&a, &c_fail);
@@ -4796,7 +4780,7 @@ mod tests {
             b_peers.0.set_key(secret);
             b_peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
             b_peers.0.lock().my_user = Some("sam@example.com".into());
-            Device { peers: b_peers, board: b_board.clone(), views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir }
+            Device { peers: b_peers, board: b_board.clone(), views: Arc::default(), asked: Arc::default(), sides: Arc::default(), engine: Arc::default(), dir }
         };
         let b = make_b(dir_b, b_secret.clone());
         let a = device("Book", vec![]);
@@ -4899,7 +4883,7 @@ mod tests {
         b_peers.0.set_key(SecretKey::generate());
         b_peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
         b_peers.0.lock().my_user = Some("sam@example.com".into());
-        let b = Device { peers: b_peers, board: b_board, views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir: dir_b };
+        let b = Device { peers: b_peers, board: b_board, views: Arc::default(), asked: Arc::default(), sides: Arc::default(), engine: Arc::default(), dir: dir_b };
         let a = device("Book", vec![]);
         join(&a, &b);
         link(&a, &b);

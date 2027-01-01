@@ -2369,7 +2369,12 @@ other_chrome_profiles?: boolean,
  * questions, and shared bot team memory (empty by default: stays inside the boundary).
  * Full session sharing also requires `PublishOptions.protected = ShareLevel::All`.
  */
-share_teams?: Array<string>, };
+share_teams?: Array<string>, 
+/**
+ * A message one of its sessions sends a session on another of your machines is held for you to
+ * read and send (the engine's letout/there.rs). Off, it's turned down.
+ */
+send_to_machines?: boolean, };
 
 export type BrowserCfg = { 
 /**
@@ -2802,7 +2807,42 @@ group: string,
  * message: where, and whether it skips permission prompts where this session doesn't. The
  * `label` says both too, for devices that don't know this.
  */
-wake?: WakeAsk | null, };
+wake?: WakeAsk | null, 
+/**
+ * That session is on another of your machines (`Pending::leaves`): what the card says of it
+ * there. `label` names the machine too, for devices that don't know this.
+ */
+there?: CrossingThere | null, };
+
+export type CrossingThere = { 
+/**
+ * What that machine is called.
+ */
+machine: string, 
+/**
+ * The account that session is on there; empty for a bot's.
+ */
+account: string, 
+/**
+ * Whether a boundary there keeps that session.
+ */
+kept: KeptThere, 
+/**
+ * It isn't running there, so that machine may ask you to resume it.
+ */
+stopped?: boolean, 
+/**
+ * The pictures that go with the message, as they were when it was held.
+ */
+files?: Array<FileGoing>, 
+/**
+ * Why it didn't go when you last sent it: it's held still.
+ */
+failed?: string | null, 
+/**
+ * How long it's held for you (epoch ms).
+ */
+until: number, };
 
 export type CutOff = "tailnet" | "internet";
 
@@ -3609,6 +3649,16 @@ protected?: boolean,
  */
 holds?: FolderHolds, };
 
+export type FileGoing = { 
+/**
+ * Its own name, as the message has it.
+ */
+name: string, 
+/**
+ * How the message refers to it: `images/<hash>.<ext>`.
+ */
+path: string, size: number, };
+
 export type FileKind = "file" | "folder" | "gone";
 
 export type FileText = { "kind": "text", text: string, clipped: boolean, } | { "kind": "binary" } | { "kind": "asksFirst" };
@@ -4408,6 +4458,8 @@ series?: string,
  * which has when it started and no end to go by.
  */
 unplanned?: boolean, };
+
+export type KeptThere = { "is": "same", name: string, } | { "is": "other", name: string, } | { "is": "none" } | { "is": "unsaid" };
 
 export type KeyAction = "press" | "repeat" | "release";
 

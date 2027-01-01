@@ -121,6 +121,11 @@ impl Inner {
         if matches!(method, codealong_peer::api::BOT_HOME | codealong_peer::api::BOT_DESKTOP | codealong_peer::api::HELPER_START | codealong_peer::api::AGENT_MESSAGE | codealong_peer::api::HELPER_DONE | codealong_peer::api::SESSION_LISTEN | codealong_peer::api::EAR_START | codealong_peer::api::EAR_STOP) {
             let object = params.as_object_mut().ok_or("Missing agent request.")?;
             object.insert("device".into(), Value::String(short_of(from).to_string()));
+            // And only a Mac whose command never says so is believed that its user let it out of a
+            // boundary (`proto::LET_OUT`).
+            if !knows.iter().any(|k| k == peerproto::LET_OUT) {
+                object.remove(crate::actions::LET_OUT);
+            }
         }
         // A device that doesn't read what a bot says along a turn of yours gets its pages cut
         // without the updates, which it would show as replies.

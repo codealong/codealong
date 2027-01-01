@@ -806,7 +806,10 @@ verifies an account's sign-in and boundary membership (`[[boundaries]]`, whose s
 inside the boundary and whose helpers default into it). When `session transcript` turns
 down a session in a boundary yours isn't in, Codealong asks your user to let you read it, and a
 message of yours out of your boundary is held for them to let out: say so and wait for Codealong's
-message, rather than asking or sending again or working around it. `codealong mcp` lists the services
+message, rather than asking or sending again or working around it. One to another machine
+(`@<short>:` key) is held too where the boundary allows it (`send_to_machines`): they read exactly what
+you wrote, so put all of it in the message, with no file but pictures, and you're told whether it
+went. Where the boundary doesn't, it's turned down; only they can turn that on. `codealong mcp` lists the services
 each account reaches (*Services on other accounts*).
 
 ## Starting sessions
@@ -846,7 +849,8 @@ user's sessions with nothing tying them to yours.
   key for `session wait`, `session send` and `session done`. The helper keeps running if this
   machine disconnects. On reconnect Codealong checks its latest turn. Check `sessions --devices`
   before retrying a start whose answer was lost. Reply to a linked bot with `session send
-  @<short>:bot:<slug>`.
+  @<short>:bot:<slug>`. From a session in a boundary, a helper can't start on another machine, and a
+  message there waits for your user to send it.
 - `codealong session wait <key>` waits for its turn to end and prints its reply (`reply`), or
   comes back early when it waits on your user (`waitsOnUser`, with what it waits on in
   `excerpt`): tell your user, then wait again with `--until-done`, which waits through it to

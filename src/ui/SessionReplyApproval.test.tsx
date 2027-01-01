@@ -312,6 +312,58 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
+  it('shows a message for another machine exactly as it goes, and where, and sends it on click', async () => {
+    const there = { machine: 'Mac mini', account: 'claude-lab', kept: { is: 'other', name: 'atlas' }, stopped: true, files: [{ name: 'error.png', path: 'images/0123456789abcdef.png', size: 10_240 }], until: Date.now() + 3_600_000 } as const;
+    const held = (over: object = {}): Pending => ({
+      id: 'letout-7',
+      label: 'Send to “Redo the hero” on Mac mini · leaves northwind',
+      input: 'It **fails** <!-- quietly -->\u{202E} [here](https://example.com)',
+      cannot: null,
+      leaves: { key: '@9f8e7d6c5b:claude:claude-lab:hero', title: 'Redo the hero', group: 'northwind', there: { ...there, files: [...there.files], ...over } },
+    });
+    engine.answer('session_pending', () => held());
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Sent it to “Redo the hero” on Mac mini.');
+    const session = waiting({ key: 'codex:codex-work:5e1f0a2b', account: 'codex-work', need: 'approval' });
+    const shown = renderReply(session);
+    await settle();
+    await settle();
+
+    const box = shown.host.querySelector('.ca-composer.is-approval');
+    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('on Mac mini · leaves northwind');
+    expect(box?.querySelector('.ca-letout-to')?.textContent).toBe('In another boundary there, atlasclaude-lab');
+    expect(box?.querySelector('.ca-letout-text')?.textContent).toBe('It **fails** <!-- quietly -->⟨U+202E⟩ [here](https://example.com)');
+    expect(box?.querySelector('.ca-letout-files')?.textContent).toContain('error.png 10 KB');
+    expect(box?.querySelector('.ca-composer-note')?.textContent).toBe('It isn’t running, so Mac mini may ask you to resume it. Goes once, as this agent’s message, not yours.');
+    const buttons = () => [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])] as HTMLElement[];
+    expect(buttons().map((b) => b.textContent?.trim().replace(/[⌘⏎⌫]/g, ''))).toEqual(['Don’t send', 'Send']);
+    act(() => buttons()[1].click());
+    await settle();
+    expect(engine.calls.filter((c) => c.cmd === 'session_answer').at(-1)?.args).toMatchObject({ id: 'letout-7', answer: 'allow' });
+    shown.unmount();
+
+    // One that didn't go says why, and how long it's held.
+    engine.answer('session_pending', () => held({ failed: 'Mac mini isn’t connected.', kept: { is: 'unsaid' } }));
+    const again = renderReply(session);
+    await settle();
+    await settle();
+    const note = again.host.querySelector('.ca-composer-note');
+    expect(note?.textContent).toMatch(/^Mac mini isn’t connected\. It wasn’t sent, and is held here until .+\.$/);
+    expect(note?.classList.contains('is-error')).toBe(true);
+    expect(again.host.querySelector('.ca-letout-to')?.textContent).toContain('Its boundary isn’t known');
+    expect([...again.host.querySelectorAll('.ca-composer-foot button')].at(-1)?.textContent).toContain('Send again');
+    again.unmount();
+
+    // Seen from another of your machines, it's there to read: its own sends it.
+    engine.answer('session_pending', () => held());
+    const elsewhere = renderReply(waiting({ need: 'approval' }), 'Book');
+    await settle();
+    await settle();
+    expect(elsewhere.host.querySelector('.ca-letout-text')).not.toBeNull();
+    expect(elsewhere.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')).toHaveLength(0);
+    elsewhere.unmount();
+  });
+
   it('holds a question to a teammate for you, and asks it on click', async () => {
     const held: Pending = {
       id: 'letout-3',

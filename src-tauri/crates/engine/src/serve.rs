@@ -301,7 +301,7 @@ pub fn start() -> Result<Ctx, String> {
     // are held here for one-click "Resume & send" approval.
     crate::wakeask::start(engine.clone());
     // Agents' asks to read a session a boundary group keeps from them, held for you to allow.
-    crate::letout::start();
+    crate::letout::start(Some(peers.clone()));
     // Schedules (schedules/runner.rs): what's due, every few seconds.
     schedules::runner::spawn(engine.clone(), peers.clone());
     // Experiments (experiments/runner.rs): active bake-off runs, every few seconds.

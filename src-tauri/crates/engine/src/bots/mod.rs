@@ -1403,6 +1403,11 @@ fn ran_on(i: &Item) -> impl Iterator<Item = &str> {
     sessions.filter_map(crate::boundary::account_of_key)
 }
 
+/// The accounts bot `i` may start on and those its sessions ran on, whose boundaries keep it.
+pub(crate) fn ran_or_starts_on<'a>(cfg: &'a Config, i: &'a Item) -> Vec<&'a str> {
+    crate::boundary::target_members(cfg, &i.bot.account).unwrap_or_default().into_iter().chain(ran_on(i)).collect()
+}
+
 /// Whether an alert may link to bot `i`'s session: every boundary it has been in, by where it
 /// starts and where its sessions ran as `kept_out` goes, lets one (`boundary::may_link`).
 pub fn may_link(cfg: &Config, i: &Item) -> bool {

@@ -33,7 +33,15 @@ struct Envelope {
     author: Author,
     #[serde(default)]
     ticket: String,
+    /// Its user there let it out of a boundary (`LET_OUT`).
+    #[serde(default, rename = "letOut")]
+    let_out: bool,
 }
+
+/// What a message its user let out of a boundary says so by (letout/there.rs), which this machine's
+/// command never does (`forward`), and another's is believed on only where it promises that
+/// (`proto::LET_OUT`, peers/answer.rs).
+pub(crate) const LET_OUT: &str = "letOut";
 
 fn envelope(c: &Call) -> Result<Envelope, String> {
     let e: Envelope = c.read()?;
@@ -53,17 +61,19 @@ pub(super) fn forward(engine: &Handle, peers: &Peers, req: &Request, from: &From
     let board = engine.board();
     let (_, s) = board.session(key).filter(|(_, s)| !s.archived).ok_or("The sending session is no longer here.")?;
     let cfg = cfg()?;
-    if crate::boundary::group_of(&cfg, &s.account).is_some() {
+    let author = author_of(&board, s)?;
+    if let Some(group) = crate::boundary::group_of(&cfg, &s.account) {
+        if req.name == api::AGENT_MESSAGE {
+            let p: params::Send = typed(params)?;
+            return to_value(crate::letout::there::hold(engine, peers, s, group, &remote_key(device, own), &p.text, p.fyi)?);
+        }
         return Err("A session in a boundary keeps its work on this machine.".into());
     }
     let bot = local::keeping(&board, key);
-    if s.bot.is_some() && bot.is_none() {
-        return Err("The bot has moved on to another session.".into());
-    }
-    let author = Author { session: key.clone(), bot: bot.map(|b| b.id.clone()) };
     let object = params.as_object_mut().ok_or("Missing request.")?;
     object.insert("author".into(), to_value(&author)?);
     object.remove("ticket");
+    object.remove(LET_OUT);
     if req.name == api::AGENT_MESSAGE {
         if let Some(ticket) = reply_ticket(s, device, own, &crate::origins::current()) {
             object.insert("ticket".into(), json!(ticket));
@@ -85,6 +95,50 @@ pub(super) fn forward(engine: &Handle, peers: &Peers, req: &Request, from: &From
         }
     }
     ask_there(peers, req, from, device, own, params)
+}
+
+/// Who the session `s` writes to another machine as: itself, and the bot it runs for.
+fn author_of(board: &crate::model::Board, s: &crate::model::Session) -> Result<Author, String> {
+    let bot = local::keeping(board, &s.key);
+    if s.bot.is_some() && bot.is_none() {
+        return Err("The bot has moved on to another session.".into());
+    }
+    Ok(Author { session: s.key.clone(), bot: bot.map(|b| b.id.clone()) })
+}
+
+/// Who a session on another machine answers when the session `key` here wrote to it: that session,
+/// or the bot it runs for.
+pub(crate) fn answers_to(engine: &Handle, key: &str) -> String {
+    let board = engine.board();
+    board.session(key).and_then(|(_, s)| author_of(&board, s).ok()).map_or_else(|| key.to_string(), |a| a.owner())
+}
+
+/// Sends the message `text` of the session `key`, in a boundary, to `to` on another machine, as
+/// that agent's own, once its user let it out (letout/there.rs): what that machine said of it.
+/// `may_go` says whether each picture may (`ask_there_sure`).
+pub(crate) fn send_let_out(engine: &Handle, peers: &Peers, key: &str, to: &str, text: &str, fyi: bool, may_go: MayGo) -> Result<String, NoAnswer> {
+    let board = engine.board();
+    let (device, own) = split_remote(to).ok_or_else(|| NoAnswer::Not("That session isn't on another machine.".into()))?;
+    let (_, s) = board.session(key).filter(|(_, s)| !s.archived).ok_or_else(|| NoAnswer::Not("The sending session is no longer here.".into()))?;
+    let author = author_of(&board, s).map_err(NoAnswer::Not)?;
+    let mut params = json!({ "text": text, "fyi": fyi, "author": author, LET_OUT: true });
+    if let Some(ticket) = reply_ticket(s, device, own, &crate::origins::current()) {
+        params["ticket"] = json!(ticket);
+    }
+    let req = find(api::AGENT_MESSAGE).ok_or_else(|| NoAnswer::Not("Codealong doesn't know how to send that.".into()))?;
+    let said = ask_there_sure(peers, req, &From::Command(Some(key.into())), device, own, params, may_go)?;
+    Ok(said.get("message").and_then(Value::as_str).unwrap_or_default().to_string())
+}
+
+/// `api::SESSION_BOUNDARY`: which boundary here keeps a session, or a bot by any session it had.
+pub(super) fn boundary_of(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let (key, cfg, board) = (c.session()?, cfg()?, engine.board());
+    let accounts: Vec<&str> = match key.strip_prefix("bot:") {
+        Some(id) => local::ran_or_starts_on(&cfg, local::find_item(&board.bots, id).ok_or("That bot is gone.")?),
+        None => vec![board.session(key).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(key)).ok_or("That session isn't here.")?],
+    };
+    let boundary = accounts.into_iter().find_map(|a| crate::boundary::group_of(&cfg, a)).map(|b| b.name.trim().to_string());
+    to_value(api::SessionBoundary { boundary })
 }
 
 pub(super) fn start(engine: &Handle, c: &Call) -> Result<Value, String> {
@@ -116,6 +170,13 @@ fn reply_ticket<'a>(s: &'a crate::model::Session, device: &str, target: &str, or
     (recorded == format!("{parent}#{ticket}")).then_some(ticket)
 }
 
+/// Whether the message of `e` may come in to `to`, a session or a bot here a boundary keeps: its
+/// user let it out of one there, or it answers one they let out of one here (letout/there.rs).
+fn comes_in(cfg: &crate::config::Config, e: &Envelope, to: &str) -> bool {
+    let from = [remote_key(&e.device, &e.author.session), remote_key(&e.device, &e.author.owner())];
+    e.let_out || crate::letout::there::lets_reply(cfg, &from, to)
+}
+
 fn readable(engine: &Handle, key: &str) -> Result<(), String> {
     let (board, archived) = engine.snapshot();
     boundary_may_read_in(&*cfg()?, &board, &archived, &From::Device, key)
@@ -131,7 +192,7 @@ pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
         .or_else(|| local::had(&board, key)).or_else(|| board.bots.iter().find(|i| i.session.as_deref() == Some(key))) {
         let cfg = cfg()?;
         let reader = boundary_reader_for(&cfg, &board, &Default::default(), &From::Device);
-        if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, bot)) {
+        if reader.as_ref().is_some_and(|r| local::kept_out(&cfg, r, bot)) && !comes_in(&cfg, &e, &format!("bot:{}", bot.bot.id)) {
             return Err("This bot works inside a boundary.".into());
         }
         let by = if p.fyi { send::Sender::AgentFyi(Some(sender.clone())) } else { send::Sender::Agent(Some(sender.clone())) };
@@ -140,7 +201,11 @@ pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
         crate::chatter::record_and_warn(&board, &sender, &format!("bot:{}", bot.bot.id));
         return to_value(crate::send::sent(format!("Sent to {}.", bot.bot.name)));
     }
-    readable(engine, key)?;
+    if !comes_in(&*cfg()?, &e, key) {
+        readable(engine, key)?;
+    } else if let Some(why) = crate::incognito::refused(&board, &engine.archived(), &From::Device, key) {
+        return Err(why.into());
+    }
     let from = From::Command(Some(sender.clone()));
     let call = Call { from: &from, ..*c };
     if crate::delegation::confirms(&e.ticket, &e.device, key)? {

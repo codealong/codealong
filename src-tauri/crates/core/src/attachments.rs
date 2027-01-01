@@ -346,6 +346,12 @@ pub fn referenced(text: &str) -> Vec<String> {
     out
 }
 
+/// The attachments a text names, as `![name](path)` or `[name](path)`: each one's path and name.
+pub fn names_in(text: &str) -> Vec<(String, String)> {
+    let named = |start: usize| text[..start].strip_suffix("](").and_then(|t| t.rsplit_once('[')).map(|(_, name)| name.to_string());
+    references(text).into_iter().filter_map(|(start, end, _, _)| Some((text[start..end].to_string(), named(start)?))).collect()
+}
+
 /// Which kinds a text has, for the folders a start opens to the agent.
 pub fn kinds(text: &str) -> (bool, bool) {
     let refs = references(text);
@@ -838,6 +844,8 @@ mod tests {
     fn finds_and_expands_references() {
         let text = "Broken on save:\n![image](images/0123456789abcdef.png)\nand ![b](images/fedcba9876543210.jpg). Again images/0123456789abcdef.png, not images/nope.png";
         assert_eq!(referenced(text), vec!["images/0123456789abcdef.png".to_string(), "images/fedcba9876543210.jpg".to_string()]);
+        let named = |path: &str, name: &str| (path.to_string(), name.to_string());
+        assert_eq!(names_in(text), [named("images/0123456789abcdef.png", "image"), named("images/fedcba9876543210.jpg", "b")], "one on its own has no name");
         let (images, files) = (Path::new("/Users/me/Library/Application Support/Codealong/images"), Path::new("/f"));
         let out = expand_in(text, images, files, Style::Path);
         assert!(out.contains("![image](/Users/me/Library/Application Support/Codealong/images/0123456789abcdef.png)"));

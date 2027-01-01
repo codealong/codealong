@@ -3,7 +3,8 @@
 // (no Always), escalation warning when the target skips permission prompts, extra held messages
 // in `.ca-held`, and invokes `session_answer` with `allow` on click. So does the card of a message
 // held on its sender to let out of a boundary, for a session that has stopped (letout.rs): it says
-// it resumes that session, and has Resume & send for Send.
+// it resumes that session, and has Resume & send for Send. One for a session on another machine
+// (letout/there.rs) says where it goes, has its text as it's written, and Don't send for Deny.
 // @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/wake-approval-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
@@ -83,6 +84,30 @@
       check('one leaving a boundary names the stopped session as a link', !!q('button, a', head) && /Resume & send to .*Redo the home page's hero/.test(head.textContent), head ? head.textContent : 'none');
       check('says it isn’t running, and where it resumes', !!note && /It isn’t running\. Resumes in the background/.test(note.textContent) && !note.classList.contains('is-error'), note ? note.textContent : 'none');
       check('has Resume & send in Send’s place', labels.length === 2 && /Deny/.test(labels[0]) && /Resume & send/.test(labels[1]), labels.join(', '));
+
+      return reopen({
+        id: 'letout-2',
+        label: 'Send to “Redo the home page\'s hero” on Mac mini · leaves northwind',
+        input: 'The form posts to `/api/contact` now:\n\n- **replyTo**, not email',
+        cannot: null,
+        leaves: {
+          key: '@9f8e7d6c5b:claude:claude:kestrel-hero', title: 'Redo the home page\'s hero', group: 'northwind',
+          there: { machine: 'Mac mini', account: 'claude', kept: { is: 'none' }, until: Date.now() + 3600e3 },
+        },
+      }, /on Mac mini/, 'card of a message for another machine');
+    })
+    .then(function () { return wait(250); })
+    .then(function () {
+      var text = q('.ca-letout-text', card());
+      var labels = buttons().map(function (b) { return b.textContent.trim(); });
+      check('one for another machine has its text as it’s written', !!text && /- \*\*replyTo\*\*, not email/.test(text.textContent) && !q('.ca-approval-plan', card()), text ? text.textContent : 'none');
+      check('says which account it is there, and its boundary', /In no boundary there\s*claude/.test((q('.ca-letout-to', card()) || {}).textContent || ''), (q('.ca-letout-to', card()) || {}).textContent || 'none');
+      check('has Don’t send and Send', labels.length === 2 && /Don’t send/.test(labels[0]) && /^Send/.test(labels[1]), labels.join(', '));
+      // In a panel as narrow as it gets, too, where the buttons go under what the card says.
+      card().parentElement.style.width = '268px';
+      var wide = [text, card()].concat(buttons()).map(function (el) { return el.getBoundingClientRect().right - card().parentElement.getBoundingClientRect().right; });
+      check('all of it fits a narrow panel', text.scrollWidth <= text.clientWidth && Math.max.apply(null, wide) <= 0, wide.join(', '));
+      card().parentElement.style.width = '';
 
       // Switch to escalated wake with a second queued held message.
       return reopen({
