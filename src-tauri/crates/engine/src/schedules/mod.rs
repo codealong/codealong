@@ -609,7 +609,7 @@ fn board_problem_at<'a>(s: &Schedule, board: &'a Board, archived: &crate::archiv
     }
 }
 
-/// Where a schedule's new sessions start from, as a start picks (start.rs `resolve_group`).
+/// Where a schedule's new sessions start from, as a start picks (start/groups.rs `resolve_group`).
 pub(crate) struct StartsFrom<'a> {
     /// It's Auto's: `run.account` is empty or `auto`.
     pub auto: bool,

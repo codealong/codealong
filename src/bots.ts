@@ -493,7 +493,7 @@ type PlacesOf = { name: string; places: { place: StartPlace; label: string }[] }
 export type Routing = { groups: readonly RoutingGroup[]; auto: string };
 const NO_ROUTING: Routing = { groups: [], auto: '' };
 
-/** The accounts a bot's sessions may start on, as a start picks one (start.rs `resolve_group`):
+/** The accounts a bot's sessions may start on, as a start picks one (start/groups.rs `resolve_group`):
  *  its account; a routing group's members, or every account for a group that names none; on
  *  Auto (''), those of the group Auto goes through, or every account. */
 function botAccounts(account: string, accounts: readonly PlacesOf[], routing: Routing): readonly PlacesOf[] {

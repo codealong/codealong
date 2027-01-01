@@ -1,4 +1,4 @@
-//! Which account Auto starts a session on, by its usage (start.rs `resolve_group` and the quick
+//! Which account Auto starts a session on, by its usage (groups.rs `resolve_group` and the quick
 //! panel ask it): how near each is to a limit and to its cap, the room a buffer keeps, the accounts
 //! a limit refused lately, the model to fall back to once an account's own is at its cap, and the
 //! one picked and why.

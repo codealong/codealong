@@ -371,7 +371,7 @@ export function autoPick(accounts: StartAccount[], usage: Usage[], now: number, 
   return pickByUsage(candidates, usage, now)?.pick ?? null;
 }
 
-/** The account and model a routing group picks now (start.rs `pick_from_group`). */
+/** The account and model a routing group picks now (start/groups.rs `pick_from_group`). */
 export function pickFromGroup(
   group: RoutingGroup,
   accounts: StartAccount[],
