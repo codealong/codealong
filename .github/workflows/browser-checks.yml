@@ -66,14 +66,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends lld
       - if: steps.kept.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
+        with:
+          toolchain: stable
       - if: steps.kept.outputs.cache-hit != 'true'
-        uses: mlugg/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
           use-cache: false
       - if: steps.kept.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> ../../target"
           # A debug build of the headless engine: a cache of its own, which main's runs write.

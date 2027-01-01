@@ -26,8 +26,9 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# The jobs that make the draft release or put files in it ask for `contents: write` themselves.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
@@ -37,6 +38,8 @@ jobs:
     runs-on: macos-26
     environment: release
     timeout-minutes: 150
+    permissions:
+      contents: write
     env:
       CARGO_TERM_COLOR: never
     steps:
@@ -54,14 +57,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       # Ghostty's terminal library (libghostty-vt) builds from Ghostty's source with Zig, for both
       # Macs (docs/development.md). use-cache is off: setup-zig keeps its cache in .zig-cache in
       # the checkout, so a rerun restored the first attempt's there and release.sh turned the
       # checkout down as uncommitted (v0.31.0's run, 2026-11-24).
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
           use-cache: false
@@ -155,10 +159,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
+        with:
+          toolchain: stable
       # Ghostty's terminal library (libghostty-vt) builds from Ghostty's source with Zig
       # (docs/development.md), with no cache, as the release's own build above.
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
           use-cache: false
@@ -182,6 +188,8 @@ jobs:
     needs: [release, installers]
     if: ${{ always() && github.event_name == 'push' && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
