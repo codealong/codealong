@@ -459,7 +459,7 @@ pub fn list(project: &str) -> Result<Vec<BoardDoc>> {
 }
 
 fn listed(file: &BoardsFile, project: &str) -> Vec<BoardDoc> {
-    let every = project == crate::route::ALL_PROJECTS;
+    let every = project == codealong_model::board::ALL_PROJECTS;
     let mut out: Vec<&BoardDoc> = file.boards.iter().filter(|b| every || b.project == project).collect();
     // Under All projects, its own boards first, then each project's in turn.
     out.sort_by(|a, b| (a.project != project).cmp(&(b.project != project)).then_with(|| a.project.cmp(&b.project)).then(a.created_at.cmp(&b.created_at)));

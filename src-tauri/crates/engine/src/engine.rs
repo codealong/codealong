@@ -94,7 +94,7 @@ use crate::ghpoll::{self, GhPoll, Now};
 use crate::git;
 use crate::harness;
 use crate::github::{self, PrRaw};
-use crate::held::Held;
+use crate::held::{Held, HELD_WAIT};
 use crate::jev;
 use crate::todojev;
 use crate::launch;
@@ -118,10 +118,6 @@ const PUBLISH_EVERY: Duration = Duration::from_millis(300);
 const USAGE_EVERY: Duration = Duration::from_secs(5 * 60);
 /// After the usage endpoint says to slow down.
 const USAGE_BACKOFF: Duration = Duration::from_secs(10 * 60);
-/// How long the repo scan waits for folders' files before going on without the ones still out,
-/// which macOS may be holding for a privacy prompt (held.rs). At a load of 600, this Mac's 66
-/// session folders and 123 worktrees were all read within 170 ms.
-pub(crate) const HELD_WAIT: Duration = Duration::from_secs(1);
 /// Reads out this long are said on the board: a slow disk is back by then.
 const HELD_WARN_AFTER: Duration = Duration::from_secs(10);
 /// Reads that land within this of each other are used by one scan.

@@ -34,6 +34,8 @@ use crate::jev;
 use crate::model::{Pr, Session, SessionInsight, Status};
 use crate::schedules::rule::{Local, Zone};
 use crate::util::{civil_from_days, days_from_civil, DAY_MS};
+pub use codealong_core::board::landing_said;
+use codealong_core::board::turn_ended;
 
 /// Turns that ended longer ago than this aren't asked about: a first run shouldn't ask about
 /// every session of the past two weeks.
@@ -81,14 +83,6 @@ fn command_in(excerpt: &str) -> Option<&str> {
     let start = excerpt.find('`')? + 1;
     let end = start + excerpt[start..].find('`')?;
     Some(&excerpt[start..end]).filter(|c| !c.trim().is_empty())
-}
-
-/// Whether its turn is over: its last reply is what it has to say. One that Needs you only
-/// because that reply asks you something (`asks`, from `board::apply_insight`) is at its prompt
-/// too: asked about again from the published board, it's the same moment, not an approval. So is
-/// one working only on the agents its turn left running (`Session::agents`).
-fn turn_ended(s: &Session) -> bool {
-    matches!(s.status, Status::Unread | Status::Idle | Status::Stopped) || s.asks || (s.status == Status::Working && !s.agents.is_empty())
 }
 
 /// Whether a session's last reply is meant for its user to read (not a helper's, headless run's
@@ -384,20 +378,6 @@ const RISK: [&str; 4] = [
     "Affects shared or remote things: pushes, deploys, publishes, sends messages, changes cloud resources",
     "Destructive or hard to undo: deletes data, force-pushes, drops tables, rewrites history",
 ];
-
-/// How far the work got when the first line of the session's last reply says so, as CLAUDE.md's
-/// *Landing work* asks agents to open their last message: its first word `Landed:`, `Pushed:`,
-/// `Committed:` or `Not committed:`, after any Markdown marks. Only once its turn is over: while
-/// it works, the line is the turn before's. Never for a bot: bots are ongoing keepers, not a
-/// single worktree code change, and a report about another session shouldn't tag the bot itself.
-pub fn landing_said(s: &Session) -> Option<&'static str> {
-    if s.bot.is_some() || (!turn_ended(s) && s.background.is_none()) {
-        return None;
-    }
-    let head = s.reply_head.as_deref()?.trim_start_matches(|c: char| !c.is_alphanumeric());
-    let lower: String = head.chars().take(20).collect::<String>().to_lowercase();
-    [("landed:", "landed"), ("pushed:", "pushed"), ("committed:", "committed"), ("not committed:", "uncommitted")].into_iter().find(|(w, _)| lower.starts_with(w)).map(|(_, l)| l)
-}
 
 /// The call a session waits on you to allow, for Jev to judge: its name and the line the windows
 /// show (`label`, "Bash · `rm -rf build`"), then all of it (`input`), so a tool's arguments count

@@ -42,7 +42,7 @@ pub fn of(cfg: &Config, project: Option<&str>) -> Vec<(String, String)> {
 /// What a session in `dir` takes, by the project of the worktree it's in (start.rs `lane_at`),
 /// one Codealong is making inside a checkout going by that checkout's.
 pub fn at(board: &Board, cfg: &Config, dir: &Path) -> Vec<(String, String)> {
-    of(cfg, crate::start::lane_at(board, dir).map(|l| l.project.as_str()))
+    of(cfg, codealong_core::board::lane_at(board, dir).map(|l| l.project.as_str()))
 }
 
 /// `settings` with `own` after them, what a harness and Codealong set for a start themselves,

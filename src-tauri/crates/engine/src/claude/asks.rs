@@ -332,7 +332,7 @@ fn hold_with(stream: &mut UnixStream, asked: Asked, watch: Watch, grace: Duratio
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break "nothing could answer it any more".to_string(),
         }
-        if crate::server::hung_up(stream) {
+        if crate::os::sock::hung_up(stream) {
             break "the hook hung up: its process ended".to_string();
         }
         if checked.elapsed() >= check_every {

@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 pub struct Info {
     pub pid: u32,
     pub version: String,
-    /// The engine it was built with (`serve::ENGINE`): one built with another wants a server of
+    /// The engine it was built with (`build_info::ENGINE`): one built with another wants a server of
     /// its own.
     pub engine: String,
     /// Its app's bundle id, which the `codealong` command brings it forward by.
@@ -50,7 +50,7 @@ pub struct Info {
 
 /// Whether the process at the other end of a view's connection (`peer`, as the OS says) is the
 /// one the view names and runs this build's app: the file the OS says it runs, compared as
-/// `serve::same_build` compares what an app says of itself. What it sends can't make it so, and
+/// `build_info::same_build` compares what an app says of itself. What it sends can't make it so, and
 /// where the OS says neither, it isn't. It doesn't stop a process that gets Codealong's own
 /// binary to speak for it.
 pub fn seen_as_app(peer: Option<u32>, view: &Info) -> bool {
@@ -59,13 +59,13 @@ pub fn seen_as_app(peer: Option<u32>, view: &Info) -> bool {
 
 fn seen_with(peer: Option<u32>, view: &Info, exe_of: impl Fn(u32) -> Option<std::path::PathBuf>) -> bool {
     let Some(pid) = peer.filter(|&p| p == view.pid) else { return false };
-    exe_of(pid).is_some_and(|exe| crate::serve::same_build(Some(&view.engine), exe.to_str()))
+    exe_of(pid).is_some_and(|exe| crate::build_info::same_build(Some(&view.engine), exe.to_str()))
 }
 
 /// Whether a view is of another build than this server's: another app replaced its server with
 /// this one meanwhile. One that doesn't say its engine (the tests') is taken as it comes.
 fn foreign(info: &Info) -> bool {
-    !info.engine.is_empty() && !crate::serve::same_build(Some(&info.engine), info.exe.as_deref())
+    !info.engine.is_empty() && !crate::build_info::same_build(Some(&info.engine), info.exe.as_deref())
 }
 
 /// How many events wait for a view before it's taken to have fallen behind and let go. A reply

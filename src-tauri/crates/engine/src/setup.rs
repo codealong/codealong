@@ -121,7 +121,7 @@ pub fn worked_repos(accounts: &[AccountCfg]) -> BTreeMap<PathBuf, usize> {
         }
     }
     // A folder macOS holds for a privacy prompt is left out rather than waited on (held.rs).
-    let located = Held::new("session folder", crate::repos::locate, || {}).read(cwds.iter().map(PathBuf::from), crate::engine::HELD_WAIT);
+    let located = Held::new("session folder", crate::repos::locate, || {}).read(cwds.iter().map(PathBuf::from), crate::held::HELD_WAIT);
     let mut per_repo: BTreeMap<PathBuf, usize> = BTreeMap::new();
     for cwd in &cwds {
         if let Some(Some((_, main))) = located.get(Path::new(cwd)) {

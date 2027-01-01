@@ -24,10 +24,6 @@ use crate::server::{self, Request, Status};
 use crate::util::words;
 use crate::{acp, actions, agentdone, agentmove, api, automate, autoreview, bots, config, engine, experiments, helpers, hibernate, ledger, limits, listen, meetings, nudges, origins, os, outbox, peers, perf, reconnect, rerequest, reviewdone, schedules, search, send, side, store, terminal, terminals, util, views};
 
-/// What the engine was built from (build.rs): a hash of the Rust that goes into it, so two builds
-/// that differ only in their windows have the same.
-pub const ENGINE: &str = env!("CODEALONG_ENGINE");
-
 /// What `Status::role` says of a server; an app from before there were servers says nothing.
 pub const ROLE: &str = "server";
 
@@ -987,6 +983,7 @@ fn running_within(wait: Duration) -> Option<Status> {
 
 /// This process's binary (codealong-sys's procs.rs), which a server is told apart by and runs.
 pub use codealong_sys::procs::this_binary;
+pub use crate::build_info::{same_build, ENGINE};
 
 /// Whether a status is a server's, not an app's from before there were servers.
 pub fn is_server(s: &Status) -> bool {
@@ -999,11 +996,6 @@ pub fn is_server(s: &Status) -> bool {
 /// build in a worktree), since what it installs and starts comes from where it runs.
 pub fn ours(s: &Status) -> bool {
     is_server(s) && same_build(s.engine.as_deref(), s.exe.as_deref())
-}
-
-/// Whether a process that says it runs `exe`, built with `engine`, is this build.
-pub fn same_build(engine: Option<&str>, exe: Option<&str>) -> bool {
-    engine == Some(ENGINE) && exe.map(PathBuf::from) == this_binary()
 }
 
 /// What `ensure` says to an app when the server that isn't its build's has an app on it opened

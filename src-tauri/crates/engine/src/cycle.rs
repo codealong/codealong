@@ -137,7 +137,7 @@ impl Keys<'_> {
 pub fn switch(account: &AccountCfg, s: &Session, to: &SessionMode) -> Result<ModeSwitched> {
     let title = quoted(&s.title);
     let pid = s.pid.filter(|_| s.live).ok_or_else(|| anyhow!("{title} isn't running any more."))?;
-    if crate::send::waits_on_you(s) {
+    if codealong_core::board::waits_on_you(s) {
         bail!("{title} is waiting on you, and what Codealong pressed in its terminal would go to what it asks: answer it first.");
     }
     let adapter = crate::harness::adapter(s.harness);

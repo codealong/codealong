@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, ensure, Result};
 use codealong_peer::pr::PrQuestion;
-use serde::{Deserialize, Serialize};
 
+pub use crate::board::Kept;
 use crate::engine::Handle;
 use crate::model::TeamAsk;
 use crate::prlinks::pr_key;
@@ -27,60 +27,8 @@ const KEEP_MS: i64 = 60 * DAY_MS;
 const FILE: &str = "pr-answers.json";
 const WHAT: &str = "your answers to pull requests";
 
-/// What's kept of each PR, by its key (`pr_key`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Kept {
-    prs: BTreeMap<String, OfPr>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct OfPr {
-    /// The questions you answered or put away.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    away: Vec<Away>,
-    /// When it last changed.
-    at: i64,
-}
-
-/// A question you answered or put away, in its own words, and the session that wrote it, by its key,
-/// whose boundary group keeps them in; none where nothing says.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Away {
-    pub question: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub by: Option<String>,
-}
-
 fn words(questions: &[PrQuestion]) -> impl Iterator<Item = &String> {
     questions.iter().map(|q| &q.question.question)
-}
-
-impl Kept {
-    fn of(&self, pr: &str) -> Option<&OfPr> {
-        self.prs.get(&pr_key(pr))
-    }
-
-    /// The questions of PR `pr` you answered or put away.
-    pub fn away(&self, pr: &str) -> impl Iterator<Item = &Away> {
-        self.of(pr).into_iter().flat_map(|p| &p.away)
-    }
-
-    pub fn is_away(&self, pr: &str, question: &str) -> bool {
-        self.away(pr).any(|a| a.question == question)
-    }
-
-    pub fn put_away(&mut self, pr: &str, questions: &[String], by: Option<&str>, at: i64) {
-        let of = self.prs.entry(pr_key(pr)).or_default();
-        for q in questions {
-            if !of.away.iter().any(|a| a.question == *q) {
-                of.away.push(Away { question: q.clone(), by: by.map(String::from) });
-            }
-        }
-        of.at = at;
-    }
 }
 
 /// What's kept, read again only once the file changes; nothing where it doesn't read.
@@ -180,6 +128,7 @@ pub fn answer(engine: &Handle, pr: &str, questions: &[String], answers: &BTreeMa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::Away;
 
     const PR: &str = "Northwind/Shop#12";
     const NOW: i64 = 1_800_000_000_000;

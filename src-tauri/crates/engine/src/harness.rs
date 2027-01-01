@@ -721,6 +721,19 @@ pub fn find<'a>(board: &'a crate::model::Board, cfg: &'a Config, key: &str) -> R
     Ok((s, account))
 }
 
+/// The effort levels the harnesses' command lines take between them, lowest first.
+pub fn effort_levels() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for adapter in crate::harness::all() {
+        for (id, _) in adapter.efforts() {
+            if !out.contains(id) {
+                out.push(*id);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

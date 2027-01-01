@@ -4,12 +4,16 @@
 //! (ACP) session's live state laid over its status (`apply_hosted_status`, `went_on_by_itself`, of
 //! the overlays in board/overlays.rs). acp.rs lays them on the sessions it runs, and is to go below
 //! the engine. And what the board and the harnesses' interface hand each other: how a session's ways
-//! to open are said (`Opens`), and what the board asks of a harness (`HarnessHooks`).
+//! to open are said (`Opens`), and what the board asks of a harness (`HarnessHooks`). With them, what
+//! the engine's features ask of one session or of the board alone: whether it's in a turn, waits at
+//! a prompt or says its work landed, and which worktree a folder is in.
 
 use std::cmp::Reverse;
 use std::path::Path;
 
-use crate::model::{Harness, Lane, Need, Session, Status, Target};
+use codealong_model::bots::Item;
+
+use crate::model::{Board, Harness, Lane, Need, Session, Status, Target};
 use crate::util::one_line;
 
 /// A session's excerpt while it waits on your answers to its questions: the first of them, as
@@ -187,6 +191,77 @@ impl Default for HarnessHooks {
     fn default() -> Self {
         Self { scratch_owner: |_| None, session_targets: |_, _| Vec::new(), approval_phrase: |_| "asks for approval" }
     }
+}
+
+/// Whether `s` is actively in a turn: working, or waiting on you to allow a tool call rather than
+/// sitting at its prompt (`rerequest`, `agentdone`).
+pub fn in_turn(s: &Session) -> bool {
+    s.status == Status::Working || (s.status == Status::Needs && !s.asks)
+}
+
+/// Whether its turn is over: its last reply is what it has to say. One that Needs you only
+/// because that reply asks you something (`asks`, from `board::apply_insight`) is at its prompt
+/// too: asked about again from the published board, it's the same moment, not an approval. So is
+/// one working only on the agents its turn left running (`Session::agents`).
+pub fn turn_ended(s: &Session) -> bool {
+    matches!(s.status, Status::Unread | Status::Idle | Status::Stopped) || s.asks || (s.status == Status::Working && !s.agents.is_empty())
+}
+
+/// How far the work got when the first line of the session's last reply says so, as CLAUDE.md's
+/// *Landing work* asks agents to open their last message: its first word `Landed:`, `Pushed:`,
+/// `Committed:` or `Not committed:`, after any Markdown marks. Only once its turn is over: while
+/// it works, the line is the turn before's. Never for a bot: bots are ongoing keepers, not a
+/// single worktree code change, and a report about another session shouldn't tag the bot itself.
+pub fn landing_said(s: &Session) -> Option<&'static str> {
+    if s.bot.is_some() || (!turn_ended(s) && s.background.is_none()) {
+        return None;
+    }
+    let head = s.reply_head.as_deref()?.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let lower: String = head.chars().take(20).collect::<String>().to_lowercase();
+    [("landed:", "landed"), ("pushed:", "pushed"), ("committed:", "committed"), ("not committed:", "uncommitted")].into_iter().find(|(w, _)| lower.starts_with(w)).map(|(_, l)| l)
+}
+
+/// The model family a limit key (`SessionLimit::meter`) applies to: `Some("Opus")` for
+/// `"model:Opus"`, `None` for `"session"`, `"week"`, or unnamed limits (which apply to every
+/// model on the account).
+pub fn limit_model(meter: Option<&str>) -> Option<&str> {
+    meter.and_then(|m| m.strip_prefix("model:")).filter(|m| !m.is_empty())
+}
+
+/// A reply that says there's nothing to say: a dash, as a listening session is asked to answer
+/// when it has nothing for its user.
+pub fn says_nothing(reply: &str) -> bool {
+    let reply = reply.trim().trim_matches(|c: char| c == '`' || c == '*' || c == '.').trim();
+    reply.is_empty() || matches!(reply, "-" | "–" | "—" | "--")
+}
+
+/// The worktree a folder is in: the one it is, else the deepest whose folder holds it.
+pub fn lane_at<'a>(board: &'a Board, dir: &Path) -> Option<&'a Lane> {
+    board.lanes.iter().find(|l| Path::new(&l.id) == dir).or_else(|| lane_for_path(board, dir))
+}
+
+/// The worktree the folder is in: the lane whose path contains it, the deepest one.
+pub fn lane_for_path<'a>(board: &'a Board, dir: &Path) -> Option<&'a Lane> {
+    let dir = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    board.lanes.iter().filter(|l| dir.starts_with(&l.path) || dunce::canonicalize(&l.path).is_ok_and(|p| dir.starts_with(p))).max_by_key(|l| l.path.len())
+}
+
+/// Archiving a bot only hides its current session. Restore still needs its files.
+pub fn archived_bot_keeps(bots: &[Item], s: &Session) -> bool {
+    bots.iter().any(|b| b.bot.archived_at.is_some() && (b.kept.as_deref() == Some(s.key.as_str())
+        || s.bot.as_ref().is_some_and(|own| own.current && own.id == b.bot.id)))
+}
+
+/// Whether it waits on you to answer a prompt (a permission, a question through its harness),
+/// not only asking you something in its reply, nor stuck (`Session::stalled_since`). A stuck
+/// session is at no prompt: its turn has gone quiet on a command, and Claude Code queues what's
+/// typed then as it does while it works, for once the step it's on ends; or its turn ended on a
+/// command left running in the background (`Session::background`, which Jev reads as stuck when
+/// it waits on a sign-in), which runs detached from the terminal, so the session sits at its
+/// prompt (board.rs `claude_busy_since`). Either takes a message in its own terminal, so it
+/// takes one from Codealong too (asked 2026-10-18).
+pub fn waits_on_you(session: &Session) -> bool {
+    session.waits_at_a_prompt()
 }
 
 #[cfg(test)]

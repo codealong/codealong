@@ -1061,9 +1061,48 @@ pub fn write_whole(file: &Path, text: &str) -> anyhow::Result<()> {
     crate::store::write_private_synced(&target, text.as_bytes())
 }
 
+/// Relative time until a reset (`ms > 0`): `"under a minute"`, `"45m"`, `"1h 15m"`, `"2h"`, `"3d"`.
+pub fn in_words(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    match s {
+        0..=59 => "under a minute".into(),
+        60..=3599 => format!("{}m", s / 60),
+        3600..=86_399 => {
+            let h = s / 3600;
+            let m = (s % 3600) / 60;
+            if m > 0 { format!("{h}h {m}m") } else { format!("{h}h") }
+        }
+        _ => format!("{}d", s / 86_400),
+    }
+}
+
+/// A random version 4 UUID, the form `--session-id` takes.
+pub fn new_session_id() -> String {
+    let mut b = [0u8; 16];
+    crate::os::system::random_bytes(&mut b);
+    uuid_v4(b)
+}
+
+fn uuid_v4(mut b: [u8; 16]) -> String {
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn makes_version_4_session_ids() {
+        assert_eq!(uuid_v4([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+        assert_eq!(uuid_v4([0; 16]), "00000000-0000-4000-8000-000000000000");
+        let a = new_session_id();
+        assert_eq!(a.len(), 36);
+        assert_eq!(&a[14..15], "4");
+        assert_ne!(a, new_session_id());
+    }
 
     /// Every id it makes counts from here: the engine's copies it replaced wrote the same digits.
     #[test]

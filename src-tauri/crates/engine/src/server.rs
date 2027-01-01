@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::config::support_dir;
 use crate::os::sock::{UnixListener, UnixStream};
+pub use codealong_sys::os::sock::hung_up;
 use crate::calls::Ctx;
 use crate::engine::Handle;
 use crate::peers::{AskView, DeviceView, DevicesView, FoundView, MeView};
@@ -1809,22 +1810,6 @@ pub fn ask_permission(hook: &Value, pid: u32, home: &std::path::Path, at: i64, f
 
 /// How long the command waits for the app's answer to most requests.
 pub const WAIT: Duration = Duration::from_secs(120);
-
-/// Whoever asked on a connection the app holds (a hook's permission request, a command to run in
-/// your terminal) has gone: its end is closed, its process having ended.
-pub fn hung_up(stream: &mut UnixStream) -> bool {
-    if stream.set_nonblocking(true).is_err() {
-        return true;
-    }
-    let mut b = [0u8; 1];
-    let gone = match stream.read(&mut b) {
-        Ok(0) => true,
-        Ok(_) => false,
-        Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
-    };
-    let _ = stream.set_nonblocking(false);
-    gone
-}
 
 /// One request to the running app, or None when no app answers on the socket.
 pub fn ask(req: &Request) -> Option<Result<Value, String>> {

@@ -467,7 +467,7 @@ pub fn hold(stream: &mut UnixStream, asked: Asked, changed: &dyn Fn()) {
             Err(RecvTimeoutError::Disconnected) => break None,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if crate::server::hung_up(stream) {
+        if crate::os::sock::hung_up(stream) {
             // Gone unanswered, unless an answer took it meanwhile: then its tab may be opening,
             // and the run goes on without the command, which can find it with `terminal list`.
             if claim(&id, None).is_some() {
@@ -1271,11 +1271,11 @@ pub(crate) fn goes_to(origins: &crate::origins::Store, board: &crate::model::Boa
     if !there(&at) {
         at = origins.follow_move(&at, |k| archived.contains(k));
     }
-    if origins.moving_out(&at, now).is_some() || crate::helpers::pending_handover_head(origins, board, &at, now).is_some_and(|copy| !archived.contains(&copy)) {
+    if origins.moving_out(&at, now).is_some() || crate::origins::pending_handover_head(origins, board, &at, now).is_some_and(|copy| !archived.contains(&copy)) {
         return None;
     }
     Some(match crate::bots::takes_instead_of(board, archived, &at) {
-        Some(bot) => bot.session.clone().unwrap_or_else(|| crate::bots::stand_in_key(&bot.bot.id)),
+        Some(bot) => bot.session.clone().unwrap_or_else(|| codealong_model::bots::stand_in_key(&bot.bot.id)),
         None => at,
     })
 }
@@ -1584,7 +1584,7 @@ const WAITS_ON_PROMPT: &str = ":prompt";
 /// Whether a non-hosted session sits at a prompt (`send::waits_on_you`) where sending a run's
 /// output would fail with `WaitsOnItsUser` and lose the report once `REPORTED` is written.
 pub(crate) fn session_waits_on_prompt(board: &crate::model::Board, key: &str) -> bool {
-    board.session(key).is_some_and(|(_, s)| !s.hosted && crate::send::waits_on_you(s))
+    board.session(key).is_some_and(|(_, s)| !s.hosted && codealong_core::board::waits_on_you(s))
 }
 
 /// Whether what a command you ran printed goes to its session now (`report_ended`): waits while

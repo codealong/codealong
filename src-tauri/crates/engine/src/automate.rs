@@ -9,15 +9,12 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::model::{Session, Status};
 pub use codealong_sys::throttle::spawn_worker;
+pub use codealong_core::board::in_turn;
+pub use crate::origins::COPY_MS;
 /// When an automation tries again and looks again, which need nothing above them: codealong-sys's
 /// throttle.rs, with the rest of when background work runs.
 pub use codealong_sys::throttle::{RetryBackoff, WakeTimer};
-
-/// How long news for a session resumed as a copy (Claude Code background jobs) follows the copy
-/// while the board and origin records catch up.
-pub const COPY_MS: i64 = 10 * 60_000;
 
 /// Tracks sessions resumed as a copy (`from -> copy`) for `COPY_MS` so queued notifications and
 /// completions follow the copy while the board catches up (`nudges`, `helpers`).
@@ -58,12 +55,6 @@ impl CopyTracker {
     pub fn iter(&self) -> impl Iterator<Item = (&str, (&str, i64))> {
         self.copies.iter().map(|(from, (copy, at))| (from.as_str(), (copy.as_str(), *at)))
     }
-}
-
-/// Whether `s` is actively in a turn: working, or waiting on you to allow a tool call rather than
-/// sitting at its prompt (`rerequest`, `agentdone`).
-pub fn in_turn(s: &Session) -> bool {
-    s.status == Status::Working || (s.status == Status::Needs && !s.asks)
 }
 
 /// The longest a wake loop sleeps at once. A thread's sleep stands still while the machine is
@@ -168,6 +159,7 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Session, Status};
 
     /// The clock goes on while the machine is asleep, and a thread's sleep doesn't.
     #[test]

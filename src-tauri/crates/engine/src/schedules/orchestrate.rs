@@ -22,7 +22,7 @@
 
 use super::*;
 use crate::model::{Lane, Session, Status};
-pub use codealong_model::schedules::{Orchestrates, ALL};
+pub use codealong_model::schedules::{Orchestrates, ALL, PROMPT_OPENS};
 
 /// How long a non-bot, non-helper session sits idle (or stopped) before an orchestrator is woken
 /// to look at it and suggest archiving it if ready or revisiting it if waiting on work.
@@ -223,10 +223,6 @@ pub fn told_elsewhere(file: &File, s: &Schedule) -> Vec<String> {
 pub fn keeps(file: &File, s: &Schedule, project: &str) -> bool {
     owner(file, project).is_some_and(|o| o.id == s.id)
 }
-
-/// How its session's prompt opens, by which a thread of an orchestrator's is known after its
-/// schedule moved on to another (decisions.rs `projects_of`).
-pub const PROMPT_OPENS: &str = "You're Codealong's orchestrator for";
 
 /// What its bot's session is told each look, before what it found and its notes.
 pub fn prompt(scope: &Orchestrates) -> String {

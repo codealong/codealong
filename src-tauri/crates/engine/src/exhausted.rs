@@ -17,6 +17,8 @@
 use crate::config::{self, AccountCfg, Config};
 use crate::model::{Board, Meter, Session, Status};
 use crate::start::{self, StartSpec};
+pub use codealong_core::board::limit_model;
+pub use codealong_sys::util::in_words;
 
 /// How old a refusal may be and still count, matching `start::refused_accounts`.
 const REFUSED_FOR: i64 = 31 * 24 * 3_600_000;
@@ -32,13 +34,6 @@ pub struct Out {
     pub spend_capped: bool,
 }
 
-/// The model family a limit key (`SessionLimit::meter`) applies to: `Some("Opus")` for
-/// `"model:Opus"`, `None` for `"session"`, `"week"`, or unnamed limits (which apply to every
-/// model on the account).
-pub fn limit_model(meter: Option<&str>) -> Option<&str> {
-    meter.and_then(|m| m.strip_prefix("model:")).filter(|m| !m.is_empty())
-}
-
 /// Human-readable noun for a limit's meter key: `"5-hour limit"`, `"weekly limit"`,
 /// `"Opus weekly limit"`, or `"usage limit"`.
 pub fn limit_noun(meter: Option<&str>) -> String {
@@ -50,21 +45,6 @@ pub fn limit_noun(meter: Option<&str>) -> String {
             None => "usage limit".to_string(),
         },
         None => "usage limit".to_string(),
-    }
-}
-
-/// Relative time until a reset (`ms > 0`): `"under a minute"`, `"45m"`, `"1h 15m"`, `"2h"`, `"3d"`.
-pub fn in_words(ms: i64) -> String {
-    let s = ms.max(0) / 1000;
-    match s {
-        0..=59 => "under a minute".into(),
-        60..=3599 => format!("{}m", s / 60),
-        3600..=86_399 => {
-            let h = s / 3600;
-            let m = (s % 3600) / 60;
-            if m > 0 { format!("{h}h {m}m") } else { format!("{h}h") }
-        }
-        _ => format!("{}d", s / 86_400),
     }
 }
 

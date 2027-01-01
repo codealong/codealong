@@ -274,6 +274,23 @@ pub fn wait_writable(stream: &UnixStream, timeout: std::time::Duration) -> std::
     Ok(rc > 0 && pfd.revents != 0)
 }
 
+/// Whoever asked on a connection the app holds (a hook's permission request, a command to run in
+/// your terminal) has gone: its end is closed, its process having ended.
+pub fn hung_up(stream: &mut UnixStream) -> bool {
+    use std::io::Read;
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut b = [0u8; 1];
+    let gone = match stream.read(&mut b) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
+    };
+    let _ = stream.set_nonblocking(false);
+    gone
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

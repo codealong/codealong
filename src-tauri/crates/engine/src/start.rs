@@ -15,6 +15,9 @@ use crate::launch;
 use crate::model::{Board, Harness, Lane, Origin};
 use crate::todos::PendingStart;
 use crate::util::{home, now_ms, tilde};
+pub use crate::harness::effort_levels;
+pub use codealong_core::board::{lane_at, lane_for_path};
+pub use codealong_sys::util::new_session_id;
 
 /// The environment variable a terminal start hands the prompt over in. The command Codealong
 /// types stays short and needs no quoting, whatever the prompt holds.
@@ -284,19 +287,6 @@ fn listed(list: &[(&str, &str)]) -> Vec<ModelOption> {
 /// What model names may be typed into the shell is config's to say: it checks them too.
 pub use crate::config::valid_model;
 
-/// The effort levels the harnesses' command lines take between them, lowest first.
-pub fn effort_levels() -> Vec<&'static str> {
-    let mut out = Vec::new();
-    for adapter in crate::harness::all() {
-        for (id, _) in adapter.efforts() {
-            if !out.contains(id) {
-                out.push(*id);
-            }
-        }
-    }
-    out
-}
-
 /// The sheet's options for the accounts in `cfg` that aren't turned off.
 pub fn options_for(cfg: &Config) -> StartOptions {
     let on: Vec<AccountCfg> = cfg.accounts.iter().filter(|a| !a.disabled).cloned().collect();
@@ -486,11 +476,6 @@ fn main_checkout(board: &Board, repo: &str) -> Result<String> {
     }
 }
 
-/// The worktree a folder is in: the one it is, else the deepest whose folder holds it.
-pub fn lane_at<'a>(board: &'a Board, dir: &Path) -> Option<&'a Lane> {
-    board.lanes.iter().find(|l| Path::new(&l.id) == dir).or_else(|| lane_for_path(board, dir))
-}
-
 /// The project of the worktree a start goes in (`lane_at`), for the group Auto starts from there
 /// (`config::auto_group`).
 pub fn project_at<'a>(board: &'a Board, lane_id: &str) -> Option<&'a str> {
@@ -506,12 +491,6 @@ pub fn unlisted_checkout(board: &Board, dir: &Path) -> bool {
     let real = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let Some(around) = lane_at(board, dir).map(|l| real(Path::new(&l.path))) else { return false };
     real(dir).ancestors().take_while(|a| *a != around).any(|a| a.join(".git").exists())
-}
-
-/// The worktree the folder is in: the lane whose path contains it, the deepest one.
-pub fn lane_for_path<'a>(board: &'a Board, dir: &Path) -> Option<&'a Lane> {
-    let dir = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    board.lanes.iter().filter(|l| dir.starts_with(&l.path) || dunce::canonicalize(&l.path).is_ok_and(|p| dir.starts_with(p))).max_by_key(|l| l.path.len())
 }
 
 /// The launch for one start, as its harness takes it (`Adapter::start_in_terminal`,
@@ -591,20 +570,6 @@ pub fn as_argument(prompt: &str) -> String {
         p.push(' ');
     }
     p
-}
-
-/// A random version 4 UUID, the form `--session-id` takes.
-pub fn new_session_id() -> String {
-    let mut b = [0u8; 16];
-    crate::os::system::random_bytes(&mut b);
-    uuid_v4(b)
-}
-
-fn uuid_v4(mut b: [u8; 16]) -> String {
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
 /// Whether a start at `place` on `adapter` uses Codealong's own worktree creation (`worktree.rs`)
@@ -3418,16 +3383,6 @@ accounts = ["work"]
             plan(&codex, Place::CodexApp, folder, "Review #12", "id", None, None, false),
             Plan::CodexApp { url: "codex://threads/new?path=%2FUsers%2Fme%2FMy%20Repo&prompt=Review%20%2312".into(), model: None, effort: None }
         );
-    }
-
-    #[test]
-    fn makes_version_4_session_ids() {
-        assert_eq!(uuid_v4([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
-        assert_eq!(uuid_v4([0; 16]), "00000000-0000-4000-8000-000000000000");
-        let a = new_session_id();
-        assert_eq!(a.len(), 36);
-        assert_eq!(&a[14..15], "4");
-        assert_ne!(a, new_session_id());
     }
 
     #[test]

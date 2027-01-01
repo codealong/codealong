@@ -206,7 +206,7 @@ pub fn left_running_excerpt(cmd: Option<&str>) -> String {
 pub fn excerpt_at(excerpt: &str, now: i64) -> String {
     let Some((before, rest)) = excerpt.split_once("{for:") else { return excerpt.to_string() };
     match rest.split_once('}').and_then(|(ms, after)| Some((ms.parse::<i64>().ok()?, after))) {
-        Some((since, after)) => format!("{before}{}{after}", crate::exhausted::in_words(now - since)),
+        Some((since, after)) => format!("{before}{}{after}", crate::util::in_words(now - since)),
         None => excerpt.to_string(),
     }
 }

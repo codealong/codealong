@@ -318,3 +318,21 @@ impl BotTools {
         json!({ "name": Self::SERVER, "command": command, "args": args, "env": [] })
     }
 }
+
+/// What a bot is named by where a session could be: `bot:security`.
+pub const PREFIX: &str = "bot:";
+
+/// The stand-in key a bot with no live session is listed under (`bots.ts` `standIn`).
+pub fn stand_in_key(id: &str) -> String {
+    format!("{PREFIX}{id}")
+}
+
+/// The bot id a stand-in key names, when it starts with `bot:`.
+pub fn id_of_stand_in(key: &str) -> Option<&str> {
+    key.strip_prefix(PREFIX)
+}
+
+/// The folder the bots' own folders are in.
+pub fn folders_in(support: &std::path::Path) -> std::path::PathBuf {
+    support.join("bots")
+}

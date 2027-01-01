@@ -322,7 +322,7 @@ fn projects_now<'a>(cfg: &'a Config, lanes: &'a [Lane], lane: &'a Lane, s: &'a S
         return out;
     }
     let prompted = s.first_prompt.as_deref().map(str::trim_start).unwrap_or_default();
-    if crate::board::started_as_orchestrator(s) || prompted.starts_with(crate::schedules::orchestrate::PROMPT_OPENS) {
+    if crate::board::started_as_orchestrator(s) || prompted.starts_with(codealong_model::schedules::PROMPT_OPENS) {
         return every_project(cfg);
     }
     worked_in(lanes, lane, s)

@@ -49,7 +49,9 @@ use serde::{Deserialize, Serialize};
 use crate::config::{support_dir, Config};
 use crate::model::Board;
 use crate::schedules::{self, rule::Zone, Fired, Leaving, Runs, Schedule, To, Track, When};
-pub use codealong_model::bots::{Bot, CopyOf, Heard, Item, May, PrBot, FRESH_AFTER};
+pub use codealong_model::bots::{id_of_stand_in, stand_in_key, Bot, CopyOf, Heard, Item, May, PrBot, FRESH_AFTER, PREFIX};
+pub(crate) use codealong_core::board::archived_bot_keeps;
+pub(crate) use codealong_model::bots::folders_in;
 
 /// How much context, in tokens, a bot's session goes on with: once its harness says the latest call
 /// sent more (`Session::context`), the bot's next message starts another session from its notes
@@ -84,21 +86,9 @@ pub(crate) fn live_session<'a>(board: &'a Board, item: &'a Item, now: bool) -> O
     let can_steer_outgrown = now && crate::harness::turn_running(s);
     (s.live && !crate::send::waits_on_you(s) && (!past_cap(s) || can_steer_outgrown)).then_some(key)
 }
-/// What a bot is named by where a session could be: `bot:security`.
-pub const PREFIX: &str = "bot:";
 const WHAT: &str = "a list of bots";
 /// How many of a bot's earlier sessions it lists.
 pub const KEEP_PAST: usize = 50;
-
-/// The stand-in key a bot with no live session is listed under (`bots.ts` `standIn`).
-pub fn stand_in_key(id: &str) -> String {
-    format!("{PREFIX}{id}")
-}
-
-/// The bot id a stand-in key names, when it starts with `bot:`.
-pub fn id_of_stand_in(key: &str) -> Option<&str> {
-    key.strip_prefix(PREFIX)
-}
 
 /// The bots, as written.
 pub fn path() -> PathBuf {
@@ -132,11 +122,6 @@ pub(crate) use transfer::RESERVED;
 /// None for any other schedule, or one whose bot isn't named by an id (`b-…`, as saving it makes).
 pub(crate) fn dir_of_wake(support: &std::path::Path, s: &Schedule) -> Option<PathBuf> {
     (s.run.to == To::Bot && transfer::safe_id(&s.run.bot, "b-")).then(|| folder_in(support, &s.run.bot))
-}
-
-/// The folder the bots' own folders are in.
-pub(crate) fn folders_in(support: &std::path::Path) -> PathBuf {
-    support.join("bots")
 }
 
 /// A bot's notes, which each of its sessions reads first and adds to.
@@ -1495,12 +1480,6 @@ pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce(
     let Some((bot, now)) = of_session(bots, runs, key) else { return Ok(None) };
     available(bot)?;
     Ok((now.as_deref() != Some(key) || !there()?).then_some(bot))
-}
-
-/// Archiving a bot only hides its current session. Restore still needs its files.
-pub(crate) fn archived_bot_keeps(bots: &[Item], s: &crate::model::Session) -> bool {
-    bots.iter().any(|b| b.bot.archived_at.is_some() && (b.kept.as_deref() == Some(s.key.as_str())
-        || s.bot.as_ref().is_some_and(|own| own.current && own.id == b.bot.id)))
 }
 
 /// The bot `key` is or was a session of, as the board has the bots: its stand-in key (`bot:<id>`)

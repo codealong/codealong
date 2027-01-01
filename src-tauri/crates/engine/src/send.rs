@@ -84,6 +84,7 @@ pub use codealong_peer::api::{ModeSwitched, Sent, Way};
 /// (`attributed_text`, `byline`, `tell_waking`) and in glance.rs (`by_codealong`), where it takes
 /// the board, the origins or what a message of Codealong's is about.
 pub use codealong_core::marks::{from_an_agent, from_codealong, header, is_fyi, past_sender_lines, sender_key_of, sender_of, sender_side_of, without_byline, Sender, RESUMED_FOR_A_MESSAGE, RESUMED_TO_TELL};
+pub(crate) use codealong_core::board::waits_on_you;
 pub(crate) use codealong_core::marks::quoted;
 use codealong_core::marks::{agent_byline, past_resumed, side_byline, SIDE_NAME};
 pub use crate::glance::by_codealong;
@@ -1104,18 +1105,6 @@ fn through(routes: &[Route], title: &str, mut attempt: impl FnMut(&Route, Option
 /// had it twice (2026-10-17). Its record says soon enough whether it went in.
 pub(crate) fn sent_unsure(e: anyhow::Error) -> Result<Sent> {
     e.downcast::<MayHaveArrived>().map(|m| Sent { uncertain: true, ..sent(m.0) })
-}
-
-/// Whether it waits on you to answer a prompt (a permission, a question through its harness),
-/// not only asking you something in its reply, nor stuck (`Session::stalled_since`). A stuck
-/// session is at no prompt: its turn has gone quiet on a command, and Claude Code queues what's
-/// typed then as it does while it works, for once the step it's on ends; or its turn ended on a
-/// command left running in the background (`Session::background`, which Jev reads as stuck when
-/// it waits on a sign-in), which runs detached from the terminal, so the session sits at its
-/// prompt (board.rs `claude_busy_since`). Either takes a message in its own terminal, so it
-/// takes one from Codealong too (asked 2026-10-18).
-pub(crate) fn waits_on_you(session: &Session) -> bool {
-    session.waits_at_a_prompt()
 }
 
 /// A session waiting on you is never typed into: what's typed would answer its prompt. One that
