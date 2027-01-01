@@ -702,7 +702,7 @@ or start in a new one.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.webp" />
-    <img src="docs/images/map-light.webp" alt="A board as a Map: live sessions in three clusters of related work, lines joining the ones that belong together, the five that need action outlined in amber and marked Approve, Merge or Asks you, and the ones at work in green." width="100%" />
+    <img src="docs/images/map-light.webp" alt="A board as a Map: live sessions in three clusters of related work, lines joining the ones that belong together, the five that need action marked Approve, Merge, Asks you or Your turn, and the ones at work in green." width="100%" />
   </picture>
 </p>
 
