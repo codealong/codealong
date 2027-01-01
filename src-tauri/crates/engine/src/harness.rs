@@ -76,7 +76,7 @@ pub trait Base: Sync {
 pub trait Adapter: Base + Conversation + Approvals + Sending + Resuming + Switching + Stopping + Processes + Permissions + Forks + Sides + Renaming + Archiving + Export + Schedules + Starting + Models + Accounts + Limits + Training + Voices + Skills + Installing + Search + Ledger + Links + Chrome {
     /// What finds its accounts on this Mac: its folder, the variable that moves it, and the
     /// command wrappers and aliases are made of (detect.rs).
-    fn spec(&self) -> &'static crate::detect::Spec;
+    fn spec(&self) -> &'static accounts::Spec;
 
     /// The `codealong_peer::proto::KNOWS` capability a peer must advertise to read sessions and
     /// accounts of this harness (`peerfeed.rs`). None for harnesses every build reads.
@@ -257,8 +257,8 @@ pub fn listed_as(listed: &str, command: &str) -> bool {
 /// or one whose environment names the session (`named`, asked only of processes running the
 /// command), `script` saying what a process's command line runs. None found, or more than one,
 /// is an error: Stop never guesses.
-pub fn task_shell(table: &[crate::hygiene::Proc], root: Option<u32>, command: &str, script: impl Fn(&str) -> Option<String>, named: impl Fn(u32) -> bool) -> Result<u32> {
-    let ours = |p: &crate::hygiene::Proc| root.is_some_and(|r| p.ppid == r) || named(p.pid);
+pub fn task_shell(table: &[crate::proctable::Proc], root: Option<u32>, command: &str, script: impl Fn(&str) -> Option<String>, named: impl Fn(u32) -> bool) -> Result<u32> {
+    let ours = |p: &crate::proctable::Proc| root.is_some_and(|r| p.ppid == r) || named(p.pid);
     let found: Vec<u32> = table.iter().filter(|p| script(&p.command).is_some_and(|c| listed_as(&c, command))).filter(|p| ours(p)).map(|p| p.pid).collect();
     match found[..] {
         [shell] => Ok(shell),
@@ -287,9 +287,9 @@ pub fn accounts_of(cfg: &Config, h: Harness) -> Vec<AccountCfg> {
 
 pub fn accounts_of_in(cfg: &Config, h: Harness, home: &Path) -> Vec<AccountCfg> {
     let mut out: Vec<AccountCfg> = cfg.accounts.iter().filter(|a| of(a).is_some_and(|x| x.harness() == h)).cloned().collect();
-    let seen: HashSet<String> = out.iter().map(|a| crate::detect::folder_key(&a.home)).collect();
+    let seen: HashSet<String> = out.iter().map(|a| crate::util::folder_key(&a.home)).collect();
     for a in adapter(h).managed_accounts(cfg, home) {
-        if !seen.contains(&crate::detect::folder_key(&a.home)) {
+        if !seen.contains(&crate::util::folder_key(&a.home)) {
             out.push(a);
         }
     }
@@ -304,10 +304,10 @@ pub fn all_accounts(cfg: &Config) -> Vec<AccountCfg> {
 
 pub fn all_accounts_in(cfg: &Config, home: &Path) -> Vec<AccountCfg> {
     let mut out = cfg.accounts.clone();
-    let mut seen: HashSet<String> = out.iter().map(|a| crate::detect::folder_key(&a.home)).collect();
+    let mut seen: HashSet<String> = out.iter().map(|a| crate::util::folder_key(&a.home)).collect();
     for a in ADAPTERS {
         for acct in a.managed_accounts(cfg, home) {
-            if seen.insert(crate::detect::folder_key(&acct.home)) {
+            if seen.insert(crate::util::folder_key(&acct.home)) {
                 out.push(acct);
             }
         }
@@ -478,10 +478,10 @@ pub fn no_open(s: &Session) -> bool {
 /// of yours, and one that sets its own PATH finds the program there: neither is looked into
 /// (`Adapter::missing_cli`).
 pub fn missing_program(command: &str, program: &'static str, home: &Path, found: impl FnOnce() -> bool) -> Option<&'static str> {
-    if crate::detect::program_of(command) != Some(program) || crate::detect::sets_var(command, "PATH") || found() {
+    if crate::programs::program_of(command) != Some(program) || crate::programs::sets_var(command, "PATH") || found() {
         return None;
     }
-    (home != crate::util::home() || !crate::detect::shell_finds(program)).then_some(program)
+    (home != crate::util::home() || !crate::programs::shell_finds(program)).then_some(program)
 }
 
 /// What one of a harness's folders holds (`Adapter::folder_use`).
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn stop_finds_the_one_shell_of_the_session_running_the_command() {
-        let row = |pid: u32, ppid: u32, command: &str| crate::hygiene::Proc { pid, ppid, age_ms: 0, started: 0, command: command.into() };
+        let row = |pid: u32, ppid: u32, command: &str| crate::proctable::Proc { pid, ppid, age_ms: 0, started: 0, command: command.into() };
         let script = |c: &str| c.strip_prefix("sh -c ").map(String::from);
         let table = [
             row(100, 1, "claude"),
@@ -1213,7 +1213,7 @@ mod tests {
         impl Links for Stub {}
         impl Chrome for Stub {}
         impl Adapter for Stub {
-            fn spec(&self) -> &'static crate::detect::Spec {
+            fn spec(&self) -> &'static accounts::Spec {
                 adapter(Harness::Antigravity).spec()
             }
             fn records(&self, _account: &AccountCfg, _session: &Session) -> Vec<PathBuf> {

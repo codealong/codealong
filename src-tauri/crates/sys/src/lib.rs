@@ -18,6 +18,8 @@ pub mod http;
 pub mod jsonedit;
 pub mod os;
 pub mod procs;
+pub mod proctable;
+pub mod programs;
 pub mod rpc;
 pub mod store;
 pub mod tailer;
