@@ -4191,8 +4191,9 @@ A box to write in, which is a new session's, and under it what else you can do: 
 starts, and answering is the waiting window's (below). At the foot of the box is where the session
 starts (the repo, the worktree, and with other machines linked the machine), then what runs it (the
 agent, and whether it's [incognito](#incognito-sessions)), and **Start**; each opens its menu over the list. It's one line
-whatever it says: with long names the effort is left out first, then the model, both in the chip's
-tooltip, and last the names are cut. What needs saying of the start goes on a line under the box: why it can't start, a
+whatever it says: with long names This machine collapses to its icon first, then the effort is left
+out, then the repo, worktree and machine names are cut, then Auto's picked account gives way so the
+model stays visible (the full pick is always in the chip's tooltip). What needs saying of the start goes on a line under the box: why it can't start, a
 session that may be on it already, the skill it runs. The rest is Start's tooltip.
 
 What ⏎ does goes by what you've typed, and by nothing else: suggestions that come in never change it.

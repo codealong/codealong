@@ -126,11 +126,13 @@ export interface QuickBarProps {
   endWords: string;
 }
 
-/** What the foot leaves out in turn when its line is full. The quick panel's: the effort, then the
- *  model, both a menu away, then it cuts the repo's and the worktree's names. New session's: this
- *  machine's name, then the effort; then what runs it goes on a line of its own, as a reply box's
- *  does in a narrow card, with everything whole again, and last its names are cut. */
-const TIGHTEST = { panel: 3, reply: 4 } as const;
+/** What the foot leaves out in turn when its line is full. The quick panel's: this machine's name,
+ *  then the effort, then it cuts the repo's, worktree's and other machine's names, then Auto's
+ *  picked account so the model stays whole, and last trims the agent chip itself rather than
+ *  dropping the model. New session's: this machine's name, then the effort; then what runs it goes
+ *  on a line of its own, as a reply box's does in a narrow card, with everything whole again, and
+ *  last its names are cut. */
+const TIGHTEST = { panel: 5, reply: 4 } as const;
 
 /** Keeps the foot on one line: tries it whole, then with less (`data-tight`, Quick.css and
  *  NewSession.css), each time what it says (`words`) or its width changes, as a panel's edge is
@@ -291,9 +293,22 @@ function repoTitle(lane: Lane | null, adding: { name: string } | null): string {
   return [at, 'Repo (⌘T) · Project (⌘P)'].filter(Boolean).join('\n');
 }
 
+/** For Auto and routing groups, wraps the picked account prefix (`account · `) so tight bars can
+ *  leave it out while keeping the model visible; keeps the full text in the DOM. */
+function panelAgentDetail(detail: string, autoFor: boolean): ReactNode {
+  const sep = autoFor ? detail.indexOf(' · ') : -1;
+  if (sep < 0) return detail;
+  return (
+    <>
+      <span className="ca-quick-chip-picked">{detail.slice(0, sep + 3)}</span>
+      {detail.slice(sep + 3)}
+    </>
+  );
+}
+
 /** After the account on the agent's chip: its model, its effort, and where it runs when that isn't
  *  the account's own place; nothing where there's none of them to say. */
-function agentMore(look: FootLook, chip: QuickBarProps['agentChip'], level: string | null, place: QuickBarProps['destinations'][number] | null): ReactNode {
+function agentMore(look: FootLook, chip: QuickBarProps['agentChip'], level: string | null, place: QuickBarProps['destinations'][number] | null, autoFor: boolean): ReactNode {
   if (!chip.detail && !chip.effort && !place) return null;
   const at = place && (
     <span className="ca-quick-chip-place">
@@ -313,7 +328,7 @@ function agentMore(look: FootLook, chip: QuickBarProps['agentChip'], level: stri
   }
   return (
     <>
-      {chip.detail && <span className="ca-quick-chip-detail">{chip.detail}</span>}
+      {chip.detail && <span className="ca-quick-chip-detail">{panelAgentDetail(chip.detail, autoFor)}</span>}
       {chip.effort && <span className="ca-quick-chip-detail is-effort">{chip.effort}</span>}
       {at}
     </>
@@ -616,7 +631,7 @@ export function QuickBar(props: QuickBarProps) {
   const repoSaid = addingNow ? addingNow.name : lane ? (lane.startsChats ? GENERAL_CHAT : lane.repo) : 'No repo';
   const treeSaid = lane && repoNow && !addingNow ? (inNewWorktree ? 'New worktree' : worktreeName(lane)) : null;
   const machineSaid = macs.length > 0 && !listen ? (deviceInfo ? deviceLabel(deviceInfo.name) : 'This machine') : null;
-  const bar = useOneLine(look, [repoSaid, treeSaid, machineSaid, agentChip.label, agentChip.detail, agentChip.effort, placeSaid?.label, !!incognito, listen, endWords].join('\n'));
+  const bar = useOneLine(look, [repoSaid, treeSaid, machineSaid, !!deviceInfo, autoFor, agentChip.label, agentChip.detail, agentChip.effort, placeSaid?.label, !!incognito, listen, endWords].join('\n'));
 
   const opens = OPENS[look];
   const icon = (name: string) => <Icon name={name} size={ICON[look]} />;
@@ -656,7 +671,7 @@ export function QuickBar(props: QuickBarProps) {
         </FootChip>
       )}
       {machineSaid && (
-        <FootChip look={look} quiet={!deviceInfo} open={picker === 'device'} title={deviceInfo ? `On ${deviceInfo.name}\nMachine (⌘D)` : 'Machine (⌘D)'} icon={deviceInfo ? <i className={`ca-labeldot is-${deviceInfo.color}`} aria-hidden="true" /> : icon('device-desktop')} label={machineSaid} onClick={() => togglePicker('device')}>
+        <FootChip look={look} named={!!deviceInfo} quiet={!deviceInfo} open={picker === 'device'} title={deviceInfo ? `On ${deviceInfo.name}\nMachine (⌘D)` : 'Machine (⌘D)'} icon={deviceInfo ? <i className={`ca-labeldot is-${deviceInfo.color}`} aria-hidden="true" /> : icon('device-desktop')} label={machineSaid} onClick={() => togglePicker('device')}>
           <Picker className={opens} sections={deviceSections} value={deviceNow ?? HERE} placeholder="Machine" onPick={pickDevice} onClose={closePicker} />
         </FootChip>
       )}
@@ -673,7 +688,7 @@ export function QuickBar(props: QuickBarProps) {
       disabled={accounts.length === 0}
       icon={agentIcon(look, autoFor)}
       label={agentChip.label}
-      more={agentMore(look, agentChip, effortShown, placeSaid)}
+      more={agentMore(look, agentChip, effortShown, placeSaid, autoFor)}
       onClick={() => {
         setStepsPlace(false);
         togglePicker('agent');
