@@ -13,7 +13,7 @@ import { findIn } from '../find';
 import { tildePath } from '../format';
 import { repoOnMachine } from '../machineLoad';
 import { keysIn } from '../platform';
-import { ALL_PROJECTS, CHATS, GENERAL_CHAT, projectLabel, worktreeName, type RepoChoice } from '../quick';
+import { ALL_PROJECTS, CHATS, GENERAL_CHAT, projectLabel, type RepoChoice } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { EVERYTHING, typeOf, typeWord, type QuickType } from '../quickTypes';
 import { agentId, autoGroupIn, effortNote, keepPlaceFor, keptAt, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
@@ -23,7 +23,7 @@ import { IncognitoToggle } from './IncognitoBits';
 import { BoxChip } from './ModelMenu';
 import { ProjectIcon } from './ProjectSaid';
 import { Picker, type PickerSection } from './Picker';
-import { HERE, NEW_TREE, REPO, RepoAt, machineMenu, projectMenu, typesMenu } from './pickerOptions';
+import { HERE, REPO, RepoAt, machineMenu, projectMenu, treeAt, typesMenu } from './pickerOptions';
 import { cx, Icon } from './primitives';
 import { RepoMenu } from './RepoMenu';
 import { agentMenuSections, placeIcon } from './StartControls';
@@ -426,8 +426,7 @@ export function QuickBar(props: QuickBarProps) {
 
   // The worktree it starts in is said only where that isn't the repo's main checkout, which it nearly
   // always is, or the repo's one folder.
-  const ownTree = lane && lane.origin !== 'main' && worktreeName(lane) !== lane.repo ? worktreeName(lane) : null;
-  const treeSaid = lane && repoNow && !addingNow ? (inNewWorktree ? NEW_TREE : ownTree) : null;
+  const treeSaid = lane && repoNow && !addingNow && (inNewWorktree || lane.origin !== 'main') ? treeAt(lane, inNewWorktree) : null;
 
   const agentSections: PickerSection[] = useMemo(
     () => agentMenuSections(agents, accounts, pick, usage, models, now, agentNow, AUTO_STARTS, routingGroups, allLanes),
@@ -497,7 +496,7 @@ export function QuickBar(props: QuickBarProps) {
 
   // Where the worktree it starts in is, or how a new one's made.
   const newTreeAt = appStart?.selected ? appStart.title : newWorktreeTitle(true, placeNow, harness, codealongMakesWorktree);
-  const treeAt = inNewWorktree ? newTreeAt : tildePath(lane?.path ?? '');
+  const startsAt = inNewWorktree ? newTreeAt : tildePath(lane?.path ?? '');
   const opens = OPENS[look];
   const icon = (name: string) => <Icon name={name} size={ICON[look]} />;
   const repoIcon = addingNow ? icon('folder-plus') : lane?.startsChats ? icon('message-circle') : <ProjectIcon src={lane && projectIcons.get(lane.project)} size={14} fallback />;
@@ -505,7 +504,7 @@ export function QuickBar(props: QuickBarProps) {
   const where = (
     <>
       <FootChip look={look} named open={picker === 'repo' || picker === 'worktree'} disabled={(!board || board.loading) && lanes.length === 0}
-        title={repoTitle(lane, treeSaid, treeAt, addingNow)} icon={repoIcon} label={<RepoAt repo={repoSaid} tree={treeSaid} />} onClick={() => togglePicker(picker === 'worktree' ? 'worktree' : 'repo')}>
+        title={repoTitle(lane, treeSaid, startsAt, addingNow)} icon={repoIcon} label={<RepoAt repo={repoSaid} tree={treeSaid} />} onClick={() => togglePicker(picker === 'worktree' ? 'worktree' : 'repo')}>
         {/* Asked for by its worktrees (⌘B) while it's up, it opens afresh on them. */}
         <RepoMenu key={picker} {...props} className={OPENS[look]} opened={picker === 'worktree' || treeSaid !== null} />
       </FootChip>

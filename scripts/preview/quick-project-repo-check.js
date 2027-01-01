@@ -65,7 +65,7 @@
       return wait(100);
     })
     .then(function () {
-      var row = named(from.repo);
+      var row = quickBox.line(from.repo);
       if (!row) throw new Error('no row for ' + from.repo + ': ' + titles().join(' | '));
       row.click();
       return closed();
@@ -81,7 +81,7 @@
       return opened();
     })
     .then(function () {
-      var repos = all('.ca-picker-list .ca-picker-opt:not(.is-under) .ca-picker-title').map(said).filter(function (t) { return !/in your other projects$/.test(t); });
+      var repos = all('.ca-picker-list .ca-picker-opt:not(.is-under) .ca-picker-title').map(function (t) { return said(t).split(' / ')[0]; }).filter(function (t) { return !/in your other projects$/.test(t); });
       check('⌘T lists ' + to + '’s repos, the others’ folded away', repos.length > 0 && repos.every(function (t) { return reposOf[to].indexOf(t) >= 0; }), repos.join(' | '));
       press('t');
       return closed();

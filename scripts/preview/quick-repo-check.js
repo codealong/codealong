@@ -6,7 +6,8 @@
 // repo's worktrees under it, its main checkout first, then New worktree, the ones ready for new work
 // and the pinned ones, and the rest behind one row that says how many, as → and the arrow on a
 // repo's line do; New worktree, where the account makes one, says so on the chip and on Start's
-// tooltip, and a start with it goes from the main checkout. On main the chip says the repo alone.
+// tooltip, and a start with it goes from the main checkout. On main the chip says the repo alone,
+// while that repo's line in the menu always says the worktree, which picking the line keeps.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-repo-check.js
 // The board needs a repo with its main checkout and a worktree that isn't reusable.
 (function () {
@@ -72,11 +73,33 @@
       return closed().then(function () { press('t'); return opened(); });
     })
     .then(function () {
+      // The repo it starts in says the worktree on its line, second to its name, and no other does.
+      var at = quickBox.repo() + ' / ' + quickBox.tree();
+      var row = quickBox.line(quickBox.repo());
+      var said = listed().filter(function (o) { return !o.classList.contains('is-under') && title(o).indexOf(' / ') >= 0; }).map(title);
+      check('the repo it starts in says the worktree on its line, and no other repo does', said.join(' | ') === at && title(row) === at, said.join(' | ') + ', at ' + at);
+      var parts = all('.ca-quick-at > span', row).map(function (s) { return getComputedStyle(s).color; });
+      check('second to the repo’s name', parts.length === 2 && parts[0] !== parts[1], parts.join(' | '));
+      row.click();
+      return closed().then(function () {
+        check('picked, its line changes nothing', quickBox.repo() + ' / ' + quickBox.tree() === at, chipSays());
+        press('t');
+        return opened();
+      });
+    })
+    .then(function () {
+      // From another repo, so it's the repo that's picked.
+      var other = listed().filter(function (o) { return !o.classList.contains('is-under') && !o.querySelector('.ca-picker-more') && title(o).split(' / ')[0] !== repo.repo; })[0];
+      if (!other) throw new Error('no other repo on the board than ' + repo.repo);
+      other.click();
+      return closed().then(function () { press('t'); return opened(); });
+    })
+    .then(function () {
       type(filter(), repo.repo);
       return wait(100);
     })
     .then(function () {
-      var row = named(repo.repo);
+      var row = quickBox.line(repo.repo);
       check('the repo is a row of its own', !!row, titles().join(' | '));
       row.click();
       return closed();
@@ -90,8 +113,8 @@
     })
     .then(function () {
       var trees = inside().map(title);
-      check('⌘B lists the repo’s worktrees under it, main first, then New worktree', trees[0] === 'main' && trees[1] === 'New worktree' && inside()[0].previousElementSibling === named(repo.repo), titles().join(' | '));
-      check('each under the repo’s name', Math.abs(q('.ca-picker-title', inside()[0]).getBoundingClientRect().left - q('.ca-picker-title', named(repo.repo)).getBoundingClientRect().left) < 1);
+      check('⌘B lists the repo’s worktrees under it, main first, then New worktree', trees[0] === 'main' && trees[1] === 'New worktree' && inside()[0].previousElementSibling === quickBox.line(repo.repo), titles().join(' | '));
+      check('each under the repo’s name', Math.abs(q('.ca-picker-title', inside()[0]).getBoundingClientRect().left - q('.ca-picker-title', quickBox.line(repo.repo)).getBoundingClientRect().left) < 1);
       check('on the one picked', title(q('.ca-picker-opt.is-on')) === quickBox.tree(), title(q('.ca-picker-opt.is-on')));
       var front = repo.lanes.filter(function (l) { return l.origin === 'main' || l.reuse === 'free' || l.reuse === 'landed' || pinned.indexOf(l.id) >= 0; }).length;
       var rest = repo.lanes.length - front;
@@ -102,13 +125,13 @@
         check('which lists them all', !more() && inside().length === repo.lanes.length + 1, inside().length + ' of ' + repo.lanes.length);
         // ← goes out to the repo, then folds its worktrees, and its arrow opens them again.
         key(filter(), { key: 'ArrowLeft' });
-        return until(function () { return title(q('.ca-picker-opt.is-on')) === repo.repo; }, 3000, '← going out to the repo');
+        return until(function () { return q('.ca-picker-opt.is-on') === quickBox.line(repo.repo); }, 3000, '← going out to the repo');
       }).then(function () {
         key(filter(), { key: 'ArrowLeft' });
         return until(function () { return inside().length === 0; }, 3000, '← folding its worktrees');
       }).then(function () {
-        check('← goes out to the repo and folds them', title(q('.ca-picker-opt.is-on')) === repo.repo, titles().join(' | '));
-        q('.ca-picker-open', named(repo.repo)).click();
+        check('← goes out to the repo and folds them', q('.ca-picker-opt.is-on') === quickBox.line(repo.repo), titles().join(' | '));
+        q('.ca-picker-open', quickBox.line(repo.repo)).click();
         return until(function () { return inside().length > 0; }, 3000, 'the arrow opening them');
       }).then(function () {
         check('the arrow on its line opens them, and picks nothing', inside().length > 1 && !!filter(), titles().join(' | '));

@@ -79,7 +79,7 @@
       return wait(100);
     })
     .then(function () {
-      var row = options().filter(function (o) { var t = o.querySelector('.ca-picker-title').textContent; return t === found.main.repo; })[0];
+      var row = quickBox.line(found.main.repo);
       if (!row) throw new Error('no row for ' + found.main.repo + ': ' + titles().join(' | '));
       row.click();
       return closed();

@@ -108,6 +108,14 @@ function worktreesNamed({ repos, at, words, inside, withProject, icons }: { repo
 /** A new worktree, said after its repo. */
 export const NEW_TREE = 'new worktree';
 
+/** The worktree a session starts in, as it's said after its repo: `fresh` for a new one, and none
+ *  where the repo is the one folder. */
+export function treeAt(lane: Lane, fresh: boolean): string | null {
+  if (fresh) return NEW_TREE;
+  const name = worktreeName(lane);
+  return name === lane.repo ? null : name;
+}
+
 /** Where a session starts, in a word or two: its repo, and the worktree in it where that isn't the
  *  one it nearly always is. */
 export function RepoAt({ repo, tree }: { repo: string; tree: string | null }) {
@@ -184,13 +192,14 @@ export function folderMenu(looked: FolderLook | null, current: string, projects:
  *  general chat (`chat`, the folder one starts in) and a folder the list doesn't have (from
  *  `folderStart`, none on another machine). What's typed finds the repos it names, and the
  *  worktrees of the others, so one you know by name is a pick away; `at` is the repo a session
- *  starts in now. */
-export function repoMenu({ typed, chat, folderStart, repos, elsewhere, at, current, inside, icons = new Map() }: { typed: string; chat: Lane | null; folderStart: string | null; repos: RepoChoice[]; elsewhere: RepoChoice[]; at: RepoChoice | null; current: string; inside: (r: RepoChoice) => PickerInside; icons?: ReadonlyMap<string, IconSource> }): PickerSection[] {
+ *  starts in now, whose line says the worktree in it, `tree`, whichever it is (asked 2027-01-01). */
+export function repoMenu({ typed, chat, folderStart, repos, elsewhere, at, tree, current, inside, icons = new Map() }: { typed: string; chat: Lane | null; folderStart: string | null; repos: RepoChoice[]; elsewhere: RepoChoice[]; at: RepoChoice | null; tree: string | null; current: string; inside: (r: RepoChoice) => PickerInside; icons?: ReadonlyMap<string, IconSource> }): PickerSection[] {
   const words = filterWords(typed);
   const several = severalProjects(repos);
   const named = () => worktreesNamed({ repos: [...repos, ...elsewhere], at, words, inside, withProject: (r) => several || !inProject(r, current), icons });
+  const withTree = (o: PickerOption): PickerOption => (at && o.id === `${REPO}${at.key}` ? { ...o, label: <RepoAt repo={at.repo} tree={tree} /> } : o);
   return [
-    ...repoSections(repos, elsewhere, inside, icons),
+    ...repoSections(repos, elsewhere, inside, icons).map((s) => ({ ...s, options: s.options.map(withTree) })),
     ...(words.length === 0 ? [] : [{ key: 'worktrees', options: named() }]),
     { key: 'elsewhere', apart: true, options: [...(chat ? [chatOption(chat.id, 14)] : []), ...(folderStart === null ? [] : [anotherFolderOption(folderStart)])] },
   ];
