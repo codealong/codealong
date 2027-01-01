@@ -5,7 +5,7 @@ import { ALL_PROJECTS, CHATS, repoChoices, repoWorktrees, type RepoChoice } from
 import * as fx from '../testing/fixtures';
 import type { Lane, Load } from '../types';
 import { filterWords, matches, type PickerInside, type PickerOption } from './Picker';
-import { HERE, machineMenu, NEW_WORKTREE, newWorktreeOption, projectMenu, REPO, repoMenu, repoSections, worktreeOption, worktreesInside } from './pickerOptions';
+import { HERE, machineMenu, NEW_WORKTREE, newWorktreeOption, projectMenu, REPO, repoMenu, repoSections, treeAt, worktreeOption, worktreesInside } from './pickerOptions';
 
 afterEach(() => setPlatform(null));
 
@@ -50,15 +50,23 @@ describe('repoMenu', () => {
   const own = lane('a', { repo: 'a', project: 'Acme', origin: 'main', callsign: 'a', branch: 'main' });
   const fix = lane('a-fix', { repo: 'a', project: 'Acme', callsign: 'a-fix', branch: 'a-fix' });
   const other = lane('w', { repo: 'c', project: 'Globex', branch: 'me/login', callsign: 'fix-login' });
-  const menu = (typed: string, at: string | null = 'a') => {
+  const menu = (typed: string, at: string | null = 'a', tree: string | null = null) => {
     const [repos, elsewhere] = [repoChoices([own, fix], []), repoChoices([other], [])];
-    return repoMenu({ typed, chat: lane('chats'), folderStart: '~/', repos, elsewhere, at: [...repos, ...elsewhere].find((r) => r.repo === at) ?? null, current: 'Acme', inside });
+    return repoMenu({ typed, chat: lane('chats'), folderStart: '~/', repos, elsewhere, at: [...repos, ...elsewhere].find((r) => r.repo === at) ?? null, tree, current: 'Acme', inside });
   };
   /** What the menu lists for what's typed, as Picker.tsx filters it. */
   const found = (typed: string, at?: string) => menu(typed, at).flatMap((s) => s.options).filter((o) => matches(o, filterWords(typed))).map(words);
 
   it('lists the repos, with a chat and another folder in sight under them', () => {
-    expect(menu('').map((s) => [s.options.map((o) => o.label), !!s.apart])).toEqual([[['a'], false], [['c'], false], [['General chat', 'Another folder…'], true]]);
+    expect(menu('').map((s) => [s.options.map((o) => words(o)[0]), !!s.apart])).toEqual([[['a'], false], [['c'], false], [['General chat', 'Another folder…'], true]]);
+  });
+
+  it('says the worktree a session starts in after its repo, main too, and no other repo’s', () => {
+    const repos = (at: string, tree: string) => menu('', at, tree).filter((s) => !s.apart).flatMap((s) => s.options).map(words);
+    expect(repos('a', 'main')).toEqual([['a / main', undefined], ['c', 'Globex']]);
+    expect(repos('c', 'fix-login')).toEqual([['a', undefined], ['c / fix-login', 'Globex']]);
+    // It's found as the repo it is, once.
+    expect(menu('acme', 'a', 'main').flatMap((s) => s.options).filter((o) => matches(o, ['acme'])).map(words)).toEqual([['a / main', undefined]]);
   });
 
   it('finds a repo by its name or its project’s, without a line for each of its worktrees', () => {
@@ -86,6 +94,14 @@ describe('worktreeOption', () => {
     expect(words(worktreeOption(lane('/r/atlas', { origin: 'main', callsign: 'atlas', branch: 'release' })))).toEqual(['main', 'release']);
     expect(words(worktreeOption(lane('/r/atlas-2', { callsign: 'atlas-2', branch: 'atlas-2', reuse: 'free' })))).toEqual(['atlas-2', 'Ready for new work']);
     expect(words(worktreeOption(lane('/r/fix', { callsign: 'fix', branch: 'fix-login' })))).toEqual(['fix', 'fix-login']);
+  });
+});
+
+describe('treeAt', () => {
+  it('names the worktree a session starts in: main, its own name, a new one, or none in a repo that’s one folder', () => {
+    const main = lane('/r/atlas', { repo: 'atlas', origin: 'main', callsign: 'atlas' });
+    const folder = lane('/r/notes', { repo: 'notes', origin: 'folder', callsign: 'notes' });
+    expect([treeAt(main, false), treeAt(lane('/r/fix', { repo: 'atlas', callsign: 'fix' }), false), treeAt(main, true), treeAt(folder, false)]).toEqual(['main', 'fix', 'new worktree', null]);
   });
 });
 

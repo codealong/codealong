@@ -11,7 +11,7 @@ import { errorText } from '../report';
 import { newWorktreeTitle, noWorktreeWhy } from '../start';
 import { useFolderLook } from '../useFolderLook';
 import { Picker, type PickerInside, type PickerSection } from './Picker';
-import { NEW_WORKTREE, REPO, addsTo, folderMenu, newWorktreeOption, repoMenu, worktreesInside } from './pickerOptions';
+import { NEW_WORKTREE, REPO, addsTo, folderMenu, newWorktreeOption, repoMenu, treeAt, worktreesInside } from './pickerOptions';
 import { cx } from './primitives';
 import type { QuickBarProps } from './QuickBar';
 
@@ -104,10 +104,11 @@ export function RepoMenu(props: Box & { className?: string; opened: boolean }) {
     const w = repoWorktrees(r.lanes, pinnedWorktrees ?? []);
     return worktreesInside(w, w.from && makesTree ? newWorktreeOption(r, newWorktreeTitle(harnessMakesWorktree, placeNow, harness, codealongMakesWorktree), harnessMakesWorktree ? null : noWorktreeWhy(placeNow, harness)) : null);
   };
+  const freshTree = inNewWorktree && makesTree;
   const sections: PickerSection[] = typingFolder
     ? folderMenu(looked, current, projects, folderTyped, board?.lanes ?? [])
-    : repoMenu({ typed: folderTyped, chat: chatLane, folderStart: deviceNow ? null : folderStart(board?.lanes ?? []), repos: repoList, elsewhere: otherRepos, at: repoNow, current, inside, icons: projectIcons });
-  const startsAt = repoNow && inNewWorktree && makesTree ? `${NEW_WORKTREE}${repoNow.key}` : (lane?.id ?? null);
+    : repoMenu({ typed: folderTyped, chat: chatLane, folderStart: deviceNow ? null : folderStart(board?.lanes ?? []), repos: repoList, elsewhere: otherRepos, at: repoNow, tree: lane && treeAt(lane, freshTree), current, inside, icons: projectIcons });
+  const startsAt = repoNow && freshTree ? `${NEW_WORKTREE}${repoNow.key}` : (lane?.id ?? null);
 
   /** Has the panel list the project of a repo or worktree picked in another than it lists: what else
    *  could take a prompt is then that project's. The next open lists the one it did. */
@@ -153,8 +154,9 @@ export function RepoMenu(props: Box & { className?: string; opened: boolean }) {
 
   /** Something picked in the repo menu. A repo is where new work starts in it, as the place picked has
    *  it now or later (`lane`), and a new worktree is made from its checkout as the session starts:
-   *  over the worktree picked, which it starts in once the account or the place makes none. A chat,
-   *  a worktree, or a folder to add is just there. */
+   *  over the worktree picked, which it starts in once the account or the place makes none. The repo
+   *  it starts in already says the worktree on its line, which picking it keeps. A chat, a worktree,
+   *  or a folder to add is just there. */
   const pickPlaceIn = (id: string) => {
     const fresh = id.startsWith(NEW_WORKTREE);
     const key = fresh ? id.slice(NEW_WORKTREE.length) : id.startsWith(REPO) ? id.slice(REPO.length) : null;
@@ -167,8 +169,9 @@ export function RepoMenu(props: Box & { className?: string; opened: boolean }) {
     setPicker(null);
     refocus();
     dropAdding();
-    setNewWorktree(fresh);
-    if (fresh && r.key === repoNow?.key) return;
+    const here = r.key === repoNow?.key;
+    setNewWorktree(fresh || (here && freshTree));
+    if (here && (fresh || laneId === lane?.id)) return;
     goTo(r.project);
     setLaneId(`${REPO}${r.key}`);
   };

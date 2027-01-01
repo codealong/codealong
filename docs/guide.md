@@ -4517,7 +4517,8 @@ app thread.
 
 At the foot of the panel's box, one chip says where a session starts, and its menu picks the repo (⌘T)
 and the worktree in it (⌘B). On a repo's main checkout the chip says the repo alone, and anywhere else
-the worktree after it (`northwind-app / spare`, `northwind-app / new worktree`). A session starts
+the worktree after it (`northwind-app / spare`, `northwind-app / new worktree`); that repo's line in the
+menu always says it, main too (`northwind-app / main`), and picking it keeps it. A session starts
 at whatever's selected in Codealong: a worktree, a session's, a PR's, or for a PR with none here
 its repo's main checkout; with nothing selected, the repo of a pinned worktree, else the latest as
 the panel opened, which stays put while it's up wherever your agents go to work.

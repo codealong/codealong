@@ -675,7 +675,8 @@ html.is-quick body {
   max-width: 260px;
 }
 /* A repo and the worktree in it, as one place (pickerOptions.tsx `RepoAt`): the worktree after a
-   slash, lighter, each name cut in its own share of the room. */
+   slash, each name cut in its own share of the room, and second to the repo where it says where a
+   session starts now: on the chip and on its line of the menu. */
 .ca-quick-pick.is-named .ca-quick-chip > span:has(> .ca-quick-at) {
   max-width: 400px;
 }
@@ -696,6 +697,12 @@ html.is-quick body {
 }
 .ca-quick-chip .ca-quick-at > :not(:first-child) {
   font: var(--type-meta);
+}
+.ca-picker-opt.is-chosen .ca-quick-at > :not(:first-child) {
+  font: var(--type-body);
+}
+:is(.ca-quick-chip, .ca-picker-opt.is-chosen) .ca-quick-at > :last-child {
+  color: var(--ink-2);
 }
 /* Where it runs, after the account and model, when that isn't the account's own place. */
 .ca-quick-chip-place {

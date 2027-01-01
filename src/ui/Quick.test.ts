@@ -648,7 +648,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
       // An app works in the folder it's given, so the repo's one checkout is all there is to pick.
       await key('Cmd+B');
       expect(menuOption('New worktree'), chosen).toBeUndefined();
-      act(() => menuOption('app').click());
+      act(() => menuOption('app / main').click());
       engine.answer('start_in_app', null);
       expect(await key('Cmd+Enter'), chosen).toEqual([true, [HIDE, atlasStart()]]);
     }
@@ -1133,7 +1133,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Cmd+1')).toEqual([true, shows({ kind: 'board', board: 'b-1', project: 'Northwind', layout: 'canvas' })]);
   });
 
-  it('picks the repo and the worktree in it from one menu, its chip saying the worktree only off main', async () => {
+  it('picks the repo and the worktree in it from one menu, its line there saying the worktree and its chip only off main', async () => {
     setPlatform(platform);
     const on = board();
     const app = { ...on.lanes[0], reuse: 'open' as const };
@@ -1147,20 +1147,27 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     // Work is under way on main, so it starts in the spare, which the chip says and the menu opens on.
     expect(chipSays('Repo')).toBe('app / spare');
     await key('Cmd+T');
-    expect([offered().slice(0, 4), highlighted()]).toEqual([['app', '- main', '- New worktree', '- spare'], 'spare']);
+    expect([offered().slice(0, 4), highlighted()]).toEqual([['app / spare', '- main', '- New worktree', '- spare'], 'spare']);
+    // Its line is where it starts already, so picking that changes nothing.
+    act(() => menuOption('app / spare').click());
+    expect([chipSays('Repo'), menu()]).toEqual(['app / spare', null]);
+    await key('Cmd+T');
     act(() => menuOption('main').click());
     expect([chipSays('Repo'), chip('Repo')!.title.split('\n')[0]]).toEqual(['app', 'app, in Northwind']);
     // On main the repo's worktrees are folded, and ⌘B lists them, from the menu that's up too.
     await key('Cmd+T');
-    expect([offered().some((o) => o.startsWith('- ')), highlighted()]).toEqual([false, 'app']);
+    expect([offered().some((o) => o.startsWith('- ')), highlighted()]).toEqual([false, 'app / main']);
     await key('Cmd+B');
-    expect([offered().slice(0, 4), highlighted(), document.activeElement === document.querySelector('.ca-picker-filter')]).toEqual([['app', '- main', '- New worktree', '- spare'], 'main', true]);
+    expect([offered().slice(0, 4), highlighted(), document.activeElement === document.querySelector('.ca-picker-filter')]).toEqual([['app / main', '- main', '- New worktree', '- spare'], 'main', true]);
     expect([await key('Cmd+B'), menu()]).toEqual([[true, []], null]);
     // A new worktree of another repo, in one go, and that repo by itself is its main checkout again.
     await key('Cmd+T');
     await typeInMenu('site new');
     await key('Enter');
     expect([chipSays('Repo'), project()]).toEqual(['site / new worktree', 'All projects']);
+    await key('Cmd+T');
+    act(() => menuOption('site / new worktree').click());
+    expect(chipSays('Repo')).toBe('site / new worktree');
     await write(PROMPT);
     await key('Cmd+Enter');
     await open({}, { ...on, lanes: [app, ...on.lanes.slice(1)] });
@@ -1178,7 +1185,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(offered()).toEqual([]);
     await key('Esc');
     await key('Cmd+T');
-    expect(offered()).toContain('site');
+    expect(offered()).toContain('site / main');
   });
 
   it('lists every project’s repos in the repo menu, on General chat too, and goes to the project of the one picked for this open alone', async () => {
@@ -1188,7 +1195,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await key('Cmd+T');
     const offered = () => Array.from(document.querySelectorAll('.ca-picker-title'), (el) => el.textContent);
     // Atlas's own, then the way to the rest.
-    expect(offered().slice(0, 2)).toEqual(['site', '1 more, in your other projects']);
+    expect(offered().slice(0, 2)).toEqual(['site / main', '1 more, in your other projects']);
     act(() => menuOption('1 more, in your other projects').click());
     act(() => menuOption('app').click());
     expect([project(), chipSays('Repo'), menu()]).toEqual(['Northwind', 'app', null]);

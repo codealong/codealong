@@ -355,6 +355,8 @@
     at: function () { return all('.ca-quick-chip').filter(function (b) { return /(^|\n)Repo \(/.test(b.title); })[0]; },
     repo: function () { var c = window.quickBox.at(); return c ? q('span', c).textContent.split(' / ')[0] : null; },
     tree: function () { var c = window.quickBox.at(); return c && /Worktree \(/.test(c.title) ? q('span', c).textContent.split(' / ')[1] || 'main' : null; },
+    // A repo's own line in its menu, which says the worktree after it where a session starts in it.
+    line: function (repo) { return all('.ca-picker-opt:not(.is-under)').filter(function (o) { return q('.ca-picker-title', o).textContent.split(' / ')[0] === repo; })[0]; },
     place: function () { var c = q('.ca-quick-agent .ca-quick-chip'); var m = c && /, in (.+)\n/.exec(c.title); return m ? m[1] : ''; },
   };
 })();
