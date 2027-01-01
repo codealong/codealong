@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::bots::Heard;
 use crate::engine::Handle;
-use crate::peers::Peers;
+use crate::peers::{NoAnswer, Peers};
 use crate::stops::Stop;
 use crate::util::{now_ms, words};
 use crate::{acp, config, harness, peerfeed, send, stops, transcript};
@@ -47,6 +47,8 @@ use prompts::*;
 use session::*;
 
 pub use device::{fetched_image, image_from, kept_picture, picture_from};
+pub(crate) use device::image_to_send;
+pub(crate) use linked::{answers_to, send_let_out, LET_OUT};
 pub use files::{pull, Present, Pulled, PRESENT};
 pub(crate) use files::for_a_teammate;
 #[cfg(test)]
@@ -384,6 +386,7 @@ const ANY: Request = Request { name: "", only_here: None, command: |_| Ok(()), h
 const REQUESTS: &[Request] = &[
     Request { name: api::HELPER_START, here: linked::start, prompt: Some("/spec/prompt"), back: started_back, knows: linked::requires, wait: Some(codealong_peer::client::START_WAIT), ..ANY },
     Request { name: api::AGENT_MESSAGE, here: linked::message, prompt: Some("/text"), knows: linked::requires, ..ANY },
+    Request { name: api::SESSION_BOUNDARY, here: linked::boundary_of, ..ANY },
     Request { name: api::HELPER_DONE, here: linked::done, knows: linked::requires, wait: Some(Duration::from_secs(300)), ..ANY },
     Request { name: api::BOT_HOME, here: bot_home, command: bots::bot_is_yours, knows: |p| Some(crate::bots::home::knows(p)), wait: Some(Duration::from_secs(60)), ..ANY },
     Request { name: api::BOT_DESKTOP, here: linked::desktop, command: bots::bot_is_yours, prompt: Some("/text"), knows: linked::requires, wait: Some(Duration::from_secs(300)), ..ANY },
@@ -628,8 +631,12 @@ fn find(name: &str) -> Option<&'static Request> {
 /// the rule a message from the command goes by too, which isn't sent to a session waiting on
 /// its user (send.rs). Nor does it say what to do instead: the session takes that as its user's
 /// words. What asks the server for it and isn't one of Codealong's own windows goes by it too
-/// (calls.rs `session_answer`).
+/// (calls.rs `session_answer`). A message leaving a boundary for another machine it doesn't even
+/// turn down (letout/there.rs).
 pub(crate) fn deny_only(params: &Value) -> Result<(), String> {
+    if params.get("id").and_then(Value::as_str).is_some_and(crate::letout::there::only_yours) {
+        return Err(crate::letout::there::ONLY_YOU.into());
+    }
     let denies = params.get("answer").and_then(Value::as_str) == Some("deny");
     let answers = params.get("answers").is_some_and(|a| !a.is_null());
     let saying = params.get("message").and_then(Value::as_str).is_some_and(|m| !m.trim().is_empty());
@@ -941,15 +948,27 @@ fn by_device(keys: Vec<String>) -> BTreeMap<Option<String>, Vec<String>> {
 /// Has another device do `req`, as `from` asks it here: what it's asked and what its answer says
 /// here are the request's to say (`there`, `back`).
 fn ask_there(peers: &Peers, req: &Request, from: &From, device: &str, own: &str, params: Value) -> Result<Value, String> {
-    elsewhere(req, from)?;
-    if let Some((_, why)) = (req.knows)(&params).filter(|(word, _)| peers.knows(device, word) == Some(false)) {
-        return Err(format!("Update Codealong on {} {why}", peers.name(device)));
-    }
-    let mut params = (req.there)(params, own)?;
-    say_whose(&mut params, req.name, from);
-    carry_images(peers, req, device, &mut params)?;
-    (req.back)(ask(peers, req, device, params)?, device)
+    ask_there_sure(peers, req, from, device, own, params, &|_, _| Ok(())).map_err(NoAnswer::words)
 }
+
+/// `ask_there`, saying of one without an answer whether the device ever had it (`NoAnswer`), and
+/// with `may_go`, whether an image its prompt refers to may, by its reference and the very bytes
+/// that would: nothing is asked where one may not.
+fn ask_there_sure(peers: &Peers, req: &Request, from: &From, device: &str, own: &str, params: Value, may_go: MayGo) -> Result<Value, NoAnswer> {
+    elsewhere(req, from).map_err(NoAnswer::Not)?;
+    if let Some((_, why)) = (req.knows)(&params).filter(|(word, _)| peers.knows(device, word) == Some(false)) {
+        return Err(NoAnswer::Not(format!("Update Codealong on {} {why}", peers.name(device))));
+    }
+    let mut params = (req.there)(params, own).map_err(NoAnswer::Not)?;
+    say_whose(&mut params, req.name, from);
+    // Whatever came of an image, what refers to it hasn't gone yet.
+    carry_images(peers, req, device, &mut params, may_go).map_err(NoAnswer::Not)?;
+    let said = peers.ask_sure(device, req.name, params, waits(req))?;
+    (req.back)(said, device).map_err(NoAnswer::Lost)
+}
+
+/// Whether an image may go to another device, by its reference and its bytes: why not.
+type MayGo<'a> = &'a dyn Fn(&str, &[u8]) -> Result<(), String>;
 
 /// What a Mac says in a read of another's session that one of its windows asks for (`windows_read`),
 /// and in what a window asks about a call it makes to one (`calls::CALLS`):
@@ -1006,7 +1025,7 @@ pub(crate) fn asked_by_window(name: &str, params: &Value, knows: &[String]) -> b
 /// named by its bytes, so it's kept there under the same name and the prompt goes as it is; one
 /// kept there under another name is named so in the prompt. A prompt with another file kept here
 /// isn't sent, since nothing takes one there (`attachments::going_with`).
-fn carry_images(peers: &Peers, req: &Request, device: &str, params: &mut Value) -> Result<(), String> {
+fn carry_images(peers: &Peers, req: &Request, device: &str, params: &mut Value, may_go: MayGo) -> Result<(), String> {
     use crate::attachments;
     let pointer = req
         .prompt
@@ -1014,12 +1033,12 @@ fn carry_images(peers: &Peers, req: &Request, device: &str, params: &mut Value) 
         .or_else(|| (req.name == api::BOT_DESKTOP && params.pointer("/start_helper/spec/prompt").is_some()).then_some("/start_helper/spec/prompt"));
     let Some(text) = pointer.and_then(|at| params.pointer_mut(at)) else { return Ok(()) };
     let keep = find(api::IMAGE_KEEP).ok_or("Codealong doesn't know how to keep images.")?;
-    carry_images_in(text, (&attachments::images_dir(), &attachments::files_dir()), &peers.name(device), |asked| ask(peers, keep, device, asked))
+    carry_images_in(text, (&attachments::images_dir(), &attachments::files_dir()), &peers.name(device), may_go, |asked| ask(peers, keep, device, asked))
 }
 
 /// `carry_images` for a prompt (`text`), with the folders attachments are kept in here, the
 /// device's name, and how it's asked to keep an image.
-fn carry_images_in(text: &mut Value, (images, files): (&std::path::Path, &std::path::Path), mac: &str, mut keep: impl FnMut(Value) -> Result<Value, String>) -> Result<(), String> {
+fn carry_images_in(text: &mut Value, (images, files): (&std::path::Path, &std::path::Path), mac: &str, may_go: MayGo, mut keep: impl FnMut(Value) -> Result<Value, String>) -> Result<(), String> {
     let Some(prompt) = text.as_str() else { return Ok(()) };
     let going = crate::attachments::going_with_in(prompt, images, files).map_err(|name| format!("“{name}” is a file kept on this machine, and only images go to {mac} with what you send. Attach it there, or paste what's in it."))?;
     if going.is_empty() {
@@ -1028,6 +1047,7 @@ fn carry_images_in(text: &mut Value, (images, files): (&std::path::Path, &std::p
     let mut prompt = prompt.to_string();
     for (reference, file) in going {
         let bytes = kept_image(&file, api::IMAGE_MAX_BYTES)?;
+        may_go(&reference, &bytes)?;
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let asked = to_value(params::ImageKeep { name, data: data_encoding::BASE64.encode(&bytes) })?;
         let kept: api::Kept = typed(keep(asked).map_err(|why| if why.contains(UNKNOWN) { format!("Codealong on {mac} takes images only once it's updated, so nothing was sent.") } else { why })?)?;
@@ -1344,8 +1364,13 @@ fn asked(from: &From, name: &str, params: &Value) -> Result<&'static Request, St
 /// Asks another device for `req`, waiting as long as the request says, else as its kind takes:
 /// a read briefly, an action longer (it may start an app, or type into a terminal).
 fn ask(peers: &Peers, req: &Request, device: &str, params: Value) -> Result<Value, String> {
+    peers.ask(device, req.name, params, waits(req))
+}
+
+/// How long another device is given to answer `req`.
+fn waits(req: &Request) -> Duration {
     let kind = if api::reach(req.name) == Some(Reach::Read) { Duration::from_secs(15) } else { Duration::from_secs(40) };
-    peers.ask(device, req.name, params, req.wait.unwrap_or(kind))
+    req.wait.unwrap_or(kind)
 }
 
 /// A request's answer as the type it is, for a window's command.
@@ -1796,7 +1821,7 @@ mod tests {
         let carry = |text: &str, answer: Result<Value, String>| {
             let mut text = json!(text);
             let mut asked = Vec::new();
-            let done = carry_images_in(&mut text, (&dirs.0, &dirs.1), "Mini", |a| {
+            let done = carry_images_in(&mut text, (&dirs.0, &dirs.1), "Mini", &|_, _| Ok(()), |a| {
                 asked.push(a);
                 answer.clone()
             });

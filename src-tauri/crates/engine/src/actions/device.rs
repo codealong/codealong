@@ -290,6 +290,11 @@ pub(super) fn one_at_a_time(device: &str) -> std::sync::Arc<std::sync::Mutex<()>
     TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(device.to_string()).or_default().clone()
 }
 
+/// The bytes of a kept image as they'd go to another device (`carry_images`).
+pub(crate) fn image_to_send(file: &std::path::Path) -> Result<Vec<u8>, String> {
+    kept_image(file, api::IMAGE_MAX_BYTES)
+}
+
 /// An image file's bytes, when it's a file of its own (not a link, which could lead anywhere)
 /// and no bigger than `most`.
 pub(super) fn kept_image(file: &std::path::Path, most: usize) -> Result<Vec<u8>, String> {

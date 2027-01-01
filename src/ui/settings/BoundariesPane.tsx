@@ -25,6 +25,8 @@ interface BoundaryDraft {
   privacy: '' | PrivacyLevel;
   /** Project names whose teams may receive this boundary's shared content. */
   share_teams: string[];
+  /** Messages to sessions on your other machines are held for you, rather than turned down. */
+  send_to_machines: boolean;
 }
 
 /** What's saved for `draft`. `was`, the boundary it edits, keeps what only config.toml sets
@@ -42,6 +44,8 @@ function draftToEntry(draft: BoundaryDraft, was?: BoundaryCfg): BoundaryCfg {
   else delete entry.privacy;
   if (draft.share_teams.length > 0) entry.share_teams = draft.share_teams;
   else delete entry.share_teams;
+  if (draft.send_to_machines) entry.send_to_machines = true;
+  else delete entry.send_to_machines;
   return entry;
 }
 
@@ -182,6 +186,14 @@ function BoundaryDialog({
             <ProfileSelect value={draft.privacy} profiles={privacyProfiles} onChange={(p) => setDraft({ ...draft, privacy: p as '' | PrivacyLevel })} />
             <small>Overrides the global privacy check level in Settings › Accounts for accounts in this boundary. Leave on Inherit to follow the global setting.</small>
           </label>
+          <div className="ca-field">
+            <span>Your other machines</span>
+            <label className={cx('ca-check', locked && 'is-disabled')}>
+              <CheckBox checked={draft.send_to_machines} disabled={locked} onChange={(on) => setDraft({ ...draft, send_to_machines: on })} />
+              <span>Ask me to send its sessions’ messages there</span>
+            </label>
+            <small>You approve each message before it goes. Off, they’re turned down.</small>
+          </div>
           {(cfg.projects.length > 0 || unknownTeams.length > 0) && (
             <div className="ca-field">
               <span>Share with project teams</span>
@@ -300,6 +312,7 @@ export function BoundariesPane({
                           decisions: b.decisions?.trim() ?? '',
                           emblems: b.emblems?.trim() ?? '',
                           privacy: b.privacy ?? '',
+                          send_to_machines: !!b.send_to_machines,
                           share_teams: (b.share_teams ?? []).map((p) => p.trim()).filter(Boolean),
                         })
                       }
@@ -331,6 +344,7 @@ export function BoundariesPane({
                   decisions: '',
                   emblems: '',
                   privacy: '',
+                  send_to_machines: false,
                   share_teams: [],
                 })
               }

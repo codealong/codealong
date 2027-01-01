@@ -4853,6 +4853,7 @@ decisions = "jev"
 # chrome_profiles = ["Work"]  # Chrome profiles its sessions alone reach
 # other_chrome_profiles = false  # true: its sessions reach the other profiles too
 # share_teams = ["Acme"]  # projects whose teams may receive its shared content
+# send_to_machines = false  # true: you're asked to send its messages to your other machines
 ```
 
 - **Disjoint from routing groups.** Routing groups (`[[routing.groups]]`) pick where new sessions
@@ -4961,6 +4962,32 @@ decisions = "jev"
     Alex about northwind/web#12 · leaves authorized", with the question to read before it goes. Ask
     sends it as your agent's, and its session is told. Deny keeps it in. After a day unanswered it's
     dropped, and never asked.
+  - *Sending to another of your machines.* With `send_to_machines = true` (Settings › Boundaries →
+    *Your other machines*), a member's message to a session or a bot on another machine
+    (`codealong session send '@<device>:<key>'`) is held on the sender the same way, whatever
+    boundary that session is in: "Send to “Redo the hero” on Mac mini · leaves northwind". Off, as it
+    starts, the message is turned down, and its agent is told where you turn this on. Starting a
+    helper there, and the rest a boundary keeps on its machine, stays turned down either way.
+    - *What you read is what goes*, once: the text as it's written rather than formatted, with any
+      character you couldn't see spelled out, and the pictures with it. One that changed since asks
+      you again. Only pictures go to another machine, so a message with another file isn't held: its
+      agent is told. The card has that session's account, and whether a boundary there keeps it: the
+      one of the same name (each machine has its own), another, none, or not known, where that
+      machine is away or has an older Codealong.
+    - *Send* or *Don't send*, on this machine or from your phone: no agent answers it, not even to
+      turn it down, nor another machine, where the card is only to read, nor a voice. An older
+      Codealong for iPhone shows the line and the text without the rest.
+    - It arrives as that agent's message, never as yours, and needs remote control on there. If that
+      session isn't running, its machine resumes it or asks you to, as for any agent's message. Into
+      a boundary there it goes only where both machines have a Codealong that knows this.
+    - Its agent is told what came of it. Where the machine can't be reached or turns it down, the
+      message stays on the card, saying why, and you send it again from there. Where it went and
+      nothing came back, it may have arrived, so it isn't held to go twice. Left for a day, it's
+      dropped.
+    - Sending one lets that session answer: its messages to the sender come in, which a boundary
+      otherwise turns down from another machine, until the sender is archived or you turn the
+      setting off. They need remote control on here. If a boundary there keeps that session, its
+      answers are held for you there in turn.
   - *Putting a session under a bot.* Putting a boundary session under an outside bot
     (*Put under bot*, `codealong bot attach --allow-boundary`) keeps the session inside its boundary by default (its turns still report,
     and reading its words asks you first), or lets you explicitly allow that bot — across its
@@ -8847,7 +8874,8 @@ checkout of the same GitHub repo can make it, wherever its own is. An existing c
 made from a linked one or a repo that isn't on GitHub stays here unless the command names a device.
 A bot whose helpers run on a machine you picked has its new worktrees made there by the same rule.
 Nothing copies uncommitted work between machines. Helpers for sessions in
-a boundary stay on their machine. Use `--dry-run` to check a choice: it says which machine was
+a boundary stay on their machine, and their messages to another go only as you send them
+(*Boundaries*). Use `--dry-run` to check a choice: it says which machine was
 picked and why, such as *Picked Atlas: 93 GB of disk free, against 22 GB here.* The start itself
 says the same: an agent reads the machine's name as `device` (left out when it's this one) and the
 reason as `why`. Once a start goes out, a lost reply never causes a second launch on another machine.

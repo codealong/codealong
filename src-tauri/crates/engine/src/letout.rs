@@ -29,6 +29,9 @@
 //! sender is told. One that moved to another account, archived where it was, isn't gone: Send
 //! goes to its copy, as Codealong's word does (send.rs `resolve_moved_target`).
 //!
+//! A message for a session on another of your machines is held the same way, where its boundary says
+//! so, and only you answer it (letout/there.rs).
+//!
 //! A member's question to a teammate about a PR (`codealong team ask`) is held the same way
 //! (`hold_question`), for a person rather than a session: Allow asks them, as your agent.
 //!
@@ -57,6 +60,8 @@ use crate::outbox::SendOutcome;
 use crate::send::{quoted, Sender, Sent, WaitsOnItsUser};
 use crate::start::{Place, Resumed};
 use crate::util::{now_ms, DAY_MS};
+
+pub(crate) mod there;
 
 /// How every ask's id starts (`Pending::id`), so actions/prompts.rs sends its answer here.
 const PREFIX: &str = "letout-";
@@ -105,6 +110,10 @@ pub struct Ask {
     /// The question it would ask a teammate, with `text` the same in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
+    /// Where it goes, for a message to a session on another of your machines, whose `key` starts
+    /// with its device (`@<device>:`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub there: Option<there::There>,
     /// When it asked (epoch ms).
     pub at: i64,
 }
@@ -157,6 +166,9 @@ pub struct Store {
     pub asks: Vec<Ask>,
     #[serde(default)]
     pub grants: Vec<Grant>,
+    /// Who on another machine may answer a session here, since you let it write to them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<there::Replies>,
 }
 
 impl Store {
@@ -192,12 +204,12 @@ impl Store {
     /// The oldest ask of `asker` still standing at `now`, for its session `s` where the board has
     /// it (`stands`).
     pub fn first_for(&self, asker: &str, s: Option<&Session>, now: i64) -> Option<&Ask> {
-        self.asks.iter().find(|a| a.asker == asker && stands(a, s, now))
+        self.asks.iter().find(|a| a.asker == asker && !a.going() && stands(a, s, now))
     }
 
     /// Takes the ask `id` of `asker` out, letting it read what it asked to when `allow`.
     pub fn answer(&mut self, asker: &str, id: &str, allow: bool, now: i64) -> Option<Ask> {
-        let i = self.asks.iter().position(|a| a.asker == asker && a.id == id)?;
+        let i = self.asks.iter().position(|a| a.asker == asker && a.id == id && !a.going())?;
         let a = self.asks.remove(i);
         if allow && a.text.is_none() && !self.lets_in(&a.asker, &a.key, &a.group) {
             self.grants.push(Grant { reader: a.asker.clone(), key: a.key.clone(), group: a.group.clone(), at: now });
@@ -299,7 +311,8 @@ impl Store {
     /// loads cleanly. Whether it changed.
     pub fn prune(&mut self, board: &Board, archived: impl Fn(&str) -> bool, now: i64) -> bool {
         let before = (self.asks.len(), self.grants.len());
-        self.asks.retain(|a| !archived(&a.asker) && stands(a, board.session(&a.asker).map(|(_, s)| s), now));
+        // One for another machine is told of as it goes (letout/there.rs `on_board`).
+        self.asks.retain(|a| !archived(&a.asker) && (a.there.is_some() || stands(a, board.session(&a.asker).map(|(_, s)| s), now)));
         self.grants.retain(|g| g.reader.starts_with(crate::bots::PREFIX) || !archived(&g.reader));
         before != (self.asks.len(), self.grants.len())
     }
@@ -312,12 +325,18 @@ fn stands(a: &Ask, s: Option<&Session>, now: i64) -> bool {
 }
 
 impl Ask {
+    /// It's on its way to another machine just now (`There::sending`).
+    fn going(&self) -> bool {
+        self.there.as_ref().is_some_and(|t| t.sending.is_some())
+    }
+
     /// The line it shows as, which is all a device that knows neither `Pending::read` nor
     /// `Pending::leaves` shows, with the message; `resumes`, that sending it resumes its session.
     fn label(&self, resumes: bool) -> String {
         match self.text {
             None => format!("Read {} · kept in {}", quoted(&self.title), self.group),
             Some(_) if self.question.is_some() => format!("Ask {} · leaves {}", self.title, self.group),
+            Some(_) if self.there.is_some() => format!("Send to {} on {} · leaves {}", quoted(&self.title), self.there.as_ref().map_or("", |t| t.machine.as_str()), self.group),
             Some(_) => format!("{} to {} · leaves {}", if resumes { "Resume & send" } else { "Send" }, quoted(&self.title), self.group),
         }
     }
@@ -329,7 +348,7 @@ impl Ask {
         if wake.as_ref().is_some_and(|w| w.escalates) {
             label.push_str(" · skips permission prompts");
         }
-        let crossing = Some(api::Crossing { key: self.key.clone(), title: self.title.clone(), group: self.group.clone(), wake });
+        let crossing = Some(api::Crossing { key: self.key.clone(), title: self.title.clone(), group: self.group.clone(), wake, there: self.there.as_ref().map(|t| t.card(self)) });
         let (read, leaves) = if self.text.is_some() { (None, crossing) } else { (crossing, None) };
         api::Pending { id: self.id.clone(), label, input: self.text.clone(), read, leaves, ..api::Pending::default() }
     }
@@ -401,9 +420,11 @@ fn save(st: &Store) -> anyhow::Result<()> {
     crate::store::save_whole(&path(), st)
 }
 
-/// Starts it in the server, which is the one place asks are held and answered.
-pub fn start() {
+/// Starts it in the server, which is the one place asks are held and answered, with your other
+/// devices, where some of them go.
+pub fn start(peers: Option<crate::peers::Peers>) {
     let _ = store();
+    there::start(peers);
     RUNS.store(true, Ordering::SeqCst);
 }
 
@@ -578,7 +599,7 @@ fn keep(engine: &Handle, a: Ask) -> Result<Asked, String> {
 /// says what its agent is told.
 pub fn hold_read(engine: &Handle, reader: &str, key: &str, title: &str, group: &str) -> Result<String, String> {
     let at = now_ms();
-    let a = Ask { id: next_id(at), asker: reader.into(), key: key.into(), title: title.into(), group: group.into(), text: None, fyi: false, asker_title: String::new(), question: None, at };
+    let a = Ask { id: next_id(at), asker: reader.into(), key: key.into(), title: title.into(), group: group.into(), text: None, fyi: false, asker_title: String::new(), question: None, there: None, at };
     let q = quoted(title);
     match keep(engine, a).map_err(|e| format!("{q} is in the boundary {group}, which your session isn't in, so what it says stays there. {e}"))? {
         Asked::Asked => Ok(format!("{q} is in the boundary {group}, which your session isn't in, so what it says stays there unless your user lets you read it. Codealong has asked them, on your session once this turn ends. If they allow it you'll be sent a message saying so, and `codealong session transcript {key}` reads it then. Don't ask again meanwhile.")),
@@ -592,7 +613,7 @@ pub fn hold_read(engine: &Handle, reader: &str, key: &str, title: &str, group: &
 pub fn hold_send(engine: &Handle, from: &str, to: &str, title: &str, group: &str, text: &str, fyi: bool) -> anyhow::Result<Sent> {
     let at = now_ms();
     let asker_title = engine.board().session(from).map(|(_, s)| s.title.trim().to_string()).unwrap_or_default();
-    let a = Ask { id: next_id(at), asker: from.into(), key: to.into(), title: title.into(), group: group.into(), text: Some(text.into()), fyi, asker_title, question: None, at };
+    let a = Ask { id: next_id(at), asker: from.into(), key: to.into(), title: title.into(), group: group.into(), text: Some(text.into()), fyi, asker_title, question: None, there: None, at };
     let q = quoted(title);
     match keep(engine, a).map_err(|e| anyhow::anyhow!("{q} is outside the boundary {group} your session is in, so nothing was sent. {e}"))? {
         Asked::Asked => Ok(crate::send::sent(format!("{q} is outside the boundary {group} your session is in, so Codealong holds your message for your user to let out (for up to a day), on your session once this turn ends. If they do, it's sent to {q} in Codealong's name, saying it's from you; you'll be told either way. Don't send it again."))),
@@ -604,7 +625,7 @@ pub fn hold_send(engine: &Handle, from: &str, to: &str, title: &str, group: &str
 /// Holds the session `from`'s question to a teammate for you to let out of `group`.
 pub fn hold_question(engine: &Handle, from: &str, group: &str, q: Question) -> anyhow::Result<()> {
     let at = now_ms();
-    let a = Ask { id: next_id(at), asker: from.into(), key: String::new(), title: format!("{} about {}", q.recipient, q.pr), group: group.into(), text: Some(q.words()), fyi: false, asker_title: String::new(), question: Some(q), at };
+    let a = Ask { id: next_id(at), asker: from.into(), key: String::new(), title: format!("{} about {}", q.recipient, q.pr), group: group.into(), text: Some(q.words()), fyi: false, asker_title: String::new(), question: Some(q), there: None, at };
     let title = a.title.clone();
     match keep(engine, a).map_err(|e| anyhow::anyhow!("Your session is in the boundary {group}, which keeps what it says from the team, so nothing was sent. {e}"))? {
         Asked::Asked => Ok(()),
@@ -619,7 +640,8 @@ pub fn pending_for(board: &Board, key: &str) -> Option<api::Pending> {
         return None;
     }
     let s = board.session(key).map(|(_, s)| s);
-    let a = store().lock().ok()?.first_for(key, s, now_ms()).cloned()?;
+    let mut a = store().lock().ok()?.first_for(key, s, now_ms()).cloned()?;
+    there::learn_kept(&mut a);
     let wake = crate::config::current().ok().and_then(|cfg| {
         let (to, _) = a.resumes(board, &cfg)?;
         crate::wakeask::ask_to_resume(board, &cfg, &a.asker, to)
@@ -672,6 +694,8 @@ pub fn on_board(engine: &Handle, board: &Board) {
         return;
     }
     drop_unsendable(engine, board);
+    let (archived, origins) = (engine.archived(), crate::origins::current());
+    there::on_board(engine, |k| gone(board, &archived, &origins, k));
     note_resuming(engine, board);
 }
 
@@ -726,6 +750,9 @@ trait Says {
     fn relay(&self, engine: &Handle, key: &str, text: &str) -> anyhow::Result<SendOutcome>;
     /// Asks a teammate the question of the session `key`.
     fn ask(&self, engine: &Handle, key: &str, q: &Question) -> anyhow::Result<()>;
+    /// Sends the message `a` to the session on another machine it's for, as the agent's own: what
+    /// that machine said of it.
+    fn across(&self, engine: &Handle, a: &Ask) -> Result<String, crate::peers::NoAnswer>;
     /// Resumes `session`, which has stopped, `place` with a message you let out.
     fn resume(&self, engine: &Handle, board: &Board, cfg: &Config, session: &Session, place: Place, text: &str) -> anyhow::Result<Resumed>;
 }
@@ -746,6 +773,10 @@ impl Says for Codealong {
 
     fn ask(&self, engine: &Handle, key: &str, q: &Question) -> anyhow::Result<()> {
         crate::sharing::network::requests::ask_let_out(engine, key, &q.pr, &q.to, q.what.clone()).map(|_| ())
+    }
+
+    fn across(&self, engine: &Handle, a: &Ask) -> Result<String, crate::peers::NoAnswer> {
+        there::across(engine, a)
     }
 
     fn resume(&self, engine: &Handle, board: &Board, cfg: &Config, session: &Session, place: Place, text: &str) -> anyhow::Result<Resumed> {
@@ -771,6 +802,14 @@ fn answer_with(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answ
         api::Answer::Allow => true,
         api::Answer::Deny => false,
     };
+    if there::only_yours(id) {
+        if !matches!(c.from, From::Here | From::Phone) {
+            return Err(there::ONLY_YOU.into());
+        }
+        if allow {
+            return there::send(engine, says, key, id);
+        }
+    }
     // Taken out before anything is sent, so a second answer finds nothing to send twice.
     let a = {
         let mut st = store().lock().unwrap_or_else(|e| e.into_inner());
@@ -871,7 +910,7 @@ mod tests {
     use crate::fixtures::{lane, session};
 
     fn ask(id: &str, asker: &str, key: &str, at: i64) -> Ask {
-        Ask { id: format!("letout-{id}"), asker: asker.into(), key: key.into(), title: "Astra review".into(), group: "authorized".into(), text: None, fyi: false, asker_title: String::new(), question: None, at }
+        Ask { id: format!("letout-{id}"), asker: asker.into(), key: key.into(), title: "Astra review".into(), group: "authorized".into(), text: None, fyi: false, asker_title: String::new(), question: None, there: None, at }
     }
 
     fn message(id: &str, from: &str, to: &str, text: &str, at: i64) -> Ask {
@@ -884,10 +923,13 @@ mod tests {
     /// What an answer told whom, which sessions it resumed to tell them, and a session it can't
     /// reach, for one that sends there.
     #[derive(Default)]
-    struct Told {
-        told: Mutex<Vec<(String, String)>>,
+    pub(super) struct Told {
+        pub(super) told: Mutex<Vec<(String, String)>>,
         resumed: Mutex<Vec<String>>,
         unreachable: AtomicBool,
+        /// What another machine answers each message, in turn, and the messages it had.
+        pub(super) across: Mutex<Vec<Result<String, crate::peers::NoAnswer>>>,
+        pub(super) crossed: Mutex<Vec<(String, String)>>,
     }
 
     impl Says for Told {
@@ -911,6 +953,11 @@ mod tests {
             Ok(())
         }
 
+        fn across(&self, _: &Handle, a: &Ask) -> Result<String, crate::peers::NoAnswer> {
+            self.crossed.lock().unwrap().push((a.key.clone(), a.text.clone().unwrap_or_default()));
+            self.across.lock().unwrap().remove(0)
+        }
+
         fn resume(&self, engine: &Handle, _: &Board, _: &Config, session: &Session, _: Place, text: &str) -> anyhow::Result<Resumed> {
             if self.unreachable.load(Ordering::SeqCst) {
                 anyhow::bail!("{} is being resumed for something else just now.", quoted(&session.title));
@@ -922,7 +969,7 @@ mod tests {
     }
 
     impl Told {
-        fn take(&self) -> Vec<(String, String)> {
+        pub(super) fn take(&self) -> Vec<(String, String)> {
             std::mem::take(&mut *self.told.lock().unwrap())
         }
     }
@@ -1087,7 +1134,7 @@ mod tests {
 
     #[test]
     fn its_card_names_the_session_across_and_the_group_and_shows_a_message() {
-        let crossing = |title: &str, key: &str| Some(api::Crossing { key: key.into(), title: title.into(), group: "authorized".into(), wake: None });
+        let crossing = |title: &str, key: &str| Some(api::Crossing { key: key.into(), title: title.into(), group: "authorized".into(), wake: None, there: None });
         let p = ask("1", READER, SECRET, 1_000).pending(None);
         assert!(is_id(&p.id));
         assert_eq!(p.label, "Read “Astra review” · kept in authorized");
@@ -1169,7 +1216,7 @@ mod tests {
         let copy = Session { origin, continues: Some("o1".into()), ..member(COPY) };
         let board = Board { lanes: vec![lane("/tmp/atlas", vec![member(SECRET), member(OTHER_SECRET), copy, outside(READER), outside(OTHER_READER), stopped, stopped_claude])], ..Default::default() };
         let engine = Handle::for_tests_extracted(board);
-        start();
+        start(None);
 
         let reading = |reader: &str, key: &str, ask: bool| -> Reading {
             serde_json::from_value(local(&engine, &From::Command(Some(reader.into())), READ_ASK, key, serde_json::json!({ "ask": ask })).unwrap()).unwrap()
@@ -1401,7 +1448,7 @@ mod tests {
         cfg.boundaries = vec![config::BoundaryCfg { name: "work".into(), accounts: vec!["claude-work2".into()], require_commercial: false, ..Default::default() }];
         config::write(&cfg).unwrap();
         let cfg = config::current().unwrap();
-        start();
+        start(None);
 
         const HELPER: &str = "claude:claude-work2:finances";
         const OTHER_WORK: &str = "claude:claude-work2:payroll";

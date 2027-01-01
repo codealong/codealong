@@ -457,6 +457,11 @@ fn to_its_helper(board: &Board, starts: &Starts, sender: &Sender, to: &str) -> b
 /// you let read the sender (letout.rs) may have its messages.
 pub(crate) fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: &Session) -> Option<String> {
     let from = sender.origin_key()?;
+    // One on another machine is in none of this one's: its own lets it out there. (Its key has that
+    // machine's id in front, and would read as an account called what its harness is.)
+    if crate::peerfeed::split_remote(from).is_some() {
+        return None;
+    }
     if crate::letout::lets(&to.key, from) {
         return None;
     }

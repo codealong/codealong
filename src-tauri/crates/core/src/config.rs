@@ -577,11 +577,16 @@ pub struct BoundaryCfg {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub share_teams: Vec<String>,
+    /// A message one of its sessions sends a session on another of your machines is held for you to
+    /// read and send (the engine's letout/there.rs). Off, it's turned down.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub send_to_machines: bool,
 }
 
 impl Default for BoundaryCfg {
     fn default() -> Self {
-        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new(), other_chrome_profiles: false, share_teams: Vec::new() }
+        BoundaryCfg { name: String::new(), accounts: Vec::new(), require_commercial: true, decisions: None, emblems: None, privacy: None, session_link: false, chrome_profiles: Vec::new(), other_chrome_profiles: false, share_teams: Vec::new(), send_to_machines: false }
     }
 }
 
@@ -1507,6 +1512,7 @@ mod tests {
                 emblems: Some("emoji".into()),
                 privacy: Some(PrivacyLevel::NoTelemetry),
                 session_link: true,
+                send_to_machines: true,
                 chrome_profiles: vec!["Work".into()],
                 other_chrome_profiles: true,
                 share_teams: vec!["Spruce".into()],

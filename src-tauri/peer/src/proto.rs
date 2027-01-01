@@ -224,6 +224,12 @@ pub const MAC_ACCEPT_ALL: &str = "mac-accept-all";
 /// user's own.
 pub const MAC_READS: &str = "mac-reads";
 pub const DELEGATION: &str = "delegation";
+/// A Mac's word that `letOut` in an `api::AGENT_MESSAGE` it sends is its user's alone: they read that
+/// message and let it out of a boundary there (the engine's letout/there.rs), and its `codealong`
+/// command never says so, where an agent may have typed it. So a Mac takes such a message into a
+/// boundary of its own only from one that says this. It also answers `api::SESSION_BOUNDARY`. One from
+/// before turns down any agent's message to a session in its boundaries.
+pub const LET_OUT: &str = "let-out-1";
 pub const BOT_HOME: &str = "bot-home";
 /// A Mac's word that its `api::BOT_HOME` answers a linked window's read and guarded edit of a
 /// bot's settings (bots/home.rs `Action::Settings`): one from before reads only moves and wake
@@ -317,7 +323,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 57] = [PHONE_NOTICES, PHONE_ASKS, PHONE_MERGES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 58] = [PHONE_NOTICES, PHONE_ASKS, PHONE_MERGES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, LET_OUT, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
