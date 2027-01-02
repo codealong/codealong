@@ -375,6 +375,7 @@ pub fn options_for(cfg: &Config) -> StartOptions {
 pub fn options_here(board: &Board) -> Result<StartOptions> {
     let cfg = config::current()?;
     let mut out = options_for(&cfg);
+    groups::read_sign_ins(&cfg, board);
     note_board(&mut out, &cfg, board, now_ms());
     Ok(out)
 }

@@ -7,6 +7,7 @@
 
 use std::borrow::{Borrow, Cow};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 
@@ -558,6 +559,26 @@ pub(crate) fn qualifies_on(board: Option<&Board>, a: &AccountCfg, now: i64) -> b
     }
 }
 
+/// How long start options wait, in all, for the sign-ins `read_sign_ins` asks for.
+const SIGN_INS_WAIT: Duration = Duration::from_secs(3);
+
+/// Asks for the sign-ins of commercial boundaries' accounts that `board` hasn't any word of yet, so
+/// `qualifies_on` finds them: in the moments after the server starts, when a boundary's group would
+/// have nobody who can start, and a window told so says it until it asks again. For a thread that can
+/// wait (`SIGN_INS_WAIT`); what hasn't answered by then doesn't qualify.
+pub(super) fn read_sign_ins(cfg: &Config, board: &Board) {
+    let until = Instant::now() + SIGN_INS_WAIT;
+    for a in unread_members(cfg, board) {
+        crate::signin::current_within(a, crate::util::now_ms(), until.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// The accounts in a commercial boundary, turned on, whose sign-in the board hasn't read.
+fn unread_members<'a>(cfg: &'a Config, board: &Board) -> Vec<&'a AccountCfg> {
+    let commercial = |a: &AccountCfg| crate::boundary::group_of(cfg, &a.name).is_some_and(|b| b.require_commercial);
+    cfg.accounts.iter().filter(|a| !a.disabled && commercial(a) && !board.sign_ins.iter().any(|s| s.account == a.name)).collect()
+}
+
 /// `p` on Auto's model (`auto_model`) where its member names none.
 pub(super) fn with_auto_model(p: GroupPick, cfg: &Config, usages: &[Usage]) -> GroupPick {
     if p.model.is_some() {
@@ -721,6 +742,24 @@ mod tests {
         assert_eq!(may("lapsed", Some("auto"), "Atlas"), Ok(()));
         assert_eq!(may("lapsed", None, "Kestrel"), Ok(()));
         assert_eq!(may("lapsed", Some("renamed"), "Kestrel"), Ok(()));
+    }
+
+    /// Right after a relaunch the board has no sign-ins yet, and a boundary's group had nobody in every
+    /// window for up to a minute (seen live, 2027-01-01).
+    #[test]
+    fn start_options_ask_for_a_boundarys_sign_ins_the_board_hasnt_read() {
+        let mut cfg = Config { accounts: vec![account("team", "claude"), account("second", "claude"), AccountCfg { disabled: true, ..account("off", "claude") }, account("solo", "claude"), account("club", "claude")], ..Config::default() };
+        cfg.boundaries = vec![
+            BoundaryCfg { name: "sealed".into(), accounts: vec!["team".into(), "second".into(), "off".into()], ..BoundaryCfg::default() },
+            BoundaryCfg { name: "apart".into(), accounts: vec!["club".into()], require_commercial: false, ..BoundaryCfg::default() },
+        ];
+        let asked = |read: &[&str]| {
+            let sign_ins = read.iter().map(|a| crate::signin::SignIn { account: a.to_string(), ..Default::default() }).collect();
+            unread_members(&cfg, &Board { sign_ins, ..Board::default() }).iter().map(|a| a.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(asked(&[]), ["team", "second"]);
+        assert_eq!(asked(&["team"]), ["second"], "one that's been read isn't asked again, whatever it said");
+        assert_eq!(asked(&["team", "second"]), Vec::<String>::new());
     }
 
     #[test]
