@@ -219,7 +219,7 @@ pub(super) fn start_cmd(c: &mut Client, a: &StartArgs, json: bool) -> Result<()>
         _ => a.account.clone(),
     };
     let picked = start::pick(&cfg, board, &account, project.as_deref(), place, a.model.as_deref(), a.effort.as_deref(), a.helper, now_ms(), &crate::util::home())?;
-    let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report, incognito: a.incognito };
+    let spec = StartSpec { lane_id, account: picked.account, place: picked.place, prompt, model: picked.model, effort: picked.effort, worktree: a.new_worktree, todos: todo_ids, from, helper: a.helper, report: a.report, incognito: a.incognito , picked_by: None};
     if a.dry_run {
         let spec = crate::incognito::told(c.raw_board()?, &spec)?.into_owned();
         let account = cfg.accounts.iter().find(|x| x.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;

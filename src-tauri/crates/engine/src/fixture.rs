@@ -918,7 +918,10 @@ pub fn start_options(board: &Board) -> StartOptions {
     // The lists a device from before each account had its own reads: the first Claude Code
     // account's (`start::options`).
     let claude = accounts.iter().find(|a| a.name == "claude");
-    StartOptions { claude_models: claude.map(|a| a.models.clone()).unwrap_or_default(), claude_efforts: claude.map(|a| a.efforts.clone()).unwrap_or_default(), accounts, ..Default::default() }
+    let mut options = StartOptions { claude_models: claude.map(|a| a.models.clone()).unwrap_or_default(), claude_efforts: claude.map(|a| a.efforts.clone()).unwrap_or_default(), accounts, ..Default::default() };
+    crate::start::note_picks(&mut options, &cfg, board, board.generated_at);
+    options.reviewers = crate::autoreview::reviewers_now(&cfg, board, &options.accounts, board.generated_at);
+    options
 }
 
 /// The settings as Settings gets them (`settings::view`), on a Mac with these terminals, editors

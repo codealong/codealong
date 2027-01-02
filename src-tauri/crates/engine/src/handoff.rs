@@ -574,6 +574,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         helper: false,
         report: false,
         incognito: false,
+        picked_by: None,
     };
 
     // A bot's session handed over goes on as the bot's, with its tools; a copy kept beside it isn't.

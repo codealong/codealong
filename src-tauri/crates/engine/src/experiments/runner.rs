@@ -594,6 +594,7 @@ impl<'a> ParentLink<'a> {
             helper,
             report: false,
             incognito: false,
+            picked_by: None,
         }
     }
 }
