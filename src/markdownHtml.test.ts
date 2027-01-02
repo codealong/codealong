@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BREAK, cellOf, isBreakLine, withBreaks } from './markdownHtml';
+import { BREAK, cellOf, isBreakLine, withBreaks, withoutTags } from './markdownHtml';
 
 const para = (text: string) => ({ kind: 'para', text });
 const list = (...items: unknown[][]) => ({ kind: 'list', ordered: false, items });
@@ -9,6 +9,15 @@ describe('a <br>', () => {
     expect(withBreaks('a<br>b<br/>c<BR />d')).toBe(['a', 'b', 'c', 'd'].join(BREAK));
     expect(withBreaks('<br>a<br><br>')).toBe('a');
     expect(withBreaks('the `<br>` tag')).toBe('the `<br>` tag');
+  });
+
+  it('stays as written in what’s whole: longer code spans, an escape, a follow-up’s prompt', () => {
+    for (const text of ['``a ` <br> b``', 'Use \\<br> here', ':codex-followup[Fix]{prompt="Replace <br> with a newline"}']) {
+      expect(withBreaks(text)).toBe(text);
+      expect(cellOf(text.replace('<br>', '<li>'))).toBe(text.replace('<br>', '<li>'));
+      expect(withoutTags(text)).toBe(text);
+    }
+    expect(withBreaks('a ` b<br>c')).toBe(`a \` b${BREAK}c`);
   });
 
   it('is a gap when it’s all a line has', () => {
@@ -27,6 +36,8 @@ describe('a cell', () => {
 
   it('draws a list as it’s being written', () => {
     for (const end of ['', '<', '</', '</l', '</li>', '</li><', '</li></ul']) expect(cellOf(`<ul><li>a${end}`)).toEqual([list([para('a')])]);
+    // Only what could be one of its tags is left for when it's whole.
+    expect(cellOf('<ul><li>x<y')).toEqual([list([para('x<y')])]);
   });
 
   it('keeps as written what doesn’t read as a list, so no words go missing', () => {
