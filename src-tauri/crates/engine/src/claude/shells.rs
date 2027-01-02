@@ -190,10 +190,11 @@ impl crate::harness::Processes for ClaudeCode {
 
     /// claude-agent-acp starts one for each session it holds, as `claude --output-format
     /// stream-json … --session-id=<id>`, or `--resume=<id>` for one it picks up (2.1.352). The
-    /// program's path may have a space in it, so what comes before the options is read whole.
+    /// program's path may have a space in it, which Windows quotes, so what comes before the options
+    /// is read whole.
     fn session_named(&self, command: &str) -> Option<String> {
-        let (program, _) = command.split_once(" --")?;
-        if crate::util::program_name(program) != "claude" {
+        let (program, _) = command.split_once(" -")?;
+        if crate::util::program_name(program.trim_matches('"')) != "claude" {
             return None;
         }
         let mut words = command[program.len()..].split_whitespace().take_while(|w| *w != "--");
@@ -238,14 +239,16 @@ mod tests {
 
     #[test]
     fn a_hosted_sessions_process_names_it() {
-        let named = |command: &str| crate::harness::session_named(command).map(|(h, id)| (h, id));
+        let named = crate::harness::session_named;
         let is = |id: &str| Some((crate::model::Harness::Claude, id.to_string()));
         assert_eq!(named("/Users/me/Library/Application Support/Codealong/acp/claude --output-format stream-json --session-id=670886e2-c0a8 --model opus"), is("670886e2-c0a8"));
         assert_eq!(named("claude --verbose --resume 5d5b3d6a-bfab -- --session-id=other"), is("5d5b3d6a-bfab"));
         // A copy's command line names the session it was copied from, and a search only mentions one.
+        assert_eq!(named("claude -p --resume 5d5b3d6a-bfab"), is("5d5b3d6a-bfab"));
         assert_eq!(named("claude -p --resume 5d5b3d6a-bfab --fork-session"), None);
         assert_eq!(named("grep -E --color claude --session-id=670886e2-c0a8"), None);
         assert_eq!(named("claude"), None);
+        assert_eq!(named(r#""C:\Users\Jane Doe\acp\claude.exe" --output-format stream-json --session-id=670886e2-c0a8"#), is("670886e2-c0a8"));
     }
 
     #[test]

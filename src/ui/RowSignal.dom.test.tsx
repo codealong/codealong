@@ -206,6 +206,17 @@ describe('AgentRow signal cleanup', () => {
         />
         <AgentRow
           lane={lane}
+          session={working}
+          domId="row-work-by-cpu"
+          now={fx.NOW}
+          age="cpu"
+          slim
+          selected={false}
+          onSelect={() => {}}
+          onOpen={() => {}}
+        />
+        <AgentRow
+          lane={lane}
           session={orch}
           domId="row-orch"
           now={fx.NOW}
@@ -244,6 +255,10 @@ describe('AgentRow signal cleanup', () => {
       // Working duration moves to the age column and is stripped from detail.
       expect(r1.querySelector('.ca-seg-age')?.textContent).toBe('16h');
       expect(r1.querySelector('.ca-agentline-detail')?.textContent).toBe('running git status');
+      // Sorted by CPU that column has its figure, so the detail keeps how long it's worked.
+      const byCpu = view.el.querySelector('#row-work-by-cpu')!;
+      expect(byCpu.querySelector('.ca-seg-age')?.textContent).toBe('');
+      expect(byCpu.querySelector('.ca-agentline-detail')?.textContent).toMatch(/16h.* · running git status$/);
       // Where it is, as its project's picture or a folder: its panel names the worktree.
       expect(r1.querySelector('.ca-rowend-place :is(img, .ca-icon)')).not.toBeNull();
       expect(r1.querySelector('.ca-rowend-place')?.textContent).toBe('');
