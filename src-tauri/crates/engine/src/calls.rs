@@ -1540,12 +1540,14 @@ calls! {
 
     /// Asks about a PR (`key`) in a conversation of its own on `account` (side.rs `ask_pr`).
     fn pr_side_ask(c, key: String, account: String, model: Option<String>, effort: Option<String>, text: String, from: Option<String>) -> Result<side::Side, String> {
+        windows_own(c, api::SIDE_ASK, &Value::Null)?;
         let on = side::RunsOn { model: model.as_deref(), effort: effort.as_deref() };
         side::ask_pr(&c.engine.board(), &*config::current().map_err(words)?, &key, &account, on, &text, from.as_deref()).map_err(words)
     }
 
     /// Closes a PR's conversation; what was said is kept to read.
     fn pr_side_close(c, key: String) -> Result<(), String> {
+        windows_own(c, api::SIDE_CLOSE, &Value::Null)?;
         side::close(&key);
         Ok(())
     }

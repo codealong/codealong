@@ -178,6 +178,9 @@ mod tests {
             ("side_steer", json!({ "key": GONE, "id": "q1" }), any(api::SIDE_STEER), true),
             ("side_forget", json!({ "key": GONE, "id": "s1" }), any(api::SIDE_FORGET), true),
             ("side_close", json!({ "key": GONE }), any(api::SIDE_CLOSE), true),
+            // A PR's conversation is asked and closed as a session's is. With nothing to ask, none starts.
+            ("pr_side_ask", json!({ "key": "acme/app#1", "account": "claude", "text": "" }), any(api::SIDE_ASK), true),
+            ("pr_side_close", json!({ "key": "acme/app#1" }), any(api::SIDE_CLOSE), true),
             ("terminal_open", json!({ "key": GONE, "folder": "/" }), any(api::TERMINAL_OPEN), true),
             ("terminal_watch", json!({ "id": "t-gone", "on": true }), any(api::TERMINAL_WATCH), true),
             ("terminal_input", json!({ "id": "t-gone", "inputs": [] }), any(api::TERMINAL_INPUT), true),
@@ -210,6 +213,9 @@ mod tests {
             ("bot_op", json!({ "op": { "op": "send", "id": "b-gone", "text": "hi" } }), any(api::BOT_SEND), true),
             ("bot_op", json!({ "op": { "op": "send", "id": "@a1b2c3d4e5:b-gone", "text": "hi" } }), any(api::BOT_SEND), true),
             ("bot_op", json!({ "op": { "op": "make", "bot": { "name": "Triage" }, "wakes": [], "first": "hi" } }), any(api::BOT_SEND), false),
+            ("bot_op", json!({ "op": { "op": "make", "bot": { "name": "Triage" }, "wakes": [{ "name": "Triage", "rule": "fri 16:00", "prompt": "hi" }], "first": " " } }), any(api::BOT_SEND), false),
+            ("bot_op", json!({ "op": { "op": "hand-over", "hand": { "do": "give", "to": "b-gone", "brief": "hi" } } }), any(api::BOT_SEND), true),
+            ("bot_op", json!({ "op": { "op": "hand-over", "hand": { "do": "withdraw", "id": "ho-gone", "reason": "" } } }), any(api::BOT_SEND), true),
             ("bot_op", json!({ "op": { "op": "answer", "id": "b-gone", "ask_id": "a1" } }), any(api::BOT_ANSWER), true),
             ("bot_op", json!({ "op": { "op": "dismiss-ask", "id": "b-gone", "ask_id": "a1" } }), any(api::BOT_DISMISS), true),
             ("bot_op", json!({ "op": { "op": "pause", "id": "b-gone", "paused": true } }), any(api::BOT_PAUSE), true),
@@ -294,9 +300,9 @@ mod tests {
                 "{name} asks for {asks:?}, which the `codealong` command is refused: have it asked through `ask_as_window` (calls/who.rs), and add it to `the_windows_own`."
             );
         }
-        // Codealong's own terminals here are reached without a request.
-        for name in NAMES.iter().filter(|n| n.starts_with("terminal_")) {
-            assert!(checked.contains(name), "{name} is a window's own, as the rest about a terminal are: add it to `the_windows_own`.");
+        // Codealong's own terminals here, and a PR's side conversation, are reached without a request.
+        for name in NAMES.iter().filter(|n| n.starts_with("terminal_") || n.starts_with("pr_side_")) {
+            assert!(checked.contains(name), "{name} is a window's own, as the rest named like it are: add it to `the_windows_own`.");
         }
         for name in excused.keys() {
             assert!(asks.contains_key(name), "{name} asks for nothing the command is refused any more: take it out of NOT_THE_WINDOWS_ALONE.");
