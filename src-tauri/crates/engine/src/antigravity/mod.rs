@@ -3636,13 +3636,17 @@ mod tests {
         let (_, r) = recipe.dialect.hear(&perm_req);
         assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
 
-        // And so for one its agent doesn't hold, which it'd pick up in that mode.
-        crate::acp::with_unloaded_hosted_for_test("antigravity", &s.key, || {
-            let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
+        // And so for one its agent doesn't hold, which it'd pick up in that mode. Never for a bot's
+        // that asks first, whose session is in that mode to ask, held or not.
+        let bot = crate::model::SessionBot { id: "b-1".into(), n: 1, current: true, asks_first: true, ..Default::default() };
+        let asking = Session { bot: Some(bot), ..s.clone() };
+        let answers = |s: &Session| {
+            let mut recipe = Antigravity.side(&ctx, s, &dir).unwrap();
             assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
-            let (_, r) = recipe.dialect.hear(&perm_req);
-            assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
-        });
+            recipe.dialect.hear(&perm_req).1[0]["result"]["outcome"]["optionId"].as_str().unwrap_or_default().to_string()
+        };
+        assert_eq!(answers(&asking), "deny");
+        crate::acp::with_unloaded_hosted_for_test("antigravity", &s.key, || assert_eq!([answers(&s), answers(&asking)], ["allow", "deny"]));
 
         // Changing `toolPermission` to `request-review` while the copy is open immediately causes
         // the next permission request on the SAME recipe to deny via `reject_once`.

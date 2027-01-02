@@ -1617,7 +1617,8 @@ A session that isn't running, and that a message resumes (*Sessions that aren't 
 menu too, on this machine or another of yours: the modes it can go on in where the chip beside it
 says, the one it will go on in checked. That one isn't always the one it last ran in: Claude Code
 goes on in your account's default mode in a terminal or the background, unless the session was in
-Plan, and in the mode of its last prompt in Codealong; Codex in a terminal goes on with the
+Plan, or the account's own command names a mode (`--permission-mode`), which wins over both, and in
+the mode of its last prompt in Codealong; Codex in a terminal goes on with the
 permissions it last had, and in Codealong in Auto review; Antigravity in its settings' agent mode. A pick
 changes nothing until you send: the message goes with it, and the session goes on in that mode.
 An app picks its own, as do OpenCode and Cursor, and an account whose own command sets its

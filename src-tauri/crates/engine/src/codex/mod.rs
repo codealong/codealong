@@ -1112,7 +1112,7 @@ fn tuned(ask: &crate::harness::StartAsk) -> String {
 /// Whether an account's command sets a session's permissions itself, which a mode asked for would
 /// come after twice over, or lose to.
 fn sets_permissions(command: &str) -> bool {
-    let flags = ["--yolo", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--sandbox", "--ask-for-approval"];
+    let flags = ["--yolo", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--full-auto", "--sandbox", "--ask-for-approval"];
     command.split_whitespace().skip(1).any(|w| flags.contains(&w.split('=').next().unwrap_or(w)) || w.starts_with("-s") || w.starts_with("-a")) || terminals::own_features(command)
 }
 
@@ -1603,7 +1603,7 @@ mod tests {
         assert_eq!(in_mode("nonesuch"), "codex -c check_for_update_on_startup=false resume -- 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
         // Not under a command that sets them itself.
         assert!(["codex", "codex -m gpt-6-sol"].iter().all(|c| !sets_permissions(c)));
-        assert!(["codex --yolo", "codex -s read-only", "codex -a=never", "codex --sandbox=read-only", "codex -p strict"].iter().all(|c| sets_permissions(c)));
+        assert!(["codex --yolo", "codex --full-auto", "codex -s read-only", "codex -a=never", "codex --sandbox=read-only", "codex -p strict"].iter().all(|c| sets_permissions(c)));
         // Nothing that could leave the quotes is typed.
         let odd = crate::harness::StartAsk { model: Some("x'; rm -rf ~; '"), effort: Some("high\"; x"), ..ask };
         assert_eq!(Codex.start_in_terminal(&a, &odd).input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");

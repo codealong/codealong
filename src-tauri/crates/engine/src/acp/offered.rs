@@ -138,9 +138,9 @@ pub(super) fn overlay(offered: &Offered, s: &mut Session, asks_first: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::lost::tests::asked;
+    use super::super::lost::tests::{asked, ends};
     use super::super::tests::{cleanup_session, stand_in_sh, test_account};
-    use super::super::{connect_as, init, key_of, overlay_at_defer_wake, switch_mode, Hosted, OverlayWakes};
+    use super::super::{adopt_in, connect_as, init, key_of, overlay_at_defer_wake, switch_mode, Hosted, OverlayWakes};
     use super::*;
     use crate::model::{ModeKind, SessionMode};
     use crate::util::now_ms;
@@ -156,7 +156,10 @@ mod tests {
     }
 
     fn claude(now: &str) -> Value {
-        json!([{ "id": "mode", "category": "mode", "currentValue": now, "options": [{ "value": "default" }, { "value": "plan" }, { "value": "bypassPermissions" }] }])
+        json!([
+            { "id": "model", "category": "model", "currentValue": "opus", "options": [{ "value": "opus" }] },
+            { "id": "mode", "category": "mode", "currentValue": now, "options": [{ "value": "default" }, { "value": "plan" }, { "value": "bypassPermissions" }] },
+        ])
     }
 
     /// An agent of `harness` that picks sessions up with `resumed` and, asked to switch one, says
@@ -214,8 +217,7 @@ mod tests {
         assert_eq!(asked(&dir)[..2], ["resume", "set_config_option"]);
         state().sessions.get_mut(&key).unwrap().loaded = false;
         assert_eq!(in_mode(&shown(codex_id, account, &key, None, false, false)), Some("agent-full-access"));
-        state().sessions.get_mut(&key).unwrap().options = Value::Null;
-        assert_eq!(in_mode(&shown(codex_id, account, &key, None, false, false)), Some("agent-full-access"), "the server restarted since");
+        assert!(shown(codex_id, account, &key, None, true, false).modes.is_empty(), "nor does an archived one its agent held before");
 
         // One a terminal runs by now isn't its agent's to switch.
         let mut live = Session { harness: codex_id, account: account.into(), live: true, ..crate::fixtures::session(&key) };
@@ -234,7 +236,32 @@ mod tests {
         let ran_in = |id: &str| slot::above().mode(Harness::Claude, id);
         assert_eq!(in_mode(&shown(Harness::Claude, account, &key, ran_in("bypassPermissions"), false, false)), Some("bypassPermissions"));
         assert_eq!(shown(Harness::Claude, account, &key, None, false, false).mode, None, "its record doesn't say, and another session's mode isn't its own");
+        // Let go of in Plan, then prompted in Bypass in a terminal: what its agent had it in is past.
+        state().sessions.get_mut(&key).unwrap().options = claude("plan");
+        assert_eq!(in_mode(&shown(Harness::Claude, account, &key, ran_in("bypassPermissions"), false, false)), Some("bypassPermissions"));
         cleanup_session(account, &key, &dir);
+    }
+
+    /// A session taken on in a mode picked for it is put in that one before it's prompted. Where its
+    /// agent picks another in its place, that's the one kept and said, and one its agent doesn't
+    /// offer it has nothing sent.
+    #[test]
+    fn a_session_taken_on_in_a_mode_is_in_the_one_its_agent_says() {
+        let take_on = |account: &str, switched: &Value, mode: &str| {
+            let (dir, _ag) = agent(Harness::Claude, account, &claude("default"), switched);
+            let key = key_of(Harness::Claude, account, "s1");
+            let went = adopt_in(&test_account(account, "claude"), "s1", &dir, "go on", None, None, Some(mode), None).map(|(_, now)| now).map_err(|e| e.to_string());
+            ends(&key);
+            let noted = state().modes.get(&key).map(|p| p.mode.clone());
+            let said = asked(&dir);
+            cleanup_session(account, &key, &dir);
+            (went, noted, said)
+        };
+        let some = |m: &str| Some(m.to_string());
+        assert_eq!(take_on("test-adopt-mode", &claude("plan"), "plan"), (Ok(some("plan")), some("plan"), ["resume", "set_config_option", "prompt go on"].map(String::from).to_vec()));
+        assert_eq!(take_on("test-adopt-mode-other", &claude("default"), "plan"), (Ok(some("default")), some("default"), ["resume", "set_config_option", "prompt go on"].map(String::from).to_vec()));
+        let (went, noted, said) = take_on("test-adopt-mode-not", &claude("default"), "auto");
+        assert_eq!((went.unwrap_err().as_str(), noted, said), ("test-adopt-mode-not's agent doesn't offer auto.", None, vec!["resume".to_string()]));
     }
 
     /// Before an account's agent has opened one, its sessions go by what its adapter is known to

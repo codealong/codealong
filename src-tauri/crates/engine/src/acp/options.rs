@@ -1813,7 +1813,9 @@ pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session, home: Op
             s.effort = Some(e);
         }
     }
-    s.modes = modes_offered(&h.options, s.harness, home);
+    // Only while its agent holds it: what it listed then is kept after, and the session may have run
+    // in another mode since, or be picked up in one (`offered.rs`, `modes.rs`).
+    s.modes = if h.loaded { modes_offered(&h.options, s.harness, home) } else { Vec::new() };
     if let Some(m) = current_option(&h.options, "mode").and_then(|m| s.modes.iter().find(|o| o.id == m)) {
         s.mode = Some(m.clone());
     }
@@ -1831,8 +1833,7 @@ pub(super) fn current_option(options: &Value, category: &str) -> Option<String> 
 pub fn mode_state(key: &str) -> Option<(bool, Option<String>)> {
     let st = state();
     let h = st.sessions.get(key)?;
-    let noted = st.modes.get(key).filter(|_| !h.loaded).map(|p| p.mode.clone());
-    Some((h.loaded, noted.or_else(|| current_option(&h.options, "mode"))))
+    Some((h.loaded, if h.loaded { current_option(&h.options, "mode") } else { st.modes.get(key).map(|p| p.mode.clone()) }))
 }
 
 #[cfg(test)]
