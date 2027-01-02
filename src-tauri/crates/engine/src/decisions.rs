@@ -328,9 +328,17 @@ fn projects_now<'a>(cfg: &'a Config, lanes: &'a [Lane], lane: &'a Lane, s: &'a S
     worked_in(lanes, lane, s)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many sessions this thread has looked through every worktree for (`worked_in`).
+    pub(crate) static LOOKED_FOR: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The projects of the worktrees a session works in (`projects_of`): its own, those it visits,
 /// and its `cwd`'s.
 fn worked_in<'a>(lanes: &'a [Lane], lane: &'a Lane, s: &'a Session) -> Vec<Option<&'a str>> {
+    #[cfg(test)]
+    LOOKED_FOR.with(|n| n.set(n.get() + 1));
     let mut out = vec![Some(lane.project.as_str())];
     let mut add = |p: &'a str| {
         if !out.contains(&Some(p)) {

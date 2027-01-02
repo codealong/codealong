@@ -118,7 +118,17 @@ impl Engine {
             .todos
             .todos
             .iter()
+            // What there is to ask comes first, and which model may read it only for what's new:
+            // that is looked for in every worktree for each session, and this runs on every board.
             .filter_map(|t| {
+                // One question per todo at a time; a newer state is asked about once it's answered.
+                if self.jev_done_asking.contains_key(&t.id) {
+                    return None;
+                }
+                let input = todojev::done_input(board, t)?;
+                if self.jev_todos.done.get(&t.id).is_some_and(|a| a.sig == input.sig) {
+                    return None;
+                }
                 let decider = crate::decisions::for_todo(cfg, &board.lanes, t)?;
                 let kept = t.sessions.iter().any(|k| {
                     let mut rows = crate::decisions::rows(&board.lanes, k).peekable();
@@ -128,14 +138,8 @@ impl Engine {
                         None => crate::boundary::account_of_key(k).is_some_and(|a| !decider.carries(crate::decisions::for_session(cfg, a, Some(t.project.as_str()).filter(|p| !p.is_empty())).as_ref())),
                     }
                 });
-                if kept {
-                    return None;
-                }
-                let input = todojev::done_input(board, t)?;
-                Some((t.id.clone(), decider, input))
+                (!kept).then(|| (t.id.clone(), decider, input))
             })
-            // One question per todo at a time; a newer state is asked about once it's answered.
-            .filter(|(id, _, i)| self.jev_todos.done.get(id).is_none_or(|a| a.sig != i.sig) && !self.jev_done_asking.contains_key(id))
             .collect();
         for (key, decider, body, ids) in asks {
             self.jev_todos.asked.insert(key.clone());
@@ -175,12 +179,14 @@ impl Engine {
         let mut waits = false;
         for (lane, s) in board.lanes.iter().flat_map(|l| l.sessions.iter().map(move |s| (l, s))).filter(|(_, s)| s.visitor.is_none()) {
             self.insights.seen(&s.key, now);
-            // Its project or boundary group can keep a session from every decision model, and
-            // says which one may read it (decisions.rs).
-            let Some(decider) = crate::decisions::of_session(&self.cfg, &board.lanes, lane, s) else { continue };
             let Some((kind, signature)) = crate::insights::ask(s, now) else { continue };
             let id = format!("insight:{signature}|{}", s.key);
             if asks.len() < PER_BOARD && self.insights.wants(&s.key, &signature, now) && !self.jev_pending.contains(&id) {
+                // Its project or boundary group can keep a session from every decision model, and
+                // says which one may read it (decisions.rs). Last, as it's looked for in every
+                // worktree: asked first, of some 1,000 archived sessions in 255 worktrees on every
+                // board, it was a fifth of what the engine's thread did (2027-01-01).
+                let Some(decider) = crate::decisions::of_session(&self.cfg, &board.lanes, lane, s) else { continue };
                 let body = crate::insights::request_with_pr(s, lane.pr.as_ref(), kind, decider.model(), None);
                 // An approval is judged by the whole call, which its harness may take a slow read
                 // to show (OpenCode's over HTTP): read on the worker's thread, never on this one.
@@ -259,5 +265,34 @@ mod tests {
         let words = Engine::waiting_call(&crate::fixtures::session(key), None).unwrap();
         assert!(words.starts_with("Run in your terminal") && words.ends_with("echo tidying up\nrm -rf ~/projects"), "{words}");
         crate::terminal::deny(key, "run-engine-risk", None);
+    }
+
+    /// Which model may read a session is looked for in every worktree, so a board with nothing new
+    /// to ask looks for none: not for the archived sessions, most there are, nor a turn read
+    /// already, nor what a finished todo is linked to.
+    #[test]
+    fn a_board_with_nothing_new_to_ask_looks_for_no_sessions_model() {
+        use super::*;
+        let now = now_ms();
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let (jobs, asked) = channel();
+        engine.jev_jobs = jobs;
+        (engine.cfg.decisions.sessions, engine.cfg.decisions.todos) = (true, true);
+        engine.jev_todos_loaded = true;
+        let ended = |key: &str, archived: bool| Session { archived, status: Status::Unread, reply_tail: Some("Shall I go on?".into()), last_activity: now, ..crate::fixtures::session(key) };
+        let mut sessions: Vec<Session> = (0..40).map(|i| ended(&format!("claude:claude:old-{i}"), true)).collect();
+        engine.todos.todos = vec![todos::Todo { id: "t-done".into(), status: todos::TodoStatus::Done, sessions: sessions.iter().map(|s| s.key.clone()).collect(), ..Default::default() }];
+        sessions.push(ended("claude:claude:new", false));
+        let board = Board { generated_at: now, lanes: vec![crate::fixtures::lane("/work", sessions)], ..Board::default() };
+        let mut looked_for = || {
+            crate::decisions::LOOKED_FOR.set(0);
+            engine.jev_look(&board);
+            crate::decisions::LOOKED_FOR.get()
+        };
+        assert_eq!(looked_for(), 1, "the turn that just ended, once");
+        assert!(asked.try_recv().is_ok_and(|job| job.id.ends_with("|claude:claude:new")));
+        assert_eq!(looked_for(), 0, "asked already");
+        assert!(asked.try_recv().is_err());
     }
 }

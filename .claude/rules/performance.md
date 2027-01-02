@@ -180,6 +180,17 @@ paths:
   another account as a copy of its side conversation starts waits for that start on the engine's
   thread (`side::follow`, which changes what the lock holds). KERN_PROCARGS2 is asked too and
   doesn't wait for an exec.
+- What the log calls `compose` is all `publish` does before it hashes the board, so it includes
+  what's asked of the decision models (`jev_look`). At 255 worktrees and 1,097 sessions, 988 of
+  them archived, that was a quarter of the engine thread's time and the schedules a sixth, of 155 ms
+  a board (2027-01-01): which model may read a session is looked for in every worktree
+  (`decisions::worked_in`, `Path::starts_with`, 45 ms of CPU for them all), and was before asking
+  whether there was anything to ask; and a rule's next time asked the clock for every time of its day
+  (`schedules/rule.rs` `on_day`), a `mktime` of 3.4 µs each and 288 of them for `every 5m`. What
+  runs on every board goes by what's new first. The release build is stripped, but the parts'
+  names (`perf::doing`) are strings in it: `sample` the server, and the last one loaded before a
+  hot return address (`objdump -d`, its `adrp`/`add` pairs) says which part it's in. `sample`
+  counts waiting for a CPU as work, so at a high load go by how `ps -M`'s times grow.
 - What you send and what comes of it are in the log by window (from 2026-12-25): `ui[<window>]
   sent: went in … ms, taken by … ms, read back by … ms` says how long after you sent it a message
   was in the session, on the board and in its conversation's record as read there (ahead.ts
