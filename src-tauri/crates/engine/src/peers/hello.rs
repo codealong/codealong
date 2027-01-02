@@ -70,7 +70,7 @@ impl Inner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::net::TcpListener;
 
     use data_encoding::HEXLOWER;
@@ -80,7 +80,7 @@ mod tests {
 
     /// A loopback connection: the end that dialed, and the one that answered. Everything here has
     /// one address, as two programs on one Mac do on its tailnet, and ports of its own.
-    fn pair() -> (TcpStream, TcpStream) {
+    pub(in crate::peers) fn pair() -> (TcpStream, TcpStream) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let dialer = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (accepted, _) = l.accept().unwrap();
@@ -88,7 +88,7 @@ mod tests {
     }
 
     /// Hands a device one end of a connection, as the tailnet does: no key is expected on it.
-    fn give(d: &Device, end: TcpStream, dialed: bool) {
+    pub(in crate::peers) fn give(d: &Device, end: TcpStream, dialed: bool) {
         d.peers.attach(Wire::tcp(end).unwrap(), Via::Test, dialed, None, Some("sam@example.com".into()), None);
     }
 
@@ -118,9 +118,14 @@ mod tests {
     /// A Mac on such a build saying hello over a connection with `expect` at the other end: whether
     /// each proved its key to the other as that build has it, with the connection, kept open.
     fn older_meets(secret: &SecretKey, stream: TcpStream, expect: &str) -> std::result::Result<BufReader<TcpStream>, String> {
+        meets_by_hand(secret, stream, expect, &[peerproto::LINK_DIGITS])
+    }
+
+    /// The same, from a Mac that knows all this build does but `without`.
+    pub(in crate::peers) fn meets_by_hand(secret: &SecretKey, stream: TcpStream, expect: &str, without: &[&str]) -> std::result::Result<BufReader<TcpStream>, String> {
         let (mut w, mut r) = (stream.try_clone().unwrap(), BufReader::new(stream));
         let nonce = peerproto::nonce();
-        let hello = Msg::Hello { v: VERSION, key: peerproto::key_hex(&secret.public()), name: "Attic".into(), app: "0.69.0".into(), nonce: nonce.clone(), kind: Some(peerproto::MAC.into()), knows: peerproto::KNOWS.map(String::from).to_vec() };
+        let hello = Msg::Hello { v: VERSION, key: peerproto::key_hex(&secret.public()), name: "Attic".into(), app: "0.69.0".into(), nonce: nonce.clone(), kind: Some(peerproto::MAC.into()), knows: peerproto::KNOWS.iter().filter(|k| !without.contains(k)).map(|k| k.to_string()).collect() };
         w.write_all(hello.line().as_bytes()).unwrap();
         let Ok(Some(Msg::Hello { key, nonce: theirs, .. })) = peerproto::read_msg(&mut r) else { return Err("no hello".into()) };
         assert_eq!(key, expect);

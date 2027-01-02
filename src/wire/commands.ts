@@ -90,7 +90,7 @@ export interface ServerCommands {
   keep_start_place: { args: { accounts: Array<string>; place: Place }; result: void };
   label_sessions: { args: { keys: Array<string>; add: Array<string>; remove: Array<string> }; result: number | null };
   let_reset_expire: { args: { name: string; credit: string; on: boolean }; result: void };
-  link_device: { args: { key: string }; result: string };
+  link_device: { args: { key: string }; result: string | null };
   link_with_code: { args: { code: string }; result: string };
   listen: { args: { key: string; on: boolean; ask?: ListenAsk | null }; result: Listening };
   listen_now: { args: { meeting?: string | null; lane?: string | null; ask?: ListenAsk | null }; result: Listening };

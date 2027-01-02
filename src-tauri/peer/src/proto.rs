@@ -18,8 +18,8 @@ use data_encoding::HEXLOWER;
 use iroh::{PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
+use crate::digits::LinkStep;
 use crate::feed::FeedMsg;
 use crate::wire::Ends;
 
@@ -79,7 +79,12 @@ pub enum Msg {
     LinkAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret: Option<String>,
+        /// Without a secret, the first step of settling the six digits both devices show (digits.rs).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
+    /// The steps after that, between two devices that say `LINK_DIGITS`.
+    LinkStep { step: LinkStep },
     LinkAnswer { accepted: bool },
     /// The sender took the receiver off its list; the receiver does the same.
     Unlinked,
@@ -324,6 +329,11 @@ pub const HEARS: &str = "phone-hears-1";
 /// A Mac's word that it tells your phone itself what asks you something there, once the phone says
 /// where (`api::NOTIFY_ME`): one from before has no such request.
 pub const PHONE_NOTICES: &str = "phone-notices-1";
+/// A Mac's word that it settles the six digits of an ask to link as digits.rs has it. A Mac asks that way
+/// only one that says it, and an ask from before, without `LinkAsk`'s `commit`, is answered no: an
+/// older Mac is linked once it's updated, or with a link code (asked 2027-01-01). A phone links
+/// with a link code alone, and doesn't say it.
+pub const LINK_DIGITS: &str = "link-digits-1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PersonalTodos {
@@ -331,7 +341,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 59] = [RESUME_MODE, PHONE_NOTICES, PHONE_ASKS, PHONE_MERGES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, LET_OUT, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 60] = [LINK_DIGITS, RESUME_MODE, PHONE_NOTICES, PHONE_ASKS, PHONE_MERGES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, LET_OUT, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
@@ -499,19 +509,6 @@ fn decode_nonce(s: &str) -> Result<Vec<u8>> {
     Ok(n)
 }
 
-/// The six digits both devices show while linking, the same on each for the same pair of keys, so
-/// you can see the device asking is the one in front of you.
-pub fn link_code(a: &PublicKey, b: &PublicKey) -> String {
-    let (lo, hi) = if a.as_bytes() <= b.as_bytes() { (a, b) } else { (b, a) };
-    let mut h = Sha256::new();
-    h.update(b"codealong-link-code-v1");
-    h.update(lo.as_bytes());
-    h.update(hi.as_bytes());
-    let d = h.finalize();
-    let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
-    format!("{:03} {:03}", n / 1000, n % 1000)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,7 +524,10 @@ mod tests {
             Msg::Terminal(crate::terminal::Frame { id: "t-1".into(), seq: 3, cols: 80, rows: 24, full: true, lines: vec![crate::terminal::Line { y: 0, runs: vec![crate::terminal::Run { x: 0, look: 0, cells: vec!["$".into()] }] }], looks: vec![Default::default()], ..Default::default() }),
             Msg::Req { id: 7, method: "search".into(), params: serde_json::json!({"words": ["webhook"]}) },
             Msg::Res { id: 7, ok: false, result: None, error: Some("no".into()) },
-            Msg::LinkAsk { secret: None },
+            Msg::LinkAsk { secret: None, commit: Some("ab".into()) },
+            Msg::LinkStep { step: LinkStep::Commit("cd".into()) },
+            Msg::LinkStep { step: LinkStep::Asking("01".into()) },
+            Msg::LinkStep { step: LinkStep::Asked("02".into()) },
             Msg::Standing { linked: true },
             Msg::Unlinked,
         ];
@@ -537,6 +537,8 @@ mod tests {
             let back: Msg = serde_json::from_str(line.trim()).unwrap();
             assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&m).unwrap());
         }
+        // An ask with a link code is the same line as before the digits had steps.
+        assert_eq!(Msg::LinkAsk { secret: Some("5e".into()), commit: None }.line(), "{\"t\":\"link-ask\",\"secret\":\"5e\"}\n");
         assert!(Msg::LinkAnswer { accepted: true }.line().contains(r#""t":"link-answer""#));
         assert!(Msg::Ping.line().contains(r#"{"t":"ping"}"#));
     }
@@ -599,15 +601,6 @@ mod tests {
         for (nonce, does) in [(&newer, false), (&newer, true), (&older, false), (&older, true)] {
             assert_eq!(proof_ends(None, nonce, does).unwrap(), None, "iroh proved both keys");
         }
-    }
-
-    #[test]
-    fn both_macs_show_the_same_link_code() {
-        let (a, b) = (SecretKey::generate().public(), SecretKey::generate().public());
-        let code = link_code(&a, &b);
-        assert_eq!(code, link_code(&b, &a));
-        assert_eq!(code.len(), 7);
-        assert!(code.chars().enumerate().all(|(i, c)| if i == 3 { c == ' ' } else { c.is_ascii_digit() }), "{code}");
     }
 
     #[test]

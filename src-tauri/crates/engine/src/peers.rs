@@ -45,6 +45,7 @@ use crate::util::now_ms;
 
 mod answer;
 mod dashboards;
+mod digits;
 mod hello;
 mod kept;
 mod links;
@@ -284,6 +285,10 @@ struct Conn {
     knows: Vec<String>,
     /// Kept with its link, or once it's linked (`Linked::names_ends`).
     names_ends: bool,
+    /// An ask to link whose digits the two are settling, the one made here and the one made
+    /// there (digits.rs).
+    asked_here: Option<codealong_peer::digits::Digits>,
+    asked_there: Option<codealong_peer::digits::Digits>,
     /// The board (`State::boards`) its last feed was cut from, and when a feed last went to it.
     fed_board: u64,
     fed_at: Option<Instant>,
@@ -359,8 +364,11 @@ struct State {
     unproved: HashSet<String>,
     replicas: HashMap<String, Cached>,
     asks: Vec<Ask>,
-    /// Devices this one asked to link, waiting for their answer.
-    asking: HashSet<String>,
+    /// Devices this one asked to link, waiting for their answer, and the digits both show once
+    /// they're settled (digits.rs); an ask with a link code has none.
+    asking: HashMap<String, Option<String>>,
+    /// When asks by digits last showed here (`digits::may_show`).
+    asked: Vec<Instant>,
     /// Link codes made here and not used yet: the secret and when it stops working.
     codes: Vec<(String, i64)>,
     /// Why a device that said yes to this one's ask still isn't linked here: its link couldn't
@@ -1199,15 +1207,15 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
         // A device that knows how gets only what changed since its copy of this one's last feed.
         let resume = (linked && knows.iter().any(|k| k == peerproto::HAVE)).then(|| st.replicas.get(&hex).map(|c| c.replica.have())).flatten().filter(|h| !h.is_empty());
         let trusted = st.linked.iter().find(|l| l.key == hex).is_some_and(Linked::watches);
-        st.conns.insert(hex.clone(), Conn { serial, dialed, via, peer_user, addr, tx: tx.clone(), close: closer.clone(), name: name.clone(), app, kind, watching: HashSet::new(), heard: false, linked_there: false, since: now_ms(), outbox: Outbox::for_device_trusted(&knows, trusted), knows, names_ends, fed_board: 0, fed_at: None });
+        st.conns.insert(hex.clone(), Conn { serial, dialed, via, peer_user, addr, tx: tx.clone(), close: closer.clone(), name: name.clone(), app, kind, watching: HashSet::new(), heard: false, linked_there: false, since: now_ms(), outbox: Outbox::for_device_trusted(&knows, trusted), knows, names_ends, asked_here: None, asked_there: None, fed_board: 0, fed_at: None });
         st.view_dirty = true;
         if let Some(lanes) = resume {
             let _ = tx.send(Msg::Have { lanes });
         }
         let _ = tx.send(Msg::Standing { linked });
         if let Some(secret) = ask_link {
-            st.asking.insert(hex.clone());
-            let _ = tx.send(Msg::LinkAsk { secret });
+            st.asking.insert(hex.clone(), None);
+            let _ = tx.send(Msg::LinkAsk { secret, commit: None });
         }
     }
     inner.wake.notify_all();
@@ -1357,7 +1365,8 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
             return;
         }
         Msg::Standing { linked } => replication::standing(&mut inner.lock(), key, serial, linked),
-        Msg::LinkAsk { secret } => links::asked(inner, key, tx, secret),
+        Msg::LinkStep { step } => inner.link_step(key, serial, step),
+        Msg::LinkAsk { secret, commit } => links::asked(inner, key, tx, secret, commit),
         Msg::LinkAnswer { accepted } => links::answered(inner, key, tx, accepted),
         Msg::Unlinked => links::unlinked(inner, key),
         Msg::Ping => {
@@ -1666,7 +1675,7 @@ mod tests {
                 serial: 1, dialed: false, via: Via::Test, peer_user: None, addr: None,
                 tx: Out::new(tx, Closer::new(Arc::new(|| {}))), close: Closer::new(Arc::new(|| {})),
                 name: "Kestrel".into(), app: "0.40.0".into(), kind: Some(peerproto::MAC.into()), watching: HashSet::new(),
-                heard: true, linked_there: true, names_ends: false, since: 1, outbox: Outbox::for_device_trusted(&older, false), knows: older,
+                heard: true, linked_there: true, names_ends: false, asked_here: None, asked_there: None, since: 1, outbox: Outbox::for_device_trusted(&older, false), knows: older,
                 fed_board: 0, fed_at: None,
             });
         }
@@ -1891,7 +1900,7 @@ mod tests {
 
     pub(super) fn link(a: &Device, b: &Device) {
         until("b to be found", || a.peers.view().found.iter().any(|f| f.key == key_of(b)));
-        let code = a.peers.link(&key_of(b)).unwrap();
+        let code = a.peers.link(&key_of(b)).unwrap().expect("the digits both show");
         until("b to be asked", || b.peers.view().asks.iter().any(|x| x.key == key_of(a)));
         assert_eq!(b.peers.view().asks[0].code, code, "both devices show the same code");
         b.peers.answer_link(&key_of(a), true).unwrap();
@@ -4151,8 +4160,8 @@ mod tests {
             modern_mac.peers.attach(Wire::tcp(dialer).unwrap(), Via::Test, true, Some(host.0.me.get().unwrap().key), None, None);
             until("modern mac connected", || modern_mac.peers.0.lock().conns.contains_key(&host_hex));
             let tx = modern_mac.peers.0.lock().conns.get(&host_hex).unwrap().tx.clone();
-            modern_mac.peers.0.lock().asking.insert(host_hex.clone());
-            tx.send(Msg::LinkAsk { secret: Some(secret) }).unwrap();
+            modern_mac.peers.0.lock().asking.insert(host_hex.clone(), None);
+            tx.send(Msg::LinkAsk { secret: Some(secret), commit: None }).unwrap();
         }
         until("modern mac archived_on_demand feed", || {
             modern_mac
@@ -4211,6 +4220,8 @@ mod tests {
                     heard: true,
                     linked_there: true,
                     names_ends: false,
+                    asked_here: None,
+                    asked_there: None,
                     since: 1,
                     outbox: Outbox::for_device_trusted(&modern_knows, false),
                     knows: modern_knows,

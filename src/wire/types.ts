@@ -3840,11 +3840,20 @@ lastUsed: number | null,
  */
 new: boolean, };
 
-export type FoundView = { key: string, short: string, name: string, code: string, 
+export type FoundView = { key: string, short: string, name: string, 
+/**
+ * The digits both devices show, once you asked it to link and the two have settled them.
+ */
+code: string, 
 /**
  * You asked it to link; it's waiting for an answer there.
  */
-asking: boolean, };
+asking: boolean, 
+/**
+ * Its Codealong is from before digits were settled as they are now: it's linked once it's updated, or
+ * with a link code.
+ */
+older: boolean, };
 
 export type GhDraft = { id: string, body: string, 
 /**

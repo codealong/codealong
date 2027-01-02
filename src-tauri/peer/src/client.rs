@@ -1515,7 +1515,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
         }
         let _ = tx.send(Msg::Standing { linked });
         if let Some(secret) = secret {
-            let _ = tx.send(Msg::LinkAsk { secret: Some(secret) });
+            let _ = tx.send(Msg::LinkAsk { secret: Some(secret), commit: None });
         }
     }
     inner.changed();
@@ -1714,7 +1714,7 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Sender<Msg>, msg: Msg
         // listening stands.
         Msg::Ears(crate::ears::Ears::Glance { listening, session, glance }) => st.stands(key, listening, session, glance),
         Msg::Ears(_) => return,
-        Msg::PersonalTodos { .. } | Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
+        Msg::PersonalTodos { .. } | Msg::Dashboards { .. } | Msg::Replica { .. } | Msg::LinkStep { .. } | Msg::Pong | Msg::Hello { .. } | Msg::Proof { .. } | Msg::Unknown => return,
     }
     drop(st);
     inner.changed();
@@ -1756,7 +1756,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// the phone folds a turn's updates into a line, as the windows do (codealong-ios 2026-12-21). One
 /// whose app handed it an ear says it hears (`proto::HEARS`).
 fn watcher_knows(hears: bool) -> Vec<String> {
-    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::PHONE_NOTICES | proto::PHONE_ASKS | proto::PHONE_MERGES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS | proto::BOT_ARCHIVE | proto::LET_OUT)).map(String::from).collect()
+    proto::KNOWS.into_iter().chain(hears.then_some(proto::HEARS)).filter(|k| !matches!(*k, proto::PHONE_EARS | proto::PHONE_CALLS | proto::MAC_CALLS | proto::QUEUE_TALK | proto::LINK_DIGITS | proto::PHONE_NOTICES | proto::PHONE_ASKS | proto::PHONE_MERGES | proto::DASHBOARDS | proto::REPLICA | proto::SCHEDULES | proto::ARCHIVED | proto::ARCHIVED_HINTS | proto::TODO_LIST | proto::MAC_TERMINALS | proto::MAC_RUN | proto::MAC_ACCEPT_ALL | proto::MAC_READS | proto::BOT_ARCHIVE | proto::LET_OUT)).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -2053,6 +2053,7 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::BOT_ARCHIVE || k == proto::PHONE_ASKS || k == proto::PHONE_MERGES));
         assert!(!knows.iter().any(|k| k == proto::PHONE_CALLS || k == proto::MAC_CALLS), "a phone can't be called");
         assert!(!knows.iter().any(|k| k == proto::PHONE_NOTICES), "nor told where another takes notifications");
+        assert!(!knows.iter().any(|k| k == proto::LINK_DIGITS), "a phone links with a link code");
         assert!(proto::KNOWS.contains(&proto::TODO_LIST));
         assert!(proto::KNOWS.contains(&proto::MAC_ACCEPT_ALL));
         assert!(proto::KNOWS.contains(&proto::BOT_ARCHIVE));

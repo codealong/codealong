@@ -6,6 +6,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::peers::FoundView;
 use crate::server::{self, Request};
 use crate::util::now_ms;
 
@@ -102,7 +103,7 @@ pub(super) fn devices_cmd(c: &mut Client, cmd: Option<DevicesCmd>, json: bool) -
         Some(DevicesCmd::Link { device }) => {
             let (key, name) = which_device(&view, &device, &[Listed::Found])?;
             let code = ask_app(&Request::call("link_device", json!({ "key": key })))?;
-            let code = code.as_str().unwrap_or_default().to_string();
+            let Some(code) = code.as_str() else { return said(format!("Linked with {name}."), json!({ "device": name, "linked": true })) };
             said(format!("Asked {name}. Say yes there when it shows {code}."), json!({ "device": name, "code": code }))
         }
         Some(DevicesCmd::Answer { device, no }) => {
@@ -134,6 +135,16 @@ pub(super) fn devices_cmd(c: &mut Client, cmd: Option<DevicesCmd>, json: bool) -
             let got = ask_app(&Request::DeviceAsk { device: key.chars().take(10).collect(), request: method, params })?;
             print_json(&got)
         }
+    }
+}
+
+/// Where a device of yours that isn't linked stands.
+fn found_words(f: &FoundView) -> String {
+    match f {
+        FoundView { asking: true, code, .. } if code.is_empty() => "asked to link".into(),
+        FoundView { asking: true, code, .. } => format!("asked to link, code {code}"),
+        FoundView { older: true, .. } => "on your tailnet, not linked; update Codealong there to link it".into(),
+        _ => "on your tailnet, not linked".into(),
     }
 }
 
@@ -173,7 +184,7 @@ fn devices_list(view: &server::DevicesSummary, json: bool) -> Result<()> {
         rows.push(vec![p.name.clone(), p.short.clone(), state, String::new(), String::new(), String::new(), String::new(), String::new()]);
     }
     for f in &view.found {
-        rows.push(vec![f.name.clone(), f.short.clone(), if f.asking { format!("asked to link, code {}", f.code) } else { "on your tailnet, not linked".into() }, String::new(), String::new(), String::new(), String::new(), String::new()]);
+        rows.push(vec![f.name.clone(), f.short.clone(), found_words(f), String::new(), String::new(), String::new(), String::new(), String::new()]);
     }
     for a in &view.asks {
         rows.push(vec![a.name.clone(), a.short.clone(), format!("asks to link, code {}", a.code), String::new(), String::new(), String::new(), String::new(), String::new()]);
@@ -189,6 +200,15 @@ fn devices_list(view: &server::DevicesSummary, json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_found_says_what_linking_it_waits_on() {
+        let words = |asking, older, code: &str| found_words(&FoundView { asking, older, code: code.into(), ..Default::default() });
+        assert_eq!(words(false, false, ""), "on your tailnet, not linked");
+        assert_eq!(words(true, false, ""), "asked to link");
+        assert_eq!(words(true, false, "482 915"), "asked to link, code 482 915");
+        assert_eq!(words(false, true, ""), "on your tailnet, not linked; update Codealong there to link it");
+    }
 
     #[test]
     fn devices_are_named_by_name_short_id_or_key() {
