@@ -353,11 +353,14 @@ mod tests {
         assert_eq!(header("apns-topic").as_deref(), Some("dev.example.app"));
         assert_eq!((header("apns-push-type").as_deref(), header("apns-priority").as_deref()), (Some("alert"), Some("10")));
         assert_eq!(header("apns-expiration"), Some((NOW + KEPT_FOR).to_string()));
-        let all = format!("{} {:?}", push.body, push.headers);
+        let body: serde_json::Value = serde_json::from_str(&push.body).unwrap();
+        // All but what's sealed, whose letters are random and now and then spell a short word.
+        let mut read = body.clone();
+        read.as_object_mut().unwrap().remove("sealed");
+        let all = format!("{read} {:?}", push.headers);
         for said in ["login", "land it", "oak", "atlas:", "Northwind"] {
             assert!(!all.contains(said), "{said} in {all}");
         }
-        let body: serde_json::Value = serde_json::from_str(&push.body).unwrap();
         assert_eq!((&body["aps"]["alert"]["body"], &body["aps"]["category"]), (&json!(general(false)), &json!("asks")));
         // A Loud session's stop says that, which the phone shows by its kind where it hides the words.
         let stop = Sent { about: About { stopped: true, ..sent(&n, None).about }, ..sent(&n, None) }.push(&phone("iPhone").at, "t").unwrap();
