@@ -67,7 +67,7 @@ pub use standing::*;
 pub use worktrees::*;
 /// The rules acp.rs lays on the sessions it runs, which need nothing above them: codealong-core's
 /// board.rs.
-pub use codealong_core::board::{apply_hosted_status, asks_you, in_turn, landing_said, limit_model, says_nothing, sessions_with_page_by, ASKS_YOU, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
+pub use codealong_core::board::{apply_hosted_status, asks_you, in_turn, landing_said, limit_model, says_nothing, sessions_with_page_by, started_as_orchestrator, ASKS_YOU, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
 // What `crate::model` has a name for too, meaning something else. The rule's hid that one
 // while this was one file; named on a line of its own it still does, here and in every part
 // (a name that a `*` brings in gives way to one that's named).
@@ -516,10 +516,6 @@ fn urgency(s: Status) -> u8 {
 /// visits (a lane lists a visitor when it worked there). None once it's gone.
 pub use crate::model::home;
 
-/// The prompt a session is started on to run as your orchestrator (the plugin's
-/// /codealong:orchestrate; its scheduled ticks say `tick` after it, in the same session).
-const ORCHESTRATES: &str = "/codealong:orchestrate";
-
 /// The session that runs as your orchestrator, for talking to it (dictation.rs): an
 /// orchestrator's own (`Session::orchestrator`), All projects' before a project's, else one of
 /// this Mac's that was started on the orchestrator's prompt, or failing that is called an
@@ -534,12 +530,6 @@ pub fn orchestrator(lanes: &[Lane]) -> Option<&Session> {
         .flat_map(|l| &l.sessions)
         .filter(|s| !s.archived && s.helper.is_none() && s.visitor.is_none() && (own(s) > 0 || started_as(s) || called(s)))
         .max_by_key(|s| (own(s), s.live, started_as(s), s.last_activity))
-}
-
-/// Whether a session was started on the orchestrator's prompt, whether or not a schedule marks it
-/// as one now (an earlier thread of one).
-pub fn started_as_orchestrator(s: &Session) -> bool {
-    s.first_prompt.as_deref().is_some_and(|p| p.trim_start().starts_with(ORCHESTRATES))
 }
 
 /// When a session began waiting on you, for one that needs you: the list of those is a queue,
