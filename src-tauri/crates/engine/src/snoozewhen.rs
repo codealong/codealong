@@ -1,6 +1,6 @@
 //! When a snooze asked for at the command ends (`codealong session snooze`, `codealong pr
 //! snooze`), from what's typed, and that time said back as the app's menus say it (snooze.ts
-//! `untilWords`). What's typed is a span from now (`30m`, `in 2h`, `3d`: idle.rs `parse_after`),
+//! `untilWords`). What's typed is a span from now (`30m`, `in 2h`, `3d`: codealong-sys's `parse_after`),
 //! a time of day (`5pm`, `17:30`: the next one, read as a schedule's time is, rule.rs
 //! `time_of_day`), a day (`tomorrow`, `fri`, `next week`, `2026-11-03`: read as a todo's due day
 //! is, todos.rs `due_from_words`) at 9 AM, the hour the menus' next morning ends at, or a day and a
@@ -9,7 +9,7 @@
 //! utc`, the day UTC's too): replies, and the agents that read them, often give a time that way,
 //! and turning it into this Mac's by hand is where a wrong hour comes from.
 
-use crate::schedules::rule::{time_of_day, Zone};
+use crate::rule::{time_of_day, Zone};
 use crate::util::{civil_from_days, days_from_civil, DAY_MS};
 
 /// The hour a snooze to a day ends at, as the menus' next morning does, and the hour of the day
@@ -44,7 +44,7 @@ pub fn when(text: &str, now: i64, zone: &dyn Zone) -> Result<i64, String> {
     }
     let span = words.strip_prefix(&["in"]).unwrap_or(&words);
     if let [one] = span {
-        if let Some(ms) = crate::idle::parse_after(one).filter(|_| !utc) {
+        if let Some(ms) = crate::util::parse_after(one).filter(|_| !utc) {
             return Ok(now + ms);
         }
     }
@@ -113,7 +113,7 @@ pub fn words_at(at: i64, now: i64, zone: &dyn Zone) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schedules::rule::tests::{ms, Fake};
+    use crate::rule::tests::{ms, Fake};
 
     // Wednesday, 2026-10-28, 2:10 PM on a clock 7 hours behind UTC.
     fn zone() -> Fake {

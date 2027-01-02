@@ -1,7 +1,7 @@
 // What New bot's page (ui/BotNew.tsx) offers to start from, and what it and Bot settings make of
 // what's picked (ui/BotCard.tsx): the starter jobs, each a name, a face, instructions in plain
 // words, and when it's done; the times offered for a bot's runs, written as a schedule's time is
-// (the engine's schedules/rule.rs) and read back from one; which accounts have the connector a job
+// (the engine's rule.rs) and read back from one; which accounts have the connector a job
 // needs; and the operation that makes the bot with the schedule that wakes it and its first run
 // (bots/make.rs). What's asked of a bot is written as you'd ask it, so it can be read and changed
 // by someone who has never written one. A job of your own is worked out from your words instead

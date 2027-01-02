@@ -67,11 +67,10 @@ pub use standing::*;
 pub use worktrees::*;
 /// The rules acp.rs lays on the sessions it runs, which need nothing above them: codealong-core's
 /// board.rs.
-pub use codealong_core::board::{apply_hosted_status, asks_you, in_turn, landing_said, limit_model, says_nothing, sessions_with_page_by, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
+pub use codealong_core::board::{apply_hosted_status, asks_you, in_turn, landing_said, limit_model, says_nothing, sessions_with_page_by, ASKS_YOU, target, went_on_by_itself, HarnessHooks, HostedStatus, Opens};
 // What `crate::model` has a name for too, meaning something else. The rule's hid that one
 // while this was one file; named on a line of its own it still does, here and in every part
 // (a name that a `*` brings in gives way to one that's named).
-pub use overlays::ASKS_YOU;
 
 /// How many unattended headless runs (`Session::headless && Session::unattended`) a lane lists,
 /// besides archived, running, pinned and active review ones: an eval's runs can come by the

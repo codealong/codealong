@@ -200,7 +200,7 @@ pub(crate) fn words_of(board: &Board, cfg: &Config, support: &std::path::Path, f
 
 /// What a helper is told of your words `y`, which you wrote to `to`: when, and the words, quoted.
 fn given_text(to: &str, y: &Yours) -> String {
-    let when = crate::schedules::clock_text(y.at, &crate::schedules::rule::Local);
+    let when = crate::schedules::clock_text(y.at, &crate::rule::Local);
     let quoted = y.text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
     format!("Your user wrote this to {to} ({when}), which passed it on to you:\n\n{quoted}")
 }

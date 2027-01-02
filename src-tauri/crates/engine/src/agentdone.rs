@@ -257,7 +257,7 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
     let mut message = outcome_message(toast_message.as_deref(), archived, &already, &kept);
     if archived && !changed.is_empty() {
         let changed_keys: Vec<&str> = changed.iter().map(|s| s.key.as_str()).collect();
-        if let Some(note) = crate::schedules::targeting_note_many(&board.schedules, &changed_keys, &crate::schedules::rule::Local) {
+        if let Some(note) = crate::schedules::targeting_note_many(&board.schedules, &changed_keys, &crate::rule::Local) {
             message = format!("{message} {note}");
         }
     }

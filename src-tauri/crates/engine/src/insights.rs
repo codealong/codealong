@@ -32,7 +32,7 @@ use serde_json::{json, Map, Value};
 
 use crate::jev;
 use crate::model::{Pr, Session, SessionInsight, Status};
-use crate::schedules::rule::{Local, Zone};
+use crate::rule::{Local, Zone};
 use crate::util::{civil_from_days, days_from_civil, DAY_MS};
 pub use codealong_core::board::landing_said;
 use codealong_core::board::turn_ended;
@@ -629,7 +629,7 @@ pub fn merged(jev: Option<&SessionInsight>, said: Option<&str>, tag: Option<&Ses
 /// from an older build, another device's), where tags.rs `read` only turns a new tag that says
 /// both away.
 fn put_off_to(i: &SessionInsight) -> Option<i64> {
-    i.waits_until.filter(|_| i.asks_you.is_none_or(|p| p < crate::board::ASKS_YOU))
+    i.waits_until.filter(|_| i.asks_you.is_none_or(|p| p < codealong_core::board::ASKS_YOU))
 }
 
 /// A read as it's shown: no time its work is put off to beside a question (`put_off_to`). For
@@ -1107,7 +1107,7 @@ mod tests {
     /// the reply was written, and read back as that day's morning.
     #[test]
     fn asks_the_day_a_reply_waits_for_and_reads_its_morning() {
-        use crate::schedules::rule::tests::{ms, Fake};
+        use crate::rule::tests::{ms, Fake};
         // Wednesday, 2026-11-11, 2:10 PM on a clock 8 hours behind UTC.
         let z = Fake { offset_hours: -8, summer: None };
         let mut s = session(Status::Unread);

@@ -134,7 +134,7 @@ pub fn rrule_words(rule: &str) -> String {
     let n = parts.get("INTERVAL").and_then(|i| i.parse::<u32>().ok()).unwrap_or(1);
     let every = |one: &str, many: &str| if n == 1 { format!("Every {one}") } else { format!("Every {n} {many}") };
     let at = || match (parts.get("BYHOUR").and_then(|h| h.parse::<i64>().ok()), parts.get("BYMINUTE").and_then(|m| m.parse::<i64>().ok())) {
-        (Some(h), m) => format!(" at {}", crate::schedules::rule::clock(h * 60 + m.unwrap_or(0))),
+        (Some(h), m) => format!(" at {}", crate::rule::clock(h * 60 + m.unwrap_or(0))),
         _ => String::new(),
     };
     if parts.get("COUNT").map(String::as_str) == Some("1") {

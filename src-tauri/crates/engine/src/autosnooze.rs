@@ -13,7 +13,7 @@
 use serde::Serialize;
 
 use crate::model::{Pr, PrItem, PrState, Session, SnoozeWake, Status};
-use crate::schedules::rule::Zone;
+use crate::rule::Zone;
 use crate::snoozewhen::{words_at, MORNING};
 use crate::util::{civil_from_days, days_from_civil, DAY_MS};
 
@@ -422,7 +422,7 @@ pub fn snoozed_words(until: i64, wake: Option<SnoozeWake>, now: i64, zone: &dyn 
 mod tests {
     use super::*;
     use crate::model::{Checks, Merge, SessionInsight, SessionLimit};
-    use crate::schedules::rule::tests::{ms, Fake};
+    use crate::rule::tests::{ms, Fake};
 
     fn zone() -> Fake {
         Fake { offset_hours: -7, summer: None }

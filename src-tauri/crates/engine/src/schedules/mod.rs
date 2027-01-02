@@ -30,7 +30,7 @@ pub mod harnesses;
 pub mod kept;
 pub mod machines;
 pub mod orchestrate;
-pub mod rule;
+pub use crate::rule;
 pub mod runner;
 mod shell;
 pub mod spare;

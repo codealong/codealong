@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::idle::span;
+use crate::util::span;
 use crate::model::{Board, Lane, Origin, Session, Status, Surface};
 use crate::proctable::{children_of, descendants, signal, wait_gone, Target};
 pub use codealong_sys::proctable::{processes, Proc};

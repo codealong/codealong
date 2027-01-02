@@ -1226,7 +1226,7 @@ pub(super) fn tag(engine: &Handle, c: &Call) -> Result<Value, String> {
     // The words again, from when its last reply was written, which only this Mac knows: what
     // the command counted them from may have moved since.
     if let Some(said) = p.waits_words.as_deref() {
-        p.waits_until = Some(crate::tags::waits_until(said, crate::insights::replied_at(&session), now, &crate::schedules::rule::Local).map_err(words)?);
+        p.waits_until = Some(crate::tags::waits_until(said, crate::insights::replied_at(&session), now, &crate::rule::Local).map_err(words)?);
     }
     let insight = crate::tags::read(&p, now).map_err(words)?;
     // What was read is where the tag speaks from; without it (an older Mac's agent), where it stands.

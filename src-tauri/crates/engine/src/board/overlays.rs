@@ -17,10 +17,6 @@ use super::*;
 
 /* ---- Jev's read (insights.rs) ---- */
 
-/// How sure Jev has to be that a finished turn asks you something before it's Needs you. What keeps
-/// a reply that doesn't ask out is how the endings are worded (insights.rs `ENDINGS`): by that
-/// wording the replies it gave 0.6 to 0.7 asked as surely as the ones above (2026-12-26).
-pub const ASKS_YOU: f64 = 0.6;
 /// A quiet command is stuck only when Jev gives it at least this chance of waiting for typing.
 pub const WAITS_FOR_INPUT: f64 = 0.3;
 /// A background command is stuck when Jev is this sure.

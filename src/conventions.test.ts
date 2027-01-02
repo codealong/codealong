@@ -1600,13 +1600,13 @@ describe('the engine', { timeout: 300_000 }, () => {
     // adapters come in through a slot (harness/slot.rs), which adapters.rs fills. A module that
     // comes to name nothing above goes in the list; one never leaves it.
     const floor = new Set([
-      'accountpoll', 'acp', 'archived', 'artifacts', 'build_info', 'chatter', 'chrome', 'chrometabs',
-      'cliversion', 'clones', 'cycle', 'detect', 'devicekey', 'ear', 'echo', 'git', 'github', 'harness',
-      'held', 'improve_model', 'incognito', 'install', 'jev', 'load', 'mcp', 'model', 'open_http', 'origins',
-      'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'repos', 'resets', 'reusable',
-      'routelog', 'search', 'sentfile', 'session_env', 'setup', 'shared', 'shown', 'side', 'signin',
-      'signinrun', 'skills', 'starts', 'state', 'stops', 'tailnet', 'teamfile', 'todos', 'traffic',
-      'training', 'usage', 'windowfeed', 'worktree',
+      'accountpoll', 'acp', 'archived', 'artifacts', 'autosnooze', 'build_info', 'chatter', 'chrome',
+      'chrometabs', 'cliversion', 'clones', 'cycle', 'detect', 'devicekey', 'ear', 'echo', 'git', 'github',
+      'harness', 'held', 'improve_model', 'incognito', 'insights', 'install', 'jev', 'load', 'mcp', 'model',
+      'open_http', 'origins', 'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'repos',
+      'resets', 'reusable', 'routelog', 'rule', 'search', 'sentfile', 'session_env', 'setup', 'shared',
+      'shown', 'side', 'signin', 'signinrun', 'skills', 'snoozewhen', 'starts', 'state', 'stops', 'tailnet',
+      'teamfile', 'todos', 'traffic', 'training', 'usage', 'windowfeed', 'worktree',
     ]);
     const gone = [...floor].filter((m) => !engineModule(m));
     expect(gone, 'These engine modules are gone: take them out of the floor’s list.').toEqual([]);

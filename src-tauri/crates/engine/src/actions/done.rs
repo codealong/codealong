@@ -190,7 +190,7 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
                     ..Default::default()
                 }),
             );
-            let schedule_note = archive.then(|| crate::schedules::targeting_note(&board.schedules, key, &crate::schedules::rule::Local)).flatten();
+            let schedule_note = archive.then(|| crate::schedules::targeting_note(&board.schedules, key, &crate::rule::Local)).flatten();
             let mut message = if archive {
                 "This session will be marked done once this turn finishes cleanly (closed, marked seen, and moved to Done). If there is follow-up work, an error, or something doesn't close cleanly, it stays in Your turn for its user to see.".to_string()
             } else {
@@ -265,7 +265,7 @@ pub(super) fn finish_with_cfg(engine: &Handle, cfg: &config::Config, c: &Call, k
         return Err(note.unwrap_or_else(|| "Its turn didn't stop.".into()));
     }
     let title = s.title.clone();
-    let schedule_note = (leave != Leave::Delete && !helpers.hands_over()).then(|| crate::schedules::targeting_note(&board.schedules, key, &crate::schedules::rule::Local)).flatten();
+    let schedule_note = (leave != Leave::Delete && !helpers.hands_over()).then(|| crate::schedules::targeting_note(&board.schedules, key, &crate::rule::Local)).flatten();
     engine.mark_seen(vec![key.to_string()]);
     let archived = engine.archive(key, true).map_err(words)?;
     let marked = leave.archived(engine, vec![key.to_string()], by.is_some());

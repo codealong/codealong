@@ -264,6 +264,11 @@ pub fn waits_on_you(session: &Session) -> bool {
     session.waits_at_a_prompt()
 }
 
+/// How sure Jev has to be that a finished turn asks you something before it's Needs you. What keeps
+/// a reply that doesn't ask out is how the endings are worded (insights.rs `ENDINGS`): by that
+/// wording the replies it gave 0.6 to 0.7 asked as surely as the ones above (2026-12-26).
+pub const ASKS_YOU: f64 = 0.6;
+
 #[cfg(test)]
 mod tests {
     use super::*;

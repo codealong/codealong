@@ -818,7 +818,7 @@ impl At<'_> {
         let then = decisions::fingerprint(self.cfg);
         let answer = decisions::ask_while(jev::Feature::QuickPanel, &decider, &words::request(words, &told, &about, decider.model()), || decisions::still(then))?;
         // Answered on this Mac by what it waits for, whether or not the model was told of that.
-        Ok(words::read(&answer, words, c, now, &crate::schedules::rule::Local))
+        Ok(words::read(&answer, words, c, now, &crate::rule::Local))
     }
 }
 
@@ -896,7 +896,7 @@ pub fn rehearse(board: &Board, cfg: &Config, row: usize, said: &[String]) -> Res
         let from = std::time::Instant::now();
         let (how, intent) = match words::command(words, &c) {
             Some(intent) => ("its words", intent),
-            None => ("the model", words::read(&decisions::ask(jev::Feature::Test, &decider, &words::request(words, &c, &[], decider.model()))?, words, &c, util::now_ms(), &crate::schedules::rule::Local)),
+            None => ("the model", words::read(&decisions::ask(jev::Feature::Test, &decider, &words::request(words, &c, &[], decider.model()))?, words, &c, util::now_ms(), &crate::rule::Local)),
         };
         let on = |items: &[Item]| items.iter().map(Item::called).collect::<Vec<_>>().join("; ");
         let came = match &intent {

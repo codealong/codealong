@@ -24,7 +24,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Board, Harness, Lane, Runs, Session, Status};
-use crate::util::DAY_MS;
+pub use codealong_sys::util::{parse_after, span};
 
 /// How a session the plan lists ends.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -861,34 +861,10 @@ fn exit_watched(key: &str, now: i64) -> Watched {
     })
 }
 
-/// A stretch of time in words: 26 hours, 3 days.
-pub fn span(ms: i64) -> String {
-    let mins = ms.max(0) / 60_000;
-    match mins {
-        0..=1 => "just now".into(),
-        2..=59 => format!("{mins} minutes"),
-        60..=119 => "an hour".into(),
-        120..=2879 => format!("{} hours", mins / 60),
-        _ => format!("{} days", mins / 1440),
-    }
-}
-
-/// `24h`, `3d`, `90m` or `1w` as milliseconds.
-pub fn parse_after(s: &str) -> Option<i64> {
-    let (num, unit) = s.split_at(s.trim_end_matches(|c: char| c.is_ascii_alphabetic()).len());
-    let n: i64 = num.trim().parse().ok().filter(|n| *n > 0)?;
-    Some(match unit {
-        "m" => n * 60_000,
-        "h" => n * 3_600_000,
-        "d" => n * DAY_MS,
-        "w" => n * 7 * DAY_MS,
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::DAY_MS;
     use crate::model::{SessionInsight, Surface};
 
     const NOW: i64 = 100 * DAY_MS;
