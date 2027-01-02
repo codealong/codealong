@@ -62,6 +62,11 @@ describe('dates and numbers, by formatters kept', () => {
     for (const n of [0, 12, 1_234, -56_789, 1_234_567]) expect(numberText(n)).toBe(n.toLocaleString('en-US'));
   });
 
+  it('says a time that is none is no date, as toLocaleString does', () => {
+    for (const at of [Number.NaN, 9e15, new Date('soon')]) expect(dateText(at, { weekday: 'short' })).toBe('Invalid Date');
+    expect(absolute(Number.NaN)).toBe('Invalid Date');
+  });
+
   it('makes one for each way of writing, however many rows are drawn', () => {
     const made = vi.spyOn(Intl, 'DateTimeFormat');
     // A way nothing else here writes, so none is kept from before.
