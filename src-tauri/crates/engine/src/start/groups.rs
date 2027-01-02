@@ -533,6 +533,7 @@ pub fn note_picks(options: &mut StartOptions, cfg: &Config, board: &Board, now: 
 /// The first picks of a device whose Codealong is from before it sent them (2027-01-02), asked of
 /// it one at a time as `codealong start --device` asks where a start would go (`api::START_PICK`),
 /// so its Auto and its groups can still be started on from here.
+/// Retire after v0.72: 0.70.0 is the first release that sends its own.
 pub fn ask_picks(options: &mut StartOptions, ask: impl Fn(&codealong_peer::api::params::StartPick) -> Option<StartSpec>) {
     let sent = !options.auto_picks.is_empty() || options.groups.iter().any(|g| !g.picks.is_empty());
     if sent || options.accounts.iter().all(|a| a.places.is_empty()) {
