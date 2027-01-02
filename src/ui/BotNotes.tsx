@@ -37,6 +37,8 @@ interface BotNotesProps {
 
 export function BotNotes({ bot, machine, now }: BotNotesProps) {
   const [read, setRead] = useState<Notes | null>(null);
+  /** Why they couldn't be read, and why the file didn't open. */
+  const [unread, setUnread] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [asked, ask] = useState(0);
   const away = !!machine;
@@ -49,9 +51,9 @@ export function BotNotes({ bot, machine, now }: BotNotesProps) {
       (notes) => {
         if (!live) return;
         setRead(notes);
-        setFailed(null);
+        setUnread(null);
       },
-      (e: unknown) => live && setFailed(errorText(e)),
+      (e: unknown) => live && setUnread(errorText(e)),
     );
     return () => {
       live = false;
@@ -63,7 +65,8 @@ export function BotNotes({ bot, machine, now }: BotNotesProps) {
     work.catch((e: unknown) => setFailed(errorText(e)));
   };
 
-  const at = read?.at ?? null;
+  // The ways to a file here stay when it can't be read, which is when you'd want them.
+  const at = away ? (read?.at ?? null) : notesAt;
   const text = read?.text.trim() ? read.text : null;
   return (
     <section className="ca-botnotes" aria-label="Its notes">
@@ -85,13 +88,14 @@ export function BotNotes({ bot, machine, now }: BotNotesProps) {
           )}
         </header>
       )}
-      {failed && (
+      {failed && <span role="alert" className="ca-form-error">{failed}</span>}
+      {unread && (
         <div className="ca-scheddlg-row">
-          <span role="alert" className="ca-form-error">{failed}</span>
+          <span role="alert" className="ca-form-error">{unread}</span>
           <Button size="sm" variant="ghost" onClick={() => ask((n) => n + 1)}>Try again</Button>
         </div>
       )}
-      {!read && !failed && away && <div role="status">Reading its notes from {machine}…</div>}
+      {!read && !unread && away && <div role="status">Reading its notes from {machine}…</div>}
       {read && !text && <p className="ca-schedinsp-note">No notes yet: its sessions write them as they go.</p>}
       {text && (
         <div className="ca-botnotes-doc">
