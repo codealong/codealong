@@ -656,6 +656,12 @@ happens on the board, `--spare` (with optional `--left` percent and `--before-re
 an account it starts on has spare plan usage left before its weekly reset, and `--when-fired` only
 when a script runs `codealong schedule fire "<name>" --key <id>`. `codealong schedule times "<when>"`
 reads a time back before you add it.
+Your user allows a schedule's shell commands (`--command`, `--watch`, `--only-if`) once, when you
+add one or change what one runs, or the folder it runs in: the schedule is saved but runs nothing
+until then, and the command's answer says so (`waits`). Codealong asks them on your session once
+your turn ends, so end it: don't wait, ask them again, or add it another way. You're told if they
+say no; its runs don't ask, nor do changes that leave those alone. Write the command whole and plain, as they read it to decide,
+and the schedule's name as what it's for.
 To change one (its time, prompt, account, anything `add` takes), `codealong schedule edit
 "<name>" --at "daily 8:00"` changes only what you give it: never remove one and add it again,
 which gives it a new id and loses its runs and notes.

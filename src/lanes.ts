@@ -532,6 +532,17 @@ export function waitsOnYou(s: Pick<Session, 'status' | 'need' | 'stalledSince' |
   return s.status === 'needs' && need !== 'reply' && need !== 'stuck' && need !== 'input' && need !== 'start';
 }
 
+/** How a session's excerpt starts while a schedule of its waits for you to allow its shell commands
+ *  (peer/types/src/model.rs `SCHEDULE_ASKS`). */
+const SCHEDULE_ASKS = 'Run on a schedule · ';
+
+/** Whether a schedule's shell commands are all it waits on you for (core's board.rs
+ *  `only_schedule_asks` says the same): its turn is over, so what you write goes to it as any
+ *  message does, and the ask stays until you answer it. */
+export function onlyScheduleAsks(s: Session): boolean {
+  return needOf(s) === 'approval' && !!s.excerpt?.startsWith(SCHEDULE_ASKS);
+}
+
 /** Why a session needs you (model.rs `Session::need`). What a session says of itself outright
  *  comes first, as it does there: quiet, it's stuck, and its turn ended on a reply that asks you
  *  something, that's what it waits on. What it holds its turn on (an approval, a question, a

@@ -83,6 +83,9 @@ fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> R
             pending = crate::wakeask::pending_for(&board, &cfg, key);
         }
     }
+    if pending.is_none() {
+        pending = crate::schedules::asks::pending_for(&board, key);
+    }
     if let Some(p) = &mut pending {
         p.held.extend(crate::outbox::held_for(&board, key));
         if p.wake.is_none() && !is_answerable_question(p) {
@@ -94,8 +97,8 @@ fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> R
 
 /// Whether `p` is an open agent question that a free-text message can resolve in place (an
 /// `AskUserQuestion`, hosted Codex async question, or ACP question form) — never a tool
-/// permission, plan approval, held peer message, terminal run ask, move ask, ask to read past a
-/// boundary group, exit worktree prompt,
+/// permission, plan approval, held peer message, terminal run ask, schedule's commands, move ask,
+/// ask to read past a boundary group, exit worktree prompt,
 /// harness dialog, choices-only consent form, structured MCP form, or unanswerable prompt.
 pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
     !p.questions.is_empty()
@@ -104,6 +107,7 @@ pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
         && !p.dialog
         && !p.no_message_answer
         && p.terminal.is_none()
+        && p.schedule.is_none()
         && p.move_to.is_none()
         && p.wake.is_none()
         && p.read.is_none()
@@ -596,10 +600,11 @@ pub(super) fn page_taken_up(engine: &Handle, c: &Call, key: &str, sent: Option<&
     }
 }
 
-/// Whether `SESSION_ANSWER`'s params are allowing a `Run in your terminal` prompt (`terminal::is_id`),
-/// which a Mac takes from another Mac only when it says `proto::MAC_RUN` (peers/answer.rs).
-pub(crate) fn is_terminal_allow(params: &Value) -> bool {
-    params.get("id").and_then(Value::as_str).is_some_and(crate::terminal::is_id)
+/// Whether `SESSION_ANSWER`'s params are allowing shell commands to run as you: a `Run in your
+/// terminal` prompt (`terminal::is_id`) or a schedule's (`schedules::asks::is_id`), which a Mac
+/// takes from another Mac only when it says `proto::MAC_RUN` (peers/answer.rs).
+pub(crate) fn is_command_allow(params: &Value) -> bool {
+    params.get("id").and_then(Value::as_str).is_some_and(|id| crate::terminal::is_id(id) || crate::schedules::asks::is_id(id))
         && params.get("answer").and_then(Value::as_str) == Some("allow")
 }
 
@@ -675,6 +680,7 @@ pub(super) fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c, key, &id, answer, saying); }
     if crate::wakeask::is_id(&id) { return crate::wakeask::answer(engine, c, key, &id, answer, saying); }
     if crate::letout::is_id(&id) { return crate::letout::answer(engine, c, key, &id, answer, saying); }
+    if crate::schedules::asks::is_id(&id) { return crate::schedules::asks::answer(engine, c, key, &id, answer, saying); }
     if acp::hosts(key) {
         // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
         // wrote, or questions its agent asked without waiting on them (actions/aside.rs).

@@ -42,8 +42,8 @@ const item: ScheduleItem = { ...blankSchedule('/w/atlas'), id: 's-triage', name:
 
 function panel(over: { item?: ScheduleItem; places?: Partial<PlaceActs>; botOf?: (id: string) => BotItem | undefined } = {}) {
   const places: PlaceActs = { onShowLane: vi.fn(), onLaneMenu: vi.fn(), onShowSession: vi.fn(), onOpenSession: vi.fn(), onSessionMenu: vi.fn(), ...over.places };
-  const props = { item: over.item ?? item, now: fx.NOW, homes, places, botOf: over.botOf, onShowSession: vi.fn(), onRun: vi.fn(), onPause: vi.fn(), onEdit: vi.fn(), onMenu: vi.fn() };
-  return { node: <SchedulePanel {...props} />, places };
+  const props = { item: over.item ?? item, now: fx.NOW, homes, places, botOf: over.botOf, onShowSession: vi.fn(), onRun: vi.fn(), onPause: vi.fn(), onEdit: vi.fn(), onMenu: vi.fn(), onAnswer: vi.fn(() => Promise.resolve()) };
+  return { node: <SchedulePanel {...props} />, places, onAnswer: props.onAnswer };
 }
 
 describe('a schedule’s panel lists the sessions its runs started, as a PR’s or a todo’s does', () => {
@@ -101,6 +101,48 @@ describe('a schedule’s runs', () => {
   });
 });
 
+// What an agent gave it to run (the engine's schedules/asks.rs): its panel can answer, as the
+// session that asked may be gone.
+describe('a schedule’s panel asks you about the shell commands an agent gave it', () => {
+  const commandAsk = { id: 'schedule-ask-1', session: latest.key, at: fx.NOW };
+  const waits: ScheduleItem = {
+    ...item,
+    when: { kind: 'watch', command: './deploys --since', every: '5m', mode: 'lines' },
+    onlyIf: 'test -f ready',
+    commandAsk,
+    asks: { id: item.id, name: 'Triage', when: 'Looks every 5m for something new', cwd: '~/w/atlas', commands: [{ says: 'Watch', command: './deploys --since' }, { says: 'Check before each run', command: 'test -f ready' }] },
+  };
+  const askOf = (el: Element) => el.querySelector('.ca-schedask');
+
+  it('shows each whole, once, with Allow and Deny, and no switch or Run now meanwhile', async () => {
+    const { node, onAnswer } = panel({ item: waits });
+    const { el } = render(node);
+    const ask = askOf(el)!;
+    expect([...ask.querySelectorAll('.ca-schedask-commands > div')].map((d) => [d.querySelector('.ca-label')?.textContent, d.querySelector('.ca-approval-input')?.textContent])).toEqual([
+      ['Watch', './deploys --since'],
+      ['Check before each run', 'test -f ready'],
+    ]);
+    expect(ask.textContent).toContain('In ~/w/atlas, as you, outside any sandbox');
+    expect(el.textContent!.split('./deploys --since')).toHaveLength(2);
+    expect(el.querySelector('[role="switch"]')).toBeNull();
+    expect(el.textContent).toContain('Waits for your OK');
+    expect((button(el, /^Run now/) as HTMLButtonElement).disabled).toBe(true);
+    click(button(ask, /^Deny/));
+    await settle();
+    click(button(ask, /^Allow/));
+    await settle();
+    expect(onAnswer.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('can still allow one you didn’t', () => {
+    const { el } = render(panel({ item: { ...waits, commandAsk: { ...commandAsk, deniedAt: fx.NOW } } }).node);
+    const ask = askOf(el)!;
+    expect(ask.textContent).toContain('You didn’t allow these shell commands, so it doesn’t run.');
+    expect([...ask.querySelectorAll('.ca-schedask-foot button')].map((b) => b.textContent)).toEqual(['Allow']);
+    expect(askOf(render(panel().node).el)).toBeNull();
+  });
+});
+
 describe('a schedule’s panel says what it does as its kind has it', () => {
   it('on spare usage: no times to miss, and the next run waits for the last rather than skipping', () => {
     window.localStorage.clear();
@@ -141,12 +183,12 @@ describe('a schedule’s panel says what it does as its kind has it', () => {
     const parrotHomes = sessionHomes([fx.lane({ id: '/w/atlas', callsign: 'atlas', project: 'Atlas', sessions: [parrot, movedOrig] })]);
     const places: PlaceActs = { onShowLane: vi.fn(), onLaneMenu: vi.fn(), onShowSession: vi.fn(), onOpenSession: vi.fn(), onSessionMenu: vi.fn() };
     const { el: sessEl } = render(
-      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: parrot.key }, emblem: parrot.emblem }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
+      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: parrot.key }, emblem: parrot.emblem }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} onAnswer={vi.fn()} />,
     );
     expect(sessEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦜');
 
     const { el: movedEl } = render(
-      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: movedOrig.key }, thread: parrot.key, emblem: { emoji: '🦅', name: 'eagle' } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} />,
+      <SchedulePanel item={{ ...item, run: { ...item.run, to: 'session', session: movedOrig.key }, thread: parrot.key, emblem: { emoji: '🦅', name: 'eagle' } }} now={fx.NOW} homes={parrotHomes} places={places} onShowSession={vi.fn()} onRun={vi.fn()} onPause={vi.fn()} onEdit={vi.fn()} onMenu={vi.fn()} onAnswer={vi.fn()} />,
     );
     expect(movedEl.querySelector('.ca-panelhead-mark .ca-emblem')?.textContent).toBe('🦅');
     // Moved `To::Session` shows one "Sends to" button pointing at the resolved copy, and explains Done/Archived waking.

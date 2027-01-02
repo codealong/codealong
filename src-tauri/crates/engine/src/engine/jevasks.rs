@@ -192,9 +192,11 @@ impl Engine {
                 // to show (OpenCode's over HTTP): read on the worker's thread, never on this one.
                 let fill: Option<Box<dyn FnOnce(&mut serde_json::Value) + Send>> = match kind {
                     crate::insights::Kind::Approval => {
+                        // A schedule's commands are the board's to say, not the harness's.
+                        let scheduled = crate::board::only_schedule_asks(s).then(|| crate::schedules::asks::pending_for(board, &s.key)).flatten();
                         let (s, pr, account, model) = (s.clone(), lane.pr.clone(), crate::harness::account_of(&self.cfg, s).map(std::borrow::Cow::into_owned), decider.model().to_string());
                         Some(Box::new(move |body: &mut serde_json::Value| {
-                            if let Some(waiting) = Self::waiting_call(&s, account.as_ref()) {
+                            if let Some(waiting) = scheduled.map_or_else(|| Self::waiting_call(&s, account.as_ref()), |p| crate::insights::waiting_words(&p)) {
                                 *body = crate::insights::request_with_pr(&s, pr.as_ref(), crate::insights::Kind::Approval, &model, Some(&waiting));
                             }
                         }))

@@ -363,6 +363,7 @@ impl Engine {
         perf::doing("schedules");
         board.schedules = crate::schedules::items(&self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.notices.extend(crate::schedules::failing_notices(&board.schedules, now, &crate::schedules::rule::Local));
+        board.notices.extend(crate::schedules::asks::notices(&board.schedules));
         apply_schedule_emblems(&mut board, &self.cfg, &self.emblems, &self.schedule_runs, &crate::origins::current());
         crate::schedules::orchestrate::mark(&mut board.lanes, &board.schedules, &board.bots);
         crate::bots::mark_status(&mut board.lanes, &board.bots);

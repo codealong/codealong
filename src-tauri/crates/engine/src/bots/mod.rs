@@ -1239,7 +1239,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
             let triggers: Vec<&Schedule> = file.schedules.iter().filter(|t| t.run.to == To::Bot && t.run.bot == bot.id).collect();
             let next_at = triggers
                 .iter()
-                .filter(|t| !t.paused && t.finished_at.is_none() && !bot.paused && bot.archived_at.is_none())
+                .filter(|t| !t.paused && t.command_ask.is_none() && t.finished_at.is_none() && !bot.paused && bot.archived_at.is_none())
                 .filter_map(|t| match &t.when {
                     When::Time { .. } => schedules::next_due(t, runs.of.get(&t.id), now, zone),
                     When::Watch { every, .. } => schedules::next_check(every, runs.of.get(&t.id)),

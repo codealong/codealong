@@ -39,7 +39,7 @@ mod session;
 mod terminals;
 mod todos;
 
-pub(crate) use prompts::{is_terminal_allow, send_live_bot};
+pub(crate) use prompts::{is_command_allow, send_live_bot};
 pub(crate) use bots::WITHOUT_UPDATES;
 pub(crate) use terminals::FROM_A_MAC as TERMINALS_FROM_A_MAC;
 use device::*;
@@ -730,10 +730,10 @@ fn resumes_in_a_mode(params: &Value) -> Option<(&'static str, &'static str)> {
     params.pointer("/resume/mode").is_some_and(Value::is_string).then_some((codealong_peer::proto::RESUME_MODE, "to pick the mode a session there goes on in."))
 }
 
-/// Allowing a `Run in your terminal` prompt on another Mac needs `proto::MAC_RUN`; denying one and
-/// answering tool prompts work on older Macs too.
+/// Allowing a `Run in your terminal` prompt or a schedule's commands on another Mac needs
+/// `proto::MAC_RUN`; denying one and answering tool prompts work on older Macs too.
 fn answer_knows(params: &Value) -> Option<(&'static str, &'static str)> {
-    prompts::is_terminal_allow(params).then_some((codealong_peer::proto::MAC_RUN, "to allow commands in its terminal from here."))
+    prompts::is_command_allow(params).then_some((codealong_peer::proto::MAC_RUN, "to allow commands on it from here."))
 }
 
 fn run_is_yours(_: &Value) -> Result<(), String> {

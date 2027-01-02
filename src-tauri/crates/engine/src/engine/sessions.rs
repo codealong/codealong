@@ -29,7 +29,7 @@ fn with_runs(mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
 /// post-retirement move of an earlier bot session (whose old key is what `Track::was` holds)
 /// can't steal its helpers back from the bot's current session, even when `p` moved before
 /// rotation (`pre -> old -> zombie`).
-fn resolve_helper_parent(p: &str, moves: &origins::MoveIndex<'_>, runs: &crate::schedules::Runs, exists: impl Fn(&str) -> bool) -> String {
+pub(crate) fn resolve_helper_parent(p: &str, moves: &origins::MoveIndex<'_>, runs: &crate::schedules::Runs, exists: impl Fn(&str) -> bool) -> String {
     let follow = |k: &str| if moves.is_empty() { k.to_string() } else { moves.follow(k, &exists) };
     let successor_of = |k: &str| {
         let succ = crate::schedules::successor(runs, k)?;
@@ -814,6 +814,8 @@ impl Engine {
                 crate::glance::mark_held(m);
             });
         }
+        perf::doing("schedules' commands to allow");
+        crate::schedules::asks::overlay(&mut out, &self.schedules, &self.schedule_runs);
         out
     }
 
@@ -879,7 +881,8 @@ impl Engine {
         // A bot's open question to you, after an orchestrator's quieting, which would take it back.
         self.with_bot_asks(&mut sessions);
         perf::doing("runs and starts");
-        let sessions = with_runs(sessions, now);
+        let mut sessions = with_runs(sessions, now);
+        crate::schedules::asks::overlay(&mut sessions, &self.schedules, &self.schedule_runs);
         let sessions = self.with_starts(sessions, now);
         // A turn gone quiet for hours, once everything that explains a long wait has had its say.
         let sessions = self.with_stalled_turns(sessions, now);

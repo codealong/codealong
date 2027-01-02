@@ -147,6 +147,7 @@ pub fn pending(ctx: &Ctx, s: &Session, reg: &RegistryEntry, screen: Option<&str>
         always_rule: None,
         questions: vec![question_of(&dialog)],
         terminal: None,
+        schedule: None,
         exiting: true,
         dialog: false,
         move_to: None,

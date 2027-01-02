@@ -101,6 +101,6 @@ export function runsIn(item: { nextAt?: number | null; paused?: boolean; finishe
 }
 
 /** Whether a schedule that should go on running hasn't yet: a new one, or one whose time never came. */
-export function neverRan(s: Pick<ScheduleItem, 'runs' | 'paused' | 'finished' | 'problem' | 'once' | 'when'>): boolean {
-  return s.runs.length === 0 && !s.paused && s.finished == null && !s.problem && !runsOnce(s);
+export function neverRan(s: Pick<ScheduleItem, 'runs' | 'paused' | 'finished' | 'problem' | 'once' | 'when' | 'commandAsk'>): boolean {
+  return s.runs.length === 0 && !s.commandAsk && !s.paused && s.finished == null && !s.problem && !runsOnce(s);
 }

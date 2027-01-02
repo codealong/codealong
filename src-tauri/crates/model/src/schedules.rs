@@ -1,7 +1,7 @@
 //! Schedules as the board and schedules.json have them, and what the Schedules view shows of each:
 //! the engine's schedules/ keeps them and runs them.
 
-use codealong_peer_types::api::Place;
+use codealong_peer_types::api::{Place, ScheduleAsk};
 use serde::{Deserialize, Serialize};
 
 /// A schedule, as schedules.json has it.
@@ -72,6 +72,13 @@ pub struct Schedule {
     /// one of its own, and its session is listed first in their Sessions (orchestrate.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orchestrates: Option<Orchestrates>,
+    /// An agent's session added a shell command of its, changed one, or moved them to another folder,
+    /// and you haven't allowed it: nothing runs it meanwhile, its looks and Run now among it, on any
+    /// of your machines. None for one you allowed or made yourself, and for one from before
+    /// schedules asked. Worked out as it's saved, by who saves it, never taken from what's sent
+    /// (schedules/asks.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_ask: Option<CommandAsk>,
     /// It's a bot's (bots.rs `schedule`), by the bot's slug: never written, made from bots.json
     /// for the scheduler, which tells a bot's session what a bot's is (bots/prompt.rs).
     #[serde(skip)]
@@ -79,6 +86,24 @@ pub struct Schedule {
     /// Set only on the scheduler's copy, for a bot and every schedule that wakes it.
     #[serde(skip)]
     pub bot_archived: bool,
+}
+
+/// An agent's ask to have a schedule run the shell commands it has: a watch's, its check's (*Only
+/// if*) and its own (the engine's schedules/asks.rs). One ask for all of them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleCommandAsk"))]
+#[serde(default, rename_all = "camelCase")]
+pub struct CommandAsk {
+    /// What an answer names: other commands are another ask.
+    pub id: String,
+    /// The session whose agent asked, by its key.
+    pub session: String,
+    pub at: i64,
+    /// When you said no; none while it waits for you.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denied_at: Option<i64>,
 }
 
 /// A checkout of a repo, as a schedule's folder is one: the repo's main checkout, or a worktree of
@@ -549,6 +574,16 @@ pub struct Item {
     /// or one whose times are over, a `once <date>` time run or missed (`spent`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished: Option<i64>,
+    /// The shell commands of its you haven't allowed, and when and where they would run
+    /// (`Schedule::command_ask`), as the ask's card shows them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub asks: Option<ScheduleAsk>,
+    /// The session its ask to run its shell commands shows on (`Schedule::command_ask`), while it
+    /// waits for you: none where no session is left to show it, and it's answered here alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub asks_on: Option<String>,
     /// What its sessions show beside their titles (emblems.rs), which the engine fills in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emblem: Option<crate::core::Emblem>,

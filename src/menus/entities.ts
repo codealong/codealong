@@ -623,7 +623,8 @@ export function todosMenu(ts: Todo[], can: Pick<TodoCan, 'report' | 'start' | 'e
 
 export interface ScheduleCan {
   report: Report;
-  /** Run now: as its time coming would, paused or not. */
+  /** Run now: as its time coming would, paused or not, but not while the shell commands an agent
+   *  gave it wait for you (`commandAsk`). */
   run: () => void;
   /** Edit…: the dialog that changes it. */
   edit: () => void;
@@ -633,10 +634,10 @@ export interface ScheduleCan {
 
 /** A schedule's menu, in its row and on its panel's ⋯: running it now, changing it, pausing or
  *  resuming it, copying its id for `codealong schedule`, deleting it. */
-export function scheduleMenu(s: Pick<Schedule, 'id' | 'name' | 'paused'>, can: ScheduleCan): MenuSpec {
+export function scheduleMenu(s: Pick<Schedule, 'id' | 'name' | 'paused' | 'commandAsk'>, can: ScheduleCan): MenuSpec {
   return sections(
     [
-      { label: 'Run now', run: can.run },
+      ...(s.commandAsk ? [] : [{ label: 'Run now', run: can.run }]),
       { label: 'Edit…', run: can.edit },
       { label: s.paused ? 'Resume' : 'Pause', run: () => can.pause(!s.paused) },
     ],

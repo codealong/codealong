@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, runTimes, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleMark, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, commandStand, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, runTimes, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleMark, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -36,6 +36,23 @@ describe('schedules', () => {
     // On spare usage, a chance, not a time.
     expect(nextWords(item({ when: { kind: 'spare', left: 30, before: '8h' }, nextAt: NOW + 3 * HOUR }), NOW)).toBe('Next chance in 3h');
     expect(nextWords(item({ when: { kind: 'spare', left: 30, before: '8h' }, nextAt: undefined }), NOW)).toBe('');
+  });
+
+  // The engine holds one back whose shell commands an agent gave it (schedules/asks.rs).
+  it('says its shell commands wait for you, or that you didn’t allow them, before anything else', () => {
+    const ask = { id: 'schedule-ask-1', session: 'claude:claude:a', at: NOW };
+    const waits = item({ nextAt: undefined, commandAsk: ask });
+    expect(commandStand(waits)).toMatchObject({ denied: false, text: 'Waits for your OK' });
+    expect(nextWords(waits, NOW, 'strip')).toBe('Waits for your OK');
+    // Its row's chip says it.
+    expect(nextWords(waits, NOW)).toBe('');
+    const no = item({ nextAt: undefined, commandAsk: { ...ask, deniedAt: NOW } });
+    expect(commandStand(no)).toMatchObject({ denied: true, text: 'Not allowed' });
+    expect(commandStand(item({}))).toBeNull();
+    // One you didn't allow is off, so it's listed with those; one that waits is where it will run.
+    const sections = scheduleSections([{ ...waits, id: 's-waits' }, { ...no, id: 's-no' }], 'next');
+    expect(sections.paused.map((s) => s.id)).toEqual(['s-no']);
+    expect(sections.active.map((s) => s.id)).toEqual(['s-waits']);
   });
 
   it('says when one runs next on the strip over its panel, beside the queue’s Next', () => {

@@ -1,0 +1,58 @@
+/* A schedule's shell commands to allow (ScheduleAsk.tsx), on a session's card and in the
+   schedule's panel. */
+.ca-schedask-line {
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+.ca-schedask-line > b {
+  color: var(--ink);
+  font: var(--type-meta-strong);
+}
+.ca-schedask-commands {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-schedask-commands > div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.ca-schedask {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--attn-tint);
+}
+.ca-schedask.is-denied {
+  background: var(--surface-sunken);
+}
+.ca-schedask-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--attn);
+  font: var(--type-meta-strong);
+}
+.ca-schedask.is-denied .ca-schedask-head {
+  color: var(--ink-2);
+}
+.ca-schedask-head .ca-icon {
+  flex: none;
+  margin-top: 1px;
+}
+.ca-schedask-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-schedask-foot > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

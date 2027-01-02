@@ -150,12 +150,14 @@ export function useSchedulesView(input: SchedulesViewInput) {
       }),
       at,
     ).catch((e: unknown) => setToast(String(e)));
-  // What a schedule's panel does to it (SchedulePanel.tsx): Run now, its switch, Edit and its menu.
+  // What a schedule's panel does to it (SchedulePanel.tsx): Run now, its switch, Edit, its
+  // menu, and an answer to the shell commands an agent gave it (ScheduleAsk.tsx).
   const panelActs = (x: ScheduleItem | null) => ({
     onRun: () => x && runSchedule(x),
     onPause: (paused: boolean) => x && pauseSchedule(x, paused),
     onEdit: () => x && setScheduleEdit(scheduleOf(x)),
     onMenu: (at?: { x: number; y: number }) => x && scheduleMenu(x, at),
+    onAnswer: (allow: boolean) => (x?.commandAsk ? scheduleOp({ op: 'answer', ask: x.commandAsk.id, allow }).catch((e: unknown) => setToast(errorText(e))) : Promise.resolve()),
   });
   // A session picked in a schedule's panel, shown in its place with the way back. The schedule is
   // picked too, so it stays the one shown (and the session with it) where it was only the first

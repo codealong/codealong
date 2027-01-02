@@ -142,6 +142,10 @@ pub const TERMINAL_ASKS: &str = "Waiting for input · ";
 /// How a session's excerpt starts while a helper its agent started waits on you before it starts,
 /// its harness and what its terminal shows after it.
 pub const START_WAITS: &str = "Its helper waits · ";
+/// How a session's excerpt starts while shell commands its agent gave a schedule wait for you to
+/// allow them, the commands, when they run and where after it. `src/lanes.ts` `onlyScheduleAsks`
+/// reads it too.
+pub const SCHEDULE_ASKS: &str = "Run on a schedule · ";
 
 /// Board bays, in board order.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

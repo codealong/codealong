@@ -140,7 +140,7 @@ export interface ServerCommands {
   save_accounts: { args: { accounts: Array<AccountCfg> }; result: void };
   save_config: { args: { config: Config }; result: void };
   save_config_text: { args: { text: string }; result: void };
-  schedule_op: { args: { op: ScheduleOp }; result: ScheduleOpResult };
+  schedule_op: { args: { op: ScheduleOp; by?: string | null }; result: ScheduleOpResult };
   search_devices: { args: { words: Array<string> }; result: Array<DeviceFound> };
   search_text: { args: { words: Array<string>; limit?: number | null }; result: Found };
   send_agent_review: { args: { key: string }; result: void };

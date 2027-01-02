@@ -194,9 +194,10 @@ impl Default for HarnessHooks {
 }
 
 /// Whether `s` is actively in a turn: working, or waiting on you to allow a tool call rather than
-/// sitting at its prompt (`rerequest`, `agentdone`).
+/// sitting at its prompt (`rerequest`, `agentdone`). Not one whose schedule's commands alone wait
+/// for you (`only_schedule_asks`), which are asked about once its turn is over.
 pub fn in_turn(s: &Session) -> bool {
-    s.status == Status::Working || (s.status == Status::Needs && !s.asks)
+    s.status == Status::Working || (s.status == Status::Needs && !s.asks && !only_schedule_asks(s))
 }
 
 /// Whether its turn is over: its last reply is what it has to say. One that Needs you only
@@ -259,9 +260,16 @@ pub fn archived_bot_keeps(bots: &[Item], s: &Session) -> bool {
 /// command left running in the background (`Session::background`, which Jev reads as stuck when
 /// it waits on a sign-in), which runs detached from the terminal, so the session sits at its
 /// prompt (board.rs `claude_busy_since`). Either takes a message in its own terminal, so it
-/// takes one from Codealong too (asked 2026-10-18).
+/// takes one from Codealong too (asked 2026-10-18). So does one whose schedule's commands wait for
+/// you (`only_schedule_asks`): its turn is over, and its harness asks nothing.
 pub fn waits_on_you(session: &Session) -> bool {
-    session.waits_at_a_prompt()
+    session.waits_at_a_prompt() && !only_schedule_asks(session)
+}
+
+/// Whether a schedule's ask (the engine's schedules/asks.rs) is all a session waits on you for. It's
+/// laid only over one that waits at no prompt, so what's sent goes in as it would without it.
+pub fn only_schedule_asks(s: &Session) -> bool {
+    s.need() == Some(Need::Approval) && s.excerpt.as_deref().is_some_and(|e| e.starts_with(crate::model::SCHEDULE_ASKS))
 }
 
 /// A session Codealong runs itself whose turn was cut off partway by Codealong quitting or its

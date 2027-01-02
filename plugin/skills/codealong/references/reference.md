@@ -2179,7 +2179,9 @@ Options:
           Run this shell command through your login shell in the schedule's worktree (or
           your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`,
           `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when
-          triggered by a watch, event, check or fire)
+          triggered by a watch, event, check or fire). A command an agent's session
+          gives a schedule here, or with --watch or --only-if, waits for its user to
+          allow it, once: nothing of the schedule runs until then
 
       --thread[=<YES|NO>]
           Keep one session going: the first run starts it, and each later one is sent to
@@ -2400,7 +2402,9 @@ Options:
           Run this shell command through your login shell in the schedule's worktree (or
           your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`,
           `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when
-          triggered by a watch, event, check or fire)
+          triggered by a watch, event, check or fire). A command an agent's session
+          gives a schedule here, or with --watch or --only-if, waits for its user to
+          allow it, once: nothing of the schedule runs until then
 
       --thread[=<YES|NO>]
           Keep one session going: the first run starts it, and each later one is sent to

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { sessionShellWay, sessionWay } from '../api';
 import { awayHint, type Away } from '../away';
 import { HARNESS_WORD, sessionPlace } from '../harness';
-import { needOf, stuckMidTurn, waitsInBackground, waitsOnYou } from '../lanes';
+import { needOf, onlyScheduleAsks, stuckMidTurn, waitsInBackground, waitsOnYou } from '../lanes';
 import { keysIn } from '../platform';
 import { resumeWords } from '../start';
 import type { Session, StartPlace, Way } from '../types';
@@ -39,9 +39,10 @@ export function takesReply(s: Session): boolean {
 /** Whether a send from the box answers what it waits on, denying the call or declining the
  *  questions with what you wrote, rather than going as a message. A session Codealong runs takes a
  *  message after its current turn while it waits on a call; questions hold that turn until they're
- *  answered, so a message would wait behind them. */
+ *  answered, so a message would wait behind them. Nor one that waits only for you to allow a
+ *  schedule's commands: what you write may have nothing to do with it. */
 export function boxAnswers(s: Session): boolean {
-  return waitsOnYou(s) && (!s.hosted || needOf(s) === 'question');
+  return waitsOnYou(s) && !onlyScheduleAsks(s) && (!s.hosted || needOf(s) === 'question');
 }
 
 /** What the box says when Stop was asked and the session still looks working after `STOP_WAIT_MS` (useStopControl.ts).
@@ -68,7 +69,7 @@ export function replyPlaceholder(s: Session, terminal: string, way?: Way | null,
   // one that left only agents or a command running in the background, which goes on with it at
   // once even where its adapter holds the turn open for them, unless messages already wait (send.rs).
   const after = s.status === 'working' && (!waitsInBackground(s) || (s.queued?.length ?? 0) > 0);
-  if (s.hosted) return after || (s.status === 'needs' && needOf(s) !== 'reply' && !boxAnswers(s)) ? `${to}: it takes this after its current turn` : to;
+  if (s.hosted) return after || (s.status === 'needs' && needOf(s) !== 'reply' && !boxAnswers(s) && !onlyScheduleAsks(s)) ? `${to}: it takes this after its current turn` : to;
   // One working only on what its turn left in the background sits at its prompt: this starts a turn.
   const working = s.status === 'working' && !waitsInBackground(s) ? ': it takes this in as it works' : stuckMidTurn(s) ? ': it takes this once the step it’s stuck on ends' : '';
   switch (way?.kind) {

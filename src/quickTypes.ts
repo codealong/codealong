@@ -15,7 +15,7 @@ import { prFlag } from './prStatus';
 import { ALL_PROJECTS, attentionRows, CHATS, GROUP_WORD, groupOf, hasWords, queryWords, recentRows, reviewRows, sessionsIn, statusTime, titleMarks, type PrRow, type RowGroup, type SessionRow, type TodoRow } from './quick';
 import { availableBots, bareBotId, botDevice, botInProject, botSession, projectDefaultBot, type BotRow } from './quickBots';
 import type { Row } from './quickRows';
-import { doesWords, lookFailed, scheduleProject, scheduleListing, scheduleRowLabel } from './schedules';
+import { commandStand, doesWords, lookFailed, scheduleProject, scheduleListing, scheduleRowLabel } from './schedules';
 import { itemSection, todoItem, type TodoSectionId } from './todos';
 import type { Board, DashListed, DevicesView, Lane, ScheduleItem, Session } from './types';
 
@@ -225,7 +225,7 @@ function todoList(board: Board, project: string): TypeList {
 
 /** What a schedule's row says after its name: when it runs, and what's wrong with it, else what it does. */
 function scheduleWhy(s: ScheduleItem, board: Board, homes: ReturnType<typeof sessionHomes>): string {
-  const trouble = s.problem ? 'Can’t run' : s.runs[0]?.outcome === 'failed' ? 'Last run failed' : lookFailed(s) ? 'Last look failed' : null;
+  const trouble = commandStand(s)?.text ?? (s.problem ? 'Can’t run' : s.runs[0]?.outcome === 'failed' ? 'Last run failed' : lookFailed(s) ? 'Last look failed' : null);
   const does = () => doesWords(s, (key) => homes.get(key)?.session.title ?? null, (id) => board.bots?.find((b) => b.id === id)?.name ?? null);
   return [s.whenWords, trouble ?? does()].filter(Boolean).join(' · ');
 }

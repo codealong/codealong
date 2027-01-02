@@ -20,7 +20,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
-import { doesWords, foldingSectionOf, lookFailed, nextWords, OUTCOME_WORD, scheduleMark, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleMark, type ScheduleSection, type ScheduleSort } from '../schedules';
+import { commandStand, doesWords, foldingSectionOf, lookFailed, nextWords, OUTCOME_WORD, scheduleMark, scheduleRowLabel, unreadKey, unreadName, whenIcon, type ScheduleListing, type ScheduleMark, type ScheduleSection, type ScheduleSort } from '../schedules';
 import { neverRan, runsIn, scheduleWakes, scheduleWhen } from '../rowEnds';
 import type { BotItem, HarnessSchedule, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
@@ -163,6 +163,51 @@ function ScheduleRowMark({ mark }: { mark: ScheduleMark | null }) {
   );
 }
 
+/** What went wrong with a schedule, or what it waits for, as its row's chips. */
+function ScheduleChips({ item: s }: { item: ScheduleItem }) {
+  const last = s.runs[0];
+  const done = s.finished != null;
+  const stand = done ? null : commandStand(s);
+  return (
+    <>
+      {stand && (
+        <Chip className={stand.denied ? 'ca-schedrow-queued' : 'ca-schedrow-asks'} title={stand.title}>
+          {stand.text}
+        </Chip>
+      )}
+      {!done && s.problem && (
+        <Chip className="ca-schedrow-problem" title={s.problem}>
+          Can’t run
+        </Chip>
+      )}
+      {last?.outcome === 'failed' && (
+        <Chip className="ca-schedrow-problem" title={last.said}>
+          Last run failed
+        </Chip>
+      )}
+      {lookFailed(s) && (
+        <Chip className="ca-schedrow-problem" title={s.check?.said}>
+          Last look failed
+        </Chip>
+      )}
+      {s.queued && (
+        <Chip className="ca-schedrow-queued" title={`Waiting for its session’s turn to end: ${s.queued.why.join('; ')}`}>
+          <Icon name="hourglass" size={11} />
+          Waiting
+        </Chip>
+      )}
+    </>
+  );
+}
+
+/** What a schedule's row starts with: done, in trouble, off, or what it goes by. */
+function rowGlyph(s: ScheduleItem): string {
+  if (s.finished != null) return 'check';
+  if (s.problem) return 'alert';
+  if (s.paused || commandStand(s)?.denied) return 'player-pause';
+  return s.orchestrates ? 'compass' : whenIcon(s.when);
+}
+
 /** One a harness keeps itself, read only: a click selects it, and a double-click opens it where it
  *  lives. */
 function HarnessRow({ h, now, slim, selected, sessionOf, onSelect, onOpenHarness }: { h: HarnessSchedule; now: number; slim: boolean; selected: boolean; sessionOf?: (key: string) => { session: Session } | null; onSelect: (id: string) => void; onOpenHarness: (h: HarnessSchedule) => void }) {
@@ -300,31 +345,7 @@ export function SchedulesView(props: SchedulesViewProps) {
         {doesWords(s, sessionTitle, botName)}
       </span>
     );
-    const chips = (
-      <>
-        {!done && s.problem && (
-          <Chip className="ca-schedrow-problem" title={s.problem}>
-            Can’t run
-          </Chip>
-        )}
-        {last?.outcome === 'failed' && (
-          <Chip className="ca-schedrow-problem" title={last.said}>
-            Last run failed
-          </Chip>
-        )}
-        {lookFailed(s) && (
-          <Chip className="ca-schedrow-problem" title={s.check?.said}>
-            Last look failed
-          </Chip>
-        )}
-        {s.queued && (
-          <Chip className="ca-schedrow-queued" title={`Waiting for its session’s turn to end: ${s.queued.why.join('; ')}`}>
-            <Icon name="hourglass" size={11} />
-            Waiting
-          </Chip>
-        )}
-      </>
-    );
+    const chips = <ScheduleChips item={s} />;
     const added = sort === 'added';
     return (
       <Row
@@ -332,13 +353,13 @@ export function SchedulesView(props: SchedulesViewProps) {
         id={scheduleRowId(s.id)}
         label={scheduleRowLabel(s)}
         selected={s.id === selectedId && !sessionShown}
-        className={cx('ca-lane', 'is-item', 'ca-schedrow', slim && 'is-slim', (s.paused || done) && 'is-paused', !done && !!s.problem && 'is-problem')}
+        className={cx('ca-lane', 'is-item', 'ca-schedrow', slim && 'is-slim', (s.paused || done || !!commandStand(s)?.denied) && 'is-paused', !done && !!s.problem && 'is-problem')}
         onSelect={() => onSelect(s.id)}
         onOpen={() => onEdit(s)}
         onMenu={() => onMenu(s)}
       >
         <div className="ca-seg ca-seg-glyph">
-          <Icon name={done ? 'check' : s.problem ? 'alert' : s.paused ? 'player-pause' : s.orchestrates ? 'compass' : whenIcon(s.when)} size={14} className="ca-schedrow-glyph" />
+          <Icon name={rowGlyph(s)} size={14} className="ca-schedrow-glyph" />
         </div>
         <div className="ca-seg ca-seg-main">
           <div className="ca-lane-line1">

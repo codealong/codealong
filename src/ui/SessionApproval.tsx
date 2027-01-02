@@ -27,6 +27,7 @@ import { editingText, FoldQuestions, givenBack, QuestionList, QuestionSteps, sti
 import { QuestionsCard } from './QuestionsCard';
 import { RunContext } from './RunButton';
 import { boundedSet } from './replyWays';
+import { scheduleAskCopy, ScheduleAskLine, ScheduleCommands } from './ScheduleAsk';
 import { SessionLink } from './SessionLink';
 import { SuggestedPicks, SuggestionNote, useNoteOpen } from './SuggestedReplies';
 
@@ -522,6 +523,7 @@ function canOfferAcceptAll(s: Session, pending: Pending): boolean {
     !pending.questions?.length &&
     !/^(?:ask_question|AskUserQuestion)(?: · |$)/.test(pending.label) &&
     !pending.terminal &&
+    !pending.schedule &&
     !pending.moveTo &&
     !pending.read &&
     !pending.leaves &&
@@ -580,7 +582,7 @@ function leavesCopy({ key, group, wake, there }: NonNullable<Pending['leaves']>)
  *  whether the box opened the link it asks you to open (`useLinkAsk`); `deviceName`, the linked
  *  Mac's name when the session isn't on this Mac. */
 function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?: string): {
-  icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check' | 'lock' | 'link';
+  icon: 'terminal' | 'clock' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check' | 'lock' | 'link';
   head: string | null;
   prose: boolean;
   says: string | null;
@@ -593,6 +595,7 @@ function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?
   allowIcon: 'check' | 'send' | 'external';
   busy: string;
 } {
+  const onDevice = shortOf(s.key) ? (deviceName ?? 'its device') : undefined;
   if (pending.link) {
     return {
       icon: 'link',
@@ -610,7 +613,6 @@ function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?
   }
   if (pending.terminal) {
     const run = pending.terminal;
-    const onDevice = shortOf(s.key) ? (deviceName ?? 'its device') : undefined;
     return {
       icon: 'terminal',
       head: onDevice ? `Run in ${onDevice}’s terminal` : 'Run in your terminal',
@@ -627,6 +629,7 @@ function approvalCopy(pending: Pending, s: Session, opened: boolean, deviceName?
       busy: 'Answering…',
     };
   }
+  if (pending.schedule) return scheduleAskCopy(pending.schedule, onDevice);
   if (pending.moveTo) {
     const mv = pending.moveTo;
     const how = mv.native ? 'Carries the conversation over.' : `Hands off to ${mv.harness} with a brief and transcript.`;
@@ -786,7 +789,12 @@ function ApprovalRequest({ pending, session, icon, head, prose }: {
           </Button>
         )}
       </div>
-      {there ? (
+      {pending.schedule ? (
+        <>
+          <ScheduleAskLine ask={pending.schedule} />
+          <ScheduleCommands ask={pending.schedule} />
+        </>
+      ) : there ? (
         <LetOutThere there={there} text={pending.input ?? ''} from={shortOf(session.key)} />
       ) : input && (prose ? (
         <Plan session={session} text={input} runnable={!!pending.plan} />

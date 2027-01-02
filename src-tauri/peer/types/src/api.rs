@@ -910,6 +910,13 @@ pub struct Pending {
     /// allow, which comes to the same. None from Macs before 2026-10-12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalRun>,
+    /// It's a schedule the session's agent added, or changed the shell commands of (`codealong
+    /// schedule add --command`, `--watch`, `--only-if`), which runs none of them until you allow
+    /// it: `input` is the commands, Allow lets its runs go from then on without asking again, and
+    /// Deny keeps it off. Only you allow it, as with `terminal`. Devices that don't know it show a
+    /// call to allow, whose `label` says when and where it runs, which comes to the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<ScheduleAsk>,
     /// It's its harness asking, as the session exits, whether to keep the worktree it made for
     /// it (Claude Code's "Exiting worktree session", which Mark as done's `/exit` can bring up):
     /// `questions` has the one question, whose choices are all it takes, and Deny calls the exit
@@ -1127,6 +1134,36 @@ pub struct TerminalRun {
     pub cwd: String,
     /// The terminal app its tab opens in (`Ghostty`).
     pub app: String,
+}
+
+/// A schedule whose shell commands wait for you to allow them (`Pending::schedule`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PendingSchedule"))]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleAsk {
+    /// The schedule's id, and its name.
+    pub id: String,
+    pub name: String,
+    /// When it runs, or how often its watch looks, in a few words.
+    pub when: String,
+    /// What it does besides running a command of its own: "Wakes the bot “Ops”".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub does: Option<String>,
+    /// The folder its commands run in, as the windows show a path (`~/…`).
+    pub cwd: String,
+    /// Each command, in the order they run.
+    pub commands: Vec<ScheduleCommand>,
+}
+
+/// A shell command a schedule runs, whole, under what it's for ("Watch", "Check before each run").
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PendingScheduleCommand"))]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleCommand {
+    pub says: String,
+    pub command: String,
 }
 
 /// A question an agent asks you, with choices to pick from.

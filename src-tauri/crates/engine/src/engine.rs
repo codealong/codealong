@@ -523,6 +523,7 @@ mod trouble;
 mod watch;
 use gitruns::*;
 pub use gitruns::CheckoutResult;
+pub(crate) use sessions::resolve_helper_parent;
 use reload::Reload;
 pub use handle::*;
 pub use open::*;

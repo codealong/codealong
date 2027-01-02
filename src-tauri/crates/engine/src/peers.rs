@@ -2383,7 +2383,7 @@ mod tests {
         assert_eq!(book.peers.ask(&short, codealong_peer::api::SESSION_RUN, run_req.clone(), Duration::from_secs(5)).unwrap(), json!(true));
         assert_eq!(book.peers.ask(&short, codealong_peer::api::SESSION_ANSWER, allow_run.clone(), Duration::from_secs(5)).unwrap(), json!(true));
 
-        // An older Mac (without `MAC_RUN`) is refused for both, while denying a terminal prompt
+        // An older Mac (without `MAC_RUN`) is refused for each, while denying a terminal prompt
         // and allowing a regular tool call still go through.
         let secret = "11223344556677889900".to_string();
         mini.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
@@ -2395,8 +2395,12 @@ mod tests {
         let before = mini.asked.lock().unwrap().len();
         let err = older.ask(&d.short, codealong_peer::api::SESSION_RUN, run_req.clone(), Duration::from_secs(5)).unwrap_err();
         assert!(err.contains("Update Codealong on Studio to run commands on Mini from there."), "{err}");
-        let err = older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, allow_run.clone(), Duration::from_secs(5)).unwrap_err();
-        assert!(err.contains("Update Codealong on Studio to allow commands in Mini's terminal from there."), "{err}");
+        // A schedule's shell commands (schedules/asks.rs) as well as one for your terminal.
+        let allow_schedule = json!({ "key": allow_run["key"], "id": "schedule-ask-1", "answer": "allow" });
+        for allow in [&allow_run, &allow_schedule] {
+            let err = older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, allow.clone(), Duration::from_secs(5)).unwrap_err();
+            assert!(err.contains("Update Codealong on Studio to allow commands on Mini from there."), "{err}");
+        }
         assert_eq!(mini.asked.lock().unwrap().len(), before, "the Mini never ran either");
         assert_eq!(older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, deny_run, Duration::from_secs(5)).unwrap(), json!(true));
         assert_eq!(older.ask(&d.short, codealong_peer::api::SESSION_ANSWER, allow_tool, Duration::from_secs(5)).unwrap(), json!(true));
