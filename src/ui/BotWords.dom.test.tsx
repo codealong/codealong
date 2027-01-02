@@ -126,7 +126,7 @@ describe('what a bot on another machine shows you', () => {
     const lane = fx.lane({ id: `${MINI}/w/kestrel`, path: '/w/kestrel', project: 'Kestrel', callsign: 'main' });
     const none = fx.session({ key: `bot:${MINI}b-kes`, title: 'Kestrel', bot: { ...s.bot!, current: false } });
     const device = { short: MINI.slice(1, -1), key: 'mini', name: 'Mini', color: 'blue', kind: 'mac', online: true, linkedBack: true, remoteControl: true, delegation: true, lastSeen: null } as unknown as DeviceView;
-    const el = await show(<BotPanel bot={bot({ session: undefined, said: 1_000, folder: '' })} session={none} lane={lane} device={device} now={6_000} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />);
+    const el = await show(<BotPanel bot={bot({ session: undefined, said: 1_000, folder: '' })} session={none} lane={lane} device={device} now={6_000} usage={[]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />);
     await settle();
     expect(engine.sent('session_file_stat').every((a) => a.key === BOT)).toBe(true);
     const shown = [...el.querySelectorAll<HTMLButtonElement>('.ca-botconv .ca-md-img .ca-desc-img')];

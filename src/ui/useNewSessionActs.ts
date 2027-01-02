@@ -13,7 +13,7 @@ import type { Row } from '../quickRows';
 import { errorText, type Report } from '../report';
 import { toSessionSuggestion, type Suggestion } from '../route';
 import { writtenFor } from '../skills';
-import { startsOnFirstSend } from '../start';
+import { pickedBy, startsOnFirstSend } from '../start';
 import { primaryHolds, todoAgent, todoPrompt } from '../todos';
 import type { Board, BotItem, Lane, Session, StartSpec } from '../types';
 import { backToNewSession } from '../useNewSession';
@@ -58,7 +58,7 @@ export function useNewSessionActs(args: NewSessionActsArgs) {
     if (!ready || !startLane || !account || !placeNow) return;
     if (addingNow) return setError(`Still adding ${addingNow.name}; start again in a moment.`);
     const prompt = skillNow && harness ? attach(writtenFor(text, [skillNow.skill], harness)) : written;
-    const spec: StartSpec = { laneId: startLane.id, account, place: placeNow, prompt, model: modelNow, effort: effortNow, worktree: inNewWorktree, todos: [...todos], incognito: picks.incognito || undefined };
+    const spec: StartSpec = { laneId: startLane.id, account, place: placeNow, prompt, model: modelNow, effort: effortNow, worktree: inNewWorktree, todos: [...todos], incognito: picks.incognito || undefined, pickedBy: pickedBy(box) };
     onStart({ spec, written });
   };
 

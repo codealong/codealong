@@ -126,7 +126,7 @@ export function PrCard({ item, now, lanes, usage, reviews, can, outgoing = false
 
   const open = (url: string) => void openUrl(url).catch((e: unknown) => report.error(errorText(e)));
   const show = (spec: MenuSpec, at?: { x: number; y: number }) => void showContextMenu(spec, at).catch((e: unknown) => report.error(errorText(e)));
-  const actions = prActions(pr, box, { report, lanes, usage, reviews, now, leave });
+  const actions = prActions(pr, box, { report, lanes, reviews, now, leave });
 
   // ⌘= ⌘- ⌘0 zoom the card shown as a session's card, and ⌘R reloads it; the PR's own keys are
   // its head's (PrStrip.tsx).

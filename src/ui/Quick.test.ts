@@ -9,7 +9,7 @@ import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER } from '../quick';
 import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import { withAttachments } from '../todos';
-import { DEVICES_OFF, type Board, type DevicesView, type Skill, type StartOptions } from '../types';
+import { DEVICES_OFF, type AutoPick, type Board, type DevicesView, type Skill, type StartOptions } from '../types';
 import { Quick } from './Quick';
 
 // The quick panel's keyboard, as a key pressed on its page comes to it: the whole page (Quick.tsx)
@@ -81,6 +81,9 @@ function board(over: Partial<Board> = {}): Board {
     ...over,
   });
 }
+
+/** What the engine says Auto or a group starts first. */
+const first = (account: string): AutoPick => ({ account, reason: 'first', resetsAt: null });
 
 /** One account, which starts in the terminal or in the background. */
 const OPTIONS: StartOptions = {
@@ -272,7 +275,7 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     setPlatform(platform);
     const atlas = { ...OPTIONS.accounts[0], name: 'atlas', defaultModel: 'sonnet', models: [{ id: 'sonnet', label: 'Sonnet' }] };
     const agent = () => document.querySelector('.ca-quick-agent .ca-quick-chip > span')?.textContent;
-    await panel({ options: { ...OPTIONS, accounts: [...OPTIONS.accounts, atlas] } });
+    await panel({ options: { ...OPTIONS, accounts: [...OPTIONS.accounts, atlas], autoPicks: [first('northwind'), first('atlas')] } });
     expect(agent()).toBe('Auto');
     await write(PROMPT);
     act(() => void window.__quickFold?.());
@@ -306,8 +309,8 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
       models: [{ id: 'opus[1m]', label: 'Opus 5.6 (1M context)' }],
     });
     const groups = [
-      { name: 'personal', strategy: 'fallback' as const, members: [{ account: 'antigravity' }, { account: 'claude-work2' }] },
-      { name: 'authorized', strategy: 'fallback' as const, members: [{ account: 'claude-work2' }] },
+      { name: 'personal', strategy: 'fallback' as const, members: [{ account: 'antigravity' }, { account: 'claude-work2' }], picks: [first('antigravity'), first('claude-work2')] },
+      { name: 'authorized', strategy: 'fallback' as const, members: [{ account: 'claude-work2' }], picks: [first('claude-work2')] },
     ];
     const options: StartOptions = { accounts: [ag, claude], groups, autoGroup: 'personal', codexProjects: [], claudeModels: [] };
     await panel({ board: withMini(), devices: mini(), options });
@@ -1446,9 +1449,10 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
         fx.startAccount({ name: 'work', places: [{ place: 'claude-app', label: 'Claude app', isolatesIn: [APP, SITE] }], chosen: 'claude-app' }),
       ],
       groups: [
-        { name: 'personal-group', strategy: 'usage', members: [{ account: 'personal' }] },
-        { name: 'work-group', strategy: 'usage', members: [{ account: 'work' }] },
+        { name: 'personal-group', strategy: 'usage', members: [{ account: 'personal' }], picks: [first('personal')] },
+        { name: 'work-group', strategy: 'usage', members: [{ account: 'work' }], picks: [first('work')] },
       ],
+      autoPicks: [first('personal'), first('work')],
       codexProjects: [],
       claudeModels: [],
     };
@@ -1473,6 +1477,8 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
         Northwind: [{ account: 'personal-group', model: null, p: 0.9 }],
         Atlas: [{ account: 'work-group', model: null, p: 0.9 }],
       },
+      // What the engine brings each down to (route/agents.rs).
+      starts: { Northwind: { account: 'personal' }, Atlas: { account: 'work' } },
       model: 'jev',
       ms: 5,
       inputTokens: 1,
@@ -1493,7 +1499,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(rows()).not.toContain(`start:${SITE_WT}`);
     expect(await key('Enter')).toEqual([
       true,
-      [HIDE, `start_from_quick ${JSON.stringify({ spec: { laneId: APP_WT, account: 'personal', place: 'terminal', prompt: PROMPT, model: null, effort: null, worktree: false, todos: [] } })}`],
+      [HIDE, `start_from_quick ${JSON.stringify({ spec: { laneId: APP_WT, account: 'personal', place: 'terminal', prompt: PROMPT, model: null, effort: null, worktree: false, todos: [], pickedBy: 'auto' } })}`],
     ]);
     await openRouted();
     const runnerIdx = rows().indexOf(`start:${SITE}`);

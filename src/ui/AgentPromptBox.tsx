@@ -11,7 +11,7 @@
 
 import { useMemo, useRef, useState, type RefObject } from 'react';
 import { AUTO, isAuto } from '../start';
-import type { Lane, RoutingGroup, StartAccount, Usage } from '../types';
+import type { AutoPick, RoutingGroup, StartAccount, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
 import { BoxText } from './primitives';
 
@@ -20,10 +20,8 @@ export interface AgentPromptBoxProps {
   accounts: StartAccount[];
   /** Routing groups configured in `[routing]`, when any. */
   groups?: RoutingGroup[];
-  /** The routing group Auto delegates to (`[routing] auto`), when set. */
-  autoGroup?: string;
-  /** Recent lanes, so alternate-harness and round-robin groups reflect recent starts. */
-  lanes?: Lane[];
+  /** Whom Auto would start now, in order (start/auto.ts `autoPicksIn`). */
+  autoPicks: readonly AutoPick[];
   usage: Usage[];
   now: number;
   /** The account or routing group picked, empty for Auto, and its model and effort, empty for the
@@ -53,9 +51,8 @@ export interface AgentPromptBoxProps {
   onPrompt: (prompt: string) => void;
 }
 
-export function AgentPromptBox({ accounts, groups = [], autoGroup, lanes = [], usage, now, account, model, effort, prompt, defaultPrompt, label, hint, autoTitle, autoSays, defaultLabel = 'Use the default instructions', disabled, live, boxRef, onAgent, onPrompt }: AgentPromptBoxProps) {
-  const group = useMemo(() => (autoGroup ? (groups.find((g) => g.name === autoGroup) ?? null) : null), [autoGroup, groups]);
-  const auto = useMemo(() => ({ title: autoTitle, says: autoSays, groups, group, lanes }), [autoTitle, autoSays, groups, group, lanes]);
+export function AgentPromptBox({ accounts, groups, autoPicks, usage, now, account, model, effort, prompt, defaultPrompt, label, hint, autoTitle, autoSays, defaultLabel = 'Use the default instructions', disabled, live, boxRef, onAgent, onPrompt }: AgentPromptBoxProps) {
+  const auto = useMemo(() => ({ title: autoTitle, says: autoSays, groups, picks: autoPicks }), [autoTitle, autoSays, groups, autoPicks]);
 
   const shown = prompt.trim() ? prompt : defaultPrompt;
   const [draft, setDraft] = useState(shown);

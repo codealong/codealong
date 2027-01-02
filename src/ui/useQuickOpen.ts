@@ -16,6 +16,7 @@ import { agentId, START_OPTIONS_NOTICE, startOptionsFailed } from '../start';
 import { asText, flag, readStored } from '../stored';
 import { primaryHolds, todoItem, todosPrompt } from '../todos';
 import type { Attachment, Board, DevicesView, MeetingAhead, Route, StartOptions, StartPlace } from '../types';
+import { onStartMade } from '../startsMade';
 import { OPTIONS_FOR_MS } from '../useRemoteOptions';
 import type { HeldRepo } from '../useStartChoice';
 import { NO_DEV_KEY } from './useQuickImprove';
@@ -37,6 +38,7 @@ declare global {
 export interface QuickOpenArgs {
   projectKey: string;
   cachedOptions: RefObject<{ at: number; options: StartOptions } | null>;
+  shownNow: RefObject<boolean>;
   setOptions: Dispatch<SetStateAction<StartOptions | null>>;
   setBoard: Dispatch<SetStateAction<Board | null>>;
   setDevices: Dispatch<SetStateAction<DevicesView | null>>;
@@ -94,6 +96,7 @@ export function useQuickOpen(args: QuickOpenArgs): void {
   const {
     projectKey,
     cachedOptions,
+    shownNow,
     setOptions,
     setBoard,
     setDevices,
@@ -294,6 +297,10 @@ export function useQuickOpen(args: QuickOpenArgs): void {
         });
     };
     readOptions();
+    // Whom Auto and the groups start moves with usage, and with each start: read again as one goes,
+    // and each minute the panel is up.
+    const offStarts = onStartMade(readOptions);
+    const again = setInterval(() => shownNow.current && readOptions(), OPTIONS_FOR_MS);
     // Within the script that says so, like an open: the board pushes stop at once, not whenever
     // the hidden page next gets to run.
     const offHidden = onQuickHidden(() =>
@@ -312,11 +319,14 @@ export function useQuickOpen(args: QuickOpenArgs): void {
       delete window.__quickOpen;
       delete window.__quickFold;
       offHidden();
+      offStarts();
+      clearInterval(again);
     };
     // Once: the refs and setters are the same objects on every render.
   }, [
     projectKey,
     cachedOptions,
+    shownNow,
     setOptions,
     setBoard,
     setDevices,

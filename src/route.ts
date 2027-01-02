@@ -9,8 +9,8 @@ import { ALL_PROJECTS, repoWorktrees, startLaneIn } from './quick';
 import { availableBots, bareBotId, botDevice, botInProject, botRowWhy, botSession, canSendBot } from './quickBots';
 import { shortOf } from './devices';
 import { JOIN_AT, joinsWork, newWorkIn } from './reusable';
-import { agentId, autoPick, pickFromGroup, startChoice, startDoes, startTitleWords, startWhereWords, type AgentOption, type AutoPick, type ChosenStart, type ModelOption, type StartPicks } from './start';
-import type { Board, BotItem, DeviceView, DevicesView, Lane, NeedPick, Route, RouteChoice, RoutePick, RoutingGroup, Session, StartAccount, StartPlace, TeammatePick, Usage } from './types';
+import { agentId, startDoes, startTitleWords, startWhereWords } from './start';
+import type { Board, BotItem, DeviceView, DevicesView, Lane, NeedPick, Route, RouteChoice, RoutePick, Session, StartPlace, TeammatePick } from './types';
 import { scopeWords } from './orchestrators';
 
 /** How likely a suggestion is, as the panel says it. */
@@ -31,83 +31,6 @@ export interface BotRouteContext {
   /** Current quick-panel project scope (`All projects` restricts bot-question promotion to the
    *  likeliest repo's project). */
   project?: string;
-}
-
-/** Resolves a Jev `route.agents` id (a routing group name or `<account-or-harness>[:<model>]`) to an account and model.
- *  With `only` (the accounts that reach the service the work needs, `Route.needs`), it picks
- *  among those: an account of them it names as it's named, since the engine picked it by room
- *  and Auto's rules already, and when the group or harness asked for has none of them, the one
- *  of them with room: the service is what the work can't do without. With `group` (the target
- *  project's effective Auto group), a harness/model pick stays inside that group whenever the
- *  group has an account of that harness. */
-export function resolveSuggestedAgent(
-  agent: string | undefined,
-  accounts: StartAccount[],
-  groups: RoutingGroup[],
-  usage: Usage[],
-  now: number,
-  lanes: Lane[] = [],
-  only: string[] | null = null,
-  group: RoutingGroup | null = null,
-): { account: string; model: string | null } | null {
-  if (!agent) return null;
-  const allowed = only && only.length > 0 ? accounts.filter((a) => only.includes(a.name)) : accounts;
-  const anyAllowed = () => {
-    const picked = (group ? autoPick(allowed, usage, now, null, group, lanes) : null) ?? autoPick(allowed, usage, now, null, null, lanes);
-    return picked ? { account: picked.account, model: picked.model ?? null } : null;
-  };
-  const g = groups.find((x) => x.name === agent);
-  if (g) {
-    const gp = pickFromGroup(g, allowed, usage, now, null, null, lanes);
-    return gp ? { account: gp.account, model: gp.model ?? null } : only ? anyAllowed() : null;
-  }
-  const at = agent.indexOf(':');
-  const target = at < 0 ? agent : agent.slice(0, at);
-  const model = at < 0 ? null : agent.slice(at + 1) || null;
-  const byName = accounts.find((a) => a.name === target && a.places.length > 0);
-  if (only && byName && only.includes(byName.name)) return { account: byName.name, model };
-  const harness = byName ? byName.harness : target;
-  const matching = allowed.filter((a) => a.harness === harness && a.places.length > 0);
-  const picked = (group ? pickFromGroup(group, matching, usage, now, model, null, lanes) : null) ?? autoPick(matching, usage, now, model, null, lanes);
-  if (picked) return { account: picked.account, model: model ?? picked.model ?? null };
-  return only ? anyAllowed() : null;
-}
-
-/** Resolves the full start choice (`ChosenStart`) for a Jev-suggested agent/model, retaining the
- *  chosen place and effort only where the suggested account and model support them. */
-export function suggestedChoice(
-  suggestedAgent: string | undefined,
-  accounts: StartAccount[],
-  models: ModelOption[],
-  efforts: { id: string; label: string }[],
-  usage: Usage[],
-  pick: AutoPick | null,
-  agents: AgentOption[],
-  first: string | null,
-  picks: StartPicks,
-  lastPlace: (choice: string) => StartPlace | undefined = () => undefined,
-  groups: RoutingGroup[] = [],
-  now = 0,
-  lanes: Lane[] = [],
-  only: string[] | null = null,
-  group: RoutingGroup | null = null,
-): ChosenStart | null {
-  const sg = resolveSuggestedAgent(suggestedAgent, accounts, groups, usage, now, lanes, only, group);
-  if (!sg) return null;
-  return startChoice(
-    accounts,
-    models,
-    efforts,
-    usage,
-    pick,
-    agents,
-    first,
-    { ...picks, agent: agentId(sg.account, sg.model) },
-    lastPlace,
-    groups,
-    now,
-    lanes,
-  );
 }
 
 /** Rows at most. */
@@ -177,18 +100,13 @@ export function routeDone(sg: Suggestion, alt: boolean): RouteChoice {
   return (sg.kind === 'send' || sg.kind === 'bot') && alt ? { ...did, kind: 'open' } : did;
 }
 
-/** The agent the starts Jev suggests start on, and the service they need: work that needs a
- *  service only some accounts reach starts on one of them, Jev's agent when it has one, else the
- *  one Auto would pick of them. When `project` has its own entry in `route.projectAgents` (in All
- *  projects, from `[[projects]] routing_prompt`), that overrides `route.agents` for starts in that
- *  project. Quick.tsx asks it too, for where that agent's place starts. */
+/** What a start Jev suggests in `project` (none for a chat) goes on, as an agent menu id, and the
+ *  service it needs: the account and model the engine brought Jev's agent down to, or one that
+ *  reaches the service (route/agents.rs). No agent where Jev picked none, or nothing can take it:
+ *  it then starts as the box would. Quick.tsx asks it too, for where that agent's place starts. */
 export function startAgentOf(route: Route, project?: string): { agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> } {
-  const picks = project && route.projectAgents && Object.prototype.hasOwnProperty.call(route.projectAgents, project) ? route.projectAgents[project] : route.agents;
-  const top = picks?.[0];
-  const agentFor = (account: string, model: string | null | undefined) => (model ? `${account}:${model}` : account);
-  const firstNeeding = route.needs?.accounts[0];
-  const agent = top ? agentFor(top.account, top.model) : firstNeeding ? agentFor(firstNeeding, route.needs?.model) : undefined;
-  return { ...(agent ? { agent } : {}), ...(route.needs ? { needs: { name: route.needs.name, accounts: route.needs.accounts } } : {}) };
+  const on = route.starts && Object.prototype.hasOwnProperty.call(route.starts, project ?? '') ? route.starts[project ?? ''] : undefined;
+  return { ...(on ? { agent: agentId(on.account, on.model ?? null) } : {}), ...(route.needs ? { needs: { name: route.needs.name, accounts: route.needs.accounts } } : {}) };
 }
 
 /** A worktree's repo by the id the engine sums Jev's picks under (route.rs `read`). */

@@ -8,7 +8,7 @@ import { ASKING_SCOPE, type Field, mineOf, offerWords, pullRequestsFor, PULL_REQ
 import { groupReviewWords, reviewsRunIn } from '../../review';
 import { errorText } from '../../report';
 import { withLists } from '../../start';
-import type { AgentMove, Lane, LimitsCfg, NudgeAbout, OwnReviewsCfg, Profile, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingGroup, SessionsCfg, StartAccount, TeamCfg, TeamFile, Usage, Verdict } from '../../types';
+import type { AgentMove, AutoPick, Lane, LimitsCfg, NudgeAbout, OwnReviewsCfg, Profile, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingGroup, SessionsCfg, StartAccount, StartOptions, TeamCfg, TeamFile, Usage, Verdict } from '../../types';
 import { AgentPromptBox } from '../AgentPromptBox';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
@@ -185,6 +185,9 @@ const REVIEW_SUBMITS: (Profile & { id: ReviewSubmit; says: string })[] = [
  *  each value comes from; a change is yours for that repo (`[repos."github.com/…"]`), and Reset
  *  goes back to the team's or everywhere's. Over them, the repo's team settings, read from its
  *  default branch: what they add, and what they suggest, to take with Use them. */
+/** None, held: a new list each render would draw the menus again. */
+const NO_PICKS: readonly AutoPick[] = [];
+
 export function AutomationPane({ cfg, disabled, onSave, onReload, defaultPrompt, usage, now, lanes, teamFiles, focus }: PaneProps & { onReload: () => void; defaultPrompt: string; usage: Usage[]; now: number; lanes: Lane[]; teamFiles: TeamFile[]; focus: string | null }) {
   const choices = useMemo(() => repoChoices(lanes, cfg.repos, teamFiles), [lanes, cfg.repos, teamFiles]);
   const [repo, setRepo] = useState<string | null>(focus);
@@ -195,11 +198,12 @@ export function AutomationPane({ cfg, disabled, onSave, onReload, defaultPrompt,
     setAsked(focus);
     setRepo(focus);
   }
-  const [all, setAll] = useState<StartAccount[]>([]);
+  const [options, setOptions] = useState<StartOptions | null>(null);
+  const all = useMemo(() => (options ? withLists(options) : []), [options]);
   useEffect(() => {
     // Without them the box says there are no accounts, and config.toml's choice stays as it is.
     startOptions()
-      .then((o) => setAll(withLists(o)))
+      .then(setOptions)
       .catch(() => {});
   }, []);
   const mine = repo ? mineOf(cfg.repos, repo) : undefined;
@@ -218,18 +222,21 @@ export function AutomationPane({ cfg, disabled, onSave, onReload, defaultPrompt,
         name: g.name,
         strategy: g.strategy ?? 'usage',
         members: (g.members ?? []).map((m) => ({ account: m.account, model: m.model ?? '' })),
+        // Whom it would start now, as the options were read: none for one just made here.
+        picks: options?.groups?.find((x) => x.name === g.name)?.picks,
       })),
-    [cfg.routing?.groups],
+    [cfg.routing?.groups, options],
   );
   // A repo's reviews on Auto start from the group its project names (config.rs `auto_group`).
   const projectOfRepo = repo ? choices.find((c) => c.repo === repo)?.project : undefined;
   const autoGroup = (projectOfRepo ? cfg.projects.find((p) => p.name === projectOfRepo)?.default : undefined) || (cfg.routing?.auto ?? '');
+  const autoPicks = (autoGroup ? routingGroups.find((g) => g.name === autoGroup)?.picks : options?.autoPicks) ?? NO_PICKS;
   return (
     <>
       <p className="ca-settings-lede">What Codealong does by itself: for your sessions when something stops them, and for your pull requests, everywhere or in one repo.</p>
       <RepoPicker repo={repo} choices={choices} onPick={setRepo} />
       {repo && <TeamSettings repo={repo} file={file} disabled={disabled} onTaken={onReload} />}
-      <ReviewsField reviews={reviews} set={setReviews} setOwn={setOwn} scope={scope} team={team} disabled={disabled} defaultPrompt={defaultPrompt} all={all} lanes={lanes} usage={usage} now={now} groups={routingGroups} autoGroup={autoGroup} />
+      <ReviewsField reviews={reviews} set={setReviews} setOwn={setOwn} scope={scope} team={team} disabled={disabled} defaultPrompt={defaultPrompt} all={all} usage={usage} now={now} groups={routingGroups} autoPicks={autoPicks} />
       <NudgeField prs={prs} set={setPrs} scope={scope} disabled={disabled} />
       <RerequestField prs={prs} set={setPrs} scope={scope} disabled={disabled} />
       <ReviewsFirstField prs={prs} set={setPrs} scope={scope} disabled={disabled} />
@@ -383,7 +390,7 @@ function TeamWords({ repo, words }: { repo: string; words: string }) {
  *  (autoreview.rs). Only accounts that can start a review where `start` says are offered, and
  *  where reviews start goes for every repo, so it shows only without one picked. `reviews` is as
  *  it goes everywhere, or for the repo `scope` names, and `set` changes it there. */
-function ReviewsField({ reviews, set, setOwn, scope, team, disabled, defaultPrompt, all, lanes, usage, now, groups, autoGroup }: { reviews: Reviews; set: (next: Partial<Omit<ReviewsCfg, 'own'>>) => void; setOwn: (next: Partial<OwnReviewsCfg>) => void; scope?: Scope; team?: TeamCfg; disabled: boolean; defaultPrompt: string; all: StartAccount[]; lanes: Lane[]; usage: Usage[]; now: number; groups: RoutingGroup[]; autoGroup: string }) {
+function ReviewsField({ reviews, set, setOwn, scope, team, disabled, defaultPrompt, all, usage, now, groups, autoPicks }: { reviews: Reviews; set: (next: Partial<Omit<ReviewsCfg, 'own'>>) => void; setOwn: (next: Partial<OwnReviewsCfg>) => void; scope?: Scope; team?: TeamCfg; disabled: boolean; defaultPrompt: string; all: StartAccount[]; usage: Usage[]; now: number; groups: RoutingGroup[]; autoPicks: readonly AutoPick[] }) {
   const start = REVIEW_STARTS.find((s) => s.id === reviews.start) ?? REVIEW_STARTS[0];
   const accounts = all.filter((a) => reviewsRunIn(a, start.id));
   const post = REVIEW_POSTS.find((p) => p.id === reviews.post) ?? REVIEW_POSTS[0];
@@ -417,8 +424,7 @@ function ReviewsField({ reviews, set, setOwn, scope, team, disabled, defaultProm
         <AgentPromptBox
           accounts={accounts}
           groups={groups}
-          autoGroup={autoGroup}
-          lanes={lanes}
+          autoPicks={autoPicks}
           usage={usage}
           now={now}
           account={reviews.account}
@@ -481,7 +487,7 @@ function ReviewsField({ reviews, set, setOwn, scope, team, disabled, defaultProm
         </span>
         <small>Runs a read-only critic pass over each review’s findings to drop false positives, already-handled edge cases, and style nits before drafting on GitHub or notifying your session.</small>
       </label>
-      <OwnReviewsField own={reviews.own} setOwn={setOwn} scope={scope} team={team} accounts={accounts} all={all} lanes={lanes} groups={groups} autoGroup={autoGroup} start={start} defaultPrompt={defaultPrompt} usage={usage} now={now} disabled={disabled} />
+      <OwnReviewsField own={reviews.own} setOwn={setOwn} scope={scope} team={team} accounts={accounts} all={all} groups={groups} autoPicks={autoPicks} start={start} defaultPrompt={defaultPrompt} usage={usage} now={now} disabled={disabled} />
     </fieldset>
   );
 }
@@ -510,7 +516,7 @@ export function handBackCap(rounds: number): string {
  *  model or provider than its primary session, its review kept here and handed back to that
  *  session (autoreview.rs). The reviewer is the same box as the one above, among the same
  *  accounts (`accounts`, of `all`), and runs where reviews run (`start`). */
-function OwnReviewsField({ own, setOwn, scope, team, accounts, all, lanes, groups, autoGroup, start, defaultPrompt, usage, now, disabled }: { own: Required<OwnReviewsCfg>; setOwn: (next: Partial<OwnReviewsCfg>) => void; scope?: Scope; team?: TeamCfg; accounts: StartAccount[]; all: StartAccount[]; lanes: Lane[]; groups: RoutingGroup[]; autoGroup: string; start: (typeof REVIEW_STARTS)[number]; defaultPrompt: string; usage: Usage[]; now: number; disabled?: boolean }) {
+function OwnReviewsField({ own, setOwn, scope, team, accounts, all, groups, autoPicks, start, defaultPrompt, usage, now, disabled }: { own: Required<OwnReviewsCfg>; setOwn: (next: Partial<OwnReviewsCfg>) => void; scope?: Scope; team?: TeamCfg; accounts: StartAccount[]; all: StartAccount[]; groups: RoutingGroup[]; autoPicks: readonly AutoPick[]; start: (typeof REVIEW_STARTS)[number]; defaultPrompt: string; usage: Usage[]; now: number; disabled?: boolean }) {
   return (
     <>
       <label className="ca-field ca-settings-check">
@@ -533,8 +539,7 @@ function OwnReviewsField({ own, setOwn, scope, team, accounts, all, lanes, group
             <AgentPromptBox
               accounts={accounts}
               groups={groups}
-              autoGroup={autoGroup}
-              lanes={lanes}
+              autoPicks={autoPicks}
               usage={usage}
               now={now}
               account={own.account}

@@ -1,12 +1,12 @@
 // The quick panel's choice of how a new session starts: the account (or Auto) and model picked in
 // its agent menu, the effort under them, the place it opens in and whether it gets a new
-// worktree. What's offered comes from where each account can start (`options`) and their usage;
-// what the picks come to is start.ts `startChoice`. And the repo it starts in with none picked.
+// worktree. What's offered comes from where each account can start and whom Auto and the groups
+// would start now (`options`, the engine's); what the picks come to is start.ts `startChoice`. And the repo it starts in with none picked.
 
 import { useMemo, useState, type RefObject } from 'react';
 import type { RepoChoice } from './quick';
-import { agentId, agentOptions, autoGroupIn, autoPick, effortStep, initialChoice, OWN_EFFORT, parseAgent, placeTakesModel, settledPlace, startChoice, withLists } from './start';
-import type { Lane, StartOptions, StartPlace, Usage } from './types';
+import { agentId, agentOptions, autoPick, autoPicksIn, effortStep, initialChoice, OWN_EFFORT, parseAgent, placeTakesModel, settledPlace, startChoice, withLists } from './start';
+import type { StartOptions, StartPlace } from './types';
 
 /** What a box opens picked already: what isn't said is as it would be with nothing picked. */
 export interface StartsFrom {
@@ -53,24 +53,23 @@ export function useDefaultRepo(repos: RepoChoice[], scope: string, held: RefObje
 }
 
 /** What the picks come to among what `options` offers, and the agent menu's and places' steps.
- *  Auto starts from the group `project`, the one the start goes in, has for it (`autoGroupIn`). */
-export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options: StartOptions | null, usage: Usage[], now: number, lanes: Lane[] = [], project: string | null = null) {
+ *  Auto starts from the group `project`, the one the start goes in, has for it (`autoPicksIn`). */
+export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options: StartOptions | null, project: string | null = null) {
   const { agent, setAgent, effort, setEffort, place, setPlace, newWorktree } = picks;
 
   const accounts = useMemo(() => (options ? withLists(options) : []), [options]);
   const groups = useMemo(() => options?.groups ?? [], [options]);
-  const autoName = autoGroupIn(options, project);
-  const autoGroup = useMemo(() => (autoName ? (groups.find((g) => g.name === autoName) ?? null) : null), [autoName, groups]);
+  const autoPicks = useMemo(() => autoPicksIn(options, project), [options, project]);
   // Every account's models, for saying one by its name; each account lists its own.
   const models = useMemo(() => accounts.flatMap((a) => a.models ?? []).filter((m, i, all) => all.findIndex((x) => x.id === m.id) === i), [accounts]);
   // The effort levels the agent menu offers for an account that lists none of its own: those of the
   // first that does. The chosen account's own are `chosen.efforts`.
   const anyEfforts = useMemo(() => accounts.find((a) => (a.efforts?.length ?? 0) > 0)?.efforts ?? [], [accounts]);
-  // Auto follows usage while the panel is up, and resolves when you start.
-  const pick = useMemo(() => autoPick(accounts, usage, now, null, autoGroup, lanes), [accounts, usage, now, autoGroup, lanes]);
-  const agents = useMemo(() => agentOptions(accounts, models, pick, groups, usage, now, lanes), [accounts, models, pick, groups, usage, now, lanes]);
-  const first = useMemo(() => initialChoice(accounts, pick, undefined, groups, usage, now, lanes), [accounts, pick, groups, usage, now, lanes]);
-  const chosen = startChoice(accounts, models, anyEfforts, usage, pick, agents, first, { agent, effort, place, newWorktree, inApp: !!picks.appName }, () => undefined, groups, now, lanes);
+  // Whom Auto starts, as the options were last read: again while the box is up (`useFreshOptions`).
+  const pick = useMemo(() => autoPick(accounts, autoPicks), [accounts, autoPicks]);
+  const agents = useMemo(() => agentOptions(accounts, models, pick, groups), [accounts, models, pick, groups]);
+  const first = useMemo(() => initialChoice(accounts, pick, undefined, groups), [accounts, pick, groups]);
+  const chosen = startChoice(accounts, models, anyEfforts, pick, agents, first, { agent, effort, place, newWorktree, inApp: !!picks.appName }, () => undefined, groups);
   const { choice, chosenModel } = chosen;
 
   /** Picks a line of the agent menu. A model is asked for on the command line or of Codealong's
@@ -79,7 +78,7 @@ export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options:
   const pickAgent = (id: string) => {
     const { choice: c, model } = parseAgent(id);
     setAgent(id);
-    const settled = c ? settledPlace(c, accounts, pick, groups, usage, now, lanes) : null;
+    const settled = c ? settledPlace(c, accounts, pick, groups) : null;
     // Keep a selected app even while moving to an account it doesn't take. The start
     // row explains which accounts work instead of silently switching destinations.
     setPlace((p) => (p && (typeof p === 'object' || (model && placeTakesModel(p))) ? p : settled));
@@ -100,5 +99,5 @@ export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options:
   const stepEffort = (delta: -1 | 1) => setEffort((e) => effortStep(chosen.efforts, e === OWN_EFFORT ? null : (e ?? chosen.effortShown), delta) ?? OWN_EFFORT);
   const pickEffort = (e: string | null) => setEffort(e ?? OWN_EFFORT);
 
-  return { ...chosen, accounts, groups, models, pick, agents, first, pickAgent, pickPlace, stepEffort, pickEffort };
+  return { ...chosen, accounts, groups, autoPicks, models, pick, agents, first, pickAgent, pickPlace, stepEffort, pickEffort };
 }

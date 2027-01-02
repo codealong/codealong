@@ -17,7 +17,7 @@ import type { BoardRow, DashboardRow, ScheduleRow } from '../quickTypes';
 import { errorText } from '../report';
 import { todoTitle, type Suggestion } from '../route';
 import { writtenFor, type SkillRow } from '../skills';
-import { agentId, keepPlaceFailed, onModelWords, ownModels, startingLabel, startsOnFirstSend, withChosen, type ChosenStart, type ModelOption } from '../start';
+import { agentId, keepPlaceFailed, onModelWords, ownModels, pickedBy, startingLabel, startsOnFirstSend, withChosen, type Choice, type ChosenStart, type ModelOption } from '../start';
 import { newTodo, primaryHolds, todoPrompt, withAttachments } from '../todos';
 import type { Attachment, Board, BotItem, DeviceView, Harness, Lane, PrItem, RouteChoice, RouteNote, Session, StartAccount, StartOptions, StartPlace, StartSpec, TeammatePick, Todo } from '../types';
 import { COMPOSE } from '../quickRows';
@@ -62,6 +62,9 @@ export interface QuickActionsArgs {
   modelNow: string | null;
   effortNow: string | null;
   harnessMakesWorktree: boolean;
+  /** Auto or a group picked `account`, and which (start.ts `pickedBy`). */
+  autoFor: boolean;
+  choice: Choice | null;
   newWorktree: boolean;
   models: ModelOption[];
   onModel: string;
@@ -73,7 +76,7 @@ export interface QuickActionsArgs {
   withShots: (words: string) => string;
   deviceInfo: DeviceView | null;
   opener: string | null;
-  choiceForAgent: (suggestedAgent: string | undefined, overWorktree: boolean, only?: string[] | null, at?: Lane | null) => ChosenStart | null;
+  choiceForAgent: (suggestedAgent: string | undefined, overWorktree: boolean, at?: Lane | null) => ChosenStart | null;
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
 }
 
@@ -142,6 +145,8 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     modelNow,
     effortNow,
     harnessMakesWorktree,
+    autoFor,
+    choice,
     newWorktree,
     models,
     onModel,
@@ -325,8 +330,8 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       return;
     }
     const whereLane = over?.lane ?? startLane;
-    const sgChoice = over ? choiceForAgent(over.agent, over.newWorktree, over.only, over.lane) : null;
-    const target = sgChoice ?? { account, placeNow, modelNow, effortNow, makesWorktree: harnessMakesWorktree };
+    const sgChoice = over ? choiceForAgent(over.agent, over.newWorktree, over.lane) : null;
+    const target = sgChoice ?? { account, placeNow, modelNow, effortNow, makesWorktree: harnessMakesWorktree, autoFor, choice };
     const { account: targetAccount, placeNow: targetPlace, modelNow: targetModel, effortNow: targetEffort, makesWorktree: targetMakesWorktree } = target;
     if (!whereLane || !targetAccount || !targetPlace) return;
     if (!over && addingNow) {
@@ -337,7 +342,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
     const base = skillNow && harness && !over ? writtenFor(text, [skillNow.skill], harness) : text;
     const written = withAttachments(base, attached);
     const prompt = over?.prompt ?? withShots(written);
-    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), incognito: incognito || undefined };
+    const spec: StartSpec = { laneId: whereLane.id, account: targetAccount, place: targetPlace, prompt, model: targetModel, effort: targetEffort, worktree: newTree, todos: forTodos.map((t) => t.id), incognito: incognito || undefined, pickedBy: pickedBy(target) };
     if (!over) noteDone({ kind: 'start', target: whereLane.id, newWorktree: newTree }, 'start-row');
     const targetOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
     const shows = !!prompt.trim() && showsStart(targetPlace, showOn, flip);

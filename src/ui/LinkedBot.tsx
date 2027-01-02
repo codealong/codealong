@@ -13,8 +13,8 @@ import { botSchedules, botSettings } from '../api';
 import { closeBotDialog, leaveBotPage } from '../botDialog';
 import { deviceLabel, deviceOf, shortOf } from '../devices';
 import { whenIcon } from '../schedules';
-import { useDeviceStartAccounts, useDeviceStartGroups } from '../startAccounts';
-import type { Board, Bot, BotItem, DevicesView, Lane, RoutingGroup, Schedule, StartAccount, Usage } from '../types';
+import { useDeviceAutoPicks, useDeviceStartAccounts, useDeviceStartGroups } from '../startAccounts';
+import type { AutoPick, Board, Bot, BotItem, DevicesView, Lane, RoutingGroup, Schedule, StartAccount, Usage } from '../types';
 import { BotDialog, botPageOf, type BotPagePlace } from './BotDialog';
 import type { BotPause } from './BotFace';
 import { Button, Dialog, Icon } from './primitives';
@@ -29,6 +29,8 @@ export interface LinkedSettings {
   /** The accounts and routing groups it can start on there. */
   accounts: StartAccount[];
   groups: RoutingGroup[];
+  /** Whom Auto would start there now. */
+  autoPicks: AutoPick[];
   /** That machine's worktrees it can start in. */
   lanes: Lane[];
   usage: Usage[];
@@ -91,6 +93,7 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
   }, [bot.id, revision, home?.online]);
   const accounts = useDeviceStartAccounts(short, !!loaded);
   const groups = useDeviceStartGroups(short, !!loaded);
+  const autoPicks = useDeviceAutoPicks(short, !!loaded);
   const lanes = useMemo(() => (devices?.lanes ?? []).filter((l) => l.device?.short === short && !l.hidden && !l.startsChats && l.path), [devices?.lanes, short]);
   const work = (pause?: BotPause) => <LinkedWakes bot={bot} machine={machine} online={home?.online} pause={pause} saved={wakesSaved} onOpen={setWake} />;
   const over = wake && (
@@ -110,6 +113,7 @@ export function LinkedBotDialog({ page, bot, board, devices, now }: { page: BotP
       lede: `Lives on ${machine}, where what you save here goes. Draw its picture or move it there.`,
       accounts,
       groups,
+      autoPicks,
       lanes,
       usage: home?.usage ?? [],
       helpers: helpersFrom(machine, devices, loaded.helperDevice),

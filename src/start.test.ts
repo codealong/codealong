@@ -9,9 +9,9 @@ import {
   agentOptions,
   agentOptionWords,
   autoGroupIn,
-  autoModel,
   autoOptionWords,
   autoPick,
+  autoPicksIn,
   autoWhy,
   choices,
   defaultEffortForModel,
@@ -27,7 +27,6 @@ import {
   keptAt,
   metersFor,
   modelFamily,
-  modelMeter,
   modelName,
   modelWords,
   nearestEffort,
@@ -36,12 +35,12 @@ import {
   onModelWords,
   OWN_EFFORT,
   parseAgent,
+  pickedBy,
   pickFromGroup,
   placeNote,
   placeStep,
   placesFor,
   placeTakesModel,
-  preferredNames,
   resumeAccount,
   resumeChoice,
   farAccount,
@@ -65,12 +64,11 @@ import {
   withChosen,
   withResumePlace,
   worktreeMaker,
-  type AutoPick,
   type StartPicks,
   type StartPlan,
 } from './start';
 import * as fx from './testing/fixtures';
-import type { Meter, RoutingGroup, Session, StartAccount, Usage } from './types';
+import type { AutoPick, Meter, RoutingGroup, Session, StartAccount, StartOptions } from './types';
 
 const ghostty = { place: 'terminal' as const, label: 'Ghostty' };
 const claudeApp = { place: 'claude-app' as const, label: 'Claude app' };
@@ -84,167 +82,35 @@ const ACCOUNTS: StartAccount[] = [
 
 const NOW = Date.UTC(2026, 8, 24, 12);
 const DAY = 86_400_000;
-const HOUR = 3_600_000;
 
 function meter(key: string, percent: number, resetsAt: number | null = null): Meter {
   return fx.meter({ key, percent, resetsAt, severity: percent >= 90 ? 'critical' : 'normal' });
 }
 
-/** An account's 5-hour and weekly use, and in how many hours its week resets. */
-function usage(account: string, session: number, week: number, weekResetsIn: number | null = 5 * 24, extra: Partial<Usage> = {}): Usage {
-  return fx.usage({
-    account,
-    harness: account.startsWith('codex') ? 'codex' : 'claude',
-    meters: [meter('session', session, NOW + 2 * HOUR), meter('week', week, weekResetsIn === null ? null : NOW + weekResetsIn * HOUR)],
-    asOf: NOW,
-    ...extra,
-  });
+/** Auto's own picks of `accounts` as the engine sends them with no numbers to go by (start/groups.rs
+ *  `note_picks`, whose tests and auto.rs's are where who goes first is held): those that can start, the
+ *  first's harness before the rest. */
+function picksOf(accounts: StartAccount[]): AutoPick[] {
+  const can = accounts.filter((a) => a.places.length > 0);
+  const rest = (a: StartAccount) => a.harness !== can[0].harness;
+  return [...can.filter((a) => !rest(a)), ...can.filter(rest)].map((a) => ({ account: a.name, reason: 'first', resetsAt: null, ...(rest(a) && { fallback: true }) }));
 }
+const pick = (accounts = ACCOUNTS) => autoPick(accounts, picksOf(accounts));
 
-const pick = (u: Usage[], accounts = ACCOUNTS) => autoPick(accounts, u, NOW);
-
-// start.rs's auto_pick tests the same cases.
 describe('Auto', () => {
-  it('spends the week that resets soonest, so its room is the first used', () => {
-    // claude2 has less room, but its week resets first.
-    expect(pick([usage('claude', 10, 20, 100), usage('claude2', 30, 70, 90)])).toEqual({ account: 'claude2', reason: 'reset', resetsAt: NOW + 90 * HOUR });
-    expect(pick([usage('claude', 10, 20, 40), usage('claude2', 30, 70, 6)])?.account).toBe('claude2');
-    // A week that hasn't started has nothing to lose.
-    expect(pick([usage('claude', 10, 20, 100), usage('claude2', 0, 0, null)])?.account).toBe('claude');
+  it('starts the first the engine picks of the accounts the box can use', () => {
+    const picks: AutoPick[] = [{ account: 'codex', reason: 'pace', resetsAt: NOW + DAY }, { account: 'claude2', reason: 'room', resetsAt: null, model: 'sonnet' }, { account: 'claude', reason: 'first', resetsAt: null }];
+    expect(autoPick(ACCOUNTS, picks)).toBe(picks[0]);
+    // One that lacks the skill typed, isn't listed any more or can't start here gives way to the next.
+    expect(autoPick(ACCOUNTS.filter((a) => a.name !== 'codex'), picks)).toBe(picks[1]);
+    expect(autoPick(ACCOUNTS.map((a) => (a.name === 'claude' ? a : { ...a, places: [] })), picks)).toBe(picks[2]);
+    expect(autoPick(ACCOUNTS, [])).toBeNull();
+    const group: RoutingGroup = { name: 'overflow', strategy: 'fallback', members: [], picks: picks.slice(1) };
+    expect(pickFromGroup(group, ACCOUNTS)).toBe(picks[1]);
+    // One just made in Settings, or whose boundary lets none of its accounts start, has none.
+    expect(pickFromGroup({ ...group, picks: undefined }, ACCOUNTS)).toBeNull();
   });
 
-  it('ignores non-weekly per-model window resets across Antigravity, Codex, and Cursor', () => {
-    const accounts: StartAccount[] = [
-      ACCOUNTS[0],
-      { name: 'antigravity', harness: 'antigravity', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
-      { name: 'codex', harness: 'codex', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
-      { name: 'codex2', harness: 'codex', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
-      { name: 'cursor', harness: 'cursor', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
-    ];
-    const personal: RoutingGroup = { name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '' }, { account: 'antigravity', model: '' }] };
-    const ag = (weekH: number, fiveHPct: number, fiveH: number): Usage =>
-      fx.usage({
-        account: 'antigravity',
-        harness: 'antigravity',
-        meters: [
-          { ...meter('model:Gemini', 28, NOW + weekH * HOUR), window: 'Weekly, Gemini models', model: 'Gemini' },
-          { ...meter('model:Gemini:5h', fiveHPct, NOW + fiveH * HOUR), window: '5h, Gemini models', model: 'Gemini' },
-        ],
-      });
-    const claude = usage('claude', 10, 58, 8);
-    // Claude's week resets in 8h vs Antigravity's week in 25h; Antigravity's 4h 5h window doesn't beat it.
-    expect(autoPick(accounts, [claude, ag(25, 2, 4)], NOW, null, personal)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
-    // When Antigravity's weekly meter really resets sooner (6h), it wins with the weekly reset, not the 4h 5h reset.
-    expect(autoPick(accounts, [claude, ag(6, 2, 4)], NOW, null, personal)).toEqual({ account: 'antigravity', reason: 'reset', resetsAt: NOW + 6 * HOUR, model: null, effort: null });
-    // The 5h meter still counts toward fullness / near-limit.
-    expect(autoPick(accounts, [claude, ag(6, 95, 4)], NOW, null, personal)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
-
-    // Codex: a 5h Spark window resetting in 1h must not beat another account's 24h weekly reset,
-    // while a near-limit 5h Spark window still disqualifies the account.
-    const codexGroup: RoutingGroup = { name: 'codex-group', strategy: 'usage', members: [{ account: 'codex', model: '' }, { account: 'codex2', model: '' }] };
-    const codexSpark = (weekH: number, sparkWin: string, sparkPct: number, sparkH: number): Usage =>
-      fx.usage({
-        account: 'codex',
-        harness: 'codex',
-        meters: [
-          { ...meter('week', 20, NOW + weekH * HOUR), window: 'Weekly' },
-          { ...meter('model:GPT-5.3-Codex-Spark', sparkPct, NOW + sparkH * HOUR), window: sparkWin, model: 'GPT-5.3-Codex-Spark' },
-        ],
-      });
-    const codexSoon = usage('codex2', 10, 30, 24);
-    expect(autoPick(accounts, [codexSpark(72, '5h window, GPT-5.3-Codex-Spark only', 15, 1), codexSoon], NOW, null, codexGroup)).toEqual({
-      account: 'codex2',
-      reason: 'reset',
-      resetsAt: NOW + 24 * HOUR,
-      model: null,
-      effort: null,
-    });
-    expect(autoPick(accounts, [codexSpark(72, 'Weekly, GPT-5.3-Codex-Spark only', 15, 12), codexSoon], NOW, null, codexGroup)).toEqual({
-      account: 'codex',
-      reason: 'reset',
-      resetsAt: NOW + 12 * HOUR,
-      model: null,
-      effort: null,
-    });
-    expect(autoPick(accounts, [codexSpark(12, '5h window, GPT-5.3-Codex-Spark only', 95, 1), codexSoon], NOW, null, codexGroup)).toEqual({
-      account: 'codex2',
-      reason: 'reset',
-      resetsAt: NOW + 24 * HOUR,
-      model: null,
-      effort: null,
-    });
-
-    // Cursor: monthly billing limits don't beat a weekly reset, while still counting toward room and caps.
-    const cursorGroup: RoutingGroup = { name: 'cursor-group', strategy: 'usage', members: [{ account: 'claude', model: '' }, { account: 'cursor', model: '' }] };
-    const cursorUsage = (pct: number, resetsH: number): Usage =>
-      fx.usage({
-        account: 'cursor',
-        harness: 'cursor',
-        meters: [
-          { ...meter('model:Cursor', 0, NOW + resetsH * HOUR), window: 'Monthly, Cursor models (Auto, Composer and Cursor Grok)', model: 'Cursor' },
-          { ...meter('model:Other', pct, NOW + resetsH * HOUR), window: 'Monthly, other models', model: 'Other' },
-        ],
-      });
-    expect(autoPick(accounts, [claude, cursorUsage(20, 4)], NOW, null, cursorGroup)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
-    expect(autoPick(accounts, [usage('claude', 10, 50, null), cursorUsage(20, 4)], NOW, null, cursorGroup)).toEqual({ account: 'cursor', reason: 'room', resetsAt: null, model: null, effort: null });
-    expect(autoPick(accounts, [usage('claude', 10, 50, null), cursorUsage(95, 4)], NOW, null, cursorGroup)).toEqual({ account: 'claude', reason: 'room', resetsAt: null, model: null, effort: null });
-  });
-
-  it('leaves the last room before a reset to the sessions already running there', () => {
-    // At 85% of a limit, its 5-hour one too, claude2's week resetting first no longer counts:
-    // claude's is the next.
-    expect(pick([usage('claude', 10, 20, 100), usage('claude2', 30, 85, 6)])).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 100 * HOUR });
-    expect(pick([usage('claude', 10, 20, 100), usage('claude2', 87, 40, 6)])?.account).toBe('claude');
-    expect(pick([usage('claude', 10, 20, 100), usage('claude2', 30, 84, 6)])?.reason).toBe('reset');
-    // It still has room, so it's taken when no other account has more.
-    expect(pick([usage('claude', 10, 89, 100), usage('claude2', 30, 86, 6)])).toEqual({ account: 'claude2', reason: 'room', resetsAt: null });
-  });
-
-  it('without a week under way, starts the account whose fullest limit is least full', () => {
-    // claude's fullest limit is 38%, claude2's is 45%: claude has more room, though its 5-hour is fuller.
-    expect(pick([usage('claude', 38, 20, null), usage('claude2', 12, 45, null)])).toEqual({ account: 'claude', reason: 'room', resetsAt: null });
-  });
-
-  it('passes over an account near a limit while another has room', () => {
-    // claude2's week resets soon, but its 5-hour window is nearly used up.
-    expect(pick([usage('claude', 10, 20), usage('claude2', 95, 70, 6)])?.account).toBe('claude');
-    // When every account is near a limit, the least full.
-    expect(pick([usage('claude', 92, 20), usage('claude2', 95, 70, 6), usage('codex', 99, 20)])).toEqual({ account: 'claude', reason: 'room', resetsAt: null });
-    // One without numbers may have room.
-    expect(pick([usage('claude', 92, 20), usage('claude2', 95, 70, 6)])).toEqual({ account: 'codex', reason: 'first', resetsAt: null });
-  });
-
-  it('keeps to the first account’s harness while one has room', () => {
-    const codexSoon = usage('codex', 0, 10, 3);
-    expect(preferredNames(ACCOUNTS)).toEqual(['claude', 'claude2']);
-    expect(pick([usage('claude', 50, 80), usage('claude2', 50, 85), codexSoon])?.account).toBe('claude');
-    // Out of room on both: Codex.
-    expect(pick([usage('claude', 50, 95), usage('claude2', 91, 85), codexSoon])).toEqual({ account: 'codex', reason: 'reset', resetsAt: NOW + 3 * HOUR });
-    // An account of the first harness without numbers yet still goes first.
-    expect(pick([codexSoon])).toEqual({ account: 'claude', reason: 'first', resetsAt: null });
-  });
-
-  it('passes over signed-out accounts', () => {
-    expect(pick([usage('claude', 0, 0, null, { meters: [], needsSignIn: true }), usage('claude2', 80, 20)])?.account).toBe('claude2');
-    expect(pick([usage('claude', 20, 20, 3, { needsSignIn: true }), usage('claude2', 80, 20)])?.account).toBe('claude2');
-    expect(pick([])).toEqual({ account: 'claude', reason: 'first', resetsAt: null });
-  });
-
-  it('counts only the limits the chosen model spends', () => {
-    const fable = (percent: number, resetsIn: number): Meter => ({ ...meter('model:Fable', percent, NOW + resetsIn * HOUR), model: 'Fable' });
-    // claude is out of Fable, and its week resets first.
-    const u = [usage('claude', 10, 40, 24, { meters: [...usage('claude', 10, 40, 24).meters, fable(100, 24)] }), usage('claude2', 20, 50)];
-    expect(autoPick(ACCOUNTS, u, NOW, 'opus')).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 24 * HOUR });
-    expect(autoPick(ACCOUNTS, u, NOW, 'opus[1m]')?.account).toBe('claude');
-    expect(autoPick(ACCOUNTS, u, NOW, 'opusplan')?.account).toBe('claude');
-    // On Fable, or a model that could be Fable, its Fable limit rules it out.
-    expect(autoPick(ACCOUNTS, u, NOW, 'fable')?.account).toBe('claude2');
-    expect(autoPick(ACCOUNTS, u, NOW, 'best')?.account).toBe('claude2');
-    expect(autoPick(ACCOUNTS, u, NOW)?.account).toBe('claude2');
-    // Without a model, each account's own default decides.
-    const opusDefault = ACCOUNTS.map((a) => (a.name === 'claude' ? { ...a, defaultModel: 'claude-opus-5-5' } : a));
-    expect(autoPick(opusDefault, u, NOW)?.account).toBe('claude');
-  });
 
   it('counts only the group’s limit where a limit is for a group of models', () => {
     // Antigravity's, as start.rs's auto_counts_only_the_models_limits has them.
@@ -256,20 +122,12 @@ describe('Auto', () => {
     expect(spent(null)).toEqual(['model:Gemini', 'model:Claude & GPT']);
   });
 
-  it('asked for a model, considers the accounts whose command line takes it', () => {
-    const other: StartAccount = { name: 'agy', harness: 'antigravity', places: [ghostty], chosen: null, unavailable: null, defaultModel: null, models: [{ id: 'gemini-pro', label: 'Gemini Pro' }] };
-    // Another harness takes only the models it lists; Claude Code takes any model's name.
-    expect(autoPick([other], [], NOW, 'gemini-pro')?.account).toBe('agy');
-    expect(autoPick([other], [], NOW, 'opus')).toBeNull();
-    expect(autoPick(ACCOUNTS, [], NOW, 'claude-opus-5-5')?.account).toBe('claude');
-  });
-
   it('is only offered with more than one account that can start sessions', () => {
     const can = (a: StartAccount) => a;
     const cant = (a: StartAccount) => ({ ...a, places: [], unavailable: 'no' });
     const lone = [can(ACCOUNTS[0]), cant(ACCOUNTS[1]), cant(ACCOUNTS[2])];
-    expect(choices(lone, pick([], lone))).toEqual(['claude', 'claude2', 'codex']);
-    expect(choices(ACCOUNTS, pick([]))).toEqual([AUTO, 'claude', 'claude2', 'codex']);
+    expect(choices(lone, pick(lone))).toEqual(['claude', 'claude2', 'codex']);
+    expect(choices(ACCOUNTS, pick())).toEqual([AUTO, 'claude', 'claude2', 'codex']);
   });
 
   it('opens where the account it picks can, and resolves to it when you start', () => {
@@ -292,13 +150,16 @@ describe('Auto', () => {
     expect(autoGroupIn({ ...options, autoGroup: undefined }, 'Atlas')).toBe('');
     expect(autoGroupIn({ ...options, projectDefaults: undefined }, 'Northwind')).toBe('personal');
     expect(autoGroupIn(null, 'Northwind')).toBe('');
+    const first = (account: string): AutoPick => ({ account, reason: 'first', resetsAt: null });
     const groups: RoutingGroup[] = [
-      { name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '' }] },
-      { name: 'work', strategy: 'usage', members: [{ account: 'claude2', model: '' }] },
+      { name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '' }], picks: [first('claude')] },
+      { name: 'work', strategy: 'usage', members: [{ account: 'claude2', model: '' }], picks: [first('claude2')] },
     ];
-    const group = (name: string) => groups.find((g) => g.name === name) ?? null;
-    expect(autoPick(ACCOUNTS, [], NOW, null, group(autoGroupIn(options, 'Northwind')))?.account).toBe('claude2');
-    expect(autoPick(ACCOUNTS, [], NOW, null, group(autoGroupIn(options, 'Atlas')))?.account).toBe('claude');
+    const known = { ...options, groups, autoPicks: [first('codex')] };
+    const starts = (o: StartOptions, project: string | null) => autoPicksIn(o, project).map((p) => p.account);
+    expect([starts(known, 'Northwind'), starts(known, 'Atlas'), starts({ ...known, autoGroup: undefined }, 'Atlas')]).toEqual([['claude2'], ['claude'], ['codex']]);
+    // A group whose accounts can't start leaves nobody, rather than Auto's own pick from outside it.
+    expect(starts({ ...known, groups: [{ ...groups[1], picks: [] }] }, 'Northwind')).toEqual([]);
   });
 
   it('carries projects along as their group is renamed or removed', () => {
@@ -338,9 +199,14 @@ describe('the sheet opens with', () => {
     expect(keepPlaceFor('claude', ACCOUNTS, 'claude-app')).toEqual(['claude']);
     expect(keepPlaceFor('claude2', ACCOUNTS, 'claude-app')).toEqual([]);
     // Auto's for every account it picks among, so whichever it picks next opens there too.
-    expect(keepPlaceFor(AUTO, ACCOUNTS, 'terminal')).toEqual(['claude', 'claude2']);
-    expect(keepPlaceFor(AUTO, ACCOUNTS, 'claude-app')).toEqual(['claude']);
-    expect(keepPlaceFor(AUTO, [...ACCOUNTS].reverse(), 'codex-app')).toEqual(['codex']);
+    const auto = (accounts: StartAccount[], place: 'terminal' | 'claude-app' | 'codex-app') => keepPlaceFor(AUTO, accounts, place, [], picksOf(accounts));
+    expect(auto(ACCOUNTS, 'terminal')).toEqual(['claude', 'claude2']);
+    expect(auto(ACCOUNTS, 'claude-app')).toEqual(['claude']);
+    // Not one that's only left once those are out of room.
+    expect(auto(ACCOUNTS, 'codex-app')).toEqual([]);
+    expect(auto([...ACCOUNTS].reverse(), 'codex-app')).toEqual(['codex']);
+    const group: RoutingGroup = { name: 'pair', strategy: 'fallback', members: [], picks: [{ account: 'codex', reason: 'first', resetsAt: null }, { account: 'claude', reason: 'first', resetsAt: null }] };
+    expect(keepPlaceFor('pair', ACCOUNTS, 'terminal', [group])).toEqual(['claude']);
     expect(keepPlaceFor(null, ACCOUNTS, 'terminal')).toEqual([]);
     // And in the panel's copy, so the next open goes there before it reads them again.
     const kept = withChosen({ accounts: ACCOUNTS, codexProjects: [], claudeModels: [] }, ['claude', 'claude2'], 'terminal');
@@ -369,7 +235,7 @@ const MODELS = [
 
 describe('the agent menu', () => {
   it('lists Auto, then each account on its default and, for Claude Code in the terminal, on each model', () => {
-    expect(agentOptions(ACCOUNTS, MODELS, pick([])).map((o) => o.id)).toEqual([
+    expect(agentOptions(ACCOUNTS, MODELS, pick()).map((o) => o.id)).toEqual([
       AUTO,
       'claude|',
       'claude|fable',
@@ -425,34 +291,10 @@ describe('the agent menu', () => {
     expect(modelName('gpt-5.5', MODELS)).toBe('gpt-5.5');
   });
 
-  it('knows which per-model limit a model counts against', () => {
+  it('knows the family of models a limit of its own is for', () => {
     expect(modelFamily('claude-fable-5-1[1m]')).toBe('fable');
     expect(modelFamily('opusplan')).toBe('opus');
     expect(modelFamily(null)).toBeNull();
-    const u = usage('claude', 10, 20, 100, { meters: [meter('week', 20), { ...meter('model:Fable', 95), model: 'Fable' }] });
-    expect(modelMeter(u, 'fable[1m]')?.key).toBe('model:Fable');
-    expect(modelMeter(u, 'opus')).toBeNull();
-  });
-});
-
-describe('Auto’s model', () => {
-  const fable = (percent: number, opus?: number) =>
-    usage('claude', 10, 20, 100, {
-      meters: [meter('week', 20), { ...meter('model:Fable', percent), model: 'Fable' }, ...(opus === undefined ? [] : [{ ...meter('model:Opus', opus), model: 'Opus' }])],
-    });
-
-  it('is the account’s default while that model has room', () => {
-    expect(autoModel('claude-fable-5-1', fable(40))).toEqual({ model: null, spent: null });
-    expect(autoModel('opus[1m]', fable(99))).toEqual({ model: null, spent: null });
-    expect(autoModel(null, fable(99))).toEqual({ model: null, spent: null });
-  });
-
-  it('moves to the best other model once the default’s own limit is nearly used, keeping its context size', () => {
-    expect(autoModel('claude-fable-5-1', fable(95)).model).toBe('opus');
-    expect(autoModel('claude-fable-5-1[1m]', fable(92)).model).toBe('opus[1m]');
-    expect(autoModel('fable', fable(95)).spent?.key).toBe('model:Fable');
-    // Opus nearly used too: Sonnet.
-    expect(autoModel('fable', fable(95, 96)).model).toBe('sonnet');
   });
 });
 
@@ -569,19 +411,23 @@ describe('what the quick panel says of a start', () => {
   });
 
   it('says why Auto picks what it does', () => {
-    const pick = (reason: AutoPick['reason'], resetsAt: number | null = null): AutoPick => ({ account: 'work', reason, resetsAt });
-    expect(autoWhy(pick('room'), null, true, NOW)).toBe('preferred accounts are near their limits');
-    expect(autoWhy(pick('room'), fx.meter({ label: 'Fable', percent: 91.4 }), false, NOW)).toBe('Fable’s week is 91% used');
-    expect(autoWhy(pick('reset', NOW + DAY), null, false, NOW)).toBe(`week resets ${resetsPhrase(NOW + DAY, NOW)}`);
-    expect(autoWhy(pick('reset'), null, false, NOW)).toBe('');
-    expect(autoWhy(pick('room'), null, false, NOW)).toBe('most room');
-    expect(autoWhy(pick('first'), null, false, NOW)).toBe('');
+    const why = (reason: AutoPick['reason'], over: Partial<AutoPick> = {}) => autoWhy({ account: 'work', reason, resetsAt: null, ...over }, NOW);
+    const spent = fx.meter({ label: 'Fable', percent: 91.4 });
+    expect(why('room', { fallback: true })).toBe('preferred accounts are near their limits');
+    expect(why('room', { spent })).toBe('Fable’s week is 91% used');
+    expect(why('reset', { resetsAt: NOW + DAY })).toBe(`week resets ${resetsPhrase(NOW + DAY, NOW)}`);
+    expect(why('reset')).toBe('');
+    expect(why('room')).toBe('most room');
+    expect(why('first')).toBe('');
+    // Its own words for an account paced against its reset, whichever harness it's of.
+    expect(why('pace', { resetsAt: NOW + DAY, fallback: true })).toBe(`paced · resets ${resetsPhrase(NOW + DAY, NOW)}`);
+    expect([why('pace'), why('pace', { resetsAt: NOW + DAY, spent })]).toEqual(['paced', 'Fable’s week is 91% used']);
   });
 
   it('writes the agent menu’s lines', () => {
     const accounts = [fx.startAccount({ name: 'claude', places: [ghostty], defaultModel: 'opus' }), fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty] })];
-    expect(autoOptionWords({ account: 'claude', reason: 'room', resetsAt: null }, accounts, [], models, NOW)).toEqual({ text: 'auto', also: 'claude Claude Code opus Opus', detail: 'claude · Opus', why: 'most room' });
-    expect(autoOptionWords({ account: 'codex', reason: 'first', resetsAt: null }, accounts, [], models, NOW)).toEqual({ text: 'auto', also: 'codex Codex', detail: 'codex', why: 'preferred accounts are near their limits' });
+    expect(autoOptionWords({ account: 'claude', reason: 'room', resetsAt: null }, accounts, models, NOW)).toEqual({ text: 'auto', also: 'claude Claude Code opus Opus', detail: 'claude · Opus', why: 'most room' });
+    expect(autoOptionWords({ account: 'codex', reason: 'first', resetsAt: null, fallback: true }, accounts, models, NOW)).toEqual({ text: 'auto', also: 'codex Codex', detail: 'codex', why: 'preferred accounts are near their limits' });
 
     expect(accountHeadWords(accounts[0], fx.usage({ account: 'claude', plan: 'Max' }), 'No usage yet')).toEqual({ detail: 'Claude Code · Max', note: 'No usage yet' });
     expect(accountHeadWords(fx.startAccount({ name: 'off', harness: 'codex' }), undefined, 'No usage yet')).toEqual({ detail: 'Codex', note: 'Can’t start from here' });
@@ -676,9 +522,9 @@ describe('startChoice', () => {
     fx.startAccount({ name: 'codex', harness: 'codex', places: [codexApp], codealongWorktree: true }),
   ];
   const none: StartPicks = { agent: null, effort: null, place: null, newWorktree: false };
-  const choose = (picks: Partial<StartPicks>, usage: Usage[] = [], lastPlace: (c: string) => 'terminal' | 'background' | undefined = () => undefined) => {
-    const pick = autoPick(accounts, usage, NOW);
-    return startChoice(accounts, models, efforts, usage, pick, agentOptions(accounts, models, pick), initialChoice(accounts, pick, undefined), { ...none, ...picks }, lastPlace);
+  const choose = (picks: Partial<StartPicks>, auto: AutoPick[] = picksOf(accounts), lastPlace: (c: string) => 'terminal' | 'background' | undefined = () => undefined) => {
+    const pick = autoPick(accounts, auto);
+    return startChoice(accounts, models, efforts, pick, agentOptions(accounts, models, pick), initialChoice(accounts, pick, undefined), { ...none, ...picks }, lastPlace);
   };
 
   it('starts with the first choice, Auto, on its account’s first place and own model', () => {
@@ -701,15 +547,15 @@ describe('startChoice', () => {
 
   it('opens where it was picked to while that’s offered, else where it last opened, else first', () => {
     expect(choose({ agent: agentId('claude', null), place: 'claude-app' }).placeNow).toBe('claude-app');
-    expect(choose({ agent: agentId('claude', null) }, [], (c) => (c === 'claude' ? 'background' : undefined)).placeNow).toBe('background');
+    expect(choose({ agent: agentId('claude', null) }, undefined, (c) => (c === 'claude' ? 'background' : undefined)).placeNow).toBe('background');
     expect(choose({ agent: agentId('claude2', null), place: 'claude-app' }).placeNow).toBe('terminal');
   });
 
   it('asks only where nothing settles it where it last opened', () => {
     const settled = accounts.map((a) => (a.name === 'claude' ? { ...a, chosen: 'claude-app' as const } : a));
     const asked: string[] = [];
-    const pick = autoPick(settled, [], NOW);
-    const c = startChoice(settled, models, efforts, [], pick, agentOptions(settled, models, pick), 'claude', { ...none, agent: agentId('claude', null) }, (ch) => {
+    const pick = autoPick(settled, picksOf(settled));
+    const c = startChoice(settled, models, efforts, pick, agentOptions(settled, models, pick), 'claude', { ...none, agent: agentId('claude', null) }, (ch) => {
       asked.push(ch);
       return 'background';
     });
@@ -744,10 +590,10 @@ describe('startChoice', () => {
     expect(effortsForModel(codexEfforts, codexModels, 'gpt-6-sol').map((e) => e.id)).toEqual(codexEfforts.map((e) => e.id));
 
     const codexAcct = fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty, codealong], defaultModel: 'gpt-6.3-astra', models: codexModels, efforts: codexEfforts });
-    const pick = autoPick([codexAcct], [], NOW);
-    const astra = startChoice([codexAcct], codexModels, codexEfforts, [], pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6.3-astra'), effort: 'persistent' }, () => undefined);
+    const pick = autoPick([codexAcct], picksOf([codexAcct]));
+    const astra = startChoice([codexAcct], codexModels, codexEfforts, pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6.3-astra'), effort: 'persistent' }, () => undefined);
     expect([astra.efforts.map((e) => e.id), astra.effortNow, astra.effortWord, astra.effortShown]).toEqual([['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'], 'persistent', 'Persistent', 'persistent']);
-    const luna = startChoice([codexAcct], codexModels, codexEfforts, [], pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6-luna'), effort: 'persistent' }, () => undefined);
+    const luna = startChoice([codexAcct], codexModels, codexEfforts, pick, agentOptions([codexAcct], codexModels, pick), 'codex', { ...none, agent: agentId('codex', 'gpt-6-luna'), effort: 'persistent' }, () => undefined);
     expect([luna.efforts.map((e) => e.id), luna.effortNow, luna.effortWord, luna.effortShown]).toEqual([['low', 'medium', 'high', 'xhigh', 'max'], null, null, null]);
 
     const lunaEfforts = effortsForModel(codexEfforts, codexModels, 'gpt-6-luna');
@@ -775,30 +621,32 @@ describe('startChoice', () => {
     // Non-native harnesses (Antigravity, Codex in terminal) get Codealong-made worktrees when the
     // Mac advertises `codealongWorktree`, and stay disabled on older Macs without it.
     const withAg = [...accounts, fx.startAccount({ name: 'ag', harness: 'antigravity', places: [ghostty, background], codealongWorktree: true })];
-    const pickAg = autoPick(withAg, [], NOW);
-    expect(startChoice(withAg, models, efforts, [], pickAg, agentOptions(withAg, models, pickAg), initialChoice(withAg, pickAg, undefined), { ...none, agent: agentId('ag', null), newWorktree: true }, () => undefined)).toMatchObject({
+    const pickAg = autoPick(withAg, picksOf(withAg));
+    expect(startChoice(withAg, models, efforts, pickAg, agentOptions(withAg, models, pickAg), initialChoice(withAg, pickAg, undefined), { ...none, agent: agentId('ag', null), newWorktree: true }, () => undefined)).toMatchObject({
       placeNow: 'terminal',
       makesWorktree: true,
       codealongMakesWorktree: true,
       inNewWorktree: true,
     });
     const older = withAg.map((a) => ({ ...a, codealongWorktree: false }));
-    const pickOlder = autoPick(older, [], NOW);
-    expect(startChoice(older, models, efforts, [], pickOlder, agentOptions(older, models, pickOlder), initialChoice(older, pickOlder, undefined), { ...none, agent: agentId('ag', null), newWorktree: true }, () => undefined)).toMatchObject({
+    const pickOlder = autoPick(older, picksOf(older));
+    expect(startChoice(older, models, efforts, pickOlder, agentOptions(older, models, pickOlder), initialChoice(older, pickOlder, undefined), { ...none, agent: agentId('ag', null), newWorktree: true }, () => undefined)).toMatchObject({
       makesWorktree: false,
       inNewWorktree: false,
     });
-    expect(startChoice(older, models, efforts, [], pickOlder, agentOptions(older, models, pickOlder), initialChoice(older, pickOlder, undefined), { ...none, agent: agentId('claude2', null), place: 'codealong', newWorktree: true }, () => undefined)).toMatchObject({
+    expect(startChoice(older, models, efforts, pickOlder, agentOptions(older, models, pickOlder), initialChoice(older, pickOlder, undefined), { ...none, agent: agentId('claude2', null), place: 'codealong', newWorktree: true }, () => undefined)).toMatchObject({
       makesWorktree: false,
       inNewWorktree: false,
     });
   });
 
   it('starts Auto on the next model when its own is nearly used, and speaks of that one', () => {
-    // Every account is near a limit, so Auto takes the least full, whose own model is nearly used.
-    const fable = [fx.usage({ account: 'claude', meters: [fx.meter({ key: 'week', percent: 10 }), fx.meter({ key: 'model:opus', model: 'Opus', percent: 95 })] }), fx.usage({ account: 'claude2', meters: [fx.meter({ key: 'week', percent: 97 })] }), fx.usage({ account: 'codex', meters: [fx.meter({ key: 'week', percent: 99 })] })];
-    const c = choose({}, fable);
+    const spent = fx.meter({ key: 'model:opus', model: 'Opus', percent: 95 });
+    const c = choose({}, [{ account: 'claude', reason: 'room', resetsAt: null, model: 'sonnet', spent }]);
     expect([c.account, c.modelNow, c.startsOn, c.effortModel]).toEqual(['claude', 'sonnet', 'sonnet', 'sonnet']);
+    // It isn't a model anyone asked for, so its app, which takes none, is still a place to start.
+    expect(c.places.map((p) => p.place)).toEqual(['terminal', 'background', 'claude-app']);
+    expect(choose({ place: 'claude-app' }, [{ account: 'claude', reason: 'room', resetsAt: null, model: 'sonnet', spent }]).modelNow).toBeNull();
   });
 });
 
@@ -906,7 +754,7 @@ describe('resuming a session that isn’t running', () => {
     const c = resumeChoice(codex, [], sol, undefined);
     expect(c.places.map((p) => p.place)).toEqual(['terminal']);
     expect(resumeIn(c)).toEqual({ place: 'terminal', model: 'gpt-6-sol', effort: 'ultra' });
-    const started = startChoice([codex], [], [], [], null, agentOptions([codex], [], null), 'codex', { ...sol, newWorktree: false }, () => undefined);
+    const started = startChoice([codex], [], [], null, agentOptions([codex], [], null), 'codex', { ...sol, newWorktree: false }, () => undefined);
     expect([started.places.map((p) => p.place), started.placeNow, started.modelNow, started.effortNow, started.effortWord]).toEqual([['codex-app', 'terminal'], 'codex-app', 'gpt-6-sol', 'ultra', 'Ultra']);
   });
 
@@ -974,12 +822,12 @@ describe('resuming a session that isn’t running', () => {
   it('offers the chosen account’s own effort levels, and asks none of them for a level it doesn’t take', () => {
     const codex = fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty], models: [{ id: 'gpt-6-sol', label: 'GPT-6-Sol' }], efforts: [{ id: 'ultra', label: 'Ultra' }] });
     const accounts = [claude, codex];
-    const pickOf = (agent: string) => startChoice(accounts, [], efforts, [], null, agentOptions(accounts, [], null), 'claude', { agent, effort: 'ultra', place: 'terminal', newWorktree: false }, () => undefined);
+    const pickOf = (agent: string) => startChoice(accounts, [], efforts, null, agentOptions(accounts, [], null), 'claude', { agent, effort: 'ultra', place: 'terminal', newWorktree: false }, () => undefined);
     expect([pickOf(agentId('codex', null)).efforts, pickOf(agentId('codex', null)).effortNow]).toEqual([[{ id: 'ultra', label: 'Ultra' }], 'ultra']);
     expect([pickOf(agentId('claude', 'opus')).efforts, pickOf(agentId('claude', 'opus')).effortNow]).toEqual([efforts, null]);
     // An account Codex hasn't run in lists no models yet, and still takes a level.
     const unlisted = { ...codex, models: [] };
-    const c = startChoice([unlisted], [], [], [], null, agentOptions([unlisted], [], null), 'codex', { agent: agentId('codex', null), effort: 'ultra', place: 'terminal', newWorktree: false }, () => undefined);
+    const c = startChoice([unlisted], [], [], null, agentOptions([unlisted], [], null), 'codex', { agent: agentId('codex', null), effort: 'ultra', place: 'terminal', newWorktree: false }, () => undefined);
     expect([c.takesAModel, c.effortNow, resumeIn(c)]).toEqual([false, 'ultra', { place: 'terminal', model: null, effort: 'ultra' }]);
   });
 
@@ -1006,145 +854,7 @@ describe('resuming a session that isn’t running', () => {
   });
 });
 
-describe('usageCap and routing groups', () => {
-  it('respects an account’s usageCap and reserves the last 5% before it', () => {
-    const capped = ACCOUNTS.map((a) => (a.name === 'claude' ? { ...a, usageCap: 70 } : a));
-    // At 72%, claude is past its 70% cap, so Auto picks claude2.
-    expect(autoPick(capped, [usage('claude', 10, 72, 24), usage('claude2', 10, 40, 100)], NOW)?.account).toBe('claude2');
-    // At 66%, claude is in its last 5% before 70%, so its earlier reset no longer leads.
-    expect(autoPick(capped, [usage('claude', 10, 66, 24), usage('claude2', 10, 40, 100)], NOW)?.account).toBe('claude2');
-    // At 64%, claude still has room before its reserve and its earlier reset wins.
-    expect(autoPick(capped, [usage('claude', 10, 64, 24), usage('claude2', 10, 40, 100)], NOW)?.account).toBe('claude');
-    // A usageCap above 90% still treats 91% as having room even when the meter is critical.
-    const raised = ACCOUNTS.map((a) => (a.name === 'claude' ? { ...a, usageCap: 98 } : a));
-    expect(autoPick(raised, [usage('claude', 10, 91, 24), usage('claude2', 10, 40, 100)], NOW)?.account).toBe('claude');
-    // `[routing] buffer` reserves more, or nothing.
-    const buffered = (buffer: number) => ACCOUNTS.map((a) => ({ ...a, buffer }));
-    expect(autoPick(buffered(20), [usage('claude', 10, 72, 24), usage('claude2', 10, 40, 100)], NOW)?.account).toBe('claude2');
-    expect(autoPick(buffered(0), [usage('claude', 10, 89, 24), usage('claude2', 10, 40, 100)], NOW)?.account).toBe('claude');
-  });
-
-  // start.rs's a_fallback_group_takes_its_members_in_order_while_they_have_room tests the same cases.
-  it('takes a fallback group’s members in order while they have room short of the buffer', () => {
-    const accounts = [fx.startAccount({ name: 'claude', places: [ghostty] }), fx.startAccount({ name: 'claude2', places: [ghostty] }), fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty] })];
-    const group: RoutingGroup = { name: 'overflow', strategy: 'fallback', members: [{ account: 'codex' }, { account: 'claude2' }, { account: 'claude' }] };
-    const picked = (u: Usage[], accts = accounts, avoid: 'codex' | null = null) => pickFromGroup(group, accts, u, NOW, null, avoid)?.account;
-    // The first member, whoever has more room or resets sooner, and whatever ran last.
-    const roomy = [usage('codex', 50, 70, 100), usage('claude2', 5, 10, 6), usage('claude', 1, 2, 3)];
-    expect(picked(roomy)).toBe('codex');
-    // Within 5% of its 90% cap, the next; no numbers yet counts as room.
-    const full = [usage('codex', 20, 86, 100), usage('claude', 1, 2, 3)];
-    expect(picked(full)).toBe('claude2');
-    // A wider buffer moves on sooner, none later.
-    const early = [usage('codex', 20, 76, 100), usage('claude2', 5, 10, 6)];
-    expect(picked(early)).toBe('codex');
-    expect(picked(early, accounts.map((a) => ({ ...a, buffer: 15 })))).toBe('claude2');
-    expect(picked(full, accounts.map((a) => ({ ...a, buffer: 0 })))).toBe('codex');
-    // Every member within its buffer: the one with the most room, not the first.
-    expect(picked([usage('codex', 20, 88, 100), usage('claude2', 10, 87, null), usage('claude', 10, 86, null)])).toBe('claude');
-    // Keeping off a harness skips its members and keeps the order of the rest.
-    expect(picked(roomy, accounts, 'codex')).toBe('claude2');
-    // With no members listed, every account in config order, the first's harness no better than
-    // another once all are close.
-    const every: RoutingGroup = { ...group, members: [] };
-    expect(pickFromGroup(every, accounts, roomy, NOW)?.account).toBe('claude');
-    expect(pickFromGroup(every, accounts, [usage('claude', 10, 89, null), usage('claude2', 10, 88, null), usage('codex', 10, 86, null)], NOW)?.account).toBe('codex');
-  });
-
-  it('picks from a routing group across strategies, equal member preference, and multi-model members', () => {
-    const accounts = [
-      fx.startAccount({ name: 'claude', places: [ghostty], models: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }] }),
-      fx.startAccount({ name: 'claude2', places: [ghostty], models: [{ id: 'sonnet', label: 'Sonnet' }] }),
-      fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty], models: [{ id: 'gpt-5', label: 'GPT-5' }] }),
-    ];
-    const usageGroup: RoutingGroup = {
-      name: 'fast',
-      strategy: 'usage',
-      members: [
-        { account: 'claude', model: 'opus' },
-        { account: 'codex', model: 'gpt-5' },
-      ],
-    };
-    // Explicit group members across harnesses have equal preference: codex wins when it has more room.
-    expect(pickFromGroup(usageGroup, accounts, [usage('claude', 10, 80), usage('codex', 10, 20)], NOW)).toMatchObject({
-      account: 'codex',
-      model: 'gpt-5',
-    });
-
-    // Multiple members on the same account preserve the winning member's model.
-    const multiModel: RoutingGroup = {
-      name: 'models',
-      strategy: 'usage',
-      members: [
-        { account: 'claude', model: 'opus' },
-        { account: 'claude', model: 'sonnet' },
-      ],
-    };
-    const perModelUsage = [
-      fx.usage({
-        account: 'claude',
-        meters: [fx.meter({ key: 'week', percent: 20 }), fx.meter({ key: 'model:opus', model: 'Opus', percent: 85 })],
-      }),
-    ];
-    expect(pickFromGroup(multiModel, accounts, perModelUsage, NOW)).toMatchObject({
-      account: 'claude',
-      model: 'sonnet',
-    });
-
-    const altGroup: RoutingGroup = {
-      name: 'reviewers',
-      strategy: 'alternate-harness',
-      members: [{ account: 'claude', model: '' }, { account: 'codex', model: 'gpt-5' }],
-    };
-    const lanes = [fx.lane({ id: '/r', sessions: [fx.session({ key: 's1', account: 'claude', harness: 'claude', startedAt: NOW - 10 })] })];
-    // After a recent Claude session, alternate-harness picks Codex.
-    expect(pickFromGroup(altGroup, accounts, [], NOW, null, null, lanes)).toMatchObject({
-      account: 'codex',
-      model: 'gpt-5',
-    });
-    expect(pickFromGroup(altGroup, accounts, [], NOW, null, 'claude')).toMatchObject({
-      account: 'codex',
-      model: 'gpt-5',
-    });
-
-    const rrGroup: RoutingGroup = {
-      name: 'rr',
-      strategy: 'round-robin',
-      members: [{ account: 'claude', model: 'opus' }, { account: 'claude2', model: 'sonnet' }],
-    };
-    expect(pickFromGroup(rrGroup, accounts, [], NOW, null, null, lanes)).toMatchObject({
-      account: 'claude2',
-      model: 'sonnet',
-    });
-
-    // Round-robin across members on the same account with different models rotates by member model.
-    const rrSameAcct: RoutingGroup = { ...multiModel, strategy: 'round-robin' };
-    const opusLane = [fx.lane({ id: '/r', sessions: [fx.session({ key: 's1', account: 'claude', harness: 'claude', model: 'claude-opus-4-6', startedAt: NOW - 5 })] })];
-    expect(pickFromGroup(rrSameAcct, accounts, [], NOW, null, null, opusLane)).toMatchObject({
-      account: 'claude',
-      model: 'sonnet',
-    });
-    const sonnetLane = [
-      fx.lane({
-        id: '/r',
-        sessions: [
-          fx.session({ key: 's1', account: 'claude', harness: 'claude', model: 'claude-opus-4-6', startedAt: NOW - 10 }),
-          fx.session({ key: 's2', account: 'claude', harness: 'claude', model: 'claude-sonnet-4-6', startedAt: NOW - 2 }),
-        ],
-      }),
-    ];
-    expect(pickFromGroup(rrSameAcct, accounts, [], NOW, null, null, sonnetLane)).toMatchObject({
-      account: 'claude',
-      model: 'opus',
-    });
-
-    // Remote Mac starts pass lanes scoped to that Mac (with `device` set) and keep rotation history.
-    const remoteLanes = [fx.lane({ id: 'abcd1234:/r', device: { short: 'abcd1234', name: 'Studio', color: 'blue', online: true, lastSeen: NOW }, sessions: [fx.session({ key: 's1', account: 'claude', harness: 'claude', startedAt: NOW - 10 })] })];
-    expect(pickFromGroup(altGroup, accounts, [], NOW, null, null, remoteLanes)).toMatchObject({
-      account: 'codex',
-      model: 'gpt-5',
-    });
-  });
+describe('routing groups', () => {
 
   it('offers routing groups in the agent menu and resolves them in startChoice, filtering out app places when a group sets a model', () => {
     const models = [{ id: 'opus', label: 'Opus' }];
@@ -1157,188 +867,40 @@ describe('usageCap and routing groups', () => {
         name: 'reviewers',
         strategy: 'alternate-harness',
         members: [{ account: 'claude', model: 'opus' }, { account: 'codex', model: '' }],
+        picks: [{ account: 'claude', reason: 'first', resetsAt: null, model: 'opus' }, { account: 'codex', reason: 'first', resetsAt: null }],
       },
     ];
-    const pick = autoPick(accounts, [], NOW, null, groups[0]);
+    const pick = autoPick(accounts, groups[0].picks ?? []);
     expect(pick).toMatchObject({ account: 'claude', model: 'opus' });
     const opts = agentOptions(accounts, models, pick, groups);
     expect(opts.slice(0, 2)).toEqual([
       { id: AUTO, choice: AUTO, model: null },
       { id: 'reviewers', choice: 'reviewers', model: null },
     ]);
-    expect(groupOptionWords(groups[0], pick!, accounts, [], models, NOW)).toEqual({
+    expect(groupOptionWords(groups[0], pick!, accounts, models, NOW)).toEqual({
       text: 'reviewers',
       also: 'claude Claude Code opus Opus',
       detail: 'claude · Opus',
       why: 'alternates harnesses',
     });
-    const c = startChoice(accounts, models, [], [], pick, opts, 'reviewers', { agent: agentId('reviewers', null, groups), effort: null, place: null, newWorktree: false }, () => undefined, groups, NOW);
+    const c = startChoice(accounts, models, [], pick, opts, 'reviewers', { agent: agentId('reviewers', null, groups), effort: null, place: null, newWorktree: false }, () => undefined, groups);
     expect([c.choice, c.account, c.placeNow, c.modelNow, c.startsOn, c.modelShown]).toEqual(['reviewers', 'claude', 'terminal', 'opus', 'opus', 'Opus']);
+    // The start says who picked its account, and nothing where you did.
+    expect([pickedBy(c), pickedBy({ autoFor: true, choice: AUTO }), pickedBy({ autoFor: false, choice: 'claude' })]).toEqual(['reviewers', AUTO, undefined]);
   });
 
   // start.rs's a_group_member_starts_on_its_model_and_effort_else_autos_and_the_accounts tests the pick.
   it('starts a group’s member at the effort it names, unless another is picked', () => {
     const efforts = [{ id: 'high', label: 'High' }, { id: 'max', label: 'Max' }];
     const accounts = [fx.startAccount({ name: 'claude', places: [claudeApp, ghostty], defaultModel: 'opus', models: [{ id: 'opus', label: 'Opus' }], efforts })];
-    const groups: RoutingGroup[] = [{ name: 'deep', strategy: 'fallback', members: [{ account: 'claude', effort: 'max' }] }];
-    expect(pickFromGroup(groups[0], accounts, [], NOW)).toMatchObject({ account: 'claude', model: null, effort: 'max' });
+    const groups: RoutingGroup[] = [{ name: 'deep', strategy: 'fallback', members: [{ account: 'claude', effort: 'max' }], picks: [{ account: 'claude', reason: 'first', resetsAt: null, effort: 'max' }] }];
     const opts = agentOptions(accounts, [], null, groups);
-    const started = (effort: string | null) => startChoice(accounts, [], efforts, [], null, opts, 'deep', { agent: 'deep', effort, place: null, newWorktree: false }, () => undefined, groups, NOW);
+    const started = (effort: string | null) => startChoice(accounts, [], efforts, null, opts, 'deep', { agent: 'deep', effort, place: null, newWorktree: false }, () => undefined, groups);
     // An effort keeps it to the places that take one.
     expect([started(null).effortNow, started(null).effortWord, started(null).placeNow, started(null).effortShown]).toEqual(['max', 'Max', 'terminal', 'max']);
     expect(started('high').effortNow).toBe('high');
     // Default picked is the account's own, not the member's.
     expect([started(OWN_EFFORT).effortNow, started(OWN_EFFORT).effortShown]).toEqual([null, null]);
-  });
-
-  // start.rs's a_pace_group_balances_burn_rate_short_headroom_and_active_load tests the same cases.
-  it('pace routing group balances burn rate, short-window headroom, and active load', () => {
-    const accounts = [
-      fx.startAccount({ name: 'claude', harness: 'claude', places: [ghostty], models: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }] }),
-      fx.startAccount({ name: 'claude2', harness: 'claude', places: [ghostty] }),
-      fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty] }),
-      fx.startAccount({ name: 'cursor', harness: 'cursor', places: [ghostty] }),
-    ];
-    const group: RoutingGroup = {
-      name: 'personal',
-      strategy: 'pace',
-      members: [{ account: 'claude' }, { account: 'claude2' }, { account: 'codex' }],
-    };
-    const u = (account: string, sessionPct: number, weekPct: number, resetHours: number | null) =>
-      fx.usage({
-        account,
-        meters: [
-          fx.meter({ key: 'session', label: '5h', window: '5-hour session', percent: sessionPct }),
-          fx.meter({ key: 'week', label: 'Week', window: 'Weekly, all models', percent: weekPct, resetsAt: resetHours == null ? null : NOW + resetHours * HOUR }),
-        ],
-      });
-
-    // Aligned resets rotate as usage ticks up rather than draining the earlier one to 85%.
-    const aligned = [u('codex', 0, 3, 144), u('claude', 0, 0, 146)];
-    expect(pickFromGroup(group, accounts, aligned, NOW)).toMatchObject({ account: 'claude', reason: 'pace', resetsAt: NOW + 146 * HOUR });
-    expect(pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], NOW)?.account).toBe('codex');
-
-    // Expiring-soon account leads on burn rate.
-    const expiring = [u('claude2', 20, 39, 4), u('codex', 0, 3, 144), u('claude', 0, 0, 146)];
-    expect(pickFromGroup(group, accounts, expiring, NOW)?.account).toBe('claude2');
-
-    // Hot 5h window cools an account down in favor of a cooler sibling.
-    expect(pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 60, 0, 146)], NOW)?.account).toBe('codex');
-
-    // Active (working) or recently started (<15m) sessions spread burst launches proportionally.
-    const spread = [u('claude2', 0, 6, 72), u('claude', 0, 0, 144), u('codex', 0, 0, 144)];
-    expect(pickFromGroup(group, accounts, spread, NOW)?.account).toBe('claude2');
-    const sC2 = fx.session({ key: 's1', account: 'claude2', harness: 'claude', live: true, status: 'working', startedAt: NOW - 30 * 60_000 });
-    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [sC2] })])?.account).toBe('claude');
-    const sC1 = fx.session({ key: 's2', account: 'claude', harness: 'claude', live: true, status: 'idle', startedAt: NOW - 5 * 60_000 });
-    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [sC2, sC1] })])?.account).toBe('codex');
-    const sCx = fx.session({ key: 's3', account: 'codex', harness: 'codex', live: true, status: 'idle', startedAt: NOW - 2 * 60_000 });
-    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [sC2, sC1, sCx] })])?.account).toBe('claude2');
-    const oldIdle = fx.session({ key: 's4', account: 'claude2', harness: 'claude', live: true, status: 'idle', startedAt: NOW - 20 * 60_000 });
-    expect(pickFromGroup(group, accounts, spread, NOW, null, null, [fx.lane({ id: '/r', sessions: [oldIdle] })])?.account).toBe('claude2');
-
-    // Exact ties break by least-recently-started.
-    const tied = [u('claude', 0, 0, 144), u('codex', 0, 0, 144)];
-    const olderLane = [fx.lane({ id: '/r', sessions: [fx.session({ key: 's5', account: 'claude', harness: 'claude', startedAt: NOW - 60 * 60_000 })] })];
-    expect(pickFromGroup(group, accounts, tied, NOW, null, null, olderLane)?.account).toBe('codex');
-
-    // Unstarted rolling weekly pool (resetsAt: null, 0%) assumes 7d and enters rotation.
-    const unstarted = fx.usage({ account: 'codex', harness: 'codex', meters: [fx.meter({ key: 'week', label: 'Week', window: 'Weekly', percent: 0, resetsAt: null })] });
-    expect(pickFromGroup(group, accounts, [u('claude', 0, 20, 150), unstarted], NOW)?.account).toBe('codex');
-
-    // Monthly limits (Cursor) yield early in the month and surge in their final days.
-    const withCursor: RoutingGroup = { ...group, members: [{ account: 'claude' }, { account: 'cursor' }] };
-    const monthly = (hours: number) =>
-      fx.usage({
-        account: 'cursor',
-        harness: 'cursor',
-        meters: [fx.meter({ key: 'model:Cursor', label: 'Cursor', window: 'Monthly, Cursor models', model: 'Cursor', percent: 0, resetsAt: NOW + hours * HOUR })],
-      });
-    expect(pickFromGroup(withCursor, accounts, [u('claude', 0, 0, 144), monthly(16 * 24)], NOW)?.account).toBe('claude');
-    expect(pickFromGroup(withCursor, accounts, [u('claude', 0, 0, 144), monthly(48)], NOW)?.account).toBe('cursor');
-
-    // Buffer and cap protection: clear members lead, then unmeasured; once all are in buffer, least-full wins.
-    expect(pickFromGroup(group, accounts, [u('claude2', 0, 86, 4), u('claude', 0, 50, 144)], NOW)?.account).toBe('claude');
-    expect(pickFromGroup(group, accounts, [u('claude2', 0, 88, 4), u('claude', 0, 86, 144)], NOW)).toMatchObject({ account: 'codex', reason: 'first' });
-    expect(pickFromGroup(group, accounts, [u('claude2', 0, 88, 4), u('claude', 0, 86, 144), u('codex', 0, 89, 144)], NOW)).toMatchObject({ account: 'claude', reason: 'room' });
-
-    // Empty members paces across all enabled accounts equally.
-    const every: RoutingGroup = { ...group, members: [] };
-    expect(pickFromGroup(every, accounts, [u('claude', 0, 30, 144), u('claude2', 0, 30, 144), u('codex', 0, 0, 144)], NOW)?.account).toBe('codex');
-
-    // Multi-model members on the same account isolate active load to their own model.
-    const multi: RoutingGroup = { ...group, members: [{ account: 'claude', model: 'opus' }, { account: 'claude', model: 'sonnet' }] };
-    const opusWorking = [fx.lane({ id: '/r', sessions: [fx.session({ key: 'op', account: 'claude', harness: 'claude', model: 'claude-opus-5-5', live: true, status: 'working', startedAt: NOW - 2 * 60_000 })] })];
-    expect(pickFromGroup(multi, accounts, [u('claude', 0, 10, 144)], NOW, null, null, opusWorking)?.model).toBe('sonnet');
-
-    // Independently resetting weekly and per-model meters stay paired: 80% weekly (150h) + 5% Fable (1h)
-    // is bounded by the weekly rate rather than 10%/hr.
-    const splitResets = fx.usage({
-      account: 'claude',
-      meters: [
-        fx.meter({ key: 'week', label: 'Week', window: 'Weekly, all models', percent: 80, resetsAt: NOW + 150 * HOUR }),
-        fx.meter({ key: 'model:Fable', label: 'Fable', window: 'Weekly, Fable only', model: 'Fable', percent: 5, resetsAt: NOW + HOUR }),
-      ],
-    });
-    const withFable: RoutingGroup = { ...group, members: [{ account: 'claude', model: 'fable' }, { account: 'codex' }] };
-    expect(pickFromGroup(withFable, accounts, [splitResets, u('codex', 0, 15, 24)], NOW)?.account).toBe('codex');
-    // Unstarted 0% per-model pool alongside an expiring pool doesn't mask the expiring pool.
-    const agLike = fx.usage({
-      account: 'codex',
-      harness: 'codex',
-      meters: [
-        fx.meter({ key: 'model:Gemini', label: 'Gemini', window: 'Weekly, Gemini models', model: 'Gemini', percent: 39, resetsAt: NOW + 4 * HOUR }),
-        fx.meter({ key: 'model:Claude & GPT', label: 'Claude & GPT', window: 'Weekly, Claude & GPT models', model: 'Claude & GPT', percent: 0, resetsAt: null }),
-      ],
-    });
-    expect(pickFromGroup(group, accounts, [u('claude', 0, 0, 144), agLike], NOW)?.account).toBe('codex');
-
-    // Overlapping model names on one account (`gpt-5.4` vs `gpt-5.4-mini`) don't double-charge one session.
-    const overlapping: RoutingGroup = { ...group, members: [{ account: 'claude', model: 'gpt-5.4' }, { account: 'claude', model: 'gpt-5.4-mini' }] };
-    const sBase = fx.session({ key: 'g1', account: 'claude', harness: 'claude', model: 'gpt-5.4', live: true, status: 'working', startedAt: NOW - 2 * 60_000 });
-    expect(pickFromGroup(overlapping, accounts, [u('claude', 0, 10, 144)], NOW, null, null, [fx.lane({ id: '/r', sessions: [sBase] })])?.model).toBe('gpt-5.4-mini');
-    const sMini = fx.session({ key: 'g2', account: 'claude', harness: 'claude', model: 'gpt-5.4-mini', live: true, status: 'working', startedAt: NOW - 60_000 });
-    expect(pickFromGroup(overlapping, accounts, [u('claude', 0, 10, 144)], NOW, null, null, [fx.lane({ id: '/r', sessions: [sBase, sMini] })])?.model).toBe('gpt-5.4');
-
-    // `avoid` keeps off the author's harness.
-    expect(pickFromGroup(group, accounts, expiring, NOW, null, 'claude')?.account).toBe('codex');
-
-    // The menu's lines say pace with its reset time on hover, even on a non-first harness via Auto.
-    const picked = pickFromGroup(group, accounts, aligned, NOW)!;
-    expect(groupOptionWords(group, picked, accounts, aligned, [], NOW).why).toContain('paced · resets');
-    const codexPick = pickFromGroup(group, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], NOW)!;
-    expect(autoOptionWords(codexPick, accounts, [u('codex', 0, 3, 144), u('claude', 0, 5, 146)], [], NOW).why).toContain('paced · resets');
-  });
-
-  // start.rs's a_member_with_no_model_counts_its_default_models_limits tests the same cases.
-  it('a member with no model counts its default model’s limits', () => {
-    // Antigravity's Gemini week, barely used and ending tomorrow, isn't held to its Claude & GPT week,
-    // which a start on a Gemini default never spends. With no default known, every pool counts.
-    const agy = (defaultModel: string | null) => fx.startAccount({ name: 'agy', harness: 'antigravity', places: [ghostty], defaultModel });
-    const accounts = (defaultModel: string | null) => [agy(defaultModel), fx.startAccount({ name: 'claude', places: [ghostty] })];
-    const pools = (gemini: number, claudeGpt: number) =>
-      fx.usage({
-        account: 'agy',
-        harness: 'antigravity',
-        meters: [
-          { ...meter('model:Gemini', gemini, NOW + 26 * HOUR), model: 'Gemini' },
-          { ...meter('model:Claude & GPT', claudeGpt, NOW + 75 * HOUR), model: 'Claude & GPT' },
-        ],
-      });
-    const group = (strategy: RoutingGroup['strategy']): RoutingGroup => ({ name: 'personal', strategy, members: [{ account: 'agy' }, { account: 'claude' }] });
-    const used = [pools(18, 40), usage('claude', 0, 30, 72)];
-    // Gemini's (90 - 18) / 26h leads Claude's (90 - 30) / 72h, and the pick names Gemini's reset.
-    expect(pickFromGroup(group('pace'), accounts('gemini-4-neon-xhigh'), used, NOW)).toMatchObject({ account: 'agy', reason: 'pace', resetsAt: NOW + 26 * HOUR, model: null });
-    // Unknown, the tightest pool rules: Claude & GPT's (90 - 40) / 75h trails Claude's.
-    expect(pickFromGroup(group('pace'), accounts(null), used, NOW)?.account).toBe('claude');
-
-    // The usage strategy, and whether a member has room, go by the same limits: a full Claude & GPT
-    // week leaves a Gemini default room.
-    const full = [pools(18, 92), usage('claude', 0, 30, 72)];
-    expect(pickFromGroup(group('usage'), accounts('gemini-4-neon-xhigh'), full, NOW)?.account).toBe('agy');
-    expect(pickFromGroup(group('usage'), accounts(null), full, NOW)?.account).toBe('claude');
-    expect(pickFromGroup(group('fallback'), accounts('gemini-4-neon-xhigh'), full, NOW)?.account).toBe('agy');
-    expect(pickFromGroup(group('fallback'), accounts(null), full, NOW)?.account).toBe('claude');
   });
 
   it('resolves a routing group member’s effort to the nearest level its model supports while keeping Default distinct', () => {
@@ -1365,9 +927,9 @@ describe('usageCap and routing groups', () => {
       models: codexModels,
       efforts: codexEfforts,
     });
-    const groups: RoutingGroup[] = [{ name: 'deep-luna', strategy: 'fallback', members: [{ account: 'codex', model: 'gpt-6-luna', effort: 'ultra' }] }];
+    const groups: RoutingGroup[] = [{ name: 'deep-luna', strategy: 'fallback', members: [{ account: 'codex', model: 'gpt-6-luna', effort: 'ultra' }], picks: [{ account: 'codex', reason: 'first', resetsAt: null, model: 'gpt-6-luna', effort: 'ultra' }] }];
     const opts = agentOptions([codex], [], null, groups);
-    const chooseGroup = (effort: string | null) => startChoice([codex], [], codexEfforts, [], null, opts, 'deep-luna', { agent: 'deep-luna', effort, place: null, newWorktree: false }, () => undefined, groups, NOW);
+    const chooseGroup = (effort: string | null) => startChoice([codex], [], codexEfforts, null, opts, 'deep-luna', { agent: 'deep-luna', effort, place: null, newWorktree: false }, () => undefined, groups);
 
     // Ultra isn't on Luna, so it resolves to Max (matching nearest_effort) instead of dropping to account default Low.
     const resolved = chooseGroup(null);

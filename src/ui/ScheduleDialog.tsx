@@ -13,7 +13,7 @@ import { scheduleOp } from '../api';
 import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
 import { asksRunsOn, fireCommand, preferOptions, scheduleLanes, scheduleSessions, sessionFolder } from '../schedules';
-import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
+import { useAutoPicks, useStartAccounts, useStartGroups } from '../startAccounts';
 import type { Board, BotItem, DevicesView, Schedule, ScheduleEvent, ScheduleRunsOn, ScheduleWhen, StartPlace } from '../types';
 import { nextTime, useRuleTimes } from '../useRuleTimes';
 import { AgentPromptBox } from './AgentPromptBox';
@@ -182,7 +182,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
   }, [worktrees, board.pinnedWorktrees, run.to, run.folder]);
   const worktree = worktrees.find((l) => l.path === run.folder);
   // A run on Auto starts from the group its worktree's project has for it (runner.rs `start_step`).
-  const autoGroup = useAutoGroupIn(worktree?.project ?? null);
+  const autoPicks = useAutoPicks(worktree?.project ?? null);
   // The session it sends to: those in its worktree first, then the rest, the latest first.
   const sessionSections = useMemo((): PickerSection[] => {
     const { here, rest } = scheduleSessions(board.lanes, run.folder, run.session);
@@ -368,8 +368,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
             <AgentPromptBox
               accounts={accounts}
               groups={groups}
-              autoGroup={autoGroup}
-              lanes={board.lanes}
+              autoPicks={autoPicks}
               usage={board.usage}
               now={now}
               account={run.account}

@@ -9,7 +9,7 @@
 // what its menu offers going by what can be done with the session, another account being a move.
 //
 // No model is Auto's: the account's own, or the best other with room once that one's own limit is
-// nearly used (start.ts `autoModel`, start.rs `auto_model`), so its line says Auto.
+// nearly used (start/auto.rs `auto_model`), so its line says Auto.
 //
 // The rows under the lines are the effort (StartControls.tsx `EffortFoot`), or the levels a model
 // comes in where its harness names them so (`levelFoot`, modelLines.ts), and, where a start picks
@@ -22,7 +22,7 @@ import { findIn } from '../find';
 import { HARNESS_WORD } from '../harness';
 import { levelsOf, levelStep } from '../modelLines';
 import { agentChipWords, agentId, agentOptions, autoPick, effortsForModel, effortStep, isAuto, isGroup, modelName, ownModels, parseAgent, pickFromGroup, placeNote, takesModel, type ModelOption } from '../start';
-import type { Lane, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
+import type { AutoPick, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import { BoxMenu } from './ModelMenu';
 import type { PickerSection } from './Picker';
 import { Kbd, Seg } from './primitives';
@@ -123,10 +123,8 @@ export interface AutoOffer {
    *  (another harness than each PR's session's); else the account it would start now. */
   says?: string;
   groups?: RoutingGroup[];
-  /** The routing group Auto goes through (`[routing] auto`), when set. */
-  group?: RoutingGroup | null;
-  /** Recent lanes, so alternate-harness and round-robin groups reflect recent starts. */
-  lanes?: Lane[];
+  /** Whom Auto would start now, in order (start/auto.ts `autoPicksIn`). */
+  picks: readonly AutoPick[];
 }
 
 export interface AgentMenuProps {
@@ -158,7 +156,7 @@ const AUTO_SAYS = 'Its default, or the next best once its own limit is nearly us
  *  since another model may be what it comes to. */
 export function agentPickSections(accounts: StartAccount[], usage: Usage[], now: number, chosen: string | null): PickerSection[] {
   const models = allModels(accounts);
-  return agentMenuSections(agentOptions(accounts, models, null), accounts, null, usage, models, now, chosen, '', [], [], 'auto').map((s) => ({
+  return agentMenuSections(agentOptions(accounts, models, null), accounts, null, usage, models, now, chosen, '', [], 'auto').map((s) => ({
     ...s,
     options: s.options.map((o) => {
       const { choice, model } = parseAgent(o.id);
@@ -179,22 +177,21 @@ function allModels(accounts: StartAccount[]): ModelOption[] {
 export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account or model', icon, title, disabled, down, arrow, onPick, onDone }: AgentMenuProps) {
   const models = useMemo(() => allModels(accounts), [accounts]);
   const groups = auto?.groups;
-  const autoGroup = auto?.group;
-  const lanes = auto?.lanes;
+  const autoPicks = auto?.picks;
   const offers = !!auto;
   const autoTitle = auto?.title ?? '';
   // Whom Auto would start now, where it's offered.
-  const pick = useMemo(() => (offers ? autoPick(accounts, usage, now, null, autoGroup, lanes) : null), [offers, accounts, usage, now, autoGroup, lanes]);
+  const pick = useMemo(() => (autoPicks ? autoPick(accounts, autoPicks) : null), [accounts, autoPicks]);
   const group = value ? isGroup(value.account, groups) : undefined;
   const automatic = !!value && (isAuto(value.account) || !!group);
   const chosen = value ? agentId(value.account, value.model, groups) : null;
   const sections = useMemo(
-    () => (offers ? agentMenuSections(agentOptions(accounts, models, pick, groups, usage, now, lanes), accounts, pick, usage, models, now, chosen, autoTitle, groups, lanes) : agentPickSections(accounts, usage, now, chosen)),
-    [offers, accounts, models, pick, groups, usage, now, lanes, chosen, autoTitle],
+    () => (offers ? agentMenuSections(agentOptions(accounts, models, pick, groups), accounts, pick, usage, models, now, chosen, autoTitle, groups) : agentPickSections(accounts, usage, now, chosen)),
+    [offers, accounts, models, pick, groups, usage, now, chosen, autoTitle],
   );
   // Auto and a group say whom they'd start now, and an account its own model: its default where
   // Auto is a line of its own, else Auto's.
-  const picked = group ? pickFromGroup(group, accounts, usage, now, null, null, lanes) : value && isAuto(value.account) ? pick : null;
+  const picked = group ? pickFromGroup(group, accounts) : value && isAuto(value.account) ? pick : null;
   const a = accounts.find((x) => x.name === (automatic ? picked?.account : value?.account));
   const modelForEffort = value?.model ?? a?.defaultModel ?? null;
   const efforts = effortsForModel(a?.efforts ?? [], ownModels(a, models), modelForEffort, value?.effort);

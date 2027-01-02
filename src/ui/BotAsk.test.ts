@@ -258,7 +258,6 @@ describe('a bot’s open-asks tray over its composer', () => {
           lane,
           now: 5000,
           usage: [],
-          lanes: [lane],
           onEdit: () => {},
           report: { error: () => {}, info: () => {} },
         }),

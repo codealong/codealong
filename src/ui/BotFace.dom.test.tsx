@@ -62,7 +62,7 @@ describe('the box of a bot with no session', () => {
         const root = createRoot(el);
         act(() =>
           root.render(
-            <BotPanel bot={{ ...BOT, id }} session={fx.session({ title: 'Kestrel', bot: { id, slug: BOT.slug, name: BOT.name, n: 0, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: (m) => { throw new Error(m); }, info: () => {} }} />,
+            <BotPanel bot={{ ...BOT, id }} session={fx.session({ title: 'Kestrel', bot: { id, slug: BOT.slug, name: BOT.name, n: 0, current: false } })} lane={lane} now={fx.NOW} usage={[]} onEdit={() => {}} report={{ error: (m) => { throw new Error(m); }, info: () => {} }} />,
           ),
         );
         act(() => el.querySelector<HTMLButtonElement>('.ca-botbox button[aria-label="Talk"]')!.click());
@@ -87,7 +87,7 @@ describe('the box of a bot with no session', () => {
     const root = createRoot(el);
     act(() =>
       root.render(
-        <BotPanel bot={BOT} session={fx.session({ title: 'Kestrel', bot: { id: BOT.id, slug: BOT.slug, name: BOT.name, n: 0, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: (m) => { throw new Error(m); }, info: () => {} }} />,
+        <BotPanel bot={BOT} session={fx.session({ title: 'Kestrel', bot: { id: BOT.id, slug: BOT.slug, name: BOT.name, n: 0, current: false } })} lane={lane} now={fx.NOW} usage={[]} onEdit={() => {}} report={{ error: (m) => { throw new Error(m); }, info: () => {} }} />,
       ),
     );
     const box = el.querySelector<HTMLTextAreaElement>('.ca-botbox-text')!;

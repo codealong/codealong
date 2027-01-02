@@ -9,8 +9,7 @@ import { useMemo, useRef, useState, type RefObject } from 'react';
 import { shortOf } from './devices';
 import { useLatest } from './latest';
 import { ALL_PROJECTS, CHATS, inProject, pickInProject, repoChoices, repoKey, startLaneIn } from './quick';
-import { agentChipWords, autoGroupIn, autoPick, isAuto, isGroup, onModelWords, ownModels, startChoice, type ChosenStart, type StartPlan } from './start';
-import { suggestedChoice } from './route';
+import { agentChipWords, autoGroupIn, autoPick, autoPicksIn, isAuto, isGroup, onModelWords, ownModels, parseAgent, startChoice, type ChosenStart, type StartPlan } from './start';
 import type { Board, DevicesView, Lane, StartOptions } from './types';
 import { REPO } from './ui/pickerOptions';
 import { projectIconMap } from './ui/ProjectSaid';
@@ -149,7 +148,7 @@ export function useStartBox({ settings, board, devices, options, shown, now, imp
     (chatLane && (chatLane.id === laneId || ((asChat || (chatting && !improving)) && !laneId)) ? chatLane : null) ??
     (improving && !repoPicked ? null : startLaneIn((repoPicked ?? defaultRepo)?.lanes ?? [], false, isolates));
 
-  const chosen = useStartChoice(picks, optionsForStart, usage, now, allLanes, laneWith([])?.project ?? null);
+  const chosen = useStartChoice(picks, optionsForStart, laneWith([])?.project ?? null);
   const { accounts, groups, models, efforts, pick, agents, first, accountInfo, account, placeNow, places, makesWorktree, isolatesIn, startsOn, effortWord, modelShown, choice } = chosen;
   const lane = laneWith(isolatesIn);
   const repoNow = lane && !lane.startsChats ? (repoList.find((r) => r.key === repoKey(lane)) ?? null) : null;
@@ -158,17 +157,17 @@ export function useStartBox({ settings, board, devices, options, shown, now, imp
 
   /** What a suggested start would run on, over what's picked: the agent it names, or where its
    *  worktree's project has a routing group of its own for Auto, that one's. Null for the box's own. */
-  const choiceForAgent = (suggestedAgent: string | undefined, overWorktree: boolean, only: string[] | null = null, at: Lane | null = null): ChosenStart | null => {
+  const choiceForAgent = (suggestedAgent: string | undefined, overWorktree: boolean, at: Lane | null = null): ChosenStart | null => {
     const over = { agent: picks.agent, effort: picks.effort, place: placeNow, newWorktree: overWorktree };
-    const groupName = autoGroupIn(optionsForStart, at?.project ?? lane?.project);
-    const projectGroup = groupName ? (groups.find((g) => g.name === groupName) ?? null) : null;
-    if (!suggestedAgent) {
-      const there = at && isAuto(choice) ? autoGroupIn(optionsForStart, at.project) : null;
-      if (there === null || there === autoGroupIn(optionsForStart, lane?.project)) return null;
-      const pickThere = autoPick(accounts, usage, now, null, projectGroup, allLanes);
-      return startChoice(accounts, models, efforts, usage, pickThere, agents, first, { ...over, place: picks.place }, () => undefined, groups, now, allLanes);
+    if (suggestedAgent) {
+      // The engine's word on who takes it, as an account and model: one this box can't start on
+      // (it lacks the skill typed) leaves the start to the box's own.
+      if (!accounts.some((a) => a.name === parseAgent(suggestedAgent).choice && a.places.length > 0)) return null;
+      return startChoice(accounts, models, efforts, pick, agents, first, { ...over, agent: suggestedAgent }, () => undefined, groups);
     }
-    return suggestedChoice(suggestedAgent, accounts, models, efforts, usage, pick, agents, first, over, () => undefined, groups, now, allLanes, only, projectGroup);
+    const there = at && isAuto(choice) ? autoGroupIn(optionsForStart, at.project) : null;
+    if (there === null || there === autoGroupIn(optionsForStart, lane?.project)) return null;
+    return startChoice(accounts, models, efforts, autoPick(accounts, autoPicksIn(optionsForStart, at?.project)), agents, first, { ...over, place: picks.place }, () => undefined, groups);
   };
 
   /* ---- Changing it ---- */

@@ -1,6 +1,7 @@
 // Session triage, lifecycle (start/fork/move/resume/done), transcript, control, skills, and routing.
 
 import type { AnswerResult, Answers, ArchivedPage, ArchivedQuery, CloseOutcome, ForkPoint, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, ToolOutput, TranscriptPage, Unqueued, Way } from '../types';
+import { startMade } from '../startsMade';
 import { serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Answers what the terminal of a start that hasn't made its session waits on with one of the
@@ -193,7 +194,9 @@ export async function deviceStartOptions(device: string): Promise<StartOptions> 
 /** Starts a session in a worktree: in the terminal, or in the Claude or Codex app. */
 export async function startSession(spec: StartSpec): Promise<Started | null> {
   if (!inTauri) throw new Error('Starting a session needs the app.');
-  return serverCall('start_session', { spec });
+  const started = await serverCall('start_session', { spec });
+  startMade();
+  return started;
 }
 
 /** Opens a copy at a conversation boundary, without opening a terminal. */

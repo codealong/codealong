@@ -4840,7 +4840,8 @@ Auto's (its account's default, or the next best as above), wherever the group st
 panel, `codealong start` and reviews; one with no effort, at its account's own. Its room is judged
 by the limits that model spends alone: an Antigravity member's by its Gemini week or its Claude &
 GPT week, whichever its default (the model `/model` saved) is in, and by both only while the
-default isn't known. The strategies are
+default isn't known. A member whose account no longer lists its model is passed over, as one
+that's turned off is. The strategies are
 `"usage"` (most room / soonest reset), `"pace"` (balances starts by the burn rate needed to spend
 each member's remaining room before its reset, factoring in short-window headroom and active or
 recently started sessions), `"alternate-harness"` (rotates across the group's harnesses),
@@ -4853,7 +4854,10 @@ for PRs, or as Auto's own rule (`[routing] auto = "<group>"`). A group's *Use th
 are those same settings: *New sessions on Auto* is `[routing] auto` (the *Auto routing* menu above
 the groups), and the two review boxes are the reviewers in Settings › Automation (`[reviews]
 account`, `[reviews.own] account`) as set for every repo; a repo given its own reviewer there keeps
-it. Codealong only launches:
+it. Whom Auto and each group start is worked out in one place, for the quick panel, the other
+boxes that start a session, `codealong start`, schedules, bots and reviews alike: a menu says whom
+it would be now, read again each minute it's up and after each start, and a start goes on the
+account the menu said. Codealong only launches:
 the session shows on the board like any other, and the panel stays on whatever you're looking at
 when it appears.
 
@@ -4931,7 +4935,8 @@ decisions = "jev"
   you to say where it starts before it starts outside (*Bots*). A helper a member's session starts (`codealong start
   --helper`) starts in the boundary unless `--account` names where, and Codealong notes it when that
   may be outside. Starting on a routing group inside the boundary (or on the boundary's name
-  directly) lands only on members whose sign-in qualifies now. Codealong's windows show everything: they're yours, on
+  directly) lands only on members whose sign-in qualifies now, from the quick panel too; one whose
+sign-in stopped qualifying since the panel was told is refused as it starts, saying why. Codealong's windows show everything: they're yours, on
   another of your Macs too, where opening the session or bot shows its conversation while its row
   in the lists, search and the archived sessions there go without its words. That takes a Codealong
   that has this on both; an older one there is refused. What you send from there goes to the session

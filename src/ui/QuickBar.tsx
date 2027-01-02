@@ -16,8 +16,8 @@ import { keysIn } from '../platform';
 import { ALL_PROJECTS, CHATS, GENERAL_CHAT, projectLabel, type RepoChoice } from '../quick';
 import type { PickerKind } from '../quickKeys';
 import { EVERYTHING, typeOf, typeWord, type QuickType } from '../quickTypes';
-import { agentId, autoGroupIn, effortNote, keepPlaceFor, keptAt, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
-import type { Board, DeviceView, DevicesView, Harness, Lane, ProjectIcon as IconSource, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
+import { agentId, autoPicksIn, effortNote, keepPlaceFor, keptAt, newWorktreeTitle, placeStep, type AgentOption, type Choice, type ModelOption } from '../start';
+import type { AutoPick, Board, DeviceView, DevicesView, Harness, Lane, ProjectIcon as IconSource, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
 import { AgentFoot, levelFoot } from './AgentMenu';
 import { IncognitoToggle } from './IncognitoBits';
 import { BoxChip } from './ModelMenu';
@@ -375,7 +375,6 @@ export function QuickBar(props: QuickBarProps) {
     setStepsPlace,
     refocus,
     lanes,
-    allLanes,
     lane,
     repoNow,
     adding,
@@ -427,8 +426,8 @@ export function QuickBar(props: QuickBarProps) {
   const treeSaid = lane && repoNow && !addingNow && (inNewWorktree || lane.origin !== 'main') ? treeAt(lane, inNewWorktree) : null;
 
   const agentSections: PickerSection[] = useMemo(
-    () => agentMenuSections(agents, accounts, pick, usage, models, now, agentNow, AUTO_STARTS, routingGroups, allLanes),
-    [agents, accounts, pick, usage, models, now, agentNow, routingGroups, allLanes],
+    () => agentMenuSections(agents, accounts, pick, usage, models, now, agentNow, AUTO_STARTS, routingGroups),
+    [agents, accounts, pick, usage, models, now, agentNow, routingGroups],
   );
 
   const pickAgent = (id: string) => {
@@ -438,7 +437,7 @@ export function QuickBar(props: QuickBarProps) {
   };
 
   // Where it runs is for this start alone; Make default keeps it as its accounts' own (on this Mac).
-  const keepers = choice && placeNow && !deviceNow ? keepPlaceFor(choice, accounts, placeNow, routingGroups, autoGroupIn(optionsForStart, lane?.project)) : [];
+  const keepers = choice && placeNow && !deviceNow ? keepPlaceFor(choice, accounts, placeNow, routingGroups, autoPicksIn(optionsForStart, lane?.project)) : [];
   const destination = appStart?.selected ? 'app' : placeNow;
   const placeShown = destinations.find((p) => p.place === destination);
   const stepPlace = (delta: -1 | 1) => {

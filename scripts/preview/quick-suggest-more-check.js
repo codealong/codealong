@@ -45,6 +45,8 @@
           a.chosen = 'terminal';
           a.places = [{ place: 'terminal', label: 'Terminal' }].concat((a.places || []).filter(function (x) { return x.place !== 'terminal'; }));
         });
+        // An account that couldn't start before is one the engine ranked nowhere.
+        if (!(o.autoPicks || []).length) o.autoPicks = (o.accounts || []).map(function (a) { return { account: a.name, reason: 'first', resetsAt: null }; });
         return o;
       });
     }

@@ -219,7 +219,7 @@ export function PrInspector({ report, lanes, usage, reviews, back, queue, nowher
   const tabs = usePrTab(pr);
   const [unanswered, setUnanswered] = useState(false);
   const box = usePrBox(pr, { report, usage, now: details.now, unlisted: details.unlisted });
-  const actions = prActions(pr, box, { report, lanes, usage, reviews, now: details.now });
+  const actions = prActions(pr, box, { report, lanes, reviews, now: details.now });
   return (
     <aside className="ca-insp ca-prpanel" aria-label={`#${pr.number} details`} data-find="files">
       <PrStrip pr={pr} actions={actions} hotkeys={{ nowhere }} queue={queue} back={back} head={prHead(pr, details.onMenu)} panel />

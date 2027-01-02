@@ -27,7 +27,7 @@ import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { refreshTeamBots, sharedWords, teamBotOf, toAdd, useBotTeams, useTeamBots } from '../teamBots';
 import { ALL_PROJECTS } from '../quick';
-import { useAutoGroupIn, useAutoKeeps, useStartAccounts, useStartGroups } from '../startAccounts';
+import { useAutoGroupIn, useAutoKeeps, useAutoPicks, useStartAccounts, useStartGroups } from '../startAccounts';
 import { deviceLabel } from '../devices';
 import type { Board, Bot, BotHomePlan, BotItem, BotOp, DevicesView, DrawnFace, Heard, Lane, PendingMove, StartPlace, TeamBot } from '../types';
 import type { LinkedSettings } from './LinkedBot';
@@ -110,8 +110,9 @@ function useBotChoices(board: Board, devices: DevicesView | null | undefined, dr
   const autoGroup = useAutoGroupIn(worktree?.project ?? null, !linked);
   const keeps = useAutoKeeps(autoGroup, board.signIns, !linked);
   const helpers = devices?.enabled || draft.helperDevice ? helperPlaces(devices, draft.helperDevice) : null;
-  const from = linked ?? { accounts, groups, lanes: board.lanes, usage: board.usage, helpers };
-  return { accounts: from.accounts, groups: from.groups, lanes: from.lanes, usage: from.usage, helpers: from.helpers, autoGroup: linked ? undefined : autoGroup, keeps, sections, worktree };
+  const autoPicks = useAutoPicks(worktree?.project ?? null, !linked);
+  const from = linked ?? { accounts, groups, autoPicks, lanes: board.lanes, usage: board.usage, helpers };
+  return { accounts: from.accounts, groups: from.groups, lanes: from.lanes, usage: from.usage, helpers: from.helpers, autoPicks: from.autoPicks, autoGroup: linked ? undefined : autoGroup, keeps, sections, worktree };
 }
 
 /** A move of the bot to another machine that's under way, read as its settings open. */
@@ -550,8 +551,7 @@ function BotPrompt({ draft, setDraft, choices, label, hint, text, onText, now, b
     <AgentPromptBox
       accounts={choices.accounts}
       groups={choices.groups}
-      autoGroup={choices.autoGroup}
-      lanes={choices.lanes}
+      autoPicks={choices.autoPicks}
       usage={choices.usage}
       now={now}
       account={draft.account}

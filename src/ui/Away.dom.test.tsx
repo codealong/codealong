@@ -323,7 +323,7 @@ describe('a bot on a Mac that’s away', () => {
   const bot = (device: DeviceView, session: Session, b = BOT) => {
     const lane = fx.lane({ id: '@mini:/r/app', path: '/r/app' });
     root ??= createRoot(el);
-    act(() => root!.render(<BotPanel bot={b} session={session} lane={lane} device={device} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />));
+    act(() => root!.render(<BotPanel bot={b} session={session} lane={lane} device={device} now={fx.NOW} usage={[]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />));
   };
   const talk = (over: Partial<BotConversation> = {}) => ({ entries: [{ kind: 'reply', at: fx.NOW - 20 * MIN, text: 'The notes are up to date.' }], start: 4, total: 5, ...over }) as BotConversation;
   const stand = (over: Partial<Session> = {}) => remote({ title: 'Kestrel', excerpt: 'Nothing new in the notes.', bot: { id: BOT.id, slug: BOT.slug, name: BOT.name, n: 0, current: false }, ...over });

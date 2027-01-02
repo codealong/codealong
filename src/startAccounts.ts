@@ -8,8 +8,9 @@ import { onReload, useReloads } from './reload';
 import { useEffect, useMemo, useState } from 'react';
 import { deviceStartOptions, getConfig, startOptions } from './api';
 import { autoKeeps, type AutoKeeps } from './boundary';
-import { autoGroupIn, withLists } from './start';
-import type { Config, RoutingGroup, Session, SignIn, StartAccount, StartOptions } from './types';
+import { autoGroupIn, autoPicksIn, withLists } from './start';
+import { onStartMade } from './startsMade';
+import type { AutoPick, Config, RoutingGroup, Session, SignIn, StartAccount, StartOptions } from './types';
 
 const FRESH_MS = 60_000;
 
@@ -20,6 +21,10 @@ onReload(() => {
   read = null;
   reading = null;
   generation += 1;
+});
+// Whom Auto starts next may be another by then: what's kept stands till it's read again.
+onStartMade(() => {
+  if (read) read = { ...read, at: 0 };
 });
 /** How long a box that has no start options waits to ask again (`useStartOptions`). */
 const RETRY_MS = 5_000;
@@ -89,7 +94,8 @@ export function useStartGroups(wanted = true): RoutingGroup[] {
 }
 
 /** Every start option, read alongside the accounts: for a box that starts a session as the quick
- *  panel does (useStartChoice.ts), the todo card's. */
+ *  panel does (useStartChoice.ts), the todo card's. Read again each minute it's wanted, and as a
+ *  session is started from this window, since whom Auto and the groups would start moves. */
 export function useStartOptions(wanted = true): StartOptions | null {
   const [options, setOptions] = useState<StartOptions | null>(() => read?.options ?? null);
   const reloads = useReloads();
@@ -103,12 +109,15 @@ export function useStartOptions(wanted = true): StartOptions | null {
       void refresh().then((r) => {
         if (!live) return;
         setOptions(r.options);
-        if (r.failed || !r.options) again = setTimeout(ask, RETRY_MS);
+        clearTimeout(again);
+        again = setTimeout(ask, r.failed || !r.options ? RETRY_MS : FRESH_MS);
       });
     ask();
+    const off = onStartMade(ask);
     return () => {
       live = false;
       clearTimeout(again);
+      off();
     };
   }, [wanted, reloads]);
   return options;
@@ -131,6 +140,12 @@ export function useAutoGroupIn(project: string | null, wanted = true): string {
   return autoGroupIn(options, project);
 }
 
+/** Whom Auto would start now in `project`, in order (start.ts `autoPicksIn`). */
+export function useAutoPicks(project: string | null, wanted = true): AutoPick[] {
+  const options = useStartOptions(wanted);
+  return useMemo(() => autoPicksIn(options, project), [options, project]);
+}
+
 /** The boundary Auto keeps to where it goes by `autoGroup` (`useAutoGroupIn`), read from the settings
  *  once; none till then. */
 export function useAutoKeeps(autoGroup: string, signIns: SignIn[] | undefined, wanted = true): AutoKeeps | null {
@@ -151,8 +166,8 @@ export function useAutoKeeps(autoGroup: string, signIns: SignIn[] | undefined, w
 }
 
 /** What another device starts sessions on: its accounts and its routing groups. */
-type DeviceRead = { accounts: StartAccount[]; groups: RoutingGroup[] };
-const NOTHING: DeviceRead = { accounts: [], groups: [] };
+type DeviceRead = { accounts: StartAccount[]; groups: RoutingGroup[]; autoPicks: AutoPick[] };
+const NOTHING: DeviceRead = { accounts: [], groups: [], autoPicks: [] };
 
 /** Other devices' accounts and groups, by their short ids, and the reads under way. */
 const devices = new Map<string, DeviceRead & { at: number }>();
@@ -167,7 +182,7 @@ function refreshDevice(device: string): Promise<DeviceRead> {
     reading = deviceStartOptions(device)
       .then(
         (o) => {
-          const got = { accounts: withLists(o), groups: o.groups ?? [] };
+          const got = { accounts: withLists(o), groups: o.groups ?? [], autoPicks: autoPicksIn(o) };
           devices.set(device, { at: Date.now(), ...got });
           return got;
         },
@@ -209,6 +224,11 @@ export function useDeviceStartAccounts(device: string | null, wanted = true): St
 /** The routing groups of the device whose short id is `device`, read alongside its accounts. */
 export function useDeviceStartGroups(device: string | null, wanted = true): RoutingGroup[] {
   return useDeviceRead(device, wanted).groups;
+}
+
+/** Whom Auto would start now on the device whose short id is `device`, in no project of its own. */
+export function useDeviceAutoPicks(device: string | null, wanted = true): AutoPick[] {
+  return useDeviceRead(device, wanted).autoPicks;
 }
 
 /** A session's account among them: its name and harness. */

@@ -6,9 +6,9 @@
 import { useState, type MouseEvent } from 'react';
 import { usageNote } from '../harness';
 import { accountLines, type OwnLine } from '../modelLines';
-import type { AgentOption, AutoPick, ModelOption, RoutedWords } from '../start';
+import type { AgentOption, ModelOption, RoutedWords } from '../start';
 import { accountHeadWords, agentId, autoOptionWords, defaultEffortForModel, effortDefaultLabel, effortDefaultTitle, effortLabel, effortNote, groupOptionWords, isAuto, parseAgent, pickFromGroup } from '../start';
-import type { Harness, Lane, Meter, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
+import type { AutoPick, Harness, Meter, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import type { PickerOption, PickerSection } from './Picker';
 import { cx, Icon, Kbd } from './primitives';
 import { UsageMeter } from './StatusBar';
@@ -149,19 +149,19 @@ export function AccountHead({ name, detail, meters, note, now }: { name: string;
  * each with its models, `chosen` checked (`accountOptions`). A line says one thing beside its
  * name, on its line; why is on hover.
  */
-export function agentMenuSections(agents: AgentOption[], accounts: StartAccount[], pick: AutoPick | null, usage: Usage[], models: ModelOption[], now: number, chosen: string | null, autoTitle: string, groups: RoutingGroup[] = [], lanes: Lane[] = [], own: OwnLine = 'named'): PickerSection[] {
+export function agentMenuSections(agents: AgentOption[], accounts: StartAccount[], pick: AutoPick | null, usage: Usage[], models: ModelOption[], now: number, chosen: string | null, autoTitle: string, groups: RoutingGroup[] = [], own: OwnLine = 'named'): PickerSection[] {
   const out: PickerSection[] = [];
   const autoOptions: PickerOption[] = [];
   const lead = <Icon name="sparkles" size={14} />;
   /** Why it would start the one it says, with what the line is, on hover. */
   const routed = (said: RoutedWords, title: string) => ({ text: said.text, also: said.also, detail: said.detail, lead, title: said.why ? `Now ${said.detail}: ${said.why}\n\n${title}` : title });
   const auto = agents.find((o) => isAuto(o.choice));
-  if (auto && pick) autoOptions.push({ id: auto.id, label: 'Auto', ...routed(autoOptionWords(pick, accounts, usage, models, now), autoTitle) });
+  if (auto && pick) autoOptions.push({ id: auto.id, label: 'Auto', ...routed(autoOptionWords(pick, accounts, models, now), autoTitle) });
   for (const g of groups) {
     const title = `Routing group (${g.strategy})`;
     const opt = agents.find((o) => o.choice === g.name);
-    const gp = pickFromGroup(g, accounts, usage, now, null, null, lanes);
-    autoOptions.push(opt && gp ? { id: opt.id, label: g.name, ...routed(groupOptionWords(g, gp, accounts, usage, models, now), title) } : { id: g.name, text: `${g.name} routing group`, label: g.name, detail: 'No account in this group can start here', lead, disabled: true, title });
+    const gp = pickFromGroup(g, accounts);
+    autoOptions.push(opt && gp ? { id: opt.id, label: g.name, ...routed(groupOptionWords(g, gp, accounts, models, now), title) } : { id: g.name, text: `${g.name} routing group`, label: g.name, detail: 'No account in this group can start here', lead, disabled: true, title });
   }
   if (autoOptions.length > 0) out.push({ key: 'auto', options: autoOptions });
   // The accounts that can't start here come last, out of the way of those that can.
