@@ -281,7 +281,7 @@ mod tests {
                 continue;
             }
             let runs = (of == Some("actions") || of.is_none() && ACTIONS.contains(&file)) && ["run", "run_on", "run_keys", "run_keys_heard", "ask_device"].contains(&called);
-            let handed = body[c.get(0).unwrap().end()..].split(['(', ')']).next().unwrap_or_default().split(',').any(|a| ["c", "&c.peers", "c.peers.clone", "&c.asker"].contains(&a.trim()));
+            let handed = body[c.get(0).unwrap().end()..].split(['(', ')']).next().unwrap_or_default().split(',').any(|a| ["c", "&c.peers", "c.peers", "c.peers.clone", "&c.asker", "c.asker"].contains(&a.trim()));
             assert!(runs || !handed, "{name} hands its peers to {called}, which this test doesn't read: add its file to FILES, so what it asks for is seen.");
         }
         found
