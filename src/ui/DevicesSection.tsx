@@ -246,7 +246,9 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
                 >
                   Make a link code
                 </Button>
-                <input className="ca-device-codein" value={entered} placeholder="Or enter one from another device" spellCheck={false} aria-label="Link code from another device" onChange={(e) => setEntered(e.target.value)} />
+                <div className="ca-field ca-device-codein">
+                  <input value={entered} placeholder="Or enter one from another device" spellCheck={false} aria-label="Link code from another device" onChange={(e) => setEntered(e.target.value)} />
+                </div>
                 <Button size="sm" type="submit" disabled={busy !== null || !entered.trim()}>
                   {busy === 'code' ? 'Linking…' : 'Link'}
                 </Button>
