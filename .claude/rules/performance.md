@@ -214,7 +214,13 @@ paths:
   10 min after their first unserviced drop (changed 2026-12-26: in a week's log, overflows came
   in multi-wave episodes minutes apart and after restarts, so sweeping quiet worktrees on the
   first drop made nearly every episode sweep twice—58.5% of all git runs, cut ~39% by deferring
-  quiet drops, ~30% without restarts). A git run that finds a worktree as it was asks for no
+  quiet drops, ~30% without restarts). That left 76% of the 221,549 runs of the two weeks to
+  2027-01-01 to sweeps of nearly every worktree, 40% of them 10 min after a drop and 26% at the
+  186 times a server started, most in worktrees no agent had been in for days. So an idle one (no
+  session running in it, nothing done there for an hour: engine/gitkept.rs) waits an hour after a
+  drop, and a new server takes up what the last one wrote down of it (`git-kept.json`) while its
+  HEAD, branch and default branch are where they were: `git at launch: N worktrees, M as the last
+  server left them`. A git run that finds a worktree as it was asks for no
   publish, and `publish skipped` says what asked for it.
 - The engine's own thread is user-initiated (`user_initiated_thread`), ahead of the agents'
   builds. In the utility class from 2026-09-24 it sat at priority 20 in `ps -M` and, at a load

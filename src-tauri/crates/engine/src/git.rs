@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::GitInfo;
 use crate::procs;
 
@@ -34,7 +36,7 @@ pub(crate) fn reset_test_runs() {
 
 /// How `GitInfo::unpushed` was arrived at for a worktree's HEAD, so checkout-level ref moves can
 /// tell whether that worktree's `unpushed` count could have changed without running `status` there.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum UnpushedOrigin {
     /// HEAD is reachable from at least one remote ref (`base_ahead == 0`, or
     /// `git rev-list --count HEAD --not --remotes == 0`).
@@ -242,7 +244,7 @@ fn landed_with_fork(run: &dyn Fn(&[&str]) -> Result<String, String>, fork: &str,
 
 /// What the commit facts of a worktree's last refresh were read under: they hold while HEAD,
 /// the base asked about and every ref in the repository stay as they were.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Key {
     /// HEAD's commit, as status says it (`# branch.oid`).
     head: String,
@@ -251,19 +253,23 @@ struct Key {
     refs: u64,
 }
 
-/// A worktree's last refresh, for the next to take what can't have changed (`status`).
-#[derive(Clone, Debug, Default)]
-struct Memo {
+/// A worktree's last refresh, for the next to take what can't have changed (`status`), and for
+/// the next server to start from (engine/gitkept.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Memo {
     /// None when the refresh couldn't say (status failed, the git folder isn't where it's
     /// looked for): nothing of it is taken.
     key: Option<Key>,
     /// Current branch (`None` = detached) from `# branch.head` when `status` succeeded.
+    #[serde(with = "branch_written")]
     branch: Option<Option<String>>,
     /// Whether `# branch.ab` was printed by `git status --porcelain=v2 --branch`: false when the
     /// configured upstream ref is gone (pruned), so `ahead == 0` must not be read as in sync.
     upstream_present: bool,
     /// When the commit facts were read: they're read again after `MEMO_FOR` whatever the key
-    /// says, in case something moved a ref without the stamp showing it.
+    /// says, in case something moved a ref without the stamp showing it. Not written down: the next
+    /// server's first refresh reads them all.
+    #[serde(skip)]
     at: Option<Instant>,
     /// The last commit's subject and time.
     last_commit: Option<(String, Option<i64>)>,
@@ -279,6 +285,20 @@ struct Memo {
     /// When the worktree last started new work, read from HEAD's reflog, with the base it was
     /// read for and the stamp of the reflog it was read from.
     reflog: Option<(u64, Option<String>, Option<i64>)>,
+}
+
+/// `Memo::branch` written down: a detached HEAD as no name, as JSON has one null for that and for
+/// not knowing.
+mod branch_written {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(branch: &Option<Option<String>>, to: S) -> Result<S::Ok, S::Error> {
+        branch.as_ref().map(|b| b.as_deref().unwrap_or_default()).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
+        Ok(Option::<String>::deserialize(from)?.map(|b| Some(b).filter(|b| !b.is_empty())))
+    }
 }
 
 /// The longest the commit facts are taken from a memo before they're read again.
@@ -303,6 +323,12 @@ fn reusable(prior: &Memo, key: Option<&Key>, dirty: u32, now: Instant) -> Reuse 
 }
 
 impl Memo {
+    /// Whether what was read is of a worktree at `head`, on `branch` (none when detached), held
+    /// against `base`.
+    pub(crate) fn is_of(&self, head: &str, branch: Option<&str>, base: Option<&str>) -> bool {
+        self.key.as_ref().is_some_and(|k| k.head == head && k.base.as_deref() == base) && self.branch.as_ref().is_some_and(|b| b.as_deref() == branch)
+    }
+
     /// `reset_at`, read again only when HEAD's reflog or the base changed.
     fn reset_at(&mut self, path: &Path, base: Option<&str>) -> Option<i64> {
         let stamp = git_dir(path).and_then(|d| stamp_of(&d.join("logs/HEAD")));
@@ -321,6 +347,17 @@ impl Memo {
 /// the worktree listing hears of it.
 pub fn last_head(path: &Path) -> Option<String> {
     memos().get(path)?.key.as_ref().map(|k| k.head.clone())
+}
+
+/// The latest refresh of `path`, to write down: none when it couldn't say what HEAD is.
+pub(crate) fn memo_of(path: &Path) -> Option<Memo> {
+    memos().get(path).filter(|m| m.key.is_some()).cloned().map(|m| Memo { at: None, ..m })
+}
+
+/// Goes on from a refresh of `path` another server made (`memo_of`), unless this one has made its
+/// own.
+pub(crate) fn take_back(path: &Path, memo: Memo) {
+    memos().entry(path.to_path_buf()).or_insert(memo);
 }
 
 /// Branch name (`Some(Some(branch))`, or `Some(None)` when detached) from the latest `status` of

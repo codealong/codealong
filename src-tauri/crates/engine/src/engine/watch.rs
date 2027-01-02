@@ -169,7 +169,8 @@ impl Engine {
         }
         let (lanes, gone): (BTreeSet<PathBuf>, BTreeSet<PathBuf>) = lanes.into_iter().partition(|p| p.exists());
         rest.extend(gone);
-        let run = self.drops.on_dropped(lanes.iter().cloned(), Instant::now());
+        let idle = self.idle_worktrees();
+        let run = self.drops.on_dropped(lanes.iter().cloned(), |p| idle.contains(p), Instant::now());
         if perf::enabled() {
             perf::log(&format!("watcher dropped events in {} folders: git now in {} of their {} worktrees", roots.len(), run.len(), lanes.len()));
         }
