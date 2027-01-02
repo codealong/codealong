@@ -1186,8 +1186,8 @@ function listeningSample(key) {
   if (window.__HEARD_ON__) out[key].heardOn = window.__HEARD_ON__;
   return out;
 }
-// What a listening session's conversation holds (listen.rs `brief`, `news`): that it began, what
-// was heard, and what its agent made of it in between, most of it a dash.
+// What a listening session's conversation holds (listen/telling.rs `brief`, `news`): that it
+// began, what was heard, and what its agent made of it in between, most of it a dash.
 function listeningPage(at) {
   var path = '/Users/me/Library/Application Support/Codealong/listenings/sample/transcript.md';
   var item = function (kind, text, n) { return { at: at - (9 - n) * 20e3, kind: kind, text: text, failed: false, cursor: n, n: 0 }; };

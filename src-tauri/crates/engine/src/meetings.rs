@@ -494,7 +494,7 @@ pub fn with_whom(m: &Meeting) -> String {
 }
 
 /// What a session started for a meeting is asked first, before it's told how it listens
-/// (listen.rs `brief`): only to be there.
+/// (listen/telling.rs `brief`): only to be there.
 fn opening(m: &Meeting) -> String {
     // One that's in no calendar has begun, and has only what its session is told next to say of it.
     if m.unplanned {
