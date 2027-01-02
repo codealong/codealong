@@ -2,21 +2,7 @@
 //! agent's (`user_only`, and `team_caller` for a project's team), or a click's in one of Codealong's
 //! own windows (`app_only`). Each call that isn't anyone's asks one of these first.
 
-use super::Ctx;
-
-/// Who made a `calls::call` request, verified at the server socket (`server.rs`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Caller {
-    /// Direct in-process call (tests only; socket calls always resolve to `Pid` or `Unverified`).
-    #[default]
-    User,
-    /// Socket connection from OS process `pid` (`os::sock::peer_pid`).
-    Pid(u32),
-    /// Socket connection whose OS peer PID could not be read (`os::sock::peer_pid` returned None).
-    Unverified,
-    /// Known agent session key (for tests).
-    Agent(String),
-}
+use super::{Caller, Ctx};
 
 /// Refuses calls that only your user may make (putting a session under a bot) when the caller
 /// resolves to an agent session or cannot be verified.

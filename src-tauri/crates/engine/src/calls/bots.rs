@@ -3,9 +3,8 @@
 
 use std::path::Path;
 
-use crate::engine::Handle;
 use crate::util::words;
-use crate::{actions, api, config, peers, prmerge, util};
+use crate::{actions, api, config, peers, util};
 
 use super::who::{app_only, ensure_user_caller, team_caller, user_only};
 use super::{newest_there, Ctx};
@@ -149,7 +148,7 @@ pub(super) fn bot_op(c: &Ctx, mut op: crate::bots::Op, face: Option<crate::emble
 /// Merges a PR chosen on a bot's ask (`calls::bot_merge`).
 pub(super) fn bot_merge(c: &Ctx, bot: String, ask: String, head: String) -> Result<crate::bots::merge::Picked, String> {
     app_only(c, "A PR a bot's ask merges is merged only by your click on the ask in Codealong.")?;
-    merge_for(&c.engine, &bot, &ask, &head)
+    crate::bots::merge::merge_for(&c.engine, &bot, &ask, &head)
 }
 
 /// Archives idle sessions chosen on a bot's ask (`calls::bot_archive`), locally or on the linked
@@ -160,26 +159,6 @@ pub(super) fn bot_archive(c: &Ctx, bot: String, ask: String, keys: Vec<String>) 
         return actions::linked::remote_archive(c, device, own.to_string(), ask, keys);
     }
     crate::bots::archive::pick_in(&config::support_dir(), &c.engine, &bot, &ask, &keys, util::now_ms())
-}
-
-/// `bot_merge`, once it's known to be yours: your click on the ask, or your word for it on a talk with your
-/// queue, its time to be stopped over (call/queue.rs).
-pub(crate) fn merge_for(on: &Handle, bot: &str, ask: &str, head: &str) -> Result<crate::bots::merge::Picked, String> {
-    if crate::peerfeed::split_remote(bot).is_some() {
-        return Err("That bot runs on another machine: pick its merge in Codealong there.".into());
-    }
-    let board = on.board();
-    let engine = on.clone();
-    let tell = |key: &str, text: &str| crate::send::tell(&engine, key, text).map(|_| ()).map_err(words);
-    let hands = crate::bots::merge::Hands { read: &prmerge::merge_box, act: &prmerge::act, tell: &tell };
-    let picked = crate::bots::merge::pick_in(&config::support_dir(), &board, &hands, bot, ask, head, util::now_ms());
-    match &picked {
-        Ok(p) if p.merged => {
-            on.merged(&p.repo, p.number);
-        }
-        _ => on.pr_changed(),
-    }
-    picked
 }
 
 /// Reads a page of a bot's conversation, locally or from the machine it runs on (`calls::bot_conversation`).

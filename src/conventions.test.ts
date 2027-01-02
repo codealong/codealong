@@ -1625,10 +1625,11 @@ describe('the engine', { timeout: 300_000 }, () => {
   });
 
   it('keeps the server, the snapshots and the made-up Mac on top of the engine', () => {
-    // serve.rs runs the engine and server.rs answers the command and the app: they name what they
+    // serve.rs runs the engine, server.rs answers the command and the app, and calls.rs is the table
+    // of what a window asks, over nearly every feature there is: they name what they
     // run, so a feature that names one of them back is round in the loop with all of it. What it
     // wanted of them is somewhere below (`build_info::same_build`, `os::sock::hung_up`).
-    const top = ['serve', 'server', 'snapshot', 'fixture', 'cli', 'adapters', 'acp_answers'];
+    const top = ['serve', 'server', 'calls', 'snapshot', 'fixture', 'cli', 'adapters', 'acp_answers'];
     const allowed: Record<string, number> = {
       // Claude Code's hooks run in the command, which asks the server as its client, and nothing
       // in the engine names claude/ but adapters.rs.

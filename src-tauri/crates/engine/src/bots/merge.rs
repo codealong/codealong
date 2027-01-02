@@ -650,5 +650,25 @@ fn tell_both(support: &Path, board: &Board, hands: &Hands, bot: &super::Bot, m: 
     tell_primary(board, hands, bot, m, text);
 }
 
+/// `bot_merge`, once it's known to be yours: your click on the ask, or your word for it on a talk with your
+/// queue, its time to be stopped over (call/queue.rs).
+pub(crate) fn merge_for(on: &crate::engine::Handle, bot: &str, ask: &str, head: &str) -> Result<Picked, String> {
+    if crate::peerfeed::split_remote(bot).is_some() {
+        return Err("That bot runs on another machine: pick its merge in Codealong there.".into());
+    }
+    let board = on.board();
+    let engine = on.clone();
+    let tell = |key: &str, text: &str| crate::send::tell(&engine, key, text).map(|_| ()).map_err(crate::util::words);
+    let hands = Hands { read: &prmerge::merge_box, act: &prmerge::act, tell: &tell };
+    let picked = pick_in(&crate::config::support_dir(), &board, &hands, bot, ask, head, crate::util::now_ms());
+    match &picked {
+        Ok(p) if p.merged => {
+            on.merged(&p.repo, p.number);
+        }
+        _ => on.pr_changed(),
+    }
+    picked
+}
+
 #[cfg(test)]
 mod tests;

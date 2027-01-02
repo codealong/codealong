@@ -383,7 +383,7 @@ pub(super) fn bot_ask_merge(engine: &Handle, c: &Call) -> Result<Value, String> 
     yours_to_merge(c.from)?;
     let p: params::BotAskMerge = c.read()?;
     let id = bot_of(&engine.board(), &p.bot)?.bot.id.clone();
-    to_value(BotChanged { message: crate::calls::merge_for_bot(engine, &id, &p.ask_id, &p.head)?.message })
+    to_value(BotChanged { message: crate::bots::merge::merge_for(engine, &id, &p.ask_id, &p.head)?.message })
 }
 
 /// Dismisses an open ask of a bot, by `ask_id` or `at`, as yours (bots/mod.rs `dismiss_ask_in` with
