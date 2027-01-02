@@ -19,9 +19,7 @@
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       await until(function () { return q('.ca-botconv-status'); }, 5000, 'its header');
       check('its header says it’s paused and what waits', text('.ca-botconv-status') === 'Paused · 1 message waits', text('.ca-botconv-status'));
-      rightClick(row());
-      await wait(100);
-      var labels = menuLabels();
+      var labels = await menuOf(row());
       check('its menu resumes it', labels.indexOf('Resume bot') === labels.indexOf('Start afresh') + 1 && labels.indexOf('Pause bot') < 0, labels.join(' | '));
       menuItem('Resume bot')();
       await until(function () { return sent('bot_op').some(function (a) { return a.op.op === 'pause' && a.op.id === 'b-sec' && a.op.paused === false; }); }, 5000, 'the bot resumed');

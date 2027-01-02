@@ -990,6 +990,11 @@ pub(crate) fn hold_in(support: &std::path::Path, bot: &Bot, text: &str, now: i64
     Ok(crate::send::to_bot(held_words(&bot.name)))
 }
 
+/// What another session is told of a message it sent `bot`.
+pub(crate) fn sent_words(bot: &Bot) -> String {
+    if bot.paused { held_words(&bot.name) } else { format!("Sent to {}.", bot.name) }
+}
+
 /// What's said to whoever's message waits for a paused bot.
 pub(crate) fn held_words(name: &str) -> String {
     format!("{name} is paused, so this waits until its user resumes it.")

@@ -629,7 +629,11 @@ fn session_send_to_bot(c: &mut Client, bot: &str, a: SendArgs, json: bool) -> Re
     if json {
         return print_json(&bot_sent_json(serde_json::to_value(&done)?, now));
     }
-    println!("{}", bot_sent_words(now));
+    let waits = match &done {
+        crate::bots::OpResult::Sent(f) => super::bot::waits_words(f, &crate::bots::load().unwrap_or_default()),
+        _ => None,
+    };
+    println!("{}", waits.unwrap_or_else(|| bot_sent_words(now)));
     Ok(())
 }
 

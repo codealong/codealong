@@ -99,34 +99,25 @@ pub(crate) use codealong_core::sent::{DeliveryUncertain, SessionMoved, WaitsOnIt
 /// For the session of a bot you paused it waits with the bot (`bots::hold_in`), as it does in
 /// `tell_now` and `tell_waking`.
 pub fn tell(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
-    match held_by_pause(engine, key, text) {
-        Some(held) => held,
-        None => tell_to_carry_on(engine, key, text),
+    held_by_pause(&crate::config::support_dir(), &engine.board(), key, text).unwrap_or_else(|| send_here(engine, key, text, Sender::Codealong, false))
+}
+
+/// What comes of holding `text` of Codealong's for a paused bot whose session now is `key`, in its
+/// queue in `support`; None where it's sent: the session is no paused bot's, or the message has a
+/// turn of its that was cut off carry on (reconnect.rs), which pausing the bot doesn't end.
+fn held_by_pause(support: &Path, board: &Board, key: &str, text: &str) -> Option<Result<Sent>> {
+    let bot = crate::bots::keeping(board, key).filter(|b| b.paused)?;
+    if crate::reconnect::glance(text).is_some() {
+        return None;
     }
-}
-
-/// `tell`, whether or not the session's bot is paused: what has a turn that was cut off go on
-/// (reconnect.rs), which pausing a bot doesn't end.
-pub fn tell_to_carry_on(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
-    send_here(engine, key, text, Sender::Codealong, false)
-}
-
-/// What comes of holding `text` of Codealong's for a paused bot whose session now is `key`; None
-/// where it's no paused bot's.
-fn held_by_pause(engine: &crate::engine::Handle, key: &str, text: &str) -> Option<Result<Sent>> {
-    let board = engine.board();
-    let bot = crate::bots::keeping(&board, key).filter(|b| b.paused)?;
-    Some(crate::bots::hold_in(&crate::config::support_dir(), bot, text, crate::util::now_ms()))
+    Some(crate::bots::hold_in(support, bot, text, crate::util::now_ms()))
 }
 
 /// `tell`, into the turn the session is taking at once where its way in takes that, as Send now
 /// does, and as `tell` goes otherwise: a PR's news that waited long enough for the turn of a
 /// session that holds what's sent till its turn ends (`waits_for_its_turn`, nudges.rs).
 pub fn tell_now(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
-    match held_by_pause(engine, key, text) {
-        Some(held) => held,
-        None => send_here(engine, key, text, Sender::Codealong, true),
-    }
+    held_by_pause(&crate::config::support_dir(), &engine.board(), key, text).unwrap_or_else(|| send_here(engine, key, text, Sender::Codealong, true))
 }
 
 /// Tells a cut-off session to carry on after a restart (`reconnect.rs` `Why::CutOff`). For a
@@ -187,7 +178,7 @@ pub fn carry_on_hosted(board: &Board, cfg: &Config, key: &str) -> Result<Option<
 /// can't go on without someone at this Mac (a Claude app session goes on in its app), you archived
 /// it or turned its account off: nothing is sent, as nothing was before it could be resumed.
 pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Option<crate::start::Resumed>> {
-    match held_by_pause(engine, key, text) {
+    match held_by_pause(&crate::config::support_dir(), &engine.board(), key, text) {
         Some(held) => held.map(|sent| Some(crate::start::Resumed { key: Some(key.to_string()), sent })),
         None => tell_waking_as(engine, key, text, Sender::Codealong),
     }
@@ -2882,6 +2873,30 @@ mod tests {
         };
         let err = deliver(None, &board_with(live_waiting.clone()), &cfg, &live_waiting.key, "Your user let your message out: it was sent.", &Sender::Codealong, false).unwrap_err();
         assert!(err.is::<WaitsOnItsUser>(), "live waiting session should still return WaitsOnItsUser: {err:#}");
+    }
+
+    /// What Codealong tells the session of a bot you paused (a review handed back, a merge's news)
+    /// waits in the bot's queue, and isn't sent. What has a turn of its that was cut off carry on
+    /// is, as is anything for a bot that isn't paused, or a session no bot keeps.
+    #[test]
+    fn what_codealong_tells_a_paused_bots_session_waits_in_the_bots_queue() {
+        let dir = crate::fixtures::scratch("tell-paused");
+        let s = crate::fixtures::session("claude:claude:bot-2");
+        let on = |paused: bool, keeps: &str| {
+            let bot = crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), paused, ..Default::default() };
+            Board { bots: vec![crate::bots::Item { bot, session: Some(keeps.into()), kept: Some(keeps.into()), n: 2, ..Default::default() }], ..board_with(s.clone()) }
+        };
+        let queue = || crate::schedules::load_runs_in(&dir).unwrap().fired.into_iter().map(|f| (f.schedule.clone(), f.text.clone(), f.waits_out_a_pause())).collect::<Vec<_>>();
+        let held = held_by_pause(&dir, &on(true, &s.key), &s.key, "Your review of #12 is in.").expect("held").unwrap();
+        assert!(held.to_bot && held.message == "Atlas is paused, so this waits until its user resumes it.", "{held:?}");
+        assert_eq!(queue(), [("b-1".to_string(), "Your review of #12 is in.".to_string(), true)]);
+        use crate::reconnect::Why;
+        for why in [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff] {
+            assert!(held_by_pause(&dir, &on(true, &s.key), &s.key, why.message()).is_none(), "{why:?}");
+        }
+        assert!(held_by_pause(&dir, &on(false, &s.key), &s.key, "Your review of #12 is in.").is_none(), "not paused");
+        assert!(held_by_pause(&dir, &on(true, "claude:claude:other"), &s.key, "Your review of #12 is in.").is_none(), "no bot's");
+        assert_eq!(queue().len(), 1);
     }
 
     #[test]

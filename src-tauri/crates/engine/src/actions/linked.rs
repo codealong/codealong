@@ -207,7 +207,7 @@ pub(super) fn message(engine: &Handle, c: &Call) -> Result<Value, String> {
         let text = send::format_for_question(&board, &p.text, &by);
         local::send_in(&config::support_dir(), &bot.bot, &text, Some(&sender), Some(&board), crate::util::now_ms()).map_err(words)?;
         crate::chatter::record_and_warn(&board, &sender, &format!("bot:{}", bot.bot.id));
-        return to_value(crate::send::sent(format!("Sent to {}.", bot.bot.name)));
+        return to_value(crate::send::sent(local::sent_words(&bot.bot)));
     }
     if !comes_in(&*cfg()?, &e, key) {
         readable(engine, key)?;

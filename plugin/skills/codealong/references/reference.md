@@ -3120,7 +3120,7 @@ Options:
           on only when its user asks
 
       --paused[=<YES|NO>]
-          Paused: the schedules that wake it are skipped
+          Paused: only its user wakes it, as `bot pause` says
 
       --watch <WATCH>
           Keep watch over a project's sessions for your user, as an orchestrator does
@@ -3318,7 +3318,7 @@ Options:
           on only when its user asks
 
       --paused[=<YES|NO>]
-          Paused: the schedules that wake it are skipped
+          Paused: only its user wakes it, as `bot pause` says
 
       --watch <WATCH>
           Keep watch over a project's sessions for your user, as an orchestrator does

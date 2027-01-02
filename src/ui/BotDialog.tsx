@@ -5,8 +5,8 @@
 // which standing prompt (AgentPromptBox.tsx, as a schedule's dialog has it), how long a session of
 // it goes on before a new one takes over from its notes, what it keeps watch over as an
 // orchestrator does (useBotWatch.ts), and what it may do. An existing bot's page has Team beside
-// that, whether its project's team can ask it, and Its work: what wakes it, with Pause its schedules (what you and other
-// sessions write still reaches it), its sessions and what came of what was sent to it
+// that, whether its project's team can ask it, and Its work: what wakes it, with Pause bot (only
+// what you write reaches it then), its sessions and what came of what was sent to it
 // (BotFace.tsx `BotWork`), where its session's panel had a face of its own, each schedule a click
 // from Schedules. Notes has all it keeps between its sessions (BotNotes.tsx). The engine checks what's saved (bots/mod.rs `check`) and says why it can't be.
 // The schedules that wake it are made in Schedules (Wakes a bot). A bot on another of your
