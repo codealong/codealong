@@ -219,6 +219,19 @@ fn mode_asked(s: &crate::model::Session, account: &AccountCfg, place: Place, mod
     }
 }
 
+/// What's said of the mode a session went on in, when one was `asked` for: the one it's in `now`,
+/// where its agent picked another of those it's `offered` in its place.
+fn in_mode(asked: Option<&crate::model::SessionMode>, now: Option<&str>, offered: &[crate::model::SessionMode]) -> String {
+    match (asked, now) {
+        (None, _) => String::new(),
+        (Some(asked), Some(now)) if now != asked.id => {
+            let label = offered.iter().find(|m| m.id == now).map_or(now, |m| m.label.as_str());
+            format!(" in {label} mode (its agent didn't take {})", asked.label)
+        }
+        (Some(asked), _) => format!(" in {} mode", asked.label),
+    }
+}
+
 /// Where a stopped session goes on when no place was named (`send.rs` `Route::Resume`): in
 /// Codealong when the account offers it, else a terminal, else its first resume place.
 pub(crate) fn default_resume_place(a: &AccountCfg, home: &Path) -> Place {
@@ -989,8 +1002,8 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     let ask = StartAsk { tools: tools.as_ref(), env: &settings_env, mode: mode.as_ref().map(|m| m.id.as_str()), ..asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1)) };
     let ctx = crate::harness::Ctx { account, env: &settings_env };
     let prompted = !prompt.trim().is_empty();
-    let in_mode = mode.as_ref().map(|m| format!(" in {} mode", m.label)).unwrap_or_default();
-    let on = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default() + &in_mode;
+    let on_model = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default();
+    let on = on_model.clone() + &in_mode(mode.as_ref(), None, &[]);
     let (goes_on, message) = match how.place {
         Place::Background if let Some(service) = adapter.background() => {
             let job = service.resume_in_background(&ctx, s, &cwd, &ask)?;
@@ -1029,7 +1042,8 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
             return Ok(Resumed { key: Some(key.to_string()), sent });
         }
         Place::Codealong => {
-            let hosted = crate::acp::adopt_in(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, ask.mode, crate::acp::QueueAuthor::for_resume(carries_on, sender))?;
+            let (hosted, now) = crate::acp::adopt_in(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, ask.mode, crate::acp::QueueAuthor::for_resume(carries_on, sender))?;
+            let on = on_model + &in_mode(mode.as_ref(), now.as_deref(), &resume_modes(account, how.place).unwrap_or_default().offered);
             let then = if prompted { "it's on it" } else { "its panel here takes the next prompt" };
             (Some(hosted), format!("Codealong runs {title} now{on}: {then}."))
         }
@@ -2489,6 +2503,15 @@ mod tests {
         assert!(refused("stopped", ResumeIn { effort: Some("ludicrous".into()), ..to(Place::Background) }).contains("isn't an effort level"));
         // A mode it can't go on in is said, rather than going on in another.
         assert_eq!(refused("stopped", ResumeIn { mode: Some("agent-full-access".into()), ..to(Place::Background) }), "\"agent-full-access\" isn't a mode “Title stopped” can go on in there.");
+    }
+
+    #[test]
+    fn a_resume_says_the_mode_it_went_on_in() {
+        let mode = |id: &str, label: &str| crate::model::SessionMode::new(crate::model::ModeKind::Other, label, "").with_id(id);
+        let (auto, edits) = (mode("auto", "Auto"), mode("acceptEdits", "Accept edits"));
+        assert_eq!(in_mode(None, Some("auto"), &[]), "");
+        assert_eq!([in_mode(Some(&auto), None, &[]), in_mode(Some(&auto), Some("auto"), &[])], [" in Auto mode", " in Auto mode"]);
+        assert_eq!(in_mode(Some(&auto), Some("acceptEdits"), &[auto.clone(), edits]), " in Accept edits mode (its agent didn't take Auto)");
     }
 
     /// A start's options say the modes a session can go on in at each place, and no app has any.

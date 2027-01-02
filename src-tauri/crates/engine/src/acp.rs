@@ -946,30 +946,39 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
 
 /// Like `adopt`, recording the prompt's known `QueueAuthor` (e.g. `QueueAuthor::Codealong` for
 /// generated `CARRY_ON` text or `QueueAuthor::User` for a user prompt retaining a byline).
+#[cfg(test)]
 pub fn adopt_as(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>) -> Result<String> {
-    adopt_inner(a, id, cwd, prompt, model, effort, author, #[cfg(test)] None).map_err(|(e, _)| e)
+    adopt_in(a, id, cwd, prompt, model, effort, None, author).map(|(key, _)| key)
 }
 
-/// `adopt_as`, in `mode`, one its agent offers (`resume_modes`): noted before the session is picked
-/// up, which puts it in that one before anything is sent (`modes.rs`), and as it was when it can't
-/// be.
+/// Takes on session `id` as `adopt_in_mode` does, in `mode` where one's asked for, of those its
+/// account's agent offers (`resume_modes`): noted before the session is picked up, which puts it in that one before anything is sent (`modes.rs`). One its
+/// agent doesn't offer it is an error, with nothing sent. Returns its key and the mode it's in now,
+/// which its agent may have picked in place of yours, as for a switch (`options::switch_mode`).
 #[allow(clippy::too_many_arguments)]
-pub fn adopt_in(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, author: Option<QueueAuthor>) -> Result<String> {
+pub fn adopt_in(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, author: Option<QueueAuthor>) -> Result<(String, Option<String>)> {
     let key = key_of(Harness::from_config(&a.harness), &a.name, id);
-    let pick = mode.map(|m| (modes::Pick::new(&key, m), m));
-    let adopted = adopt_as(a, id, cwd, prompt, model, effort, author)?;
-    if let Some((pick, m)) = pick { pick.keep(m); }
-    Ok(adopted)
+    let pick = mode.map(|m| modes::Pick::new(&key, m));
+    let key = adopt_in_mode(a, id, cwd, prompt, model, effort, mode, author, #[cfg(test)] None).map_err(|(e, _)| e)?;
+    let now = state().sessions.get(&key).and_then(|h| current_option(&h.options, "mode"));
+    if let Some(pick) = pick { pick.keep(now.as_deref().or(mode).unwrap_or_default()); }
+    Ok((key, now))
 }
 
 /// Like `adopt`, but on error also reports whether the session was already picked up or claimed by
 /// another send (`true`) so callers like `Claude::move_to_codealong` keep the target transcript.
 pub(crate) fn adopt_status(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>) -> std::result::Result<String, (anyhow::Error, bool)> {
-    adopt_inner(a, id, cwd, prompt, model, effort, author, #[cfg(test)] None)
+    adopt_in_mode(a, id, cwd, prompt, model, effort, None, author, #[cfg(test)] None)
 }
 
-fn adopt_inner(
-    a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>,
+#[cfg(test)]
+fn adopt_inner(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, remembered_file: Option<PathBuf>) -> std::result::Result<String, (anyhow::Error, bool)> {
+    adopt_in_mode(a, id, cwd, prompt, model, effort, None, author, remembered_file)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn adopt_in_mode(
+    a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>, author: Option<QueueAuthor>,
     #[cfg(test)] remembered_file: Option<PathBuf>,
 ) -> std::result::Result<String, (anyhow::Error, bool)> {
     if let Err(e) = in_app() { return Err((e, false)); }
@@ -1022,7 +1031,9 @@ fn adopt_inner(
         Err(e) => { let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e); return Err((e, kept)); }
     };
     if turn.as_ref().is_some_and(Claim::stopped) { return Err((anyhow!("Stopped before it was sent."), true)); }
-    if let Err(e) = options::tune_adopted(&ag, &key, id, load_meta, turn.as_ref(), model, effort) {
+    let offered = mode.is_none_or(|m| state().sessions.get(&key).is_some_and(|h| offered_option(&h.options, "mode", m).is_some()));
+    let tuned = if offered { options::tune_adopted(&ag, &key, id, load_meta, turn.as_ref(), model, effort) } else { Err(anyhow!("{}'s agent doesn't offer {}.", a.name, mode.unwrap_or_default())) };
+    if let Err(e) = tuned {
         if let Some(turn) = &turn { abandon(&key, turn, was, &e); }
         return Err((e, true));
     }
@@ -1049,7 +1060,7 @@ fn adopt_inner(
     Ok(key)
 }
 
-/// Rolls back an unpicked-up `adopt_inner` only when this adoption still exclusively owns its
+/// Rolls back an unpicked-up `adopt_in_mode` only when this adoption still exclusively owns its
 /// provisional entry; otherwise abandons this turn (preserving prior state, post-pickup ownership,
 /// and any queued-prompt error). Returns whether the entry remains owned/tracked.
 fn rollback_adopt(key: &str, had_prior: bool, turn: Option<&Claim>, was: (i64, Option<String>, Option<i64>, Option<i64>), e: &anyhow::Error) -> bool {
@@ -1741,7 +1752,7 @@ pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started:
         }
         if crate::board::went_on_by_itself(s, is_alive, h.since) { h.error = None; }
         h.sync_prompt_blocked(); apply_hosted_overlay(s, h, account_home.as_deref(), asks_first, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
-        if let Some(offered) = offered.filter(|_| s.modes.is_empty()) { offered::overlay(&offered, s, asks_first); }
+        if let Some(offered) = offered { offered::overlay(&offered, s, asks_first); }
         if let Some(picked) = picked.filter(|_| !h.loaded) { modes::overlay(&picked, s, account_home.as_deref()); }
         if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
@@ -1976,7 +1987,7 @@ done"#,
     #[test]
     fn a_hosted_session_is_in_the_mode_its_agent_says() {
         let key = key_of(Harness::Claude, "test-modes", "s1");
-        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s1".into(), cwd: "/w".into(), options: claude_modes("auto"), ..Default::default() });
+        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, options: claude_modes("auto"), ..Default::default() });
         let mut s = crate::fixtures::session(&key);
         s.mode = crate::claude::session_mode("default");
         overlay(&mut s, 0);
@@ -1988,7 +1999,7 @@ done"#,
 
         let key = key_of(Harness::Codex, "test-modes", "s2");
         let options = json!([{ "id": "mode", "category": "mode", "currentValue": "read-only", "options": [{ "value": "read-only", "name": "Read Only", "description": "Reads, and asks before it changes anything" }] }]);
-        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s2".into(), cwd: "/w".into(), options, ..Default::default() });
+        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s2".into(), cwd: "/w".into(), loaded: true, options, ..Default::default() });
         let mut s = crate::model::Session { harness: Harness::Codex, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.mode.as_ref().map(said), Some(("read-only".into(), "Read Only".into(), ModeKind::ReadOnly)));
@@ -1996,7 +2007,7 @@ done"#,
 
         let key = key_of(Harness::Codex, "test-modes", "s3");
         let options = json!([{ "id": "mode", "category": "mode", "currentValue": "agent", "options": [{ "value": "agent", "name": "Agent", "description": "Edits files here" }] }]);
-        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s3".into(), cwd: "/w".into(), options, ..Default::default() });
+        state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s3".into(), cwd: "/w".into(), loaded: true, options, ..Default::default() });
         let mut s = crate::model::Session { harness: Harness::Codex, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.mode, Some(SessionMode::new(ModeKind::Other, "Agent", "Edits files here").with_id("agent")));
@@ -4790,7 +4801,7 @@ done"#
             }));
             Value::Array(opts)
         };
-        state().sessions.insert(key.clone(), Hosted { account: "test-ag-overlay".into(), id: "s1".into(), cwd: "/w".into(), options: ag_options("gemini-4-neon", Some("xhigh"), "auto"), ..Default::default() });
+        state().sessions.insert(key.clone(), Hosted { account: "test-ag-overlay".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, options: ag_options("gemini-4-neon", Some("xhigh"), "auto"), ..Default::default() });
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.model.as_deref(), Some("gemini-4-neon-xhigh"));

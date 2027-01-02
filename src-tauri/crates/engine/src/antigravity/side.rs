@@ -713,7 +713,11 @@ impl crate::harness::Sides for Antigravity {
         let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
         let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
         let hosted_default = s.hosted && mode.as_ref().is_some_and(|m| !m.expected && m.id == "default");
-        let approval = if hosted_default {
+        // A bot's session set to ask before it changes anything asks whatever mode it's in.
+        let asks_first = crate::bots::tools::BotTools::of(s).is_some_and(|t| t.asks_first);
+        let approval = if asks_first {
+            Approval::Deny
+        } else if hosted_default {
             if super::acp::default_mode_skips(&ctx.account.home_path()) == Some(true) {
                 Approval::DefaultSettings { home: ctx.account.home_path(), parent_key: s.key.clone() }
             } else {

@@ -120,16 +120,27 @@ fn cycled_by(offers: &Offers, recorded: Option<&str>, args: &[&str]) -> Vec<Sess
 /// and any other in the mode the account's sessions start in, whatever it ran in: one that ran in
 /// Bypass, Accept edits or Auto came back in `defaultMode`, one in Plan in Plan (2.1.358 in tmux
 /// and as a job, 2027-01-01). A repo's own `defaultMode` isn't looked at: an account's list is the
-/// same for all its sessions. None for an account whose command skips permissions, which wins over
-/// the flag wherever it comes.
+/// same for all its sessions. An account whose command names a mode has them all go on in that one,
+/// Plan or not, and there are none for one whose command skips permissions, which wins over the
+/// flag wherever it comes.
 pub(super) fn resume_modes(account: &AccountCfg) -> Option<codealong_peer::api::ResumeModes> {
+    resume_by(&account_offers(account), &words(account.command()))
+}
+
+/// The modes claude-agent-acp lists for `account`'s sessions, as its settings have them: it's run
+/// without the account's command.
+pub(super) fn agent_modes(account: &AccountCfg) -> Vec<SessionMode> {
+    resume_by(&account_offers(account), &[]).map(|m| m.offered).unwrap_or_default()
+}
+
+fn account_offers(account: &AccountCfg) -> Offers {
     let home = account.home_path();
-    let command = account.command();
-    resume_by(&offers(&settings_files(&home, &home), &super::trust::state_file(&home)), &words(command))
+    offers(&settings_files(&home, &home), &super::trust::state_file(&home))
 }
 
 fn resume_by(offers: &Offers, args: &[&str]) -> Option<codealong_peer::api::ResumeModes> {
-    if started_in(args).skips {
+    let started = started_in(args);
+    if started.skips {
         return None;
     }
     let auto = !offers.no_auto && offers.auto_flag.as_deref() != Some("disabled");
@@ -137,7 +148,7 @@ fn resume_by(offers: &Offers, args: &[&str]) -> Option<codealong_peer::api::Resu
     let starts = starting_by(offers, args).unwrap_or_else(|| "default".into());
     Some(codealong_peer::api::ResumeModes {
         offered: ids.filter_map(|id| session_mode(id).map(|m| m.with_id(id))).collect(),
-        kept: vec!["plan".into()],
+        kept: if started.mode.is_some() { Vec::new() } else { vec!["plan".into()] },
         otherwise: Some(mode_id(&starts).to_string()),
     })
 }
@@ -349,7 +360,8 @@ mod tests {
         // Turned off by its settings, or said by the account's own command.
         let off = resume_by(&Offers { no_auto: true, no_bypass: true, ..auto.clone() }, &[]).unwrap();
         assert_eq!(off.offered.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "acceptEdits", "plan"]);
-        assert_eq!(goes_on(&resume_by(&auto, &words("claude --permission-mode acceptEdits")).unwrap(), "default").as_deref(), Some("acceptEdits"));
+        let named = resume_by(&auto, &words("claude --permission-mode acceptEdits")).unwrap();
+        assert_eq!(["default", "plan"].map(|ran| goes_on(&named, ran).unwrap()), ["acceptEdits", "acceptEdits"], "it wins over Plan too");
         assert!(resume_by(&auto, &words("claude --dangerously-skip-permissions")).is_none(), "it wins over a mode asked for");
     }
 
