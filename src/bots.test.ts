@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { archivedBotRows, botOfItem, botOfSession, canBecomeBot, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { archivedBotRows, botOfItem, botOfSession, canBecomeBot, botUnsaved, botActive, botBadge, botFaces, botMenu, botPin, botOfStandIn, botsListedRows, idleBots, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, openPrsBySession, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteShown, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, pausedWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { sessionDesktopItem, sessionPin } from './menus/shared';
 import { ALL_PROJECTS } from './quick';
 import { board, devicesView, lane, prItem, session } from './testing/fixtures';
@@ -155,14 +155,18 @@ describe('the bots a view lists', () => {
 
   it('says under its empty conversation what wakes it next', () => {
     expect(wakeWords(bot('x', { waiting: 2, nextAt: NOW + 3_600_000 }), NOW)).toBe('2 messages wait for it.');
-    expect(wakeWords(bot('x', { paused: true, nextAt: NOW + 3_600_000, triggers: ['s-1'] }), NOW)).toBe('Its schedules are paused.');
+    expect(wakeWords(bot('x', { paused: true, nextAt: NOW + 3_600_000, triggers: ['s-1'] }), NOW)).toBe('It’s paused: only what you write wakes it.');
+    expect(wakeWords(bot('x', { paused: true, waiting: 3 }), NOW)).toBe('3 messages wait until it’s resumed.');
     expect(wakeWords(bot('x', { nextAt: NOW + 3_600_000, triggers: ['s-1'] }), NOW)).toMatch(/^Its schedules wake it /);
     expect(wakeWords(bot('x', { triggers: ['s-1'] }), NOW)).toBe('Its schedules wake it when they say.');
     expect(wakeWords(bot('x', {}), NOW)).toMatch(/^Nothing wakes it yet/);
   });
 
   it('says what wakes one with no session next', () => {
-    expect(noSessionWords(bot('x', { paused: true }), NOW)).toMatch(/^Its schedules paused: what you write still starts a session/);
+    expect(noSessionWords(bot('x', { paused: true }), NOW)).toBe('Paused · writing to it starts a session');
+    expect(noSessionWords(bot('x', { paused: true, waiting: 1 }), NOW)).toBe('Paused · 1 message waits');
+    // Under its name while it has a session.
+    expect([pausedWords(bot('x')), pausedWords(bot('x', { waiting: 2 }))]).toEqual(['Paused', 'Paused · 2 messages wait']);
     expect(noSessionWords(bot('x', { waiting: 2 }), NOW)).toBe('No session · 2 messages wait');
     expect(noSessionWords(bot('x', { starting: true }), NOW)).toBe('Its session is starting');
     expect(noSessionWords(bot('x', { triggers: ['s-1'] }), NOW)).toBe('No session · wakes when its schedules say');
@@ -309,7 +313,7 @@ describe('deleting a bot', () => {
   it('is offered last in its menu, where the window can ask', () => {
     const report = { info: () => {}, error: () => {} };
     const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
-    expect(labels(botMenu(bot('x'), report, () => {}, () => {}))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Delete bot…']);
+    expect(labels(botMenu(bot('x'), report, () => {}, () => {}))).toEqual(['Wake now', 'Pause bot', 'separator', 'Edit bot…', 'Delete bot…']);
     expect(labels(botMenu(bot('x'), report, () => {}))).not.toContain('Delete bot…');
   });
 
@@ -317,7 +321,7 @@ describe('deleting a bot', () => {
     const report = { info: () => {}, error: () => {} };
     const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
     const call = { label: 'Talk', run: () => {} };
-    expect(labels(botMenu(bot('x'), report, undefined, undefined, { call }))).toEqual(['Wake now', 'Talk', 'Pause its schedules']);
+    expect(labels(botMenu(bot('x'), report, undefined, undefined, { call }))).toEqual(['Wake now', 'Talk', 'Pause bot']);
     expect(labels(botMenu(bot('@abc:x'), report, () => {}, undefined, { call }))).toEqual(['Talk', 'separator', 'Edit bot…']);
     for (const id of ['x', '@abc:x']) expect(labels(botMenu(bot(id, { archivedAt: 1 }), report, undefined, () => {}, { call }))).toEqual(['Delete bot…']);
   });
@@ -325,10 +329,10 @@ describe('deleting a bot', () => {
   it('pins it to the desktop, or takes it off once it’s there, and on its card shows it in Codealong', () => {
     const report = { info: () => {}, error: () => {} };
     const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
-    expect(labels(botMenu(bot('x'), report, () => {}, () => {}, { desktop: new Set() }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Pin to desktop', 'Delete bot…']);
+    expect(labels(botMenu(bot('x'), report, () => {}, () => {}, { desktop: new Set() }))).toEqual(['Wake now', 'Pause bot', 'separator', 'Edit bot…', 'Pin to desktop', 'Delete bot…']);
     // Its card's own menu: nothing to edit it in there.
-    expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {} }))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Show in Codealong', 'Remove from desktop']);
-    expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {}, snooze: { label: 'Snooze', items: [] } }))).toEqual(['Wake now', 'Snooze', 'Pause its schedules', 'separator', 'Show in Codealong', 'Remove from desktop']);
+    expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {} }))).toEqual(['Wake now', 'Pause bot', 'separator', 'Show in Codealong', 'Remove from desktop']);
+    expect(labels(botMenu(bot('x'), report, undefined, undefined, { desktop: new Set(['bot:x']), show: () => {}, snooze: { label: 'Snooze', items: [] } }))).toEqual(['Wake now', 'Snooze', 'Pause bot', 'separator', 'Show in Codealong', 'Remove from desktop']);
     // Another Mac's bot isn't on this one's board, which its card would read: its schedules alone.
     expect(labels(botMenu(bot('@abc:x'), report, () => {}, () => {}, { desktop: new Set(), archive: () => {} }))).toEqual(['Archive bot…', 'Edit bot…', 'Delete bot…']);
     expect(botPin({ id: '@abc:x' })).toBeNull();

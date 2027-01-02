@@ -140,6 +140,19 @@ describe('AgentRow signal cleanup', () => {
     }
   });
 
+  it('says a bot is paused on the row of its session now, and not on an earlier one’s', () => {
+    const row = (current: boolean, paused: boolean) => {
+      const s = fx.session({ key: 'claude:a:bot', bot: { id: 'b-1', slug: 'kestrel', name: 'Kestrel', n: 2, current, paused } });
+      const view = mount(<AgentRow lane={fx.lane({ sessions: [s] })} session={s} domId="row-bot" now={fx.NOW} selected={false} onSelect={() => {}} onOpen={() => {}} />);
+      const chip = view.el.querySelector('.ca-pausedchip');
+      const said = chip && [chip.textContent, chip.getAttribute('title')];
+      view.unmount();
+      return said;
+    };
+    expect(row(true, true)).toEqual(['Paused', 'Paused: only what you write wakes it. Its schedules are skipped, and what others send it waits until it’s resumed.']);
+    expect([row(true, false), row(false, true)]).toEqual([null, null]);
+  });
+
   it('hides finished helper/side/run chips, strips duplicate working duration, and suppresses Quiet on orchestrators', () => {
     const lane = fx.lane({ project: 'Atlas', repo: 'atlas', callsign: 'enchanted-slug', origin: 'script', reuse: undefined });
     const since = fx.NOW - 16 * 60 * 60_000 - 58 * 60_000;

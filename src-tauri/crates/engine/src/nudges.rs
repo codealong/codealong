@@ -1082,8 +1082,8 @@ enum Delivered {
 }
 
 /// Where `deliver` sends a PR nudge given the current board and archive: to the session directly,
-/// waking a stopped primary, to its bot (when the bot has rotated past or outgrown `job.session`),
-/// or nowhere.
+/// waking a stopped primary, to its bot (when the bot has rotated past or outgrown `job.session`,
+/// or is paused, when it waits there), or nowhere.
 #[derive(Debug, PartialEq, Eq)]
 enum DeliverTo {
     Send,
@@ -1099,7 +1099,7 @@ fn deliver_target(board: &Board, archived: &ArchivedIndex, job: &Job) -> Deliver
     if crate::bots::had_in(board, archived, &job.session).is_some_and(|b| b.bot.archived_at.is_some()) {
         return DeliverTo::Skip;
     }
-    if let Some(bot) = crate::bots::gone_on_from_in(board, archived, &job.session).or_else(|| crate::bots::outgrown(board, &job.session)) {
+    if let Some(bot) = crate::bots::gone_on_from_in(board, archived, &job.session).or_else(|| crate::bots::outgrown(board, &job.session)).or_else(|| crate::bots::had_in(board, archived, &job.session).filter(|b| b.bot.paused)) {
         if bot.session.as_deref().is_some_and(|cur| board.automation_blocked(cur)) {
             return DeliverTo::Skip;
         }
@@ -1650,6 +1650,11 @@ mod tests {
         };
         let arch_rot = ArchivedIndex::extract(&mut b_rot);
         assert_eq!(deliver_target(&b_rot, &arch_rot, &make_job(A, true)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
+        // A paused bot's session, running and able to take it: to the bot, where it waits.
+        let mut b_paused = Board { bots: vec![bot_item(Some(B), None)], ..board(vec![pr("o/r#1", PrState::Open, &[B])], vec![Session { bot: cur_mark.clone(), ..live(B) }]) };
+        assert_eq!(deliver_target(&b_paused, &ArchivedIndex::default(), &make_job(B, false)), DeliverTo::Send);
+        b_paused.bots[0].bot.paused = true;
+        assert_eq!(deliver_target(&b_paused, &ArchivedIndex::default(), &make_job(B, false)), DeliverTo::Bot { id: "b-1".into(), name: "Spotbot".into() });
         // 3. Current bot session grown past context cap: routes to the bot so it rotates cleanly,
         //    but if it's stopped it still honors `still_due` (skipping on `Beside` / `Never`).
         let over = Session { context: Some(crate::model::ContextUse { used: crate::bots::CONTEXT_CAP + 1, window: Some(1_000_000) }), bot: cur_mark.clone(), ..live(B) };

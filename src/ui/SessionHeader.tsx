@@ -44,6 +44,7 @@
 // (the PRs, the todos, the sessions around it) it leaves out, and that line isn't there.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { PAUSED_MEANS, pausedWords } from '../bots';
 import { awayActs, awayOf } from '../away';
 import { below } from '../contextMenu';
 import { folderTargets, opensInEditor, useEditorIcons } from '../editors';
@@ -259,11 +260,12 @@ export function SessionName({ session: s, renaming, onRename, actions }: Pick<Se
   );
 }
 
-/** What goes under a bot's name: its one-line status, or on a session another took over from, that
- *  it is one. Nothing for any other session, nor while its name is being changed. */
+/** What goes under a bot's name: its one-line status, or that it's paused and how much waits for it
+ *  meanwhile, or on a session another took over from, that it is one. Nothing for any other session, nor while its name is being changed. */
 export function underName({ session: s, bot, now, renaming }: Pick<SessionHeaderProps, 'session' | 'bot' | 'now' | 'renaming'>): ReactNode {
   if (!s.bot || renaming) return null;
   if (!s.bot.current) return <span className="ca-botconv-status">An earlier session ({s.bot.n})</span>;
+  if (bot?.paused) return <span className="ca-botconv-status" title={PAUSED_MEANS}>{pausedWords(bot)}</span>;
   return bot?.status ? <BotStatus status={bot.status} now={now} /> : null;
 }
 

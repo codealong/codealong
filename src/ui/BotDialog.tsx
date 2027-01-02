@@ -237,7 +237,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
     closeBotDialog();
     onShowSchedule?.(id);
   };
-  // Its schedules paused or not, under Woken by: saved with the rest.
+  // Paused or not, under Woken by: saved with the rest.
   const pause = (b: BotItem): BotPause => ({ paused: draft.paused, saved: draft.paused === b.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) });
 
   const words = pageWords({ bot, from, adding, linked });

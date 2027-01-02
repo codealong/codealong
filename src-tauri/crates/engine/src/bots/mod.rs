@@ -983,6 +983,18 @@ fn send_locked(support: &std::path::Path, bot: &Bot, text: &str, by: Option<&str
     Ok(asked)
 }
 
+/// Keeps `text`, Codealong's own message for the session of a bot you paused, with the bot until
+/// you resume it (`Fired::waits_out_a_pause`), and says so.
+pub(crate) fn hold_in(support: &std::path::Path, bot: &Bot, text: &str, now: i64) -> Result<crate::send::Sent> {
+    post_in(support, Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From Codealong".into(), text: text.trim().to_string(), by_hand: true, codealong: true, ..Fired::default() })?;
+    Ok(crate::send::to_bot(held_words(&bot.name)))
+}
+
+/// What's said to whoever's message waits for a paused bot.
+pub(crate) fn held_words(name: &str) -> String {
+    format!("{name} is paused, so this waits until its user resumes it.")
+}
+
 /// Saves a bot: a new one gets an id and a slug from its name, unless it has one.
 /// A bot as it's saved: its name, slug, session length and emoji trimmed, its slug made from its
 /// name where it has none, and Auto as no account.

@@ -1764,8 +1764,9 @@ helperDevice?: string,
  */
 heard?: Heard, 
 /**
- * Nothing wakes it: the schedules that would are skipped. You and other sessions can still
- * write to it.
+ * Only you wake it: the schedules that would are skipped, and what anyone else sends it (its
+ * helpers' reports, another session's message, Codealong's news) waits until it's resumed
+ * (`holds_others`).
  */
 paused: boolean, 
 /**
@@ -2217,8 +2218,9 @@ helperDevice?: string,
  */
 heard?: Heard, 
 /**
- * Nothing wakes it: the schedules that would are skipped. You and other sessions can still
- * write to it.
+ * Only you wake it: the schedules that would are skipped, and what anyone else sends it (its
+ * helpers' reports, another session's message, Codealong's news) waits until it's resumed
+ * (`holds_others`).
  */
 paused: boolean, 
 /**
@@ -7286,7 +7288,12 @@ fresh?: boolean,
  * For a bot: what's sent is Codealong's, not yours (another session's words, a schedule an
  * agent made, a helper's report), and goes to its session as such.
  */
-codealong?: boolean, };
+codealong?: boolean, 
+/**
+ * For a bot: a run of a schedule that wakes it (bots/run.rs `post_from`), which is skipped
+ * while the bot is paused, where others' words wait (`waits_out_a_pause`).
+ */
+scheduled?: boolean, };
 
 export type ScheduleItem = { 
 /**

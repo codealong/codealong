@@ -72,7 +72,7 @@ interface BotRunsProps {
   runs: ReturnType<typeof useBotRuns>;
   watching: boolean;
   now: number;
-  /** Its schedules are paused, all of them (`Bot::paused`), and how to have them run again. */
+  /** It's paused (`Bot::paused`), its schedules skipped, and how to have them run again. */
   paused: boolean;
   onResume: () => void;
   onShowSchedule?: (id: string) => void;
@@ -90,7 +90,7 @@ export function BotRuns({ runs, watching, now, paused, onResume, onShowSchedule 
   // Said of a first schedule before it's saved too: made for a paused bot, it would only be skipped.
   const held = paused && (!!one || listed.length > 0 || watching || runs.changed) && (
     <small>
-      Its schedules are paused.{' '}
+      It’s paused, so these are skipped.{' '}
       <button type="button" className="ca-linkbtn" onClick={onResume}>
         Resume
       </button>

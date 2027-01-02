@@ -30,7 +30,7 @@ export function BotArchiveDialog({ bot, board, machine, onClose }: { machine?: s
     <Dialog
       className="ca-renamedlg ca-botarchive"
       title={`Archive ${bot.name}?`}
-      lede={machine ? `It’s archived on ${machine}, where it lives, once its current turn is over. Its conversation, notes, settings and schedules stay there. Messages and schedules won’t wake it.` : `${working ? 'Its current turn will finish first. ' : ''}Its conversation, notes, settings and schedules stay. Messages and schedules won’t wake it. ${bot.paused ? 'Its schedules will stay paused after you restore it.' : 'Missed runs won’t replay.'}`}
+      lede={machine ? `It’s archived on ${machine}, where it lives, once its current turn is over. Its conversation, notes, settings and schedules stay there. Messages and schedules won’t wake it.` : `${working ? 'Its current turn will finish first. ' : ''}Its conversation, notes, settings and schedules stay. Messages and schedules won’t wake it. ${bot.paused ? 'It will stay paused after you restore it.' : 'Missed runs won’t replay.'}`}
       busy={busy}
       onClose={back}
       onSubmit={archive}

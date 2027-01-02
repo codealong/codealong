@@ -53,9 +53,9 @@ pub(super) enum BotCmd {
         #[arg(long)]
         with_schedules: bool,
     },
-    /// Pause a bot: the schedules that wake it are skipped until it's resumed. Your user and other sessions can still write to it.
+    /// Pause a bot: only its user wakes it until it's resumed. The schedules that wake it are skipped, and what its helpers report, other sessions send it and Codealong tells it waits for it to be resumed. A turn it's in goes on.
     Pause { bot: String },
-    /// Resume a paused bot.
+    /// Resume a paused bot: its schedules wake it again, and it gets what waited.
     Resume { bot: String },
     /// Start a bot's session afresh: a new one takes over now, going on from its notes, and the one it had is marked done once the new one has shown. The helpers that one started report to the new one.
     Fresh { bot: String },
@@ -695,6 +695,7 @@ fn print_op_result(done: OpResult, has_server: bool, had_session: bool) {
         OpResult::Removed { .. } if had_session => println!("Removed. Its session is marked done once its turn is over, and its notes are still in its folder."),
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
         OpResult::Sent(f) if !has_server => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
+        OpResult::Sent(f) if f.waits_out_a_pause() && bots::load().is_ok_and(|b| b.find(&f.schedule).is_some_and(|b| b.paused)) => println!("Sent. The bot is paused, so this waits until its user resumes it."),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => {
             println!("Asked ({}), in its conversation: your user answers there, and their answer comes to you.", e.id);

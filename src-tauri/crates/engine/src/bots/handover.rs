@@ -565,9 +565,11 @@ pub fn shown_in(support: &Path, cfg: &Config, reader: Option<&Reader>, of: Optio
 
 /// What a hand-over just given, handed back or taken back came to, for whoever did it.
 pub fn done_words(h: &HandOver, bots: &File) -> String {
-    let to = bots.bots.iter().find(|b| b.id == h.to).map_or_else(|| "the bot".to_string(), |b| b.name.clone());
+    let bot = bots.bots.iter().find(|b| b.id == h.to);
+    let to = bot.map_or_else(|| "the bot".to_string(), |b| b.name.clone());
     let told = h.back.as_ref().is_some_and(|b| b.told);
     match h.state {
+        State::Open if !h.from.is_empty() && bot.is_some_and(|b| b.paused) => format!("Handed to {to} ({}), which is paused: it gets this once its user resumes it, and what comes of it comes back to you once.", h.id),
         State::Open => format!("Handed to {to} ({}): it's {to}'s now, and what comes of it comes back to you once.", h.id),
         State::Withdrawn if told => format!("Took {} back, and told {to}.", h.id),
         State::Withdrawn => format!("Took {} back.", h.id),

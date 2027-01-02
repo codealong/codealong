@@ -464,7 +464,8 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             notes.push(Note::Resumed { id: s.id.clone(), at });
             continue;
         }
-        let asked: Vec<&Fired> = runs.fired.iter().filter(|f| f.schedule == s.id).collect();
+        // What others sent a bot you paused stays where it is until you resume it.
+        let asked: Vec<&Fired> = runs.fired.iter().filter(|f| f.schedule == s.id && !(s.bot.is_some() && s.paused && f.waits_out_a_pause())).collect();
         // A turned-off orchestrator keeps watch over nothing: what was asked of it is dropped, so
         // it doesn't look until it's started again (`Op::Orchestrate` resumes it and asks for its
         // first look). Its bot keeps its session.

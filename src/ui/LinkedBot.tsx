@@ -9,6 +9,7 @@
 // schedules.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { PAUSED_MEANS } from '../bots';
 import { botSchedules, botSettings } from '../api';
 import { closeBotDialog, leaveBotPage } from '../botDialog';
 import { deviceLabel, deviceOf, shortOf } from '../devices';
@@ -38,7 +39,7 @@ export interface LinkedSettings {
   helpers: { id: string; label: string }[];
   /** Saves it there. */
   save: (bot: Bot) => Promise<unknown>;
-  /** Its work: the schedules that wake it, under Pause its schedules. */
+  /** Its work: the schedules that wake it, under Pause bot. */
   work: (pause: BotPause) => ReactNode;
   /** One of those schedules, open over the page; none when none is. */
   over: ReactNode;
@@ -172,16 +173,16 @@ function LinkedWakes({ bot, machine, online, pause, saved, onOpen }: { bot: BotI
         <span>Woken by</span>
         {pause && (
           <button type="button" className="ca-linkbtn ca-botface-act" onClick={() => pause.onPause(!pause.paused)}>
-            {pause.paused ? 'Resume its schedules' : 'Pause its schedules'}
+            {pause.paused ? 'Resume bot' : 'Pause bot'}
           </button>
         )}
       </h4>
       {pause?.paused && (
         <p className="ca-schedinsp-note">
-          {pause.saved ? 'Its schedules are paused: each run is skipped.' : 'Its schedules are paused once you save: each run is skipped.'} What you and other sessions write, its helpers’ reports and Run now still reach it.
+          {pause.saved ? 'It’s paused.' : 'It’s paused once you save.'} {PAUSED_MEANS}
         </p>
       )}
-      {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">Its schedules wake it again once you save.</p>}
+      {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">It’s resumed once you save, and gets what waited.</p>}
       <p className="ca-schedinsp-note">These run on {machine}. Open one to change it there.</p>
       {error ? (
         <div className="ca-scheddlg-row">

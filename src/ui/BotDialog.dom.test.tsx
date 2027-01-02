@@ -72,8 +72,8 @@ describe('Bot settings’ Its work', () => {
 
   it('keeps what you changed, asking you to save it first', async () => {
     const { el, shown } = await itsWork();
-    // Pause its schedules (unsaved), then pick one.
-    click(byText(el, 'button', 'Pause its schedules'));
+    // Pause it (unsaved), then pick one.
+    click(byText(el, 'button', 'Pause bot'));
     click(el.querySelector('.ca-botface-trigger'));
     expect(shown).not.toHaveBeenCalled();
     expect(el.querySelector('.ca-form-error')?.textContent).toContain('Save or cancel');

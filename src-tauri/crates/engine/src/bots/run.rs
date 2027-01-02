@@ -375,6 +375,7 @@ pub(crate) fn post_from(board: &Board, s: &Schedule, bot: &str, prompt: &str, ca
         text: prompt.to_string(),
         by_hand: cause.by_hand,
         codealong: runner::sender_for(s, cause.codealong) == crate::send::Sender::Codealong,
+        scheduled: true,
         ..Fired::default()
     };
     let said = match item.session.as_deref().and_then(|k| board.session(k)).map(|(_, x)| x) {

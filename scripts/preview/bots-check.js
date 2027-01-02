@@ -4,10 +4,10 @@
 // stand-in's panel is a session's with nothing said yet (its name, and its face, which
 // opens its settings, whose Its work has what wakes it and its earlier sessions, and whose Notes has
 // all of its notes as a document, with the way to the file in the Finder and your editor; an
-// empty conversation saying what starts one), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
+// empty conversation saying what starts one), its box writes to the bot, and its menu is the bot's (Wake now, Pause bot, Edit bot…),
 // asking nothing of a session; a bot's session is headed by its face, which says whose it is, with no
 // lines over its title and no switch from its conversation, and opens the bot's settings, where Its
-// work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, pauses its schedules, and
+// work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, pauses it, and
 // opens the bot's settings, where May wake sessions is off until you turn it on, and only while
 // it may message sessions.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bots-check.js
@@ -131,7 +131,7 @@
     })
     .then(function () {
       var labels = menuLabels();
-      ['Wake now', 'Pause its schedules', 'Edit bot…'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
+      ['Wake now', 'Pause bot', 'Edit bot…'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
       ['Mark as done', 'Archive', 'Pin'].forEach(function (l) { check('its menu has no ' + l, labels.indexOf(l) < 0, labels.join(' | ')); });
       menuItem('Wake now')();
       return until(function () { return botOps().some(function (o) { return o.op === 'fresh' && o.id === 'b-rel'; }); }, 5000, 'Wake now asked of the bot');
@@ -171,9 +171,9 @@
     .then(function () {
       var labels = menuLabels();
       check('its session’s menu starts it afresh', labels.indexOf('Start afresh') >= 0, labels.join(' | '));
-      check('and pauses, archives and edits its bot, at its top', labels.indexOf('Pause its schedules') === labels.indexOf('Start afresh') + 1 && labels.indexOf('Archive bot…') === labels.indexOf('Start afresh') + 2 && labels.indexOf('Edit bot…') === labels.indexOf('Start afresh') + 3, labels.join(' | '));
-      menuItem('Pause its schedules')();
-      check('its schedules paused as the bot’s', botOps().some(function (o) { return o.op === 'pause' && o.id === 'b-sec' && o.paused === true; }));
+      check('and pauses, archives and edits its bot, at its top', labels.indexOf('Pause bot') === labels.indexOf('Start afresh') + 1 && labels.indexOf('Archive bot…') === labels.indexOf('Start afresh') + 2 && labels.indexOf('Edit bot…') === labels.indexOf('Start afresh') + 3, labels.join(' | '));
+      menuItem('Pause bot')();
+      check('and pauses the bot', botOps().some(function (o) { return o.op === 'pause' && o.id === 'b-sec' && o.paused === true; }));
       menuItem('Start afresh')();
       return until(function () { return botOps().some(function (o) { return o.op === 'fresh' && o.id === 'b-sec'; }); }, 5000, 'its bot asked to start afresh');
     })

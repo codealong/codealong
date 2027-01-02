@@ -10,7 +10,7 @@ import { showMain } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { awayHint, awayOf, type Away } from '../away';
 import { closeBotDialog } from '../botDialog';
-import { botActions, botHandle, botPicked, botPlaces, BOT_PREFIX, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
+import { botActions, botHandle, botPicked, botPlaces, BOT_PREFIX, PAUSED_MEANS, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
 import { onDraftChange, readDraft, writeDraft } from '../drafts';
 import { keysIn } from '../platform';
 import { useLatest } from '../latest';
@@ -68,7 +68,7 @@ function Head({ label, action, onAction }: { label: string; action?: string; onA
   );
 }
 
-/** Pausing what wakes a bot, where it's offered under Woken by (its settings): `paused` as it
+/** Pausing a bot, where it's offered under Woken by (its settings): `paused` as it
  *  would be saved, `saved` while that's what the bot has. */
 export interface BotPause {
   paused: boolean;
@@ -93,13 +93,13 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
   return (
     <>
       <section className="ca-insp-sec">
-        <Head label="Woken by" action={pause && (pause.paused ? 'Resume its schedules' : 'Pause its schedules')} onAction={pause && (() => pause.onPause(!pause.paused))} />
+        <Head label="Woken by" action={pause && (pause.paused ? 'Resume bot' : 'Pause bot')} onAction={pause && (() => pause.onPause(!pause.paused))} />
         {pause?.paused && (
           <p className="ca-schedinsp-note">
-            {pause.saved ? 'Its schedules are paused: each run is skipped.' : 'Its schedules are paused once you save: each run is skipped.'} What you and other sessions write, its helpers’ reports and Run now still reach it.
+            {pause.saved ? 'It’s paused.' : 'It’s paused once you save.'} {PAUSED_MEANS}
           </p>
         )}
-        {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">Its schedules wake it again once you save.</p>}
+        {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">It’s resumed once you save, and gets what waited.</p>}
         {triggers.length === 0 && <p className="ca-schedinsp-note">Nothing wakes it yet: a schedule can (Wakes a bot, in its dialog), and so does what you write to it.</p>}
         {triggers.map((s) => (
           <WakeRow key={s.id} schedule={s} paused={!!pause?.paused} now={now} onShow={onShowSchedule} />
@@ -515,7 +515,7 @@ function NoSessionPanel({ bot, session, lane, device, schedules, now, usage, onE
         say={bot.status ? undefined : said}
         buttons={lane.device ? [] : [
           { label: acts.fresh.label, headIcon: 'player-play', inHead: 'main', title: 'Start a session for it now, from its standing prompt and notes', run: acts.fresh.run },
-          { label: acts.pause.label, headIcon: bot.paused ? 'clock' : 'player-pause', title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume them; what you and other sessions write still reaches it', run: acts.pause.run },
+          { label: acts.pause.label, headIcon: bot.paused ? 'clock' : 'player-pause', title: bot.paused ? 'Its schedules wake it again, and it gets what waited' : PAUSED_MEANS, run: acts.pause.run },
           { label: 'Edit', headIcon: 'pencil', title: 'Change its standing prompt, where it works and what it may do', run: onEdit },
         ]}
         head={{
@@ -527,7 +527,7 @@ function NoSessionPanel({ bot, session, lane, device, schedules, now, usage, onE
           ),
           under: bot.status && <BotStatus status={bot.status} now={now} />,
           onMenu: lane.device ? undefined : onMenu,
-          menuTitle: 'Wake it, pause its schedules, or change it',
+          menuTitle: 'Wake it, pause it, or change it',
         }}
       />
       <header className="ca-sessinsp-head" onContextMenu={headerMenu(onMenu && (() => onMenu()))}>

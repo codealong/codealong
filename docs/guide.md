@@ -6287,7 +6287,7 @@ Click the face for its session's peek, which opens under the face (over it, low 
 going toward the middle of the screen, the face staying where it is with the card's tail pointing
 at it; dragging the peek by its header keeps it on the desktop as any peek does, and its tail goes.
 Double-click to open it where it lives (the bot in Codealong
-while it has no session); its right-click menu has Wake now or Start afresh, Pause its schedules,
+while it has no session); its right-click menu has Wake now or Start afresh, Pause bot,
 Show in Codealong and Remove from desktop. The face stays where you left it as the bubble opens and
 closes.
 
@@ -8949,7 +8949,7 @@ conversation and you get Bot settings, as
 on its home machine, read from there. With remote control on at home, change its name, emoji,
 standing prompt, account, model and effort, where it starts (one of that machine’s worktrees, or
 a chat of its own) and runs, how long a session goes on, Quiet, what it may do, where its helpers
-run, and whether its schedules are paused; Save sends the change home, where its own checks run.
+run, and whether it's paused; Save sends the change home, where its own checks run.
 Its `bot:` name, its drawn picture and moving it stay on the home machine. **Archive bot…** and
 **Delete bot…** in its menu, and Delete bot… in its settings, are done at home too, with remote
 control on there; an archived one is seen and restored only there. **Notes** has its notes as they
@@ -9086,7 +9086,7 @@ folded into a line as on the Mac (from a Mac of 0.58 or later); its open asks, e
 question by question, as the Mac's tray answers them, or dismissed, which closes it with a quiet
 note to the bot, one that offers to archive idle sessions with a check for each and a button that
 archives the ones you leave checked, and one that merges a PR with that merge's own button; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
-has no session), pauses or resumes its schedules, and opens its earlier sessions. Its oldest open
+has no session), pauses or resumes it, and opens its earlier sessions. Its oldest open
 ask also shows over the box of the session it keeps going, answered there as on its page. Reading a
 bot is any linked phone's; writing to it, answering or dismissing its asks, pausing it and starting
 it afresh act on its Mac as you, so they need remote control on there. Another linked Mac can also
@@ -9486,8 +9486,16 @@ so the bot asks before reading it, with an explicit override option — or `--al
 that bot read a non-sensitive session across its boundary), and by default wakes
 the bot with a handoff message (plus your optional note); *Make it my own* (or deleting the bot)
 releases it back to your own sessions and revokes any boundary override for it. Pausing
-a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
-it. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
+a bot (**Pause bot** in its menu, or `bot pause`) leaves only you to wake it: what you write to it, an
+answer to what it asked you, and Run now. The schedules that wake it are skipped, and what anyone
+else sends it waits for it to be resumed (**Resume bot**, `bot resume`), when it gets all of it at
+once: its helpers' reports, another session's or bot's message, and Codealong's own, a PR's news
+among them. Whoever sent it is told so. Its row says Paused, and its header how many messages wait;
+helpers' reports, held until then, aren't counted. A turn it's in when you pause it goes on, as does
+what was already waiting for that turn to end, and a turn that was cut off is still carried on. What
+its harness does inside its session isn't Codealong's to hold: a background command it left running
+still wakes it as it ends. Archiving it is for one you're done with: it's hidden, and turns down what
+you send it too. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
 remove or point elsewhere first, unless you say to remove those with it (`--with-schedules`); once
 removed, its session is marked done once its turn is over (closed where Codealong can close it,
 marked seen and archived, as Mark as done does), so it doesn't stay behind among yours looking like
@@ -9561,7 +9569,7 @@ it rather than remove it. A bot with several schedules, or one that something el
 them there, each a click from Schedules; a follow-up that runs once is listed under its times. While all its schedules are paused it says so, with
 **Resume**. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
 ones last, each a click from its panel in Schedules (once what you changed in the settings is saved
-or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
+or cancelled), with Pause bot (Resume bot once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), its sessions with why each
 earlier one was taken over from, and what came of what was sent to it lately. **Notes** has all of
 its notes as a document, kept up as the bot writes them, with when it last did: **Show in Finder**
@@ -9577,7 +9585,7 @@ session, the notch and the waiting window have all of that too. A bot on another
 its status and what it asks you in all of them, not its dashboards, which are its Mac's. In the main window, the bot's conversation (below) is in place of the session's
 record. A bot with no session opens as its session would: its face (which opens its
 settings), its name, where it works and its dashboards over its conversation, or until there is one, an empty one that says what wakes it next, under a head
-with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
+with Wake now, Pause bot and Edit, over its box, which starts its session with what you
 write. The box has what a session's has: where its sessions run (out of sight, or where its account
 starts sessions, a routing group's members, or on Auto the members of the group `[routing] auto`
 names, else any account's), the account, model and effort they start on, the
@@ -9588,12 +9596,12 @@ them out of sight. A bot that starts on a routing group or Auto goes on to anoth
 with each new session: the next session leaves out the account the last one ran on, where another
 member has room to start it, keeping to the last one's side of a boundary (*Boundaries*): another
 account inside the boundary, else the last one again while it has room, and
-outside only once none inside has, which it asks you about first (below). Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
-Start afresh, Pause its schedules (Resume its schedules once paused) and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
+outside only once none inside has, which it asks you about first (below). Its row's menu and its header's … have Wake now, Pause bot and Edit bot…. A bot's session's menu, right-click or its header's …, has
+Start afresh, Pause bot (Resume bot once paused) and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
-or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
+or has no session; while the bot is paused, each of its runs is skipped, its runs saying
 so, and its times that pass aren't run once they're resumed, but Run now still reaches the bot; an
-orchestrator whose bot's schedules are paused is off (All projects' keeps watch over its sessions
+orchestrator whose bot is paused is off (All projects' keeps watch over its sessions
 meanwhile), and starting it again resumes them; New schedule's dialog has Wakes a bot beside the other things a schedule does. The quick
 panel finds a bot's session by the bot's name or `bot:<slug>` among the sessions it finds, and its
 suggestions send what you type to a bot when it's for that bot (see *Suggestions in the quick panel*).

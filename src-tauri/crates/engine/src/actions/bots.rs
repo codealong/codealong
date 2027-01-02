@@ -333,13 +333,13 @@ pub(super) fn bot_pause(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(pause_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
 }
 
-/// Pauses a bot, so the schedules that wake it are skipped, or lets them wake it again: in the
+/// Pauses a bot, so that only you wake it (`Bot::paused`), or resumes it: in the
 /// windows' words for it (bots.ts `botActions`).
 fn pause_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotPause, now: i64) -> Result<BotChanged, String> {
     let item = bot_of(board, &p.bot)?;
     bots::apply_op_in(support, Op::Pause { id: item.bot.id.clone(), paused: p.paused }, None, Some(board), cfg, now).map_err(words)?;
     let name = &item.bot.name;
-    let message = if p.paused { format!("{name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.") } else { format!("{name}'s schedules wake it again.") };
+    let message = if p.paused { format!("{name} is paused: only what you write wakes it. Its schedules are skipped, and what others send it waits.") } else { format!("{name} is resumed: its schedules wake it again, and it gets what waited.") };
     Ok(BotChanged { message })
 }
 
@@ -606,11 +606,11 @@ mod tests {
         let (dir, board) = mac("pause", security("atlas"), Some("claude:atlas:s1"));
         let cfg = atlas();
         let paused = pause_in(&dir, &cfg, &board, &params::BotPause { bot: "b-1".into(), paused: true }, 50).unwrap();
-        assert_eq!(paused.message, "Security's schedules are paused: each run is skipped, and what you and other sessions write still reaches it.");
+        assert_eq!(paused.message, "Security is paused: only what you write wakes it. Its schedules are skipped, and what others send it waits.");
         let saved = bots::load_in(&dir).unwrap().find("b-1").cloned().unwrap();
         assert!(saved.paused && saved.updated_at == 50, "{saved:?}");
         // By its slug too, as the card names it; and resumed.
-        assert_eq!(pause_in(&dir, &cfg, &board, &params::BotPause { bot: "security".into(), paused: false }, 60).unwrap().message, "Security's schedules wake it again.");
+        assert_eq!(pause_in(&dir, &cfg, &board, &params::BotPause { bot: "security".into(), paused: false }, 60).unwrap().message, "Security is resumed: its schedules wake it again, and it gets what waited.");
         assert!(!bots::load_in(&dir).unwrap().find("b-1").unwrap().paused);
         assert!(pause_in(&dir, &cfg, &board, &params::BotPause { bot: "b-9".into(), paused: true }, 70).unwrap_err().contains("no bot named b-9"));
     }

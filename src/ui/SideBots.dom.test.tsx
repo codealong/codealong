@@ -70,6 +70,14 @@ describe('the bots in the sidebar', () => {
     expect(rows(host).map((r) => r.textContent)).toEqual(['Bot quiet', 'Bot busy', 'Bot asking']);
   });
 
+  it('marks a paused bot, and leaves its place to what it’s at while it’s at something', () => {
+    const paused = (key: string, over: Partial<Session> = {}) => bot(key, { bot: { id: key, slug: key, name: `Bot ${key}`, n: 3, current: true, paused: true }, ...over });
+    const { host } = side([paused('still'), paused('busy', { status: 'working' })]);
+    expect(rows(host).map((r) => r.getAttribute('aria-label'))).toEqual(['Bot still, paused, idle', 'Bot busy, paused, working']);
+    expect(rows(host).map((r) => [...r.querySelectorAll('.ca-sidebot-badge')].map((b) => !!b.querySelector('.ca-glyph')))).toEqual([[false], [true]]);
+    expect(botStands(paused('still').session, 'idle', NOW)).toBe('Paused · Idle · last active 1m ago · session 3');
+  });
+
   it('shows no grip, though a bot can be dragged among the others', () => {
     const { host } = side([bot('one'), bot('two')]);
     expect(host.querySelector('.ca-grip')).toBeNull();
