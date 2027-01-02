@@ -3,7 +3,9 @@
 // [links](url) inside lines. Your prompts are drawn with it too,
 // kept as you typed them (`written`): their line breaks and indentation stay, and a glob written
 // without backticks isn't read as italics (emphasis.ts). Built as React elements, never as
-// HTML, so nothing in a transcript can put markup on the page. Web links, written as links or bare,
+// HTML, so nothing in a transcript can put markup on the page; of the HTML agents write, a `<br>`
+// and a list in a table's cell are read as what they're for (markdownHtml.ts), and the rest shows
+// as written. Web links, written as links or bare,
 // open in the browser; a file or an image Codealong keeps (`[name](files/…)`, `![image](images/…)`,
 // as a message sent with attachments refers to them) shows as a chip that opens it, or the image
 // in place, on lines of its own (`paragraph`); any other image as a photo and its link, since the
@@ -37,6 +39,7 @@ import { showLinkMenu } from '../menus';
 import { annotationWords, ATTRS, attrsOf, cardAt, cardFields, cardKind, leafShown, leavesAt, opensCard, opensLeaf, tonesOf, toneLabel, type Card, type Leaf } from '../directives';
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
 import { tildePath } from '../format';
+import { BREAK, cellOf, isBreakLine, withBreaks, type CellBlock } from '../markdownHtml';
 import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN, mathBlockAt, opensMathBlock, useMath, type MathBlock } from '../math';
 import { splitPath } from '../prFiles';
 import { prLabel, prRefOf } from '../prLinks';
@@ -181,7 +184,7 @@ type Block =
    *  (RunButton.tsx `isCommandBlock`). `lang`: its fence's first word, lower case (```ts), which
    *  says what colors it's in once it's `closed` (a reply streaming in hasn't closed its last). */
   | { kind: 'code'; text: string; lang: string; closed: boolean; shell: boolean; session: boolean; bare: boolean }
-  | { kind: 'table'; align: Align[]; head: string[]; rows: string[][] }
+  | { kind: 'table'; align: Align[]; head: Cell[]; rows: Cell[][] }
   | { kind: 'rule' }
   /** A block a directive wraps (`:::name{…}` … `:::`): Codex's writing block, a finished piece of
    *  writing to use elsewhere (an email, a message, a document), or another's. One still being
@@ -200,6 +203,8 @@ type Block =
   | ({ kind: 'math' } & MathBlock);
 
 type Align = 'left' | 'center' | 'right' | null;
+/** A table's cell: its words, or its blocks when it has a list in it (markdownHtml.ts). */
+type Cell = string | CellBlock[];
 
 const ITEM = /^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/;
 /** A fence's languages for shell commands. A console session isn't one: it holds prompts and
@@ -248,16 +253,38 @@ function dedent(body: string[]): string {
 const tableAt = (lines: string[], i: number) =>
   lines[i].includes('|') && i + 1 < lines.length && DELIM.test(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
 
+/** The table that starts at line i (`tableAt`), each cell as `cell` reads it, and the line after it. */
+function tableFrom(lines: string[], i: number, cell: (text: string) => Cell): { block: Block; next: number } {
+  const head = cells(lines[i]);
+  const delims = cells(lines[i + 1]);
+  const align = head.map((_, j): Align => {
+    const d = delims[j] ?? '';
+    return d.startsWith(':') ? (d.endsWith(':') ? 'center' : 'left') : d.endsWith(':') ? 'right' : null;
+  });
+  const rows: Cell[][] = [];
+  let next = i + 2;
+  while (next < lines.length && lines[next].trim() && lines[next].includes('|')) {
+    const r = cells(lines[next++]);
+    // Rows pad or trim to the header's width, as GitHub's do.
+    rows.push(head.map((_, j) => cell(r[j] ?? '')));
+  }
+  return { block: { kind: 'table', align, head: head.map(cell), rows }, next };
+}
+
 /** `written`: a prompt's, kept as it was typed (`Markdown`'s `written`): a paragraph's or a quote's
- *  lines stay lines, each with its indentation, where an agent's reply joins them into one. */
+ *  lines stay lines, each with its indentation, where an agent's reply joins them into one, and a
+ *  tag in it is what you typed, where a reply's `<br>` is a line break. */
 export function blocks(src: string, written = false): Block[] {
   const out: Block[] = [];
-  const join = (body: string[]) => body.join(written ? '\n' : ' ');
+  const said = (text: string) => (written ? text : withBreaks(text));
+  const join = (body: string[]) => said(body.join(written ? '\n' : ' '));
+  const cell = (text: string): Cell => (written ? text : cellOf(text));
+  const blank = (line: string) => !line.trim() || (!written && isBreakLine(line));
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (!line.trim()) {
+    if (blank(line)) {
       i++;
       continue;
     }
@@ -316,7 +343,7 @@ export function blocks(src: string, written = false): Block[] {
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
     if (h) {
-      out.push({ kind: 'heading', level: h[1].length, text: h[2] });
+      out.push({ kind: 'heading', level: h[1].length, text: said(h[2]) });
       i++;
       continue;
     }
@@ -326,16 +353,9 @@ export function blocks(src: string, written = false): Block[] {
       continue;
     }
     if (tableAt(lines, i)) {
-      const head = cells(line);
-      const align = cells(lines[i + 1]).map((d): Align => (d.startsWith(':') ? (d.endsWith(':') ? 'center' : 'left') : d.endsWith(':') ? 'right' : null));
-      const rows: string[][] = [];
-      i += 2;
-      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-        const r = cells(lines[i++]);
-        // Rows pad or trim to the header's width, as GitHub's do.
-        rows.push(head.map((_, j) => r[j] ?? ''));
-      }
-      out.push({ kind: 'table', align: head.map((_, j) => align[j] ?? null), head, rows });
+      const table = tableFrom(lines, i, cell);
+      out.push(table.block);
+      i = table.next;
       continue;
     }
     const item = ITEM.exec(line);
@@ -385,7 +405,7 @@ export function blocks(src: string, written = false): Block[] {
       continue;
     }
     const body: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6})\s|^\s*```|^\s*>/.test(lines[i]) && !ITEM.exec(lines[i]) && !tableAt(lines, i) && !opensMathBlock(lines[i]) && !opensCard(lines[i]) && !opensLeaf(lines[i])) {
+    while (i < lines.length && !blank(lines[i]) && !/^(#{1,6})\s|^\s*```|^\s*>/.test(lines[i]) && !ITEM.exec(lines[i]) && !tableAt(lines, i) && !opensMathBlock(lines[i]) && !opensCard(lines[i]) && !opensLeaf(lines[i])) {
       const line = lines[i++];
       body.push(written ? line.trimEnd() : line.trim());
     }
@@ -402,8 +422,8 @@ function linkTarget(raw: string): string {
 /** A line's inline marks, each its own group: code, math (display, paren, dollar), bold, a link
  *  (words, then where), a bare link in angle brackets, a Codex follow-up (label, then attributes),
  *  a file Codex cites, a mark where it answers an annotation, italics, an image (words, then
- *  where). */
-const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|(?:[^()\s\n]|\([^()\s\n]*\))+)(?:\s+(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'))?\s*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|(?<![\w:]):codex-annotation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
+ *  where), a line break. */
+const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\((<[^>\n]+>|(?:[^()\s\n]|\([^()\s\n]*\))+)(?:\s+(?:"(?:\\.|[^"\n])*"|'(?:\\.|[^'\n])*'))?\s*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|(?<![\w:]):codex-annotation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)|(${BREAK})`;
 
 /** A line's inline marks as elements: code first, so nothing inside backticks is read as a mark;
  *  math next, so asterisks, underscores or brackets inside a formula aren't read as emphasis or a
@@ -457,6 +477,7 @@ export function inline(text: string, links = true, before = ''): ReactNode[] {
     else if (m[12] != null) out.push(<FileLink key={n++} path={attrsOf(m[12]).path ?? ''} opens={links} />);
     else if (m[13] != null) out.push(<span key={n++} className="ca-md-mark">{annotationWords(attrsOf(m[13]))}</span>);
     else if (m[14] != null) out.push(<em key={n++}>{inline(m[14], links, before + text.slice(0, m.index))}</em>);
+    else if (m[17] != null) out.push(<br key={n++} />);
     else {
       // Kept images and local image paths (`![alt](/abs/path.png)` or `file:///…`) show in place.
       // Any other is a photo, then its link: the window doesn't fetch a web image (its CSP lets in
@@ -493,11 +514,11 @@ const LINE_FOLLOW_UP = new RegExp(String.raw`(?<![\w:]):codex-followup\[([^\]]*)
  *  reads as one, and its lines run together without their heading and quote marks. A tooltip for
  *  it is `plainOf` (threadFind.ts). */
 export function MarkdownLine({ text }: { text: string }) {
-  const line = text
+  const line = withBreaks(text)
     .replace(/^ {0,3}(?:#{1,6}|>+)\s+/gm, '')
     .replace(LINE_IMAGE, '$1')
     .replace(LINE_FOLLOW_UP, '$1')
-    .replace(/\s*\n\s*/g, ' ');
+    .replace(/\s*[\n\u{2028}]\s*/gu, ' ');
   return <>{inline(line, false)}</>;
 }
 
@@ -886,18 +907,18 @@ function Carousel({ slides }: { slides: string[] }) {
   );
 }
 
-/** A list item: its first line's paragraph as a line of the item, then what's under it (a nested
- *  list, a paragraph, a code block) as blocks. */
-function drawItem(item: Block[], j: number): ReactNode {
-  const [first, ...rest] = item;
-  const lead = first?.kind === 'para' ? inline(first.text) : first ? drawBlock(first, 0) : null;
+/** What a list item or a table's cell holds: its first line's paragraph as a line of its own, then
+ *  what's under it (a nested list, a paragraph, a code block) as blocks. */
+function drawHeld([first, ...rest]: Block[]): ReactNode {
   return (
-    <li key={j}>
-      {lead}
+    <>
+      {first?.kind === 'para' ? inline(first.text) : first ? drawBlock(first, 0) : null}
       {rest.map((b, k) => drawBlock(b, k + 1))}
-    </li>
+    </>
   );
 }
+
+const drawCell = (cell: Cell): ReactNode => (typeof cell === 'string' ? inline(cell) : drawHeld(cell));
 
 /** A paragraph. One with images in it (kept or local) shows its words and images one under
  *  another, as Codealong's own messages do (DescriptionEditor.tsx `DescriptionView`), rather than an image
@@ -1024,7 +1045,9 @@ function drawBlock(b: Block, i: number): ReactNode {
       const Tag = b.ordered ? 'ol' : 'ul';
       return (
         <Tag key={i} start={b.start}>
-          {b.items.map(drawItem)}
+          {b.items.map((item, j) => (
+            <li key={j}>{drawHeld(item)}</li>
+          ))}
         </Tag>
       );
     }
@@ -1040,7 +1063,7 @@ function drawBlock(b: Block, i: number): ReactNode {
               <tr>
                 {b.head.map((c, j) => (
                   <th key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>
-                    {inline(c)}
+                    {drawCell(c)}
                   </th>
                 ))}
               </tr>
@@ -1050,7 +1073,7 @@ function drawBlock(b: Block, i: number): ReactNode {
                 <tr key={k}>
                   {r.map((c, j) => (
                     <td key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>
-                      {inline(c)}
+                      {drawCell(c)}
                     </td>
                   ))}
                 </tr>

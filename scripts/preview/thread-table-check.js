@@ -1,7 +1,8 @@
 // Checks a table in a reply: no word in a cell breaks across lines (a count, a header, a long
 // `snake_case` name), and in a reply too narrow for it, the table scrolls sideways inside it
-// rather than squeezing its columns or widening the thread. The conversation is a stand-in, on
-// the first session:
+// rather than squeezing its columns or widening the thread. A list an agent wrote in a cell as
+// HTML, and a `<br>` there, are drawn as what they're for (markdownHtml.ts), close together as a
+// cell's words are. The conversation is a stand-in, on the first session:
 // @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-table-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=thread-table) it leaves the panel open on it, for a screenshot.
 (function () {
@@ -16,6 +17,8 @@
     '| `unverified_disposition` | 4,665 | A finding is closed, fixed or no longer seen, but nobody has verified it |',
     '| `container_coverage_or_continuity_failure` | 6 | Container scan snapshots from 09-23 through 09-28 |',
     '| `missing_start_baseline` | 1 | No snapshot at the start of the window |',
+    '| `open_past_due` | 4 | <ul><li>Two wait on a vendor’s release</li><li>One is in `zlib`, which **nothing calls**</li><li>One has no owner</li></ul> |',
+    '| `no_owner` | 2 | `billing`<br>`search` |',
   ].join('\n');
   var picked = null;
   var real = window.__TAURI_INTERNALS__.invoke;
@@ -76,6 +79,17 @@
       var broken = split(t);
       check('no word in a cell breaks across lines', broken.length === 0, broken.join(' | '));
       check('the reply is no wider than the thread', reply.scrollWidth <= reply.clientWidth + 1, reply.scrollWidth + ' > ' + reply.clientWidth);
+      var list = t.querySelector('td ul');
+      var items = list ? Array.prototype.slice.call(list.children) : [];
+      check('a list written as HTML in a cell is a list', items.length === 3 && !!items[1].querySelector('strong') && !!items[1].querySelector('code'), t.textContent);
+      check('and no tag shows', !/<\/?(ul|li|br)/.test(t.textContent), t.textContent);
+      if (items.length) {
+        var cell = list.parentElement.getBoundingClientRect();
+        var own = list.getBoundingClientRect();
+        check('it has the room a cell’s words have', own.top - cell.top < 8 && cell.bottom - own.bottom < 8, (own.top - cell.top) + ' over, ' + (cell.bottom - own.bottom) + ' under');
+      }
+      var codes = Array.prototype.slice.call(t.querySelectorAll('tr:last-child code')).slice(-2);
+      check('a <br> puts what follows it on the next line', codes.length === 2 && codes[1].getBoundingClientRect().top >= codes[0].getBoundingClientRect().bottom - 2);
       // As in a narrow card, where its longest name alone is wider than the reply.
       reply.style.width = '260px';
       broken = split(t);

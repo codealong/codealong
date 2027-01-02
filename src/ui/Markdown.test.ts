@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement, Fragment, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { blocks, inline, linked, Markdown } from './Markdown';
+import { blocks, inline, linked, Markdown, MarkdownLine } from './Markdown';
 import { loadMath } from '../math';
 import { FileChip, ImagesFrom, KeptImage } from './DescriptionEditor';
 import { LocalImage } from './LocalImage';
@@ -214,6 +214,31 @@ describe('blocks', () => {
     expect(blocks('a | b\n---').some((x) => x.kind === 'table')).toBe(false);
   });
 
+  it('reads a list written as HTML in a table’s cell, and a <br> as a line break', () => {
+    const b = blocks('| Repo | Checks |\n|---|---|\n| **atlas** | <ul><li>Access review, Sundays</li><li>`npm audit`</li></ul> |\n| kestrel | `a`<br>`b` |');
+    expect(b).toEqual([
+      {
+        kind: 'table',
+        align: [null, null],
+        head: ['Repo', 'Checks'],
+        rows: [
+          ['**atlas**', [{ kind: 'list', ordered: false, items: [para('Access review, Sundays'), para('`npm audit`')] }]],
+          ['kestrel', '`a`\u{2028}`b`'],
+        ],
+      },
+    ]);
+    // Alone on its line it's a gap, and at the end nothing: agents end a reply on one.
+    expect(blocks('It lands once they pass.\n\n<br>')).toEqual(para('It lands once they pass.'));
+    expect(blocks('One.\n<br>\nTwo.<br/>')).toEqual([...para('One.'), ...para('Two.')]);
+    // In code it's what's written, and so is all of a prompt.
+    expect(blocks('```html\n<br>\n```')[0]).toMatchObject({ kind: 'code', text: '<br>' });
+    const typed = '| a |\n|---|\n| x<br>y |\n| <ul><li>z</li></ul> |\n\nDrop the <br> here\n<br>';
+    expect(blocks(typed, true)).toEqual([
+      { kind: 'table', align: [null], head: ['a'], rows: [['x<br>y'], ['<ul><li>z</li></ul>']] },
+      { kind: 'para', text: 'Drop the <br> here\n<br>' },
+    ]);
+  });
+
   it('keeps a prompt’s lines and their indentation, where a reply’s are joined', () => {
     // A pasted error, an item that goes on under itself, a quote: as typed (2026-11-03).
     const src = 'The build fails with\nerror: no such file\n    at load (a.js:1)   \n\n- one\n  wraps here\n> quoted\n> on two lines\n\n## Then';
@@ -268,6 +293,21 @@ describe('Markdown', () => {
   it('marks a prompt as written', () => {
     expect(html('one\ntwo', true)).toBe('<div class="ca-md is-written"><p>one\ntwo</p></div>');
     expect(html('one\ntwo')).toBe('<div class="ca-md"><p>one two</p></div>');
+  });
+
+  it('draws a cell’s list with its marks and links, and nothing else an agent writes as a tag', () => {
+    const cell = (text: string) => /<td>(.*)<\/td>/.exec(html(`| a |\n|---|\n| ${text} |`))?.[1];
+    expect(cell('<ul><li>**Weekly**, by `cron`</li><li>Daily<ol><li>first</li></ol></li></ul>')).toBe(
+      '<ul><li><strong>Weekly</strong>, by <code class="ca-ic">cron</code></li><li>Daily<ol><li>first</li></ol></li></ul>',
+    );
+    expect(cell('Two:<ul><li>one</li></ul>and more')).toBe('Two:<ul><li>one</li></ul><p>and more</p>');
+    expect(cell('**one<br>two**')).toBe('<strong>one<br/>two</strong>');
+    expect(cell('<img src=x onerror=go()><b>hi</b>')).toBe('&lt;img src=x onerror=go()&gt;&lt;b&gt;hi&lt;/b&gt;');
+    expect(html('one<br>two, an `Array<br>` and a <task-notification>')).toBe('<div class="ca-md"><p>one<br/>two, an <code class="ca-ic">Array&lt;br&gt;</code> and a &lt;task-notification&gt;</p></div>');
+  });
+
+  it('runs a label’s lines together at a <br> too', () => {
+    expect(renderToStaticMarkup(createElement(MarkdownLine, { text: 'Merge it?<br>It’s green' }))).toBe('Merge it? It’s green');
   });
 
   it('puts the images Codealong keeps on lines of their own between a paragraph’s words', () => {

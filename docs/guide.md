@@ -1121,7 +1121,9 @@ replies, their Markdown drawn (a prompt keeps its line breaks and indentation as
 and a glob written without backticks, `apps/*` or `*.ts`, isn't read as italics; LaTeX between
 `$…$`, `$$…$$`, `\(…\)` or `\[…\]` is drawn as math, there and wherever else Codealong draws
 Markdown, while dollar amounts and shell variables (`$5 to $10`, `$HOME`, `${name}`) stay as
-they are and a formula it can't draw shows as typed), and every tool call, which opens to its input and output (long tool outputs keep their first and last lines with a gap between them, and expanding the call loads the full output); a run of calls folds into one
+they are and a formula it can't draw shows as typed; a `<br>` an agent writes is a line break, and
+a list it writes as HTML in a table's cell, where Markdown has no list, is one, while any other tag
+shows as written), and every tool call, which opens to its input and output (long tool outputs keep their first and last lines with a gap between them, and expanding the call loads the full output); a run of calls folds into one
 line saying what they did, and a finished turn's into one more (*Finished turns*). When it was shows under the last message of a run, not each one, at the right under yours and
 the left under the agent's: your prompt,
 then the agent's reply, whose earlier messages between its calls go without; a run ends where the
