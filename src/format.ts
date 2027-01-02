@@ -14,6 +14,8 @@ let writtenAt: number | null = null;
 /** `at` with what `as` names of it, as `new Date(at).toLocaleString('en-US', as)` writes it, or in
  *  the Mac's own words for a `locale` of null. */
 export function dateText(at: number | Date, as: Intl.DateTimeFormatOptions, locale: 'en-US' | null = 'en-US'): string {
+  // Said as `toLocaleString` says it: a formatter throws, and would take the list down with it.
+  if (Number.isNaN(new Date(at).getTime())) return 'Invalid Date';
   const offset = new Date().getTimezoneOffset();
   if (offset !== writtenAt) {
     writers.clear();
