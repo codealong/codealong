@@ -9198,7 +9198,9 @@ terminal stops to ask; one Codex won't trust is taken out again), and keeps them
 current; `codealong install` does the same from a terminal. Settings › Agents is where each
 account's plugin or skill shows. `codealong` alone opens the app as the Dock does: macOS opens a
 new copy, which takes over from the one running, with the environment it gives an app rather than
-the terminal's, so nothing the app starts carries an agent's session with it.
+the terminal's, so nothing the app starts carries an agent's session with it. On Linux and Windows
+one started from an agent's shell, or in tmux, starts again on its own, without what that shell gave
+it, and leaves the shell free.
 
 ### A `pkill` that would end everything
 
