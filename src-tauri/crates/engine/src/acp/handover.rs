@@ -2556,6 +2556,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"optionId":"allow"'*)
       printf 'ran\n' > "$tool_ran"
+      sleep 0.04
       printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s-perm","update":{{"sessionUpdate":"tool_call_update","title":"ls","status":"in_progress"}}}}}}\n'
       ;;
   esac
@@ -2596,6 +2597,11 @@ done
         // stale adapter must stay alive rather than cutting off the work the user just approved.
         super::super::answer(&key, "call-55", crate::harness::Answer::Allow).unwrap();
         assert!(wait_until(Duration::from_secs(5), || tool_ran.exists()), "approved tool must run");
+        // What the adapter says of the tool moves `autonomous_at` on, so `activity_at` below is read
+        // once it's been taken in. Taken in after that, it made the last look at the harness an
+        // older one than the activity, which retires nothing. The adapter says it 40 ms after the
+        // tool ran, which fails about half the runs without this wait.
+        assert!(wait_until(Duration::from_secs(5), || state().sessions[&key].tool.as_deref() == Some("ls")), "what the tool's run says must be taken in");
         assert!(state().agents.contains_key(account), "stale adapter must stay alive while approved autonomous turn runs");
         assert!(crate::procs::pid_alive(pid));
 
