@@ -423,8 +423,8 @@ enum Reply {
     Archived(local::archive::Picked),
 }
 
-fn require_window(c: &crate::actions::Ctx) -> Result<(), String> {
-    let window = match c.caller {
+fn require_window(c: &crate::actions::Asker) -> Result<(), String> {
+    let window = match *c.caller {
         crate::actions::Caller::User => true,
         crate::actions::Caller::Pid(pid) => crate::views::is_window(pid),
         _ => false,
@@ -433,29 +433,29 @@ fn require_window(c: &crate::actions::Ctx) -> Result<(), String> {
     Ok(())
 }
 
-fn request(c: &crate::actions::Ctx, op: &mut Op, live: bool, now: bool) -> Option<Result<Reply, String>> {
+fn request(c: &crate::actions::Asker, op: &mut Op, live: bool, now: bool) -> Option<Result<Reply, String>> {
     let id = desktop_id(op)?;
     let (device, own) = split_remote(id)?;
     let device = device.to_owned();
     *id = own.to_owned();
     if let Err(e) = require_window(c) { return Some(Err(e)) }
     let ask = Desktop { op: op.clone(), live, now };
-    Some(run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(&device), ask).and_then(typed))
+    Some(run_on(c.engine, c.peers, api::BOT_DESKTOP, Some(&device), ask).and_then(typed))
 }
 
-pub(crate) fn remote_register_helper(c: &crate::actions::Ctx, device: &str, bot_id: String, ticket: String, lane_label: String) -> Result<(), String> {
+pub(crate) fn remote_register_helper(c: &crate::actions::Asker, device: &str, bot_id: String, ticket: String, lane_label: String) -> Result<(), String> {
     require_window(c)?;
     let ask = DesktopReq::RegisterHelper { register_helper: RegisterHelper { bot_id, ticket, lane_label } };
-    match run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(device), ask).and_then(typed)? {
+    match run_on(c.engine, c.peers, api::BOT_DESKTOP, Some(device), ask).and_then(typed)? {
         Reply::Registered => Ok(()),
         _ => Err("Unexpected bot reply.".into()),
     }
 }
 
-pub(crate) fn remote_start_helper(c: &crate::actions::Ctx, device: &str, bot_id: String, ticket: Option<String>, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
+pub(crate) fn remote_start_helper(c: &crate::actions::Asker, device: &str, bot_id: String, ticket: Option<String>, spec: crate::start::StartSpec) -> Result<crate::start::Started, String> {
     require_window(c)?;
     let ask = DesktopReq::StartHelper { start_helper: StartHelper { bot_id, ticket, spec } };
-    match run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(device), ask).and_then(typed)? {
+    match run_on(c.engine, c.peers, api::BOT_DESKTOP, Some(device), ask).and_then(typed)? {
         Reply::Started(mut started) => {
             started.key = started.key.map(|k| remote_key(device, &k));
             Ok(started)
@@ -464,7 +464,7 @@ pub(crate) fn remote_start_helper(c: &crate::actions::Ctx, device: &str, bot_id:
     }
 }
 
-pub(crate) fn remote_archive(c: &crate::actions::Ctx, device: &str, bot_id: String, ask: String, keys: Vec<String>) -> Result<local::archive::Picked, String> {
+pub(crate) fn remote_archive(c: &crate::actions::Asker, device: &str, bot_id: String, ask: String, keys: Vec<String>) -> Result<local::archive::Picked, String> {
     require_window(c)?;
     let keys: Vec<String> = keys
         .into_iter()
@@ -474,13 +474,13 @@ pub(crate) fn remote_archive(c: &crate::actions::Ctx, device: &str, bot_id: Stri
         })
         .collect();
     let req = DesktopReq::ArchiveAsk { archive_ask: ArchiveAsk { bot_id, ask, keys } };
-    match run_on(&c.engine, &c.peers, api::BOT_DESKTOP, Some(device), req).and_then(typed)? {
+    match run_on(c.engine, c.peers, api::BOT_DESKTOP, Some(device), req).and_then(typed)? {
         Reply::Archived(picked) => Ok(picked),
         _ => Err("Unexpected bot reply.".into()),
     }
 }
 
-pub(crate) fn remote_send(c: &crate::actions::Ctx, id: String, text: String, now: bool) -> Result<api::Sent, String> {
+pub(crate) fn remote_send(c: &crate::actions::Asker, id: String, text: String, now: bool) -> Result<api::Sent, String> {
     let mut op = Op::Send { id, text };
     match request(c, &mut op, true, now).ok_or("Missing bot device.")?? {
         Reply::Live(sent) => Ok(sent),
@@ -489,7 +489,7 @@ pub(crate) fn remote_send(c: &crate::actions::Ctx, id: String, text: String, now
     }
 }
 
-pub(crate) fn remote_op(c: &crate::actions::Ctx, op: &mut Op) -> Option<Result<local::OpResult, String>> {
+pub(crate) fn remote_op(c: &crate::actions::Asker, op: &mut Op) -> Option<Result<local::OpResult, String>> {
     Some(request(c, op, false, false)?.and_then(|reply| match reply {
         Reply::Sent(f) => Ok(local::OpResult::Sent(f)),
         Reply::Said(e) => Ok(local::OpResult::Said(e)),
@@ -586,7 +586,8 @@ mod tests {
     fn a_bot_elsewhere_is_written_to_only_from_a_window_the_server_saw() {
         let _t = crate::views::test_turn();
         let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
-        let ctx = crate::actions::Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::actions::Caller::Pid(app) };
+        let (engine, peers) = (Handle::over(crate::model::Board::default()), crate::peers::Peers::for_tests());
+        let ctx = crate::actions::Asker { engine: &engine, peers: &peers, caller: &crate::actions::Caller::Pid(app) };
         let connected = |window: bool| {
             let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
             std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window, ..Default::default() }, Vec::new));
@@ -819,7 +820,8 @@ mod tests {
         assert!(local::voice::open_asks(&local::voice::read_in(&dir, &open_bot.id)).is_empty());
 
         // Sending from a non-window caller (agent) is refused before reaching peers.
-        let agent_ctx = crate::actions::Ctx { engine, peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::actions::Caller::Agent("claude:a:other".into()) };
+        let (peers, caller) = (crate::peers::Peers::for_tests(), crate::actions::Caller::Agent("claude:a:other".into()));
+        let agent_ctx = crate::actions::Asker { engine: &engine, peers: &peers, caller: &caller };
         assert_eq!(remote_archive(&agent_ctx, "mini", "b-1".into(), "ask-1".into(), vec![s1.key]).unwrap_err(), "Write to the bot in its window.");
     }
 }

@@ -116,7 +116,7 @@ pub(super) fn bot_op(c: &Ctx, mut op: crate::bots::Op, face: Option<crate::emble
     }
     let cfg = config::current().map_err(words)?;
     let board = c.engine.board();
-    if let Some(result) = actions::linked::remote_op(c, &mut op) {
+    if let Some(result) = actions::linked::remote_op(&c.asker(), &mut op) {
         return result;
     }
     if let Some(result) = put_away_there(c, &op) {
@@ -156,7 +156,7 @@ pub(super) fn bot_merge(c: &Ctx, bot: String, ask: String, head: String) -> Resu
 pub(super) fn bot_archive(c: &Ctx, bot: String, ask: String, keys: Vec<String>) -> Result<crate::bots::archive::Picked, String> {
     app_only(c, "Sessions a bot's ask offers to archive are archived only by your click on the ask in Codealong.")?;
     if let Some((device, own)) = crate::peerfeed::split_remote(&bot) {
-        return actions::linked::remote_archive(c, device, own.to_string(), ask, keys);
+        return actions::linked::remote_archive(&c.asker(), device, own.to_string(), ask, keys);
     }
     crate::bots::archive::pick_in(&config::support_dir(), &c.engine, &bot, &ask, &keys, util::now_ms())
 }
@@ -237,7 +237,7 @@ pub(super) fn send_to_bot(c: &Ctx, id: String, text: String, now: bool) -> Resul
     app_only(c, "Writing to a bot as yourself is for Codealong's windows: use `codealong bot send` from a terminal or session.")?;
     let id = normalize_bot_id(&id);
     if crate::peerfeed::split_remote(&id).is_some() {
-        return actions::linked::remote_send(c, id, text, now);
+        return actions::linked::remote_send(&c.asker(), id, text, now);
     }
     let board = c.engine.board();
     if let Some(item) = crate::bots::find_item(&board.bots, &id) {
@@ -252,7 +252,7 @@ pub(super) fn send_to_bot(c: &Ctx, id: String, text: String, now: bool) -> Resul
         return Ok(crate::send::to_bot(queued_bot_message(&board, item)));
     }
     if let Some(remote) = c.peers.remote_bot_by_bare_id(&id) {
-        return actions::linked::remote_send(c, remote, text, now);
+        return actions::linked::remote_send(&c.asker(), remote, text, now);
     }
     Err(format!("There's no bot named {id} on this machine or any connected machine."))
 }
@@ -374,7 +374,7 @@ fn start_under_bot_with_cfg(c: &Ctx, support: &Path, cfg: &config::Config, spec:
         // Case B: linked bot + lane on that same linked Mac.
         (Some(bot_dev), Some((lane_dev, own_lane))) if bot_dev == lane_dev => {
             let remote_spec = crate::start::StartSpec { lane_id: own_lane, todos: Vec::new(), from: None, helper: true, report: true, ..spec };
-            actions::linked::remote_start_helper(c, &bot_dev, bare_id, None, remote_spec)
+            actions::linked::remote_start_helper(&c.asker(), &bot_dev, bare_id, None, remote_spec)
         }
         // Case C: linked bot on Mac B + local lane on Mac A.
         (Some(bot_dev), None) => {
@@ -383,7 +383,7 @@ fn start_under_bot_with_cfg(c: &Ctx, support: &Path, cfg: &config::Config, spec:
             }
             let lane_label = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or("That worktree just changed. Try again.")?.callsign.clone();
             let ticket = crate::start::new_session_id();
-            actions::linked::remote_register_helper(c, &bot_dev, bare_id.clone(), ticket.clone(), lane_label)?;
+            actions::linked::remote_register_helper(&c.asker(), &bot_dev, bare_id.clone(), ticket.clone(), lane_label)?;
             let owner = crate::peerfeed::remote_key(&bot_dev, &format!("bot:{bare_id}"));
             let run_spec = crate::start::StartSpec { from: Some(format!("{owner}#{ticket}")), helper: true, report: true, ..spec };
             let author = crate::acp::QueueAuthor::from_sender(&crate::send::Sender::You);
@@ -403,7 +403,7 @@ fn start_under_bot_with_cfg(c: &Ctx, support: &Path, cfg: &config::Config, spec:
             let session = item.session.as_deref().or(item.kept.as_deref()).unwrap_or("");
             crate::delegation::register(&ticket, &lane_dev, &owner, session)?;
             let remote_spec = crate::start::StartSpec { lane_id: own_lane, todos: Vec::new(), from: None, helper: true, report: true, ..spec };
-            let started = actions::linked::remote_start_helper(c, &lane_dev, item.bot.id.clone(), Some(ticket.clone()), remote_spec)?;
+            let started = actions::linked::remote_start_helper(&c.asker(), &lane_dev, item.bot.id.clone(), Some(ticket.clone()), remote_spec)?;
             let _ = crate::bots::queue_started_under(support, &item.bot.id, started.key.as_deref().unwrap_or(&ticket), &lane_dev, started.key.as_deref(), Some(&lane_dev), &[], false);
             Ok(started)
         }
