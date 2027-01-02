@@ -249,6 +249,10 @@ mod tests {
         }
         let kept = e.git_kept.read();
         assert_eq!(kept.keys().collect::<Vec<_>>(), [&paths[0]]);
+        // It names branches and commits: yours alone to read.
+        if !crate::os::is_windows() {
+            assert_eq!(crate::os::files::mode_of(&std::fs::metadata(&file).unwrap()) & 0o777, 0o600);
+        }
         let k = &kept[&paths[0]];
         assert_eq!(k.info, e.git[&paths[0]]);
         assert!(k.memo.is_of(&git::last_head(&paths[0]).unwrap(), Some("fix"), None));
