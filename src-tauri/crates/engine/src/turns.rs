@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::began::Began;
 use crate::config::AccountCfg;
 pub use crate::harness::search::{from_prose, whose, Came, Picked, Source, State, BEFORE_MOST};
-use crate::ledger::{self, Caught};
+use crate::ledger::{self, Caught, TURN_OF};
 use crate::util::{now_ms, DAY_MS};
 
 /// How much of a prompt is kept for its read; of the reply before it, `BEFORE_MOST`.
@@ -299,17 +299,6 @@ pub fn recount(db: &Connection, session: i64) -> Result<()> {
             set.execute(params![id, counts])?;
         }
     }
-    Ok(())
-}
-
-/// The turn each call was made in: the latest thing that came in to its session at or before it,
-/// of the ones whose time is known, the later read of two that came in the same instant.
-const TURN_OF: &str = "(SELECT t.id FROM turns t WHERE t.session = calls.session AND t.at > 0 AND t.at <= calls.at ORDER BY t.at DESC, t.seq DESC LIMIT 1)";
-
-/// The turn of each call of a session's that has none: calls the ledger moved to it, a subagent's
-/// read before its record named the session (ledger.rs `move_to_root`), made in its turns.
-pub fn take_turns(db: &Connection, session: i64) -> Result<()> {
-    db.prepare_cached(&format!("UPDATE calls SET turn = {TURN_OF} WHERE session = ?1 AND turn IS NULL"))?.execute([session])?;
     Ok(())
 }
 

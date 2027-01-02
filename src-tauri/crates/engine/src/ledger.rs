@@ -356,14 +356,26 @@ fn nudger() -> &'static Mutex<Option<Sender<Nudge>>> {
     TX.get_or_init(|| Mutex::new(None))
 }
 
+/// What the ledger's thread does at each pass besides reading the calls, which it's handed as it
+/// starts, since each goes by what the ledger keeps.
+pub struct Passes {
+    /// Records the latest plan readings (pulse.rs).
+    pub plans: fn(&Connection, &[AccountCfg], &[crate::model::Usage], i64) -> Result<()>,
+    /// Reads what came in to each session (turns.rs), with analytics on.
+    pub turns: fn(&Connection, &[AccountCfg], &mut Caught),
+    /// Reads what some of the prompts did (stance.rs), with analytics on.
+    pub stances: fn(&Connection, &dyn Fn(&str) -> Option<Vec<Option<String>>>),
+}
+
 /// Reads every account's records after `delay`, then what's new every minute or when nudged, and
 /// in between the files the watcher hears written, when it's asked to (`between_reads`).
 /// `board` supplies the latest plan readings for the heartbeat at each pass.
 /// `project_of` says the projects a session on the board may be about, by its key
 /// (`decisions::session_projects`), for which decision model may read its prompts (stance.rs
-/// `pass`).
+/// `pass`). `passes` are what's read from the records beside the calls, each in its own module.
 pub fn spawn(
     delay: Duration,
+    passes: Passes,
     board: impl Fn() -> std::sync::Arc<crate::model::Board> + Send + 'static,
     project_of: impl Fn(&str) -> Option<Vec<Option<String>>> + Send + 'static,
 ) {
@@ -395,14 +407,14 @@ pub fn spawn(
                 }
             }
             if let Some(cfg) = config {
-                if let Err(e) = crate::pulse::plans::record(&db, &cfg.accounts, &board().usage, now_ms()) {
+                if let Err(e) = (passes.plans)(&db, &cfg.accounts, &board().usage, now_ms()) {
                     eprintln!("The token ledger couldn't record recent plan usage: {e:#}");
                 }
             }
             let mut caught = catch_up_with(&db, &accounts, 0, Some(&mut known));
             HEARD.store(now_ms(), Ordering::Relaxed);
             if analytics {
-                crate::turns::pass(&db, &accounts, &mut caught);
+                (passes.turns)(&db, &accounts, &mut caught);
             }
             *problem_slot().lock().unwrap_or_else(|e| e.into_inner()) = caught.problem();
             CAUGHT_UP.store(now_ms(), Ordering::Relaxed);
@@ -413,7 +425,7 @@ pub fn spawn(
             // Last, and after the numbers are said to be caught up: a read asks a decision model,
             // a few prompts at a time, and takes as long as it answers.
             if analytics {
-                crate::stance::pass(&db, &project_of);
+                (passes.stances)(&db, &project_of);
             }
             if !between_reads(&db, &rx, &accounts, &known) {
                 break;
@@ -814,8 +826,19 @@ fn move_to_root(db: &Connection, account: &str, key: &str) -> Result<()> {
     }
     let to = session_row(db, &root, account, "")?;
     if db.prepare_cached("UPDATE calls SET session = ?2, sub = 1, turn = NULL WHERE session = ?1")?.execute(params![own, to])? > 0 {
-        crate::turns::take_turns(db, to)?;
+        take_turns(db, to)?;
     }
+    Ok(())
+}
+
+/// The turn each call was made in: the latest thing that came in to its session at or before it,
+/// of the ones whose time is known, the later read of two that came in the same instant.
+pub const TURN_OF: &str = "(SELECT t.id FROM turns t WHERE t.session = calls.session AND t.at > 0 AND t.at <= calls.at ORDER BY t.at DESC, t.seq DESC LIMIT 1)";
+
+/// The turn of each call of a session's that has none: calls the ledger moved to it, a subagent's
+/// read before its record named the session (ledger.rs `move_to_root`), made in its turns.
+pub fn take_turns(db: &Connection, session: i64) -> Result<()> {
+    db.prepare_cached(&format!("UPDATE calls SET turn = {TURN_OF} WHERE session = ?1 AND turn IS NULL"))?.execute([session])?;
     Ok(())
 }
 

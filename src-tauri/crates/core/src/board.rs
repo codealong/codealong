@@ -269,6 +269,16 @@ pub fn waits_on_you(session: &Session) -> bool {
 /// wording the replies it gave 0.6 to 0.7 asked as surely as the ones above (2026-12-26).
 pub const ASKS_YOU: f64 = 0.6;
 
+/// The prompt a session is started on to run as your orchestrator (the plugin's
+/// /codealong:orchestrate; its scheduled ticks say `tick` after it, in the same session).
+const ORCHESTRATES: &str = "/codealong:orchestrate";
+
+/// Whether a session was started on the orchestrator's prompt, whether or not a schedule marks it
+/// as one now (an earlier thread of one).
+pub fn started_as_orchestrator(s: &Session) -> bool {
+    s.first_prompt.as_deref().is_some_and(|p| p.trim_start().starts_with(ORCHESTRATES))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -180,7 +180,7 @@ pub fn emit(event: &str, payload: &impl Serialize) {
 /// Delivers a `"devices"` snapshot to every connected view and caches its serialized JSON line so
 /// newly connecting views receive an ordered snapshot via an `Arc::clone` without locking `peers`
 /// or serializing `DevicesView` under the global views mutex.
-pub fn emit_devices(view: &crate::peers::DevicesView) {
+pub fn emit_devices(view: &impl Serialize) {
     let Some(line) = line("devices", view) else { return };
     let Ok(mut v) = views().lock() else { return };
     v.latest_devices = Some(line.clone());

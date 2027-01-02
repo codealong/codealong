@@ -433,7 +433,8 @@ pub fn start() -> Result<Ctx, String> {
     // The token ledger reads every record once, so it waits for the search index's first read.
     let board = ctx.engine.clone();
     let plans = ctx.engine.clone();
-    ledger::spawn(Duration::from_secs(45), move || plans.board(), move |key| {
+    let passes = ledger::Passes { plans: crate::pulse::plans::record, turns: crate::turns::pass, stances: crate::stance::pass };
+    ledger::spawn(Duration::from_secs(45), passes, move || plans.board(), move |key| {
         let cfg = config::current().ok()?;
         board.read(|b| crate::decisions::session_projects(&cfg, &b.lanes, key))
     });
