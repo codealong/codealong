@@ -152,6 +152,7 @@ pub struct ModelShare {
     pub key: String,
     pub output: u64,
     /// The most first. None from a machine whose Codealong is from before it said.
+    // Retire the default after v0.70, once every linked machine says it.
     #[serde(default)]
     pub accounts: Vec<Share>,
 }
@@ -188,6 +189,7 @@ pub struct Card {
     pub models: Vec<ModelShare>,
     /// What the hour's other models wrote, by account, the most first. None from a machine whose
     /// Codealong is from before it said.
+    // Retire the default after v0.70, once every linked machine says it.
     #[serde(default)]
     pub rest: Vec<Share>,
     /// Consumption of the five-hour limits in the last hour.

@@ -143,7 +143,7 @@ describe('the machine a session is on', () => {
   it('has the machine’s own heartbeat and readings on its card, asked of it only while that’s up', async () => {
     engine.answer('device_pulse', BEATS);
     engine.answer('device_pulse_card', HOUR);
-    const chip = mount(mini({ load: LOAD }));
+    const chip = mount(mini({ load: LOAD, usage: [fx.usage({ account: 'claude' })] }));
     expect(engine.sent('device_pulse')).toEqual([]);
     await click(chip);
     expect(engine.sent('device_pulse')).toEqual([{ device: 'a1b2c3d4e5' }]);
@@ -154,8 +154,9 @@ describe('the machine a session is on', () => {
     expect(line?.classList.contains('is-busy')).toBe(true);
     const beats = line?.querySelectorAll<SVGStopElement>('.ca-pulse-beat') ?? [];
     expect(beats).toHaveLength(1);
-    // The same account wrote the model, so its bar is the beat's color.
-    expect(card()?.querySelector<HTMLElement>('.ca-pulse-models .ca-meter-fill i')?.style.background).toBe(beats[0].style.stopColor);
+    // The same account wrote the model, so its bar is the beat's color: the machine's first account's.
+    expect(beats[0].style.stopColor).toBe('var(--chart-1)');
+    expect(card()?.querySelector<HTMLElement>('.ca-pulse-models .ca-meter-fill i')?.style.background).toBe('var(--chart-1)');
     for (const said of ['Busy', '75% free', 'Network4.2 MB/s down310 KB/s up', '7 calls/min', '52 tokens/s', '912 calls · 6 sessions · 500K tokens written', 'gpt-6.3']) expect(card()?.textContent).toContain(said);
   });
 
