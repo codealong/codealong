@@ -249,7 +249,9 @@ struct Key {
     /// HEAD's commit, as status says it (`# branch.oid`).
     head: String,
     base: Option<String>,
-    /// The refs as `refs_stamp` found them.
+    /// The refs as `refs_stamp` found them. Not written down, as no stamp is: what makes them can
+    /// hash differently in the next build.
+    #[serde(skip)]
     refs: u64,
 }
 
@@ -283,7 +285,8 @@ pub(crate) struct Memo {
     /// How `unpushed` was computed for `key.head` and `key.base`.
     unpushed_origin: Option<UnpushedOrigin>,
     /// When the worktree last started new work, read from HEAD's reflog, with the base it was
-    /// read for and the stamp of the reflog it was read from.
+    /// read for and the stamp of the reflog it was read from (not written down, like `Key::refs`).
+    #[serde(skip)]
     reflog: Option<(u64, Option<String>, Option<i64>)>,
 }
 
@@ -349,9 +352,11 @@ pub fn last_head(path: &Path) -> Option<String> {
     memos().get(path)?.key.as_ref().map(|k| k.head.clone())
 }
 
-/// The latest refresh of `path`, to write down: none when it couldn't say what HEAD is.
+/// The latest refresh of `path` as it's written down: none when it couldn't say what HEAD is.
 pub(crate) fn memo_of(path: &Path) -> Option<Memo> {
-    memos().get(path).filter(|m| m.key.is_some()).cloned().map(|m| Memo { at: None, ..m })
+    let memo = memos().get(path)?.clone();
+    let key = Key { refs: 0, ..memo.key? };
+    Some(Memo { key: Some(key), at: None, reflog: None, ..memo })
 }
 
 /// Goes on from a refresh of `path` another server made (`memo_of`), unless this one has made its
