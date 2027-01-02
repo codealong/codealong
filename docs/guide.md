@@ -10067,8 +10067,9 @@ of its own in `listenings/`; ears lent to sessions on another Mac or your phone 
 instead (or where `[voice] meetings_folder` says), and the meetings you took or passed on are
 noted in `meetings.json`, so one isn't offered twice.
 The schedules are in `schedules.json`, watched the same way, and what happened to each (its runs,
-the session it keeps going, what its watch saw, the runs asked for) in `schedule-runs.json`; each
-schedule's watch and notes have a folder of their own in `schedules/`. The bots are in `bots.json`,
+the session it keeps going, what its watch saw, the runs asked for) in `schedule-runs.json`, but
+for when each last looked and found nothing, which is in `schedule-looks.json` until something
+happens; each schedule's watch and notes have a folder of their own in `schedules/`. The bots are in `bots.json`,
 each with a folder of its own in `bots/` for its notes (an orchestrator's notes and its `codealong
 changes` cursor among them), its conversation (`bots/<id>/conversation.jsonl`), status line
 (`status.json`), queued user messages (`queued.json`), boundary-crossing asks (`crossing.json`),

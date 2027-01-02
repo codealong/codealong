@@ -22,8 +22,9 @@ use crate::model::{Board, Lane, Origin, Session};
 use crate::util::{expand, tilde};
 
 use super::rule::Zone;
+use super::looks;
 use super::runner::{self, Step};
-use super::{clock_text, load_all_in, place, spent, Checkout, File, Item, Runs, Schedule, To, Track, WHAT_RUNS};
+use super::{clock_text, load_all_in, place, spent, Checkout, File, Item, Runs, Schedule, To, Track};
 
 /// Why `in_place_of` is starting a new session instead of sending to the original target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +158,7 @@ pub fn copy_takes_place(board: &Board, key: &str, copy: &str) -> anyhow::Result<
 pub(super) fn copy_takes_place_in(support: &Path, key: &str, copy: &str, moved: impl Fn(&str) -> Option<String>) -> anyhow::Result<()> {
     // The bots among them: a bot's session goes on as a copy as any kept session does.
     let file = load_all_in(support)?;
-    crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |runs: &mut Runs| follow_copy(&file, runs, key, copy, moved))?;
+    looks::change(support, |runs| follow_copy(&file, runs, key, copy, moved))?;
     Ok(())
 }
 

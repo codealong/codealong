@@ -517,7 +517,7 @@ impl Engine {
                 self.mark_dirty("reviews file");
                 continue;
             }
-            if p == crate::schedules::path() || p == crate::schedules::runs_path() || p == crate::bots::path() {
+            if p == crate::schedules::path() || p == crate::schedules::runs_path() || p == crate::schedules::looks_path() || p == crate::bots::path() {
                 self.reload_schedules();
                 self.mark_dirty("schedules file");
                 continue;

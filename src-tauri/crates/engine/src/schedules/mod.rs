@@ -18,7 +18,8 @@
 //! `codealong schedule` and an editor alike (store.rs `change`, under its lock), and read again
 //! when it changes. What happened to each, its runs, the session it keeps going, what its watch
 //! saw, is in schedule-runs.json, which only the scheduler writes, but for the runs asked for
-//! (`Runs::fired`), which `codealong schedule fire` and Run now add to. The scheduler (runner.rs)
+//! (`Runs::fired`), which `codealong schedule fire` and Run now add to; what a look leaves that
+//! nothing came of is in a small file beside it (looks.rs). The scheduler (runner.rs)
 //! runs in the app: with the app closed nothing runs, and a time missed meanwhile runs once when
 //! it's back, unless the schedule says to skip it (`CatchUp`).
 //!
@@ -28,6 +29,7 @@
 
 pub mod harnesses;
 pub mod kept;
+mod looks;
 pub mod machines;
 pub mod orchestrate;
 pub use crate::rule;
@@ -61,6 +63,11 @@ pub fn path() -> PathBuf {
 /// What happened to each schedule, and the runs asked for.
 pub fn runs_path() -> PathBuf {
     support_dir().join("schedule-runs.json")
+}
+
+/// What their looks left that nothing came of, read over the runs (looks.rs).
+pub fn looks_path() -> PathBuf {
+    looks::path(&support_dir())
 }
 
 /// A schedule's own folder: where its watch keeps what it likes between checks
@@ -349,7 +356,7 @@ pub fn load_runs() -> Result<Runs> {
 }
 
 pub(crate) fn load_runs_in(support: &std::path::Path) -> Result<Runs> {
-    Ok(crate::store::read(&support.join("schedule-runs.json"), WHAT_RUNS)?.unwrap_or_default())
+    looks::read(support).map(|runs| (*runs).clone())
 }
 
 /// Changes the schedules under the file's lock: `f` says what it did, or why it didn't.
@@ -375,7 +382,7 @@ pub fn change_runs<R>(f: impl FnOnce(&mut Runs) -> R) -> Result<R> {
 
 pub(crate) fn change_runs_in<R>(support: &std::path::Path, f: impl FnOnce(&mut Runs) -> R) -> Result<R> {
     let mut out = None;
-    crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |runs: &mut Runs| {
+    looks::change(support, |runs| {
         out = Some(f(runs));
         note_started(runs, crate::util::now_ms());
         true
@@ -1444,8 +1451,7 @@ fn save_replacing_in(support: &std::path::Path, mut schedule: Schedule, gone: &[
         Ok((schedule, old.is_some()))
     })?;
     if was_existing && saved.run.to == To::Command {
-        let runs_file = support.join("schedule-runs.json");
-        let cleaned = crate::store::change(&runs_file, WHAT_RUNS, |r: &mut Runs| {
+        let cleaned = looks::change(support, |r| {
             if r.of.get(&saved.id).and_then(|t| t.queued.as_ref()).is_none() {
                 return false;
             }
