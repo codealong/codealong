@@ -4,8 +4,8 @@
 //! here only once the file has it (`change_linked`), so what this device trusts now is what its
 //! next launch trusts.
 //!
-//! peers.rs has the rest: how devices are found and dialed, the proof of a device's key, and what
-//! goes over a connection, with the asks and codes under way in its `State`.
+//! hello.rs has the proof of a device's key, and peers.rs the rest: how devices are found and
+//! dialed, and what goes over a connection, with the asks and codes under way in its `State`.
 
 use super::*;
 use crate::irohnet::Ticket;
@@ -37,6 +37,10 @@ pub struct Linked {
     /// Where a phone takes this machine's notifications (phones.rs); none when it takes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<codealong_peer::api::params::NotifyMe>,
+    /// Its proofs name the connection's ends (hello.rs), as it has shown once: on the tailnet, only
+    /// one that does is taken from it, or given to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub names_ends: bool,
 }
 
 impl Linked {
@@ -219,7 +223,8 @@ impl Inner {
                 Via::Test => "test",
             };
             let kind = st.conns.get(key).and_then(|c| c.kind.clone());
-            let device = Linked { key: key.to_string(), name: name.to_string(), linked_at: now_ms(), via: via.into(), color: None, kind, tailnet: st.conns.get(key).and_then(Conn::tailnet), notify: None };
+            let names_ends = st.conns.get(key).is_some_and(|c| c.names_ends);
+            let device = Linked { key: key.to_string(), name: name.to_string(), linked_at: now_ms(), via: via.into(), color: None, kind, tailnet: st.conns.get(key).and_then(Conn::tailnet), notify: None, names_ends };
             if let Err(e) = self.change_linked(st, |linked| linked.push(device)) {
                 st.view_dirty = true;
                 return Err(e);
@@ -470,7 +475,7 @@ mod tests {
 
     #[test]
     fn devices_have_a_color_their_key_picks_until_you_choose() {
-        let l = |key: &str, color: Option<&str>| Linked { key: key.into(), name: "d".into(), linked_at: 0, via: String::new(), color: color.map(str::to_string), kind: None, tailnet: None, notify: None };
+        let l = |key: &str, color: Option<&str>| Linked { key: key.into(), name: "d".into(), linked_at: 0, via: String::new(), color: color.map(str::to_string), kind: None, tailnet: None, notify: None, names_ends: false };
         // The same key picks the same color everywhere, never red or gray.
         assert_eq!(color_of(&l("00ab", None)), "purple");
         assert_eq!(color_of(&l("01ab", None)), "teal");

@@ -1426,7 +1426,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
     // Only the connection that asks to link answers for the link: an earlier one to the same
     // device, closed as this one opens, has nothing to say about it.
     let linking = secret.is_some();
-    let Wire { reader, mut writer, set_timeout, close } = wire;
+    let Wire { reader, mut writer, set_timeout, close, ends } = wire;
     let close: Arc<dyn Fn() + Send + Sync> = Arc::from(close);
     let hex = proto::key_hex(&expect);
     let (tx, rx) = channel::<Msg>();
@@ -1451,7 +1451,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
     }
     let mut reader = BufReader::with_capacity(64 * 1024, reader);
     set_timeout(Some(HANDSHAKE_TIMEOUT));
-    let my_nonce = proto::nonce();
+    let my_nonce = proto::hello_nonce();
     let knows = watcher_knows(inner.ear.get().is_some());
     let _ = tx.send(Msg::Hello { v: VERSION, key: inner.hex.clone(), name: inner.name.clone(), app: inner.app.clone(), nonce: my_nonce.clone(), kind: Some(inner.kind.clone()), knows });
     let shook = (|| -> std::result::Result<(String, String, Vec<String>), String> {
@@ -1463,9 +1463,11 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
         if key != expect {
             return Err("That isn't the device expected.".into());
         }
-        let _ = tx.send(Msg::Proof { sig: proto::prove(&inner.secret, &nonce, &key).map_err(|e| e.to_string())? });
+        // No `does` is kept with its links: it reaches its devices through iroh, which proves the keys.
+        let ends = proto::proof_ends(ends, &nonce, false).map_err(|e| e.to_string())?;
+        let _ = tx.send(Msg::Proof { sig: proto::prove(&inner.secret, &nonce, &key, ends).map_err(|e| e.to_string())? });
         let Ok(Some(Msg::Proof { sig })) = proto::read_msg(&mut reader) else { return Err("The other device didn't prove it holds its key.".into()) };
-        proto::check_proof(&key, &sig, &my_nonce, &inner.key).map_err(|e| e.to_string())?;
+        proto::check_proof(&key, &sig, &my_nonce, &inner.key, ends).map_err(|e| e.to_string())?;
         Ok((name, app, knows))
     })();
     let (name, app, knows) = match shook {

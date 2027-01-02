@@ -118,6 +118,7 @@ fn wire(rt: Arc<Runtime>, conn: Connection, send: SendStream, recv: RecvStream, 
             }
         }),
         close: Box::new(move || closer.close(VarInt::from_u32(0), b"bye")),
+        ends: None,
     }
 }
 

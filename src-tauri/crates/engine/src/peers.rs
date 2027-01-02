@@ -45,6 +45,7 @@ use crate::util::now_ms;
 
 mod answer;
 mod dashboards;
+mod hello;
 mod kept;
 mod links;
 mod personal;
@@ -281,6 +282,8 @@ struct Conn {
     outbox: Outbox,
     /// What it knows beyond version 1, from its hello (`peerproto::KNOWS`).
     knows: Vec<String>,
+    /// Kept with its link, or once it's linked (`Linked::names_ends`).
+    names_ends: bool,
     /// The board (`State::boards`) its last feed was cut from, and when a feed last went to it.
     fed_board: u64,
     fed_at: Option<Instant>,
@@ -351,6 +354,9 @@ struct State {
     board_at: Option<Instant>,
     linked: Vec<Linked>,
     conns: HashMap<String, Conn>,
+    /// The linked devices devices.log has a connection not taken of since they last connected
+    /// (`Inner::unproved`).
+    unproved: HashSet<String>,
     replicas: HashMap<String, Cached>,
     asks: Vec<Ask>,
     /// Devices this one asked to link, waiting for their answer.
@@ -1086,7 +1092,7 @@ fn send_feeds(st: &mut State, snap: &Snapshot, to: &[(String, u64)], boards: u64
 fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<PublicKey>, peer_user: Option<String>, addr: Option<IpAddr>, ask_link: Option<Option<String>>, gen: u64) {
     // A person on the other device waits on what comes through here.
     crate::os::system::user_initiated_thread();
-    let Wire { reader, mut writer, set_timeout, close } = wire;
+    let Wire { reader, mut writer, set_timeout, close, ends } = wire;
     let close: Arc<dyn Fn() + Send + Sync> = Arc::from(close);
     let Some(me) = inner.me.get() else {
         close();
@@ -1126,24 +1132,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
     }
     let mut reader = BufReader::with_capacity(64 * 1024, reader);
     set_timeout(Some(HANDSHAKE_TIMEOUT));
-    let my_nonce = peerproto::nonce();
-    let my_name = inner.my_name(&inner.lock());
-    let _ = tx.send(Msg::Hello { v: VERSION, key: me.hex.clone(), name: my_name, app: APP.into(), nonce: my_nonce.clone(), kind: Some(peerproto::MAC.into()), knows: peerproto::KNOWS.map(String::from).to_vec() });
-    let shook = (|| -> std::result::Result<(PublicKey, String, String, Option<String>, Vec<String>), String> {
-        let Ok(Some(Msg::Hello { v, key, name, app, nonce, kind, knows })) = peerproto::read_msg(&mut reader) else { return Err("no hello".into()) };
-        if v != VERSION {
-            return Err(format!("{name} speaks version {v} of Codealong's protocol; update Codealong on both devices."));
-        }
-        let key = peerproto::parse_key(&key).map_err(|e| e.to_string())?;
-        if key == me.key || expect.is_some_and(|e| e != key) {
-            return Err("not the device expected".into());
-        }
-        let _ = tx.send(Msg::Proof { sig: peerproto::prove(&me.secret, &nonce, &key).map_err(|e| e.to_string())? });
-        let Ok(Some(Msg::Proof { sig })) = peerproto::read_msg(&mut reader) else { return Err("no proof".into()) };
-        peerproto::check_proof(&key, &sig, &my_nonce, &me.key).map_err(|e| e.to_string())?;
-        Ok((key, name, app, kind, knows))
-    })();
-    let Ok((key, name, app, kind, knows)) = shook else {
+    let Ok(hello::Met { key, name, app, kind, knows, names_ends }) = inner.meet(me, &mut reader, &tx, via, ends, expect) else {
         drop(tx);
         close();
         return;
@@ -1173,6 +1162,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
             retire_pending(&mut st, Some(&hex), &format!("{name} reconnected."));
         }
         let linked = Inner::is_linked(&st, &hex);
+        st.unproved.remove(&hex);
         // Whether a linked device only watches is settled when you link it, not by each hello: a
         // phone's requests are yours (actions.rs `From::Phone`), so a Mac saying it's a phone now
         // doesn't make it one, and a phone stays one. Within that, it's the kind it says.
@@ -1185,14 +1175,15 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
         };
         if linked {
             let tailnet = addr.filter(|_| via == Via::Tailscale);
-            if st.linked.iter().any(|l| l.key == hex && (l.name != name || l.kind != kind || (tailnet.is_some() && l.tailnet != tailnet))) {
-                // Only its name, kind and address as they are now: one that can't be saved is a
-                // notice, and the old ones do meanwhile.
+            if st.linked.iter().any(|l| l.key == hex && (l.name != name || l.kind != kind || (names_ends && !l.names_ends) || (tailnet.is_some() && l.tailnet != tailnet))) {
+                // Only its name, kind and address as they are now, and that its proofs name the
+                // ends: one that can't be saved is a notice, and the old ones do meanwhile.
                 let _ = inner.change_linked(&mut st, |linked| {
                     if let Some(l) = linked.iter_mut().find(|l| l.key == hex) {
                         l.name = name.clone();
                         l.kind = kind.clone();
                         l.tailnet = tailnet.or(l.tailnet);
+                        l.names_ends |= names_ends;
                     }
                 });
             }
@@ -1208,7 +1199,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
         // A device that knows how gets only what changed since its copy of this one's last feed.
         let resume = (linked && knows.iter().any(|k| k == peerproto::HAVE)).then(|| st.replicas.get(&hex).map(|c| c.replica.have())).flatten().filter(|h| !h.is_empty());
         let trusted = st.linked.iter().find(|l| l.key == hex).is_some_and(Linked::watches);
-        st.conns.insert(hex.clone(), Conn { serial, dialed, via, peer_user, addr, tx: tx.clone(), close: closer.clone(), name: name.clone(), app, kind, watching: HashSet::new(), heard: false, linked_there: false, since: now_ms(), outbox: Outbox::for_device_trusted(&knows, trusted), knows, fed_board: 0, fed_at: None });
+        st.conns.insert(hex.clone(), Conn { serial, dialed, via, peer_user, addr, tx: tx.clone(), close: closer.clone(), name: name.clone(), app, kind, watching: HashSet::new(), heard: false, linked_there: false, since: now_ms(), outbox: Outbox::for_device_trusted(&knows, trusted), knows, names_ends, fed_board: 0, fed_at: None });
         st.view_dirty = true;
         if let Some(lanes) = resume {
             let _ = tx.send(Msg::Have { lanes });
@@ -1670,12 +1661,12 @@ mod tests {
         let older: Vec<String> = peerproto::KNOWS.iter().filter(|k| **k != peerproto::BOT_SETTINGS).map(|k| k.to_string()).collect();
         {
             let mut st = peers.0.lock();
-            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None });
+            st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None, names_ends: false });
             st.conns.insert(key.clone(), Conn {
                 serial: 1, dialed: false, via: Via::Test, peer_user: None, addr: None,
                 tx: Out::new(tx, Closer::new(Arc::new(|| {}))), close: Closer::new(Arc::new(|| {})),
                 name: "Kestrel".into(), app: "0.40.0".into(), kind: Some(peerproto::MAC.into()), watching: HashSet::new(),
-                heard: true, linked_there: true, since: 1, outbox: Outbox::for_device_trusted(&older, false), knows: older,
+                heard: true, linked_there: true, names_ends: false, since: 1, outbox: Outbox::for_device_trusted(&older, false), knows: older,
                 fed_board: 0, fed_at: None,
             });
         }
@@ -3354,7 +3345,7 @@ mod tests {
         let hello = Msg::Hello { v: VERSION, key: hex.clone(), name: "Stranger".into(), app: "0".into(), nonce: peerproto::nonce(), kind: Some(peerproto::MAC.into()), knows: vec![] };
         w.write_all(hello.line().as_bytes()).unwrap();
         let Ok(Some(Msg::Hello { key: mac, nonce, .. })) = peerproto::read_msg(&mut r) else { panic!("no hello") };
-        let sig = peerproto::prove(&secret, &nonce, &peerproto::parse_key(&mac).unwrap()).unwrap();
+        let sig = peerproto::prove(&secret, &nonce, &peerproto::parse_key(&mac).unwrap(), None).unwrap();
         w.write_all(Msg::Proof { sig }.line().as_bytes()).unwrap();
         assert!(matches!(peerproto::read_msg(&mut r), Ok(Some(Msg::Proof { .. }))));
         until("connected", || a.peers.0.lock().conns.contains_key(&hex));
@@ -3820,7 +3811,7 @@ mod tests {
             old_lane.repo_slug = Some("acme/app".into());
             old_lane.project = "OldProject".into();
             let mut st = a.peers.0.lock();
-            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None, tailnet: None, notify: None });
+            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None, tailnet: None, notify: None, names_ends: false });
             st.replicas.insert(
                 old_key.clone(),
                 Cached { last_seen: 10, fed_at: 10, replica: Replica { lanes: vec![old_lane], archived_on_demand: false, ..Replica::default() }, ..Default::default() },
@@ -4200,7 +4191,7 @@ mod tests {
         {
             let mut st = State::default();
             let dev_key = "mac-reconn".to_string();
-            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None });
+            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None, names_ends: false });
             let (tx, rx) = sync_channel::<Going>(4);
             let modern_knows: Vec<String> = peerproto::KNOWS.into_iter().map(String::from).collect();
             st.conns.insert(
@@ -4219,6 +4210,7 @@ mod tests {
                     watching: HashSet::new(),
                     heard: true,
                     linked_there: true,
+                    names_ends: false,
                     since: 1,
                     outbox: Outbox::for_device_trusted(&modern_knows, false),
                     knows: modern_knows,
