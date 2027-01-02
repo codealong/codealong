@@ -153,6 +153,11 @@ pub(super) fn sessions(c: &mut Client, f: &SessionFilter, query: &[String], json
     if json {
         return print_json(&rows);
     }
+    print!("{}", sessions_table(&rows, now));
+    Ok(())
+}
+
+fn sessions_table(rows: &[SessionRow], now: i64) -> String {
     // A finished one says so beside its status, as its row in Codealong does.
     let status = |r: &SessionRow| match &r.finished {
         Some(f) => format!("{}, {}", r.status, if f.sure { "finished" } else { "looks finished" }),
@@ -162,14 +167,13 @@ pub(super) fn sessions(c: &mut Client, f: &SessionFilter, query: &[String], json
         .iter()
         .map(|r| vec![status(r), r.account.clone(), ago(now - r.last_activity), r.cpu.map(|n| format!("{n:.1}")).unwrap_or_default(), r.worktree_short(), truncate(&r.title, 50), truncate(r.said.as_deref().or(r.excerpt.as_deref()).unwrap_or(""), 60), r.key.clone()])
         .collect();
-    print!("{}", table_text(&["STATUS", "ACCOUNT", "AGO", "CORES", "WORKTREE", "TITLE", "EXCERPT", "KEY"], table));
-    Ok(())
+    table_text(&["STATUS", "ACCOUNT", "AGO", "CORES", "WORKTREE", "TITLE", "EXCERPT", "KEY"], table)
 }
 
 /// How many cores each session uses, by its key, to a tenth: nothing where the server can't say, as
 /// one from before it could, or with none to ask.
 fn cores_used(c: &Client) -> HashMap<String, f64> {
-    let asked = if c.from_app { call_typed::<Option<crate::cpu::CpuUse>>("cpu_use", json!({})).ok().flatten() } else { None };
+    let asked = if c.from_app { c.call_server_typed::<Option<crate::cpu::CpuUse>>("cpu_use", json!({})).ok().flatten() } else { None };
     asked.map(|u| u.sessions.into_iter().map(|s| (s.key, (s.cores * 10.0).round() / 10.0)).filter(|(_, cores)| *cores > 0.0).collect()).unwrap_or_default()
 }
 
@@ -1831,6 +1835,40 @@ mod tests {
         assert!(err.contains("needs Codealong's server"), "{err}");
         let err = ensure_handoff_server(Some(&legacy), true).unwrap_err().to_string();
         assert!(err.contains("older build"), "{err}");
+    }
+
+    /// `codealong sessions` says how many cores each uses, to a tenth, where the server does: one
+    /// that rounds to none has no figure, and a server from before it could say leaves them all out.
+    #[test]
+    fn sessions_say_how_much_of_the_cpu_they_use() {
+        let now = now_ms();
+        let at = |key: &str| Session { last_activity: now, ..session(key, false, None) };
+        let board = Board { lanes: vec![lane("/work/atlas", vec![at("claude:claude:builds"), at("claude:claude:rests"), at("claude:claude:sits")])], ..Board::default() };
+        let Cmd::Sessions(SessionsArgs { filter, .. }) = Cli::try_parse_from(["codealong", "sessions"]).unwrap().cmd else { panic!() };
+        let listed = |answer: std::result::Result<Value, String>| {
+            let mut c = Client::over_server(crate::engine::Handle::for_tests_extracted(board.clone()), None, None);
+            let others = c.mock_ask.take().unwrap();
+            c.mock_ask = Some(Box::new(move |req| match req {
+                server::Request::Call { name, .. } if name == "cpu_use" => Some(answer.clone()),
+                _ => others(req),
+            }));
+            sessions_rows(&mut c, &filter, &[]).unwrap()
+        };
+        let using = |key: &str, cores: f64| crate::cpu::SessionUse { key: key.into(), cores, ..Default::default() };
+        let said = crate::cpu::CpuUse { cpus: 10, sessions: vec![using("claude:claude:builds", 2.14), using("claude:claude:rests", 0.04)], ..Default::default() };
+        let (rows, now) = listed(Ok(serde_json::to_value(Some(said)).unwrap()));
+        let mut json: Vec<(String, Option<f64>)> = rows.iter().map(|r| serde_json::to_value(r).unwrap()).map(|r| (r["key"].as_str().unwrap().into(), r.get("cpu").and_then(Value::as_f64))).collect();
+        json.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(json, [("claude:claude:builds".into(), Some(2.1)), ("claude:claude:rests".into(), None), ("claude:claude:sits".into(), None)]);
+        let table = sessions_table(&rows, now);
+        let column = table.lines().next().unwrap().find("CORES").unwrap();
+        let figures: Vec<&str> = table.lines().skip(1).map(|l| l[column..].split("  ").next().unwrap().trim()).filter(|f| !f.is_empty()).collect();
+        assert_eq!(figures, ["2.1"], "{table}");
+
+        for refused in [Err("No such call: cpu_use".to_string()), Ok(Value::Null)] {
+            let (rows, _) = listed(refused);
+            assert_eq!((rows.len(), rows.iter().filter(|r| r.cpu.is_some()).count()), (3, 0));
+        }
     }
 
     #[test]

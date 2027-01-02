@@ -758,7 +758,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   // heading, main checkouts and disposable worktrees don't repeat the repo, while non-main
   // reusable slots still name themselves.
   const where = nested ? !!elsewhere : !inWorktree && (!inRepo || (!!lane.reuse && lane.origin !== 'main') || !!lane.device || !!s.orchestrator || !!s.bot);
-  const runSince = !started && listedStatus(s) === 'working' ? workingSince(s) : null;
+  const runSince = !started && !byCpu && listedStatus(s) === 'working' ? workingSince(s) : null;
   const shownPrs = nested ? [] : rowPrsOf(lane, prs, inWorktree);
   // One line has them at its end, the one that needs something first (SessionPrs.tsx).
   const rowPrs = useRowPrs(shownPrs);
