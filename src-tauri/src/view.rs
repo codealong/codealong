@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::model::{Board, Lane, Notice};
 use crate::server::{self, Request};
-use crate::{serve, views};
+use crate::{calls, serve, views};
 
 /// How long a window's command may wait on the server: a worktree's teardown or a review's start
 /// takes minutes at most.
@@ -601,7 +601,7 @@ fn take_with(
 const UP_WAIT: Duration = Duration::from_secs(90);
 
 /// How long a command only a window makes is sent again to a server that doesn't have this app as a
-/// view (`server::NOT_CONNECTED`): the app hears within moments that its connection went, and is
+/// view (`calls::NOT_CONNECTED`): the app hears within moments that its connection went, and is
 /// connected again in under a second.
 const SEEN_WAIT: Duration = Duration::from_secs(10);
 
@@ -635,7 +635,7 @@ pub fn call(name: &str, args: Value) -> Result<Value, String> {
 /// Whether the server's answer `e` says it ran nothing and the command is to be sent again: it's
 /// another build's, or doesn't have this app as a view yet, which it said first at `unseen`.
 fn turned_away(e: &str, unseen: &mut Option<std::time::Instant>) -> bool {
-    e == server::FOREIGN_CALL || e == server::NOT_CONNECTED && unseen.get_or_insert_with(std::time::Instant::now).elapsed() < SEEN_WAIT
+    e == server::FOREIGN_CALL || e == calls::NOT_CONNECTED && unseen.get_or_insert_with(std::time::Instant::now).elapsed() < SEEN_WAIT
 }
 
 /// What a call that reached the server came to. One whose connection went before an answer may
@@ -720,9 +720,9 @@ mod tests {
         let mut unseen = None;
         assert!(turned_away(server::FOREIGN_CALL, &mut unseen) && unseen.is_none());
         assert!(!turned_away("Codealong doesn't list that session.", &mut unseen) && unseen.is_none());
-        assert!(turned_away(server::NOT_CONNECTED, &mut unseen) && turned_away(server::NOT_CONNECTED, &mut unseen));
+        assert!(turned_away(calls::NOT_CONNECTED, &mut unseen) && turned_away(calls::NOT_CONNECTED, &mut unseen));
         unseen = unseen.and_then(|at| at.checked_sub(SEEN_WAIT));
-        assert!(unseen.is_none() || !turned_away(server::NOT_CONNECTED, &mut unseen), "it goes on for no longer than that");
+        assert!(unseen.is_none() || !turned_away(calls::NOT_CONNECTED, &mut unseen), "it goes on for no longer than that");
     }
 
     /// The app's own files' problems go beside the server's notices, but not twice for one file.
