@@ -725,7 +725,8 @@ struct Engine {
     /// An engine for one pass (`--snapshot`, the command without the app): it's gone before
     /// what it would ask in the background comes back.
     passing: bool,
-    watcher: Option<RecommendedWatcher>,
+    /// The file watcher's streams (engine/watch.rs).
+    streams: Vec<watch::WatchStream>,
     /// Account folders that didn't exist at the last watch: a new account before sign-in.
     missing_homes: Vec<PathBuf>,
     /// Usage by account for the harnesses whose usage is asked for in the background
@@ -911,7 +912,7 @@ impl Engine {
             org_avatars: crate::orgavatars::OrgAvatars::new(if crate::os::in_tests() { PathBuf::new() } else { config::cache_dir().join("org-avatars") }),
             clones: crate::clones::Clones::default(),
             passing: false,
-            watcher: None,
+            streams: Vec::new(),
             missing_homes: Vec::new(),
             usage: HashMap::new(),
             signed_out_reads: HashMap::new(),
