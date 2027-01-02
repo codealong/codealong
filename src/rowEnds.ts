@@ -3,6 +3,7 @@
 // `rowWords`). For a PR, what stands in its way and whose move it is; for a todo, what it waits on
 // and whether an agent is on it; for a schedule, when it runs, what it wakes and what went wrong.
 
+import { dateText } from './format';
 import { daysUntil, dueWords, type DueTone } from './due';
 import { agentApproves, askedPill, heldForAgent, prReady, prStand, questionPill, staleWords, turnPill, type PrStand } from './prStatus';
 import { runsOnce } from './schedules';
@@ -74,7 +75,7 @@ export function scheduleWhen(s: Pick<ScheduleItem, 'when' | 'whenWords' | 'once'
   if (!once) return s.whenWords;
   const day = new Date(Number(once[1]), Number(once[2]) - 1, Number(once[3]));
   const year = day.getFullYear() === new Date(now).getFullYear() ? undefined : ('numeric' as const);
-  return `${day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })}${once[4] ?? ''}`;
+  return `${dateText(day, { month: 'short', day: 'numeric', year })}${once[4] ?? ''}`;
 }
 
 /** Who or what a schedule wakes, where that's more than a new session. */

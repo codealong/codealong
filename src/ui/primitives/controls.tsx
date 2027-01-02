@@ -3,6 +3,7 @@
 import type { ButtonHTMLAttributes, CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, TextareaHTMLAttributes } from 'react';
 import { createContext, forwardRef, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { numberText } from '../../format';
 import { typed } from '../../platform';
 import { useFocusTrap } from '../focusTrap';
 import { useEscape } from '../useDismiss';
@@ -379,7 +380,7 @@ export function Tabs<T extends string>({ tabs, value, onPick, label, idBase, cla
         return (
           <button key={t.id} id={`${idBase}-${t.id}-tab`} type="button" role="tab" aria-selected={on} aria-controls={`${idBase}-${t.id}`} tabIndex={on ? 0 : -1} className={cx('ca-tab', on && 'is-on')} title={t.title} onClick={() => onPick(t.id)}>
             {t.label}
-            {t.count != null && <span className="ca-tab-count">{t.count.toLocaleString('en-US')}</span>}
+            {t.count != null && <span className="ca-tab-count">{numberText(t.count)}</span>}
             {t.busy && <span className="ca-tab-busy" aria-hidden />}
           </button>
         );

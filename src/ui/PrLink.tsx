@@ -23,7 +23,7 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PrTab } from '../agentReview';
 import { archivedSessions, openUrl, prCard, setPrNudge, setPrWatch } from '../api';
-import { absolute, agoPhrase, count } from '../format';
+import { absolute, agoPhrase, count, numberText } from '../format';
 import { exactSession, isSessionKey, matchingSessionKeys, sessionNamed, sessionNames, type SessionNames } from '../codealongLinks';
 import { shortOf } from '../devices';
 import type { Placed } from '../lanes';
@@ -901,7 +901,7 @@ function PrCard({ card, prRef: ref, url, onBrowse, clickShows }: CardProps) {
             ) : (
               <span title={absolute(pr.updatedAt)}>updated {agoPhrase(pr.updatedAt, now)}</span>
             )}{' '}
-            · +{pr.additions.toLocaleString('en-US')} −{pr.deletions.toLocaleString('en-US')} in {count(pr.changedFiles, 'file')}
+            · +{numberText(pr.additions)} −{numberText(pr.deletions)} in {count(pr.changedFiles, 'file')}
           </p>
           {reviewers && <p className="ca-hovercard-meta ca-prhover-reviewers">{reviewers}</p>}
           {holding.length > 0 && (

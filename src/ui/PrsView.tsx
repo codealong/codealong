@@ -19,7 +19,7 @@
 // grouped among themselves.
 
 import { newestFirst } from '../days';
-import { absolute, ago, count } from '../format';
+import { absolute, ago, count, numberText } from '../format';
 import { ALL_ROWS, groupOptions, groupsOf, noneLabel, placeIn, type GroupBy, type Grouped, type ListGroup, type ListGroupBy, type Place, type PlaceBy } from '../groups';
 import { selectHow, type SelectHow } from '../picks';
 import { helpsAnAgent, listedStatus } from '../lanes';
@@ -339,7 +339,7 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
   const snooze = reviewSnoozed(pr) && <SnoozeChip until={pr.snoozedUntil} now={now} away={`out of ${snoozedFrom(pr)} and off the floating bar`} />;
   const diff = (
     <span className="ca-diff">
-      +{pr.additions.toLocaleString('en-US')} −{pr.deletions.toLocaleString('en-US')}
+      +{numberText(pr.additions)} −{numberText(pr.deletions)}
     </span>
   );
   return (

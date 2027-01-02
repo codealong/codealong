@@ -10,7 +10,7 @@ import { REUSE_WORDS } from '../reusable';
 import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { type CSSProperties, type ReactNode } from 'react';
-import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
+import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, numberText, untilShort } from '../format';
 import { branchLabel, foldWords, helperLine, isDone, listedStatus, madeQuiet, rowPrsOf, sideStatus, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed, helperAtWork } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
@@ -57,7 +57,7 @@ function Diff({ git: g }: { git: GitInfo | null }) {
   if (!g || ((g.added ?? 0) === 0 && (g.removed ?? 0) === 0 && g.dirty === 0)) return null;
   return (
     <span className="ca-diff" title={g.added != null ? `Lines added and removed against ${g.base ?? 'the default branch'}, uncommitted changes included` : undefined}>
-      {g.added != null && ((g.added ?? 0) > 0 || (g.removed ?? 0) > 0) ? `+${g.added.toLocaleString('en-US')} −${(g.removed ?? 0).toLocaleString('en-US')}` : ''}
+      {g.added != null && ((g.added ?? 0) > 0 || (g.removed ?? 0) > 0) ? `+${numberText(g.added)} −${numberText(g.removed ?? 0)}` : ''}
       {g.dirty > 0 ? <span title={`${g.dirty} uncommitted files`}> ●</span> : null}
     </span>
   );
