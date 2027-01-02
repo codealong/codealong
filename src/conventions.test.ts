@@ -1737,8 +1737,8 @@ describe('the engine', { timeout: 300_000 }, () => {
       'acp -> idle': 10,
       'acp -> origins': 1,
       'acp -> outbox': 5,
-      'acp -> reconnect': 26,
-      'acp -> send': 19,
+      'acp -> reconnect': 10,
+      'acp -> send': 17,
       'acp -> start': 4,
       'acp -> wakeask': 1,
     };

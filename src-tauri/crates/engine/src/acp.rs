@@ -2396,7 +2396,7 @@ done"#
         let mut s = Session { live: false, status: Status::Error, last_prompt_at: began + 500, turn_started_at: Some(began + 500), last_activity: paused_at, cut_off: Some(paused_at), ..crate::fixtures::session(&key) };
         overlay(&mut s, now - 200_000);
         assert_eq!((s.cut_off, s.status), (None, Status::Unread));
-        assert!(!crate::reconnect::cut_off_here(&s));
+        assert!(!codealong_core::board::cut_off_here(&s));
         let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/w", vec![s])], ..Default::default() };
         assert!(crate::reconnect::Continuer::default().due(&board, now, true).is_empty());
 
@@ -2405,14 +2405,14 @@ done"#
         let mut later = Session { live: false, status: Status::Error, last_prompt_at: paused_at + 60_000, turn_started_at: Some(paused_at + 60_000), last_activity: now - 1_000, cut_off: Some(now - 1_000), ..crate::fixtures::session(&key) };
         overlay(&mut later, now - 200_000);
         assert_eq!((later.cut_off, later.status), (Some(now - 1_000), Status::Error));
-        assert!(crate::reconnect::cut_off_here(&later));
+        assert!(codealong_core::board::cut_off_here(&later));
 
         // A Codex `task_started` after the pause that did not advance `last_prompt_at` also keeps
         // its genuine cut-off.
         let mut new_task = Session { live: false, status: Status::Error, last_prompt_at: began + 500, turn_started_at: Some(paused_at + 30_000), last_activity: now - 1_000, cut_off: Some(now - 1_000), ..crate::fixtures::session(&key) };
         overlay(&mut new_task, now - 200_000);
         assert_eq!((new_task.cut_off, new_task.status), (Some(now - 1_000), Status::Error));
-        assert!(crate::reconnect::cut_off_here(&new_task));
+        assert!(codealong_core::board::cut_off_here(&new_task));
 
         // A session whose previous turn ended cleanly (`not_cut_off: None`, e.g. Codex `steer`
         // `startedNewTurn`) keeps its cut-off.
@@ -2420,7 +2420,7 @@ done"#
         let mut steered = Session { live: false, status: Status::Error, last_prompt_at: began, turn_started_at: Some(began), last_activity: now - 1_000, cut_off: Some(now - 1_000), ..crate::fixtures::session(&key) };
         overlay(&mut steered, now - 200_000);
         assert_eq!((steered.cut_off, steered.status), (Some(now - 1_000), Status::Error));
-        assert!(crate::reconnect::cut_off_here(&steered));
+        assert!(codealong_core::board::cut_off_here(&steered));
         state().sessions.remove(&key);
     }
 
@@ -2460,13 +2460,13 @@ done"#
         assert!(s.cut_off.is_some());
         overlay(&mut s, boot1 - 120_000);
         assert_eq!(s.cut_off, None, "legacy paused rollout must not auto-carry-on after upgrade");
-        assert!(!crate::reconnect::cut_off_here(&s));
+        assert!(!codealong_core::board::cut_off_here(&s));
 
         // Conflicting old entry (`turn: 1000, paused_turn: 2000`) also suppresses carry-on.
         let mut sb = crate::codex::session::codex_session(&acct, &crate::codex::ThreadInfo { id: "both_paused".into(), ..open.clone() }, None, None, Some(false), false, boot1 - 120_000, boot1, None).unwrap();
         overlay(&mut sb, boot1 - 120_000);
         assert_eq!(sb.cut_off, None, "newer paused_turn must beat stale older turn on load");
-        assert!(!crate::reconnect::cut_off_here(&sb));
+        assert!(!codealong_core::board::cut_off_here(&sb));
 
         // A new terminal turn started after boot 1 (`boot1 + 10s`) gets cut off; even after a
         // SECOND server restart (`boot2 = boot1 + 60s`), the persisted migration boundary stays
@@ -2480,7 +2480,7 @@ done"#
         let mut s2 = crate::codex::session::codex_session(&acct, &newer, None, None, Some(false), false, boot1 - 120_000, boot2, None).unwrap();
         overlay(&mut s2, boot1 - 120_000);
         assert!(s2.cut_off.is_some(), "intervening terminal turn cut-off must survive a second restart");
-        assert!(crate::reconnect::cut_off_here(&s2));
+        assert!(codealong_core::board::cut_off_here(&s2));
 
         state().sessions.remove(&key);
         state().sessions.remove(&key_paused);
@@ -3290,7 +3290,7 @@ done"#;
         assert!(s.cut_off.is_some());
         overlay(&mut s, prior_end - 20_000);
         assert_eq!(s.cut_off, None, "cancelled steered turn must not auto-carry-on after adapter exit");
-        assert!(!crate::reconnect::cut_off_here(&s));
+        assert!(!codealong_core::board::cut_off_here(&s));
 
         // Simulate a server restart reloading from `hosted.json`.
         let reloaded = load_remembered_in(&hosted_path, paused_at + 2_000).into_iter().find(|r| r.id == "c-steer").unwrap().into_hosted(paused_at + 2_000);
@@ -3300,14 +3300,14 @@ done"#;
         let mut after_restart = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 2_000, None).unwrap();
         overlay(&mut after_restart, prior_end - 20_000);
         assert_eq!(after_restart.cut_off, None, "restart must keep suppressing the cancelled steered turn");
-        assert!(!crate::reconnect::cut_off_here(&after_restart));
+        assert!(!codealong_core::board::cut_off_here(&after_restart));
 
         // A later genuine turn started after the cancellation keeps its cut-off.
         let later_turn = crate::codex::ThreadInfo { turn_started_at: Some(paused_at + 10_000), last_prompt_at: Some(paused_at + 10_000), last_ts: paused_at + 15_000, ..open };
         let mut later = crate::codex::session::codex_session(&acct, &later_turn, None, None, Some(false), false, prior_end - 20_000, paused_at + 20_000, None).unwrap();
         overlay(&mut later, prior_end - 20_000);
         assert!(later.cut_off.is_some(), "a genuine later turn must preserve its cut-off");
-        assert!(crate::reconnect::cut_off_here(&later));
+        assert!(codealong_core::board::cut_off_here(&later));
 
         state().sessions.remove(&key);
         state().agents.remove(account);
@@ -3474,7 +3474,7 @@ done"#;
         assert!(s.cut_off.is_some());
         overlay(&mut s, 0);
         assert_eq!(s.cut_off, None, "steered turn cancelled while prior prompt finished must not Carry on");
-        assert!(!crate::reconnect::cut_off_here(&s));
+        assert!(!codealong_core::board::cut_off_here(&s));
 
         let reloaded = load_remembered_in(&hosted_path, paused_at + 2_000).into_iter().find(|r| r.id == "c-steer-prior").unwrap().into_hosted(paused_at + 2_000);
         assert_eq!((reloaded.cut_off, reloaded.not_cut_off), (None, Some(paused_at)));
@@ -6890,7 +6890,7 @@ done
         overlay(&mut s, 0);
         assert!(!s.live, "failed post-load carry_on must not mark the session live on the board");
         assert_eq!(s.cut_off, Some(5000), "overlaid board must expose s.last_activity as cut_off");
-        assert!(crate::reconnect::cut_off_here(&s), "reconnect must still see failed post-load pickup as cut_off_here");
+        assert!(codealong_core::board::cut_off_here(&s), "reconnect must still see failed post-load pickup as cut_off_here");
 
         // Repair `hosted.json` and retry through `send::carry_on_hosted` with the overlaid board
         // (`s.cut_off == Some(5000)` != `h.cut_off == Some(1000)`) on the SAME live adapter.
@@ -7403,7 +7403,7 @@ done
         s.last_activity = 5000;
         overlay(&mut s, 0);
         assert_eq!(s.cut_off, None);
-        assert!(!crate::reconnect::cut_off_here(&s), "cold reload after Stop must schedule no recovery");
+        assert!(!codealong_core::board::cut_off_here(&s), "cold reload after Stop must schedule no recovery");
 
         state().sessions.remove(&key);
         let _ = std::fs::remove_dir_all(&dir);
@@ -7846,7 +7846,7 @@ done
         assert!(!s_worker.live, "idle adapter-owned worker must not mask failed post-load cut");
         assert_eq!(s_worker.pid, None);
         assert_eq!(s_worker.cut_off, Some(5000));
-        assert!(crate::reconnect::cut_off_here(&s_worker));
+        assert!(codealong_core::board::cut_off_here(&s_worker));
 
         // Case 2: Independently running process (PID 1 is not a child of our adapter).
         let mut s_indep = crate::fixtures::session(&key);
@@ -7859,7 +7859,7 @@ done
         assert!(s_indep.live, "independent terminal session must remain live");
         assert_eq!(s_indep.pid, Some(1));
         assert_eq!(s_indep.cut_off, None);
-        assert!(!crate::reconnect::cut_off_here(&s_indep));
+        assert!(!codealong_core::board::cut_off_here(&s_indep));
 
         // Case 3: Independently live PID-less session (e.g. Antigravity app) must remain live.
         let mut s_pidless = crate::fixtures::session(&key);
@@ -7871,7 +7871,7 @@ done
         overlay(&mut s_pidless, 0);
         assert!(s_pidless.live, "independently live PID-less row must remain live");
         assert_eq!(s_pidless.cut_off, None);
-        assert!(!crate::reconnect::cut_off_here(&s_pidless));
+        assert!(!codealong_core::board::cut_off_here(&s_pidless));
 
         let _ = crate::os::procs::signal(child_pid, crate::os::procs::Signal::Terminate);
         drop(ag);
@@ -8655,7 +8655,7 @@ done"#,
         // Failing the exact-move check under the reply lock rejects with `SessionMoved` and leaves
         // `form-1` (`inst2`) open and unanswered.
         let moved_err = answer_saying_instance_checked(&key, "form-1", Some(inst2), "Pre-round-trip held msg", || {
-            Err(crate::send::SessionMoved {
+            Err(codealong_core::sent::SessionMoved {
                 from: key.clone(),
                 to: "codex:bypass:copy".into(),
                 message: "moved".into(),
@@ -8664,7 +8664,7 @@ done"#,
             .into())
         })
         .unwrap_err();
-        assert!(moved_err.is::<crate::send::SessionMoved>(), "exact-move check must reject under reply lock: {moved_err:#}");
+        assert!(moved_err.is::<codealong_core::sent::SessionMoved>(), "exact-move check must reject under reply lock: {moved_err:#}");
         assert_eq!(form_instance(&key, "form-1"), Some(inst2), "rejected move check must leave form-1 open");
         // Answering with the matching instance `inst2` succeeds.
         assert!(matches!(answer_saying_instance(&key, "form-1", Some(inst2), "Answer for Q2").unwrap(), SayingOutcome::Answered(_)));

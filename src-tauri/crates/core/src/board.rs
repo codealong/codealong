@@ -6,7 +6,7 @@
 //! the engine. And what the board and the harnesses' interface hand each other: how a session's ways
 //! to open are said (`Opens`), and what the board asks of a harness (`HarnessHooks`). With them, what
 //! the engine's features ask of one session or of the board alone: whether it's in a turn, waits at
-//! a prompt or says its work landed, and which worktree a folder is in.
+//! a prompt, was cut off partway or says its work landed, and which worktree a folder is in.
 
 use std::cmp::Reverse;
 use std::path::Path;
@@ -262,6 +262,15 @@ pub fn archived_bot_keeps(bots: &[Item], s: &Session) -> bool {
 /// takes one from Codealong too (asked 2026-10-18).
 pub fn waits_on_you(session: &Session) -> bool {
     session.waits_at_a_prompt()
+}
+
+/// A session Codealong runs itself whose turn was cut off partway by Codealong quitting or its
+/// agent's process ending (acp.rs `overlay`), which Codealong tells to carry on while `[sessions]
+/// continue_after_restart` is on: an automatic review by its round (autoreview.rs `Job::CarryOn`),
+/// any other by reconnect.rs (`owed`). One cut off in a terminal or another app is left for you:
+/// closing its terminal may have been you.
+pub fn cut_off_here(s: &Session) -> bool {
+    s.moved_to.is_none() && s.hosted && !s.live && s.cut_off.is_some()
 }
 
 /// How sure Jev has to be that a finished turn asks you something before it's Needs you. What keeps

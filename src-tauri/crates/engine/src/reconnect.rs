@@ -47,6 +47,7 @@ use std::time::Duration;
 use crate::automate::RetryBackoff;
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Session, Usage};
+pub use codealong_core::board::cut_off_here;
 
 /// A connection lost, or a limit lifted, longer ago than this is left as it is: you've seen it,
 /// or it ended a turn that no longer matters. A night with the lid closed is well inside it.
@@ -205,15 +206,6 @@ struct Run {
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message() || text == w.before()).map(Why::glance).or_else(|| [crate::start::GO_ON, crate::bots::switch::GO_ON_SIGNED_OUT].contains(&text).then_some("Carry on · moved account"))?;
     Some(crate::glance::line(crate::glance::About::CarryOn, line))
-}
-
-/// A session Codealong runs itself whose turn was cut off partway by Codealong quitting or its
-/// agent's process ending (acp.rs `overlay`), which Codealong tells to carry on while `[sessions]
-/// continue_after_restart` is on: an automatic review by its round (autoreview.rs `Job::CarryOn`),
-/// any other here (`owed`). One cut off in a terminal or another app is left for you: closing its
-/// terminal may have been you.
-pub fn cut_off_here(s: &Session) -> bool {
-    s.moved_to.is_none() && s.hosted && !s.live && s.cut_off.is_some()
 }
 
 /// Whether a session a usage limit stopped is still open where it stopped, so that Codealong tells
