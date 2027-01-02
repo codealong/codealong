@@ -1258,28 +1258,6 @@ fn yours_runs(key: &str, last_prompt_at: i64, now: i64) -> Vec<Run> {
 /// (`settle_shown`), or a run went to another session (`follow`), for the board to show it.
 static SETTLED: AtomicBool = AtomicBool::new(false);
 
-/// Where what a command you ran for the session `key` prints goes, by its key: that session, or
-/// the one that goes on in its place, as any message for it does. That's the copy it moved to, on
-/// the board or else archived since; and for a session its bot has gone on from
-/// (`bots::takes_instead_of`), the one the bot keeps now, or while it keeps none the bot itself
-/// (`bots::stand_in_key`), whose next session starts on it. None while a copy it moved to hasn't
-/// shown yet, which it waits for: one whose key is known, or one that names itself only once it
-/// has started (`origins::Store::moving_out`).
-pub(crate) fn goes_to(origins: &crate::origins::Store, board: &crate::model::Board, archived: &crate::archived::ArchivedIndex, key: &str, now: i64) -> Option<String> {
-    let there = |k: &str| board.session(k).is_some();
-    let mut at = origins.follow_move(key, there);
-    if !there(&at) {
-        at = origins.follow_move(&at, |k| archived.contains(k));
-    }
-    if origins.moving_out(&at, now).is_some() || crate::origins::pending_handover_head(origins, board, &at, now).is_some_and(|copy| !archived.contains(&copy)) {
-        return None;
-    }
-    Some(match crate::bots::takes_instead_of(board, archived, &at) {
-        Some(bot) => bot.session.clone().unwrap_or_else(|| codealong_model::bots::stand_in_key(&bot.bot.id)),
-        None => at,
-    })
-}
-
 /// Has each run its session hasn't been told of go where what's for that session goes now
 /// (`goes_to`, by the key of the one you ran it for), and show there while it can be told
 /// (`tellable`) rather than on the one gone on from. True when one goes elsewhere than it did.
@@ -1579,27 +1557,12 @@ pub fn report_ended(
 
 /// Marker written to `WAITS` when a run waits on its non-hosted session's open prompt rather than
 /// on a bot move (`bots/home.rs` reads any other `waited` value as a bot id).
-const WAITS_ON_PROMPT: &str = ":prompt";
+pub(crate) const WAITS_ON_PROMPT: &str = ":prompt";
 
 /// Whether a non-hosted session sits at a prompt (`send::waits_on_you`) where sending a run's
 /// output would fail with `WaitsOnItsUser` and lose the report once `REPORTED` is written.
 pub(crate) fn session_waits_on_prompt(board: &crate::model::Board, key: &str) -> bool {
     board.session(key).is_some_and(|(_, s)| !s.hosted && codealong_core::board::waits_on_you(s))
-}
-
-/// Whether what a command you ran printed goes to its session now (`report_ended`): waits while
-/// its bot moves and drops once that bot has moved away (`bots/home.rs`), and waits while a
-/// non-hosted session still sits at an open prompt (`session_waits_on_prompt`).
-pub(crate) fn report_hold_for(support_dir: &Path, kept_by: Option<String>, waits_prompt: bool, waited: Option<&str>) -> Hold {
-    let bot_waited = waited.filter(|w| *w != WAITS_ON_PROMPT);
-    match crate::bots::home::report_hold(support_dir, kept_by, bot_waited) {
-        Hold::Tell => {}
-        hold => return hold,
-    }
-    if waits_prompt {
-        return Hold::Wait(WAITS_ON_PROMPT.into());
-    }
-    Hold::Tell
 }
 
 /// Whether what a run printed goes to its session now (`report_ended`).
@@ -1821,6 +1784,7 @@ fn only_the_run(on_tty: &[u32], above: &[u32], under_the_wrapper: impl Fn(u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bots::runs::{goes_to, report_hold_for};
     use crate::model::Status;
 
     /// The wrapper's `script` taken out, the shell it would run run straight away (on Linux from
