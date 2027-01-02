@@ -250,6 +250,39 @@ function macosTests(job: string): string[] {
   return (ran.stdout as string).trim().split('\n').filter((line) => !line.includes('--no-run'));
 }
 
+// Linux's job runs acp's tests beside the rest, in two goes of cargo: between them they have to
+// run every test, and either failing has to fail the job, the one behind it too.
+test('Linux runs acp’s tests beside the others, and one that fails in either fails the job', () => {
+  const step = runOf(jobBlock(workflow('ci.yml'), 'linux')).replaceAll('/usr/bin/time', '/no/time');
+  const run = (failing: string, warm = '') => {
+    const ran = spawnSync(
+      'bash',
+      [
+        '--norc',
+        '-euc',
+        `${OWN_FOLDER}
+        mkdir bin temp && printf '#!/bin/sh\\ncase "$*" in *--no-run*) exit 0;; esac\\necho "cargo $*" >> "$ASKED"\\necho "said by: $*"\\n[ "$*" != "$FAILING" ]\\n' > bin/cargo && printf '#!/bin/sh\\n' > bin/node && chmod +x bin/*
+        export PATH="$PWD/bin:$PATH" ASKED="$PWD/asked" RUNNER_TEMP="$PWD/temp" CARGO_TARGET_DIR="$PWD/target" GITHUB_STEP_SUMMARY="$PWD/summary"
+        touch asked
+        said="$(bash --noprofile --norc -e -c "$0" 2>/dev/null)" && echo passed || echo failed
+        printf '%s\\n' "$said" | grep -c "said by:" || true
+        sort asked`,
+        step,
+      ],
+      { env: { PATH: '/usr/bin:/bin', FAILING: failing, ONLY_WARM: warm }, encoding: 'utf8' },
+    );
+    expect([ran.status, ran.stderr]).toEqual([0, '']);
+    return (ran.stdout as string).trim().split('\n');
+  };
+  const [rest, acp] = ['test --locked --lib -- --skip acp::', 'test --locked --lib -- acp::'];
+  const both = ['2', `cargo ${rest}`, `cargo ${acp}`];
+  expect(run('')).toEqual(['passed', ...both]);
+  expect(run(rest)).toEqual(['failed', ...both]);
+  expect(run(acp)).toEqual(['failed', ...both]);
+  // Only the cache is wanted: nothing's run.
+  expect(run('', '1')).toEqual(['passed', '0']);
+});
+
 // The queue's macOS job leaves out the engine crate's own tests, which main has after. Were that
 // ever counted as all of them, they'd run on macOS once a day and a release could go out without:
 // so the job's name says which it is, the step goes by that name, and scripts/macos-owed.sh asks

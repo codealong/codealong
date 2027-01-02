@@ -380,7 +380,17 @@ jobs:
           mv "$CARGO_TARGET_DIR/cargo-timings" "$RUNNER_TEMP/cargo-timings" || true
           node ../scripts/build-timings.mjs "$RUNNER_TEMP/cargo-timings/cargo-timing.html" --time "$RUNNER_TEMP/build-time" | tee -a "$GITHUB_STEP_SUMMARY" || true
           if [ -z "$ONLY_WARM" ]; then
-            cargo test --locked --lib
+            # acp's tests take turns at the one state they share, and come near first by name: they
+            # held every thread for 57 of the engine's 98 seconds while the rest waited
+            # (2027-01-01). So they run beside the rest, which skips them by the word that picks
+            # them, and what they said comes after it.
+            cargo test --locked --lib -- acp:: > "$RUNNER_TEMP/acp-tests" 2>&1 &
+            acp=$!
+            failed=0
+            cargo test --locked --lib -- --skip acp:: || failed=$?
+            wait "$acp" || failed=$?
+            cat "$RUNNER_TEMP/acp-tests"
+            exit "$failed"
           fi
       - name: Cargo's report of the build
         if: ${{ !cancelled() }}
