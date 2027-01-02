@@ -41,7 +41,7 @@ import { useSyncExternalStore } from 'react';
 import { archiveSession, asideSessions, botSettings, deliverToBot, emitAhead, labelSessions, loudSessions, markSeen, markUnread, mergePr, onAhead, perfMark, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, setSessionAcceptAll, snoozeReviews, snoozeSessions, urgentSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown, sendsAllHeld } from './harness';
-import { stuckMidTurn, waitsOnYou } from './lanes';
+import { onlyScheduleAsks, stuckMidTurn, waitsOnYou } from './lanes';
 import type { AnswerResult, Answers, Label, MergeOp, PrItem, Question, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
 import { recorded, settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
 
@@ -546,7 +546,8 @@ export function renameAhead(s: Pick<Session, 'key' | 'bot'>, name: string): Prom
 }
 
 /** Answers the call `id` a session waits on (`sessionAnswer`). An answer that lets it go on shows
- *  it working in every window at once; a plain deny waits for the board. What you said with it, the
+ *  it working in every window at once; a plain deny waits for the board, as does allowing a
+ *  schedule's commands, which starts no turn of it. What you said with it, the
  *  words of a No or your answers to its questions (`asked`, where its record keeps them), shows in
  *  its thread at once too, until its record has it. Resolves with what happened; rejects with why
  *  it didn't go, the session showing as it was. */
@@ -554,7 +555,7 @@ export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | '
   const words = message?.trim();
   const goesOn = answer !== 'deny' || !!words;
   const shown: Ahead[] = [];
-  if (goesOn && s.status === 'needs' && !s.asks) shown.push(made({ kind: 'answer', key: s.key, since: s.statusSince ?? null }));
+  if (goesOn && s.status === 'needs' && !s.asks && !onlyScheduleAsks(s)) shown.push(made({ kind: 'answer', key: s.key, since: s.statusSince ?? null }));
   const given = answers && asked?.length ? { answers, questions: asked } : words ? 'words' : null;
   if (given) shown.push(made({ kind: 'send', key: s.key, text: words ?? '', working: true, starts: false, given }));
   for (const a of shown) put(a, true);

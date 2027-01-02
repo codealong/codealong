@@ -82,6 +82,20 @@ describe('what else you say to a session', () => {
     expect(said(s.key, changes.current)).toEqual([]);
   });
 
+  it('doesn’t show it working for a schedule’s commands you allow, which start no turn of it', async () => {
+    engine.answer('session_answer', 'Allowed.');
+    const changes = mountHook(() => useAhead());
+    const answers = (key: string) => changes.current.filter((a) => a.change.kind === 'answer' && a.change.key === key);
+    const asks = (key: string, excerpt: string) => fx.session({ key, ...calls, need: 'approval', excerpt });
+    const call = asks('claude:claude:wren', 'Bash · `make`');
+    await act(async () => void (await answerAhead(call, 'c1', 'allow')));
+    expect(answers(call.key)).toHaveLength(1);
+    // Another of its schedules may wait too, as of the same moment.
+    const schedule = asks('claude:claude:finch', 'Run on a schedule · `./deploys` · Every 2 hours, in ~');
+    await act(async () => void (await answerAhead(schedule, 'schedule-ask-1', 'allow')));
+    expect(answers(schedule.key)).toEqual([]);
+  });
+
   it('shows your answers to its questions where its record keeps them', async () => {
     const s = fx.session({ key: 'claude:claude:heron', ...calls });
     engine.answer('session_answer', 'Answered.');

@@ -1,9 +1,9 @@
 // Puts schedules on the board whose shell commands wait for you to allow them, or that you didn't
 // allow (the engine's schedules/asks.rs): one that runs a command, one with a watch and a check,
 // and two of the bot Security obligations', each ask on its session's card. `window.__ASK__`, set
-// by a line before this file, picks what shows: `one` (the default), `two` or `bot`, the card of
-// the session that asked; `waits`, `denied` or `bot-waits`, a schedule's row and panel; or
-// `bot-wakes`, the bot's settings with what wakes it.
+// by a line before this file, picks what shows: `one` (the default), `two`, `bot` or `shared` (the
+// first, run on each of your machines), the card of the session that asked; `waits`, `denied` or
+// `bot-waits`, a schedule's row and panel; or `bot-wakes`, the bot's settings with what wakes it.
 //   printf "window.__ASK__='two';\n" | cat - scripts/preview/schedules-ask-init.js > /tmp/init.js
 //   PREVIEW_FIXTURE=1 PREVIEW_INIT=/tmp/init.js PREVIEW_NAME=schedule-ask-two scripts/preview.sh sessions
 //   PREVIEW_FIXTURE=1 PREVIEW_INIT=/tmp/init.js PREVIEW_NAME=schedule-ask-waits scripts/preview.sh schedules
@@ -31,6 +31,7 @@
       asks: { when: 'Every 5 minutes, until its first run', does: wakes, cwd: '', commands: [{ says: 'Check before each run', command: "gh api repos/northwind/api/actions/secrets --jq '.secrets[] | select(.updated_at > \"2027-01-01\") | .name'" }] },
     },
   };
+  if (shows === 'shared') made['s-ask-one'].asks.machines = 'on each of your machines';
   var pendingOf = function (id) {
     var s = made[id];
     var asks = Object.assign({ id: id, name: s.name }, s.asks);
@@ -74,7 +75,7 @@
   });
   window.__ASKS__ = { on: on, pendingOf: pendingOf, answer: function (id, allow) { answered[id] = allow; } };
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
-  var of = { one: 's-ask-one', two: 's-ask-two', bot: 's-ask-bot', waits: 's-ask-two', denied: 's-ask-one', 'bot-waits': 's-ask-bot', 'bot-wakes': 's-ask-bot' }[shows];
+  var of = { one: 's-ask-one', shared: 's-ask-one', two: 's-ask-two', bot: 's-ask-bot', waits: 's-ask-two', denied: 's-ask-one', 'bot-waits': 's-ask-bot', 'bot-wakes': 's-ask-bot' }[shows];
   if (!of) return;
   var steps = 0;
   var tick = setInterval(function () {

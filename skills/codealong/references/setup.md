@@ -116,7 +116,7 @@ codealong schedule add "Tidy scratch" --at "daily 7:00" --command "sh ~/bin/tidy
   command whose whole output is one value.
 - One with a shell command (`--command`, `--watch`, `--only-if`) runs nothing until your user allows
   the command, once: Codealong asks them on your session as your turn ends, and again only if you
-  change the command or its folder. Say so as you finish, and try it after that.
+  change the command or where it runs. Say so as you finish, and try it after that.
 - Unless they said to wait or its run would reach other people, try it with `codealong schedule run
   "<name>"`, and look at the run in `schedule show`, with its `outcome` and why (`said`) if it didn't
   go. A trial doesn't use up `--once`: it runs again at its time, so don't try one whose job is to be

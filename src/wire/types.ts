@@ -5626,6 +5626,11 @@ does?: string | null,
  */
 cwd: string, 
 /**
+ * Which machines run them, where that's not only the one it was made on: "on each of your
+ * machines".
+ */
+machines?: string | null, 
+/**
  * Each command, in the order they run.
  */
 commands: Array<PendingScheduleCommand>, };
@@ -7135,7 +7140,7 @@ finishedAt?: number | null,
  */
 orchestrates?: Orchestrates | null, 
 /**
- * An agent's session added a shell command of its, changed one, or moved them to another folder,
+ * An agent's session added a shell command of its, changed one, or has them run somewhere else,
  * and you haven't allowed it: nothing runs it meanwhile, its looks and Run now among it, on any
  * of your machines. None for one you allowed or made yourself, and for one from before
  * schedules asked. Worked out as it's saved, by who saves it, never taken from what's sent
@@ -7355,7 +7360,7 @@ finishedAt?: number | null,
  */
 orchestrates?: Orchestrates | null, 
 /**
- * An agent's session added a shell command of its, changed one, or moved them to another folder,
+ * An agent's session added a shell command of its, changed one, or has them run somewhere else,
  * and you haven't allowed it: nothing runs it meanwhile, its looks and Run now among it, on any
  * of your machines. None for one you allowed or made yourself, and for one from before
  * schedules asked. Worked out as it's saved, by who saves it, never taken from what's sent
