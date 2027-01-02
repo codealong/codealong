@@ -1617,7 +1617,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     expect(drift(namesAbove((m) => floor.has(m), (m) => floor.has(m)), allowed, 'A module of the engine’s floor names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down to where its kind is, or hand in what it has to call, rather than naming an engine module above.')).toEqual([]);
     // Nor round among themselves: one that the interface named, and that asks it for a harness, as
     // most here do, would be a loop again with nothing above it named. These few are left.
-    const loops = ['began stance turns', 'decisions ledger', 'incognito origins', 'runcode terminal'];
+    const loops = ['decisions ledger', 'incognito origins', 'runcode terminal'];
     expect(loopsAmong(floor, engineNames()), 'Modules of the floor that name each other round: take what one wants of the other down to where its kind is. A loop that’s gone comes out of the list.').toEqual(loops);
   });
 

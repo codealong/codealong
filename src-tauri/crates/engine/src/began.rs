@@ -15,7 +15,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 
 use crate::model::{Board, OriginHow, Session};
-use crate::turns::Source;
+use crate::harness::search::Source;
 
 /// How a session began.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

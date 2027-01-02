@@ -10,13 +10,14 @@
 //! its `Err` as the words the window shows. `calls!` makes the table from the functions.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 pub use crate::actions::Pulled;
 use crate::sharing::network::files as shared_files;
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
 mod archive_checks;
 use archive_checks::check_archive_add_folder;
@@ -27,9 +28,26 @@ mod retention;
 use retention::check_settings_change;
 mod terminal;
 mod who;
-pub use crate::actions::{Caller, Ctx};
+pub use crate::actions::Caller;
 pub use crate::agentmove::MovedAnswer;
 use who::{app_only, app_only_asked, by_app, caller_session, team_caller, theirs, user_only, yours_to_call};
+
+/// What a call runs with: the server's engine, your other devices, the automatic reviewer, and
+/// who invoked the call.
+#[derive(Clone)]
+pub struct Ctx {
+    pub engine: engine::Handle,
+    pub peers: peers::Peers,
+    pub reviews: Arc<Mutex<autoreview::Reviewer>>,
+    pub caller: Caller,
+}
+
+impl Ctx {
+    /// The same for a request of another device, which needs no reviewer.
+    fn asker(&self) -> actions::Asker<'_> {
+        actions::Asker { engine: &self.engine, peers: &self.peers, caller: &self.caller }
+    }
+}
 
 /// The newest page of a conversation on the device `short`, as that device answered a window:
 /// kept here once it's shown, and while the device can't be asked, the one kept before
@@ -683,7 +701,7 @@ calls! {
     /// this, so what it sends is what you typed.
     fn send_to_session(c, key: String, text: String, now: Option<bool>, done_after: Option<bool>) -> Result<api::Sent, String> {
         if let Some(id) = c.peers.bot_for_session(&key) {
-            return actions::linked::remote_send(c, id, text, now.unwrap_or(false));
+            return actions::linked::remote_send(&c.asker(), id, text, now.unwrap_or(false));
         }
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), done_after: done_after.unwrap_or(false), ..Default::default() })?)
     }
@@ -1934,7 +1952,6 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine;
 
     fn ctx() -> (Ctx, crate::fixtures::Scratch) {
         let dir = crate::fixtures::scratch("calls");
