@@ -85,7 +85,10 @@ function jobBlock(text: string, id: string): string {
 // itself: in release.yml, the job that makes the draft and the one that adds the installers to it.
 test('every workflow’s token may only read, but for the jobs that say otherwise', () => {
   const writes: Record<string, string[]> = {};
-  for (const { name, text } of workflows) {
+  for (const { name, text: written } of workflows) {
+    const text = written.replace(/\s+#.*$/gm, '');
+    // A scope to a line, which is what's read below: not `write-all`, nor a map on the one line.
+    expect(text, name).not.toMatch(/^\s*permissions:[ \t]*\S/m);
     const lines = text.split('\n');
     const own = lines.slice(lines.indexOf('permissions:') + 1);
     const said = own.slice(0, own.findIndex((line) => !line.startsWith('  ')));
