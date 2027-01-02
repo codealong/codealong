@@ -594,7 +594,19 @@ fn on_day(rule: &Rule, days: i64, zone: &dyn Zone) -> Vec<i64> {
         return Vec::new();
     }
     let (year, month, day) = civil_from_days(days);
-    let mut out: Vec<i64> = day_slots(rule).into_iter().filter_map(|m| zone.at(year, month, day, m / 60, m % 60)).collect();
+    let slots = day_slots(rule);
+    // Each time asked of the clock is a `mktime`, and `every 5m` names 288 a day, asked of every
+    // schedule on every board. A day the clocks don't change on is 24 hours from its midnight to
+    // the next, and each of its times is as many minutes on from the first.
+    if slots.len() > 2 {
+        let (y, m, d) = civil_from_days(days + 1);
+        if let (Some(from), Some(to)) = (zone.at(year, month, day, 0, 0), zone.at(y, m, d, 0, 0)) {
+            if to - from == DAY_MINUTES * MINUTE_MS {
+                return slots.into_iter().map(|m| from + m * MINUTE_MS).collect();
+            }
+        }
+    }
+    let mut out: Vec<i64> = slots.into_iter().filter_map(|m| zone.at(year, month, day, m / 60, m % 60)).collect();
     // Two times can land on one instant where summer time skips an hour.
     out.sort_unstable();
     out.dedup();
@@ -715,6 +727,36 @@ pub mod tests {
         // Cron's lists, with commas.
         assert_eq!(next("cron 0,30 9 * * *", &z, ms(&z, 2026, 10, 21, 9, 0)), Some((2026, 10, 21, 9, 30)));
         assert_eq!(next("cron 0 9 * * mon,fri", &z, at), Some((2026, 10, 23, 9, 0)));
+    }
+
+    /// A rule's times on a day are what the clock says of each, on the days the clocks change too,
+    /// and a day they don't change on asks it for its two midnights, not for every time.
+    #[test]
+    fn a_days_times_are_the_clocks_without_asking_it_for_each() {
+        struct Counted(Fake, std::cell::Cell<usize>);
+        impl Zone for Counted {
+            fn civil(&self, ms: i64) -> Civil {
+                self.0.civil(ms)
+            }
+            fn at(&self, year: i64, month: i64, day: i64, hour: i64, minute: i64) -> Option<i64> {
+                self.1.set(self.1.get() + 1);
+                self.0.at(year, month, day, hour, minute)
+            }
+        }
+        let (spring, fall) = (days_from_civil(2026, 3, 8), days_from_civil(2026, 11, 1));
+        let z = Counted(Fake { offset_hours: -8, summer: Some((spring, fall)) }, Default::default());
+        for text in ["every 5m", "every 30m 01:00-04:00", "daily 1:30 2:30 3:30 3:45", "cron 0,30 * * * *", "daily 2:30", "every 2h weekdays"] {
+            let rule = parse(text).unwrap();
+            for days in [spring - 1, spring, spring + 1, fall - 1, fall, fall + 1] {
+                let (y, m, d) = civil_from_days(days);
+                let mut each: Vec<i64> = if runs_on(&rule, days) { day_slots(&rule).into_iter().filter_map(|t| z.0.at(y, m, d, t / 60, t % 60)).collect() } else { Vec::new() };
+                each.sort_unstable();
+                each.dedup();
+                z.1.set(0);
+                assert_eq!(on_day(&rule, days, &z), each, "{text} on {y}-{m}-{d}");
+                assert!(days == spring || days == fall || z.1.get() <= 2, "{text} asked the clock {} times", z.1.get());
+            }
+        }
     }
 
     #[test]
