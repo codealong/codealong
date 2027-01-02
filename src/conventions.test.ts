@@ -375,6 +375,20 @@ const engine = Object.fromEntries(Object.entries(rust).filter(([path]) => !tests
  *  quotes hold blanked, and each run of space one space, so how it's laid out changes nothing. */
 const code = (text: string) => rustRead(untested(text), false).replace(/\s+/g, ' ');
 
+/** What's between the braces of the item `named` finds in a Rust file's code. */
+function bodyOf(rustFile: string, item: RegExp): string {
+  const text = code(rustFile);
+  const at = text.search(item);
+  const open = at < 0 ? -1 : text.indexOf('{', at);
+  if (open < 0) return '';
+  let [depth, end] = [1, open + 1];
+  for (; end < text.length && depth; end++) depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0;
+  return text.slice(open + 1, end - 1);
+}
+
+/** How many fields a struct has: each name before a `:` that isn't a path's `::`. */
+const fieldsOf = (rustFile: string, struct: string) => bodyOf(rustFile, new RegExp(`\\bstruct ${struct}\\b`)).match(/\b[a-z_]\w* ?:(?!:)/g)?.length ?? 0;
+
 /** The engine's module a file is part of: `src-tauri/crates/engine/src/board` for board.rs and board/prs.rs. */
 const moduleOf = (file: string) => file.replace(/^(src-tauri\/(?:peer\/(?:types\/)?|crates\/[^/]+\/)?src\/[^/]+?)(?:\.rs|\/.*)$/, '$1');
 
@@ -1159,6 +1173,12 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(code(arms.join('\n    // An arm.\n    '))).toBe(code(arms.join(' ')));
   });
 
+  it('is how many fields a struct has, whatever their types and comments say', () => {
+    const file = 'struct Other { a: u8 }\nstruct EngineRoom { x: u8 }\npub struct Engine {\n    /// Not one: a comment.\n    emit: Box<dyn Fn(&Arc<Board>) -> bool + Send>,\n    pub(super) git: HashMap<PathBuf, crate::model::GitInfo>,\n    #[cfg(unix)]\n    last: Option<(Instant, std::io::Result<[u8; 4]>)>,\n}\nimpl Engine { fn new() -> Engine { Engine { emit: e, git: g, last: None } } }\n';
+    expect(fieldsOf(file, 'Engine')).toBe(3);
+    expect(fieldsOf(file, 'Missing')).toBe(0);
+  });
+
   it('is the first argument curl is run with, where it’s run', () => {
     expect(curlFirst('fn a() { run(crate::http::curl(), &["-q", "-H", "Accept: a; b"], &config); }')).toEqual(['-q']);
     expect(curlFirst('fn a() {\n    run(\n        crate::http::curl(),\n        &[r"-q", "-sS"],\n    );\n}')).toEqual(['-q']);
@@ -1451,13 +1471,18 @@ describe('the engine', { timeout: 300_000 }, () => {
     // Adapter extends a trait a capability (harness/<capability>.rs), each named for what asks for
     // it. Its own methods are the ones every caller needs of any harness, and the ones that
     // haven't moved into their capability yet, so their number only goes down.
-    const text = code(engineFiles['src-tauri/crates/engine/src/harness.rs'] ?? '');
-    const open = text.indexOf('{', text.search(/\bpub trait Adapter\b/));
-    let [depth, end] = [1, open + 1];
-    for (; end < text.length && depth; end++) depth += text[end] === '{' ? 1 : text[end] === '}' ? -1 : 0;
-    const found = { 'src-tauri/crates/engine/src/harness.rs': [...text.slice(open, end).matchAll(/\bfn \w+/g)].length };
+    const found = { 'src-tauri/crates/engine/src/harness.rs': [...bodyOf(engineFiles['src-tauri/crates/engine/src/harness.rs'] ?? '', /\bpub trait Adapter\b/).matchAll(/\bfn \w+/g)].length };
     const allowed = { 'src-tauri/crates/engine/src/harness.rs': 20 };
     expect(drift(found, allowed, "Adapter's own methods are what every caller needs of any harness: a new method goes in the capability it's for (harness/<capability>.rs; .claude/rules/adding-a-harness.md says which), or, for one that file lists as not a trait yet, on Adapter beside its others with this number raised.")).toEqual([]);
+  });
+
+  it('keeps a subsystem’s state in a struct of its own, not in more fields on Engine', () => {
+    // One struct held everything the engine's thread knows, and each subsystem added its own few:
+    // the fields say nothing of which belong together, and any method can write any of them.
+    const file = 'src-tauri/crates/engine/src/engine.rs';
+    const found = { [file]: fieldsOf(engineFiles[file] ?? '', 'Engine') };
+    const allowed = { [file]: 121 };
+    expect(drift(found, allowed, "Engine's fields only go down: what a subsystem keeps is a struct of its own in a module of its own, with on_* methods the engine calls, as GhPoll (ghpoll.rs) is, and one field here. What goes with a subsystem that has its struct goes in that.")).toEqual([]);
   });
 
   it('sets a session’s status in board’s rules', () => {
