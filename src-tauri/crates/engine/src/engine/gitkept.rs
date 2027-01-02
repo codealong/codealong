@@ -77,13 +77,13 @@ impl Engine {
     }
 
     fn base_oid_for(&self, path: &Path) -> Option<String> {
-        self.lane_checkout.get(path).and_then(|root| self.checkout_refs.base_oid(root)).map(String::from)
+        self.git.lane_checkout.get(path).and_then(|root| self.git.checkout_refs.base_oid(root)).map(String::from)
     }
 
     /// Git in every worktree as the server starts, but for the idle ones the server before this
     /// one left word of.
     pub(super) fn queue_git_at_launch(&mut self) {
-        let mut kept = self.git_kept.read();
+        let mut kept = self.git.kept.read();
         let idle = if kept.is_empty() { HashSet::new() } else { self.idle_worktrees() };
         let (now, at) = (now_ms(), Instant::now());
         let places: HashMap<PathBuf, (Option<String>, Option<String>)> = self.seeds.iter().map(|s| (s.path.clone(), (s.head.clone(), s.branch.clone()))).collect();
@@ -98,10 +98,10 @@ impl Engine {
             });
             match known {
                 Some(k) => {
-                    self.drops.known_good(path.clone(), Duration::from_millis((now - k.at) as u64), at);
+                    self.git.drops.known_good(path.clone(), Duration::from_millis((now - k.at) as u64), at);
                     git::take_back(&path, k.memo);
-                    self.git.insert(path, k.info);
-                    self.dirty_git = true;
+                    self.git.info.insert(path, k.info);
+                    self.git.dirty = true;
                     taken += 1;
                 }
                 None => {
@@ -118,27 +118,27 @@ impl Engine {
     /// Writes down what git said of the idle worktrees, when it's due and says something new, or
     /// has gone long enough unwritten. Off the engine's thread: a disk can stall.
     pub(super) fn keep_git(&mut self) {
-        let Some(file) = self.git_kept.file.clone() else { return };
+        let Some(file) = self.git.kept.file.clone() else { return };
         let (now, at) = (Instant::now(), now_ms());
-        if self.git_kept.looked.is_some_and(|t| now.saturating_duration_since(t) < LOOK_EVERY) {
+        if self.git.kept.looked.is_some_and(|t| now.saturating_duration_since(t) < LOOK_EVERY) {
             return;
         }
-        self.git_kept.looked = Some(now);
+        self.git.kept.looked = Some(now);
         let idle = self.idle_worktrees();
         let fresh: File = idle
             .into_iter()
-            .filter(|p| !self.git_queue.is_running(p))
+            .filter(|p| !self.git.queue.is_running(p))
             .filter_map(|p| {
-                let (info, memo) = (self.git.get(&p)?.clone(), git::memo_of(&p)?);
-                let good = self.drops.doubted_since(&p).map_or(at, |since| at - now.saturating_duration_since(since).as_millis() as i64);
+                let (info, memo) = (self.git.info.get(&p)?.clone(), git::memo_of(&p)?);
+                let good = self.git.drops.doubted_since(&p).map_or(at, |since| at - now.saturating_duration_since(since).as_millis() as i64);
                 let base_oid = self.base_oid_for(&p);
                 Some((p, Kept { at: good, info, memo, base_oid }))
             })
             .collect();
-        if self.git_kept.written.as_ref().is_some_and(|(t, old)| now.saturating_duration_since(*t) < WRITE_EVERY && same(&fresh, old)) {
+        if self.git.kept.written.as_ref().is_some_and(|(t, old)| now.saturating_duration_since(*t) < WRITE_EVERY && same(&fresh, old)) {
             return;
         }
-        self.git_kept.written = Some((now, fresh.clone()));
+        self.git.kept.written = Some((now, fresh.clone()));
         // Readable only by you: it names branches and commits. One that fails is a launch that runs
         // git everywhere, as before there was a file.
         throttle::background("codealong-git-kept", move || crate::store::write_private(&file, serde_json::to_vec(&fresh)?), |_| {});
@@ -155,21 +155,21 @@ mod tests {
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let (jobs, held) = channel();
-        e.git_jobs = jobs;
-        e.git_kept.file = Some(file.to_path_buf());
+        e.git.jobs = jobs;
+        e.git.kept.file = Some(file.to_path_buf());
         e.seeds = paths.iter().map(|p| LaneSeed { origin: Origin::Main, head: Some("c1".into()), branch: Some("fix".into()), ..folder_seed(p.clone(), "P", "app", false) }).collect();
         let lanes = paths.iter().map(|p| crate::fixtures::lane(&p.to_string_lossy(), sessions(p))).collect();
         e.published.write().unwrap().board = Arc::new(Board { lanes, ..Board::default() });
         for p in paths {
-            e.lane_checkout.insert(p.clone(), file.to_path_buf());
-            e.lane_base.insert(p.clone(), Some("origin/main".into()));
+            e.git.lane_checkout.insert(p.clone(), file.to_path_buf());
+            e.git.lane_base.insert(p.clone(), Some("origin/main".into()));
         }
-        e.checkout_refs.set_base_oid(file, "origin/main", "m1".into());
+        e.git.checkout_refs.set_base_oid(file, "origin/main", "m1".into());
         (e, held)
     }
 
     fn running(e: &Engine, paths: &[PathBuf]) -> Vec<bool> {
-        paths.iter().map(|p| e.git_queue.is_running(p)).collect()
+        paths.iter().map(|p| e.git.queue.is_running(p)).collect()
     }
 
     #[test]
@@ -198,13 +198,13 @@ mod tests {
         next.seeds[1].head = Some("c2".into());
         next.queue_git_at_launch();
         assert_eq!(running(&next, &paths), [false, true, true], "only the idle one that's where it was waits");
-        assert_eq!(next.git.get(&paths[0]).map(|g| g.dirty), Some(3), "and shows what was known of it");
-        let due = next.drops.next_due().expect("git runs there in its turn").saturating_duration_since(Instant::now());
+        assert_eq!(next.git.info.get(&paths[0]).map(|g| g.dirty), Some(3), "and shows what was known of it");
+        let due = next.git.drops.next_due().expect("git runs there in its turn").saturating_duration_since(Instant::now());
         assert!(due <= Duration::from_secs(40 * 60), "an hour after it was known good, {due:?} from now");
 
         // The default branch has moved since: how far each is from it is another answer.
         let (mut moved, _jobs) = engine(&file, &paths, live);
-        moved.checkout_refs.set_base_oid(&file, "origin/main", "m2".into());
+        moved.git.checkout_refs.set_base_oid(&file, "origin/main", "m2".into());
         moved.queue_git_at_launch();
         assert_eq!(running(&moved, &paths), [true, true, true]);
 
@@ -212,7 +212,7 @@ mod tests {
         let unknown: File = kept(now_ms()).into_iter().map(|(p, k)| (p, Kept { base_oid: None, ..k })).collect();
         crate::store::save(&file, &unknown).unwrap();
         let (mut blind, _jobs) = engine(&file, &paths, live);
-        blind.checkout_refs.clear_base(&file);
+        blind.git.checkout_refs.clear_base(&file);
         blind.queue_git_at_launch();
         assert_eq!(running(&blind, &paths), [true, true, true]);
 
@@ -238,23 +238,23 @@ mod tests {
         let live = |p: &Path| if p.ends_with("busy") { vec![Session { last_activity: now_ms(), ..crate::fixtures::session("claude:claude:a") }] } else { Vec::new() };
         let (mut e, _jobs) = engine(&file, &paths, live);
         for p in &paths {
-            e.lane_base.insert(p.clone(), None);
+            e.git.lane_base.insert(p.clone(), None);
             let info = git::status(p, None);
-            e.git.insert(p.clone(), info);
+            e.git.info.insert(p.clone(), info);
         }
         e.keep_git();
         let start = Instant::now();
-        while e.git_kept.read().is_empty() && start.elapsed() < Duration::from_secs(60) {
+        while e.git.kept.read().is_empty() && start.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let kept = e.git_kept.read();
+        let kept = e.git.kept.read();
         assert_eq!(kept.keys().collect::<Vec<_>>(), [&paths[0]]);
         // It names branches and commits: yours alone to read.
         if !crate::os::is_windows() {
             assert_eq!(crate::os::files::mode_of(&std::fs::metadata(&file).unwrap()) & 0o777, 0o600);
         }
         let k = &kept[&paths[0]];
-        assert_eq!(k.info, e.git[&paths[0]]);
+        assert_eq!(k.info, e.git.info[&paths[0]]);
         assert!(k.memo.is_of(&git::last_head(&paths[0]).unwrap(), Some("fix"), None));
         assert!(!k.memo.is_of("another", Some("fix"), None) && !k.memo.is_of(&git::last_head(&paths[0]).unwrap(), None, None));
     }

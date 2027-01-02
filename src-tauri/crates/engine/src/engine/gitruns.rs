@@ -8,6 +8,55 @@ use super::*;
 
 const GIT_WORKERS: usize = 4;
 
+/// Git as the engine has it: what it said of each worktree, which runs are out and which wait, and
+/// the checkouts they're of, as the last repo scan (`engine/reposcan.rs`) found them.
+pub(super) struct GitRuns {
+    /// What git last said of each worktree.
+    pub(super) info: HashMap<PathBuf, GitInfo>,
+    pub(super) jobs: Sender<GitJob>,
+    /// Which worktrees git runs in, and which wait their turn (see throttle.rs).
+    pub(super) queue: GitQueue<PathBuf>,
+    /// Per-checkout ref state and checkout-level git job coordination.
+    pub(super) checkout_refs: CheckoutRefs,
+    /// What events the watcher dropped call for (throttle.rs `Drops`).
+    pub(super) drops: Drops<PathBuf>,
+    /// What git said of the idle worktrees, for the next server (engine/gitkept.rs).
+    pub(super) kept: gitkept::GitKept,
+    /// Only git results changed since the last publish; they go out in batches.
+    pub(super) dirty: bool,
+    pub(super) checkouts: Vec<(String, Checkout)>,
+    /// `<main>/.git/worktrees/<name>` → the linked worktree's path.
+    pub(super) gitdir_to_lane: HashMap<PathBuf, PathBuf>,
+    /// Checkout root → default branch ref (`origin/main`).
+    pub(super) default_branch: HashMap<PathBuf, Option<String>>,
+    pub(super) lane_base: HashMap<PathBuf, Option<String>>,
+    /// Lane path → the main checkout it belongs to.
+    pub(super) lane_checkout: HashMap<PathBuf, PathBuf>,
+    /// Worktrees whose files the last scan couldn't read. Git would wait on them too, so it
+    /// runs there once a scan has read them.
+    pub(super) held_worktrees: HashSet<PathBuf>,
+}
+
+impl GitRuns {
+    pub(super) fn new(back: Sender<Msg>) -> GitRuns {
+        GitRuns {
+            info: HashMap::new(),
+            jobs: spawn_git_workers(back),
+            queue: GitQueue::default(),
+            checkout_refs: CheckoutRefs::default(),
+            drops: Drops::default(),
+            kept: gitkept::GitKept::default(),
+            dirty: false,
+            checkouts: Vec::new(),
+            gitdir_to_lane: HashMap::new(),
+            default_branch: HashMap::new(),
+            lane_base: HashMap::new(),
+            lane_checkout: HashMap::new(),
+            held_worktrees: HashSet::new(),
+        }
+    }
+}
+
 /// What branch a worktree currently has checked out, kept fresh from `LaneSeed`, `HEAD` watcher
 /// events (`repos::read_head_branch`), and `git::status` (`git::last_branch`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,21 +333,21 @@ impl Engine {
     /// Asks for git in a worktree. Runs at once when it's been quiet, otherwise once the
     /// current run ends or the spacing allows, whichever is later.
     pub(super) fn queue_git(&mut self, path: PathBuf) {
-        if self.held_worktrees.contains(&path) {
+        if self.git.held_worktrees.contains(&path) {
             return;
         }
-        if let Verdict::Run = self.git_queue.request(path.clone(), Instant::now()) {
+        if let Verdict::Run = self.git.queue.request(path.clone(), Instant::now()) {
             self.send_git(path);
         }
     }
 
     pub(super) fn send_git(&mut self, path: PathBuf) {
-        self.drops.on_run(&path);
+        self.git.drops.on_run(&path);
         let base = self.base_for(&path);
         // With no worker left to take it, nothing is running there.
-        if let Err(unsent) = self.git_jobs.send(GitJob::Lane(path, base)) {
+        if let Err(unsent) = self.git.jobs.send(GitJob::Lane(path, base)) {
             if let GitJob::Lane(path, _) = unsent.0 {
-                self.git_queue.done(&path, Instant::now());
+                self.git.queue.done(&path, Instant::now());
             }
         }
     }
@@ -347,15 +396,15 @@ impl Engine {
         // it as it was changes nothing to publish: most runs, after a fetch or a build.
         if let Some(info) = info.filter(|_| self.seeds.iter().any(|s| s.path == path)) {
             if let Some(branch) = git::last_branch(&path) {
-                self.checkout_refs.set_branch(&path, branch);
+                self.git.checkout_refs.set_branch(&path, branch);
             }
-            if self.git.get(&path) != Some(&info) {
-                self.git.insert(path.clone(), info);
-                self.dirty_git = true;
+            if self.git.info.get(&path) != Some(&info) {
+                self.git.info.insert(path.clone(), info);
+                self.git.dirty = true;
                 self.asked(|| "git".into());
             }
         }
-        if self.git_queue.done(&path, Instant::now()) {
+        if self.git.queue.done(&path, Instant::now()) {
             self.queue_git(path);
         }
     }
@@ -364,7 +413,7 @@ impl Engine {
     pub(super) fn checkout_worktrees(&self, root: &Path) -> Vec<PathBuf> {
         self.seeds
             .iter()
-            .filter(|s| self.lane_checkout.get(&s.path).map(PathBuf::as_path) == Some(root) && !self.held_worktrees.contains(&s.path))
+            .filter(|s| self.git.lane_checkout.get(&s.path).map(PathBuf::as_path) == Some(root) && !self.git.held_worktrees.contains(&s.path))
             .map(|s| s.path.clone())
             .collect()
     }
@@ -379,7 +428,7 @@ impl Engine {
         let mut out: Vec<String> = self
             .checkout_worktrees(root)
             .into_iter()
-            .filter_map(|wt| match self.checkout_refs.branch_of(&wt) {
+            .filter_map(|wt| match self.git.checkout_refs.branch_of(&wt) {
                 BranchState::Named(b) => Some(b.clone()),
                 _ => None,
             })
@@ -394,7 +443,7 @@ impl Engine {
         let remotes = self.checkout_remotes(root);
         let mut out = self.checkout_named_branches(root);
         for wt in self.checkout_worktrees(root) {
-            if let Some(u) = self.git.get(&wt).and_then(|g| g.upstream.as_deref()) {
+            if let Some(u) = self.git.info.get(&wt).and_then(|g| g.upstream.as_deref()) {
                 if !is_remote_ref(u, &remotes) {
                     out.push(u.to_string());
                 }
@@ -406,25 +455,25 @@ impl Engine {
     }
 
     fn checkout_git_dir(&self, root: &Path) -> Option<PathBuf> {
-        self.checkouts.iter().find(|(_, c)| c.root == root).map(|(_, c)| c.git_dir.clone())
+        self.git.checkouts.iter().find(|(_, c)| c.root == root).map(|(_, c)| c.git_dir.clone())
     }
 
     fn worktree_git_dir(&self, root: &Path, wt: &Path) -> Option<PathBuf> {
         if wt == root {
             return self.checkout_git_dir(root);
         }
-        self.gitdir_to_lane.iter().find(|(_, lane)| lane.as_path() == wt).map(|(admin, _)| admin.clone())
+        self.git.gitdir_to_lane.iter().find(|(_, lane)| lane.as_path() == wt).map(|(admin, _)| admin.clone())
     }
 
     fn has_detached_at_base(&self, root: &Path) -> bool {
         self.checkout_worktrees(root).into_iter().any(|wt| {
-            matches!(self.checkout_refs.branch_of(&wt), BranchState::Detached)
-                && self.git.get(&wt).is_some_and(|g| g.base_ahead == Some(0))
+            matches!(self.git.checkout_refs.branch_of(&wt), BranchState::Detached)
+                && self.git.info.get(&wt).is_some_and(|g| g.base_ahead == Some(0))
         })
     }
 
     fn checkout_remotes(&self, root: &Path) -> Vec<String> {
-        self.checkouts.iter().find(|(_, c)| c.root == root).map(|(_, c)| c.remotes.clone()).unwrap_or_default()
+        self.git.checkouts.iter().find(|(_, c)| c.root == root).map(|(_, c)| c.remotes.clone()).unwrap_or_default()
     }
 
     /// Named branches of worktrees in `root` that currently hold unpushed commits not already
@@ -432,8 +481,8 @@ impl Engine {
     fn checkout_unpushed_candidates(&self, root: &Path) -> Vec<String> {
         let mut out = Vec::new();
         for wt in self.checkout_worktrees(root) {
-            let BranchState::Named(b) = self.checkout_refs.branch_of(&wt) else { continue };
-            let Some(g) = self.git.get(&wt) else { continue };
+            let BranchState::Named(b) = self.git.checkout_refs.branch_of(&wt) else { continue };
+            let Some(g) = self.git.info.get(&wt) else { continue };
             if g.base_ahead != Some(0) && g.unpushed.is_none_or(|n| n > 0) {
                 out.push(b.clone());
             }
@@ -444,14 +493,14 @@ impl Engine {
     }
 
     pub(super) fn notify_team_files_moved(&mut self, root: &Path) {
-        if let Some((owner, name)) = self.checkouts.iter().find(|(_, c)| c.root == root).and_then(|(_, c)| c.github.clone()) {
+        if let Some((owner, name)) = self.git.checkouts.iter().find(|(_, c)| c.root == root).and_then(|(_, c)| c.github.clone()) {
             self.team_files.on_refs_moved(&format!("{owner}/{name}"));
         }
     }
 
     /// Whether `branch` on `origin` is read for team settings in `root` (open PR base branch).
     fn is_team_file_branch(&self, root: &Path, branch: &str) -> bool {
-        let Some((owner, name)) = self.checkouts.iter().find(|(_, c)| c.root == root).and_then(|(_, c)| c.github.as_ref()) else {
+        let Some((owner, name)) = self.git.checkouts.iter().find(|(_, c)| c.root == root).and_then(|(_, c)| c.github.as_ref()) else {
             return false;
         };
         let slug = format!("{owner}/{name}");
@@ -469,23 +518,23 @@ impl Engine {
         if ask.is_empty() {
             return;
         }
-        self.checkout_refs.enqueue(root.clone(), ask);
+        self.git.checkout_refs.enqueue(root.clone(), ask);
         self.dispatch_checkout_git(root);
     }
 
     fn dispatch_checkout_git(&mut self, root: PathBuf) {
-        if self.checkout_refs.inflight.contains(&root) {
+        if self.git.checkout_refs.inflight.contains(&root) {
             return;
         }
-        while let Some(step) = self.checkout_refs.take_next(&root) {
+        while let Some(step) = self.git.checkout_refs.take_next(&root) {
             let job = match step {
                 NextCheckoutStep::Snapshot { seed_only } => CheckoutJob::Snapshot { root: root.clone(), branches: self.checkout_watched_branches(&root), seed_only },
                 NextCheckoutStep::DefaultBranch => {
-                    let Some(base) = self.default_branch.get(&root).cloned().flatten() else {
+                    let Some(base) = self.git.default_branch.get(&root).cloned().flatten() else {
                         self.queue_checkout_worktrees(&root);
                         continue;
                     };
-                    let prior_base_oid = self.checkout_refs.base_oid(&root).map(str::to_string);
+                    let prior_base_oid = self.git.checkout_refs.base_oid(&root).map(str::to_string);
                     let want_delta = self.has_detached_at_base(&root);
                     CheckoutJob::DefaultBranch { root: root.clone(), base, prior_base_oid, branches: self.checkout_named_branches(&root), want_delta }
                 }
@@ -494,13 +543,13 @@ impl Engine {
                     if candidates.is_empty() {
                         continue;
                     }
-                    let base = self.default_branch.get(&root).cloned().flatten();
+                    let base = self.git.default_branch.get(&root).cloned().flatten();
                     CheckoutJob::RemoteMatch { root: root.clone(), base, remote_oids, candidates }
                 }
             };
-            self.checkout_refs.inflight.insert(root.clone());
-            if self.git_jobs.send(GitJob::Checkout(job)).is_err() {
-                self.checkout_refs.inflight.remove(&root);
+            self.git.checkout_refs.inflight.insert(root.clone());
+            if self.git.jobs.send(GitJob::Checkout(job)).is_err() {
+                self.git.checkout_refs.inflight.remove(&root);
             }
             return;
         }
@@ -508,11 +557,11 @@ impl Engine {
 
     /// Handles the completion of a checkout-level git job (`Msg::CheckoutGitDone`).
     pub(super) fn on_checkout_git(&mut self, root: PathBuf, result: Option<CheckoutResult>) {
-        self.checkout_refs.inflight.remove(&root);
+        self.git.checkout_refs.inflight.remove(&root);
         match result.map(|r| r.0) {
             None => {
                 // Job panicked: fall back conservatively so no worktree is left stale.
-                self.checkout_refs.clear_base(&root);
+                self.git.checkout_refs.clear_base(&root);
                 self.queue_checkout_worktrees(&root);
             }
             Some(CheckoutOutcome::Snapshot { refs: None, seed_only }) => {
@@ -538,11 +587,11 @@ impl Engine {
         match outcome {
             git::BaseRefreshOutcome::Unchanged => {}
             git::BaseRefreshOutcome::Fallback => {
-                self.checkout_refs.clear_base(root);
+                self.git.checkout_refs.clear_base(root);
                 self.queue_checkout_worktrees(root);
             }
             git::BaseRefreshOutcome::Resolved { base_oid, fast_forward_changed, fast_forward_delta, branches } => {
-                self.checkout_refs.set_base_oid(root, base, base_oid);
+                self.git.checkout_refs.set_base_oid(root, base, base_oid);
                 let (mut patched, mut queued) = (0usize, 0usize);
                 for wt in self.checkout_worktrees(root) {
                     if self.try_patch_worktree_for_base(root, &wt, base, fast_forward_changed.as_ref(), fast_forward_delta, &branches) {
@@ -559,7 +608,7 @@ impl Engine {
         }
     }
 
-    /// Patches `self.git[wt]` in place after a fast-forward move of `base` when every other field
+    /// Patches `self.git.info[wt]` in place after a fast-forward move of `base` when every other field
     /// (`base_ahead`, `added`, `removed`, `unpushed`, `upstream`) is provably unchanged. Returns
     /// `false` whenever `wt` must run `git::status` instead.
     fn try_patch_worktree_for_base(
@@ -572,10 +621,10 @@ impl Engine {
         branches: &HashMap<String, (String, u32, u32)>,
     ) -> bool {
         let Some(changed_files) = fast_forward_changed else { return false };
-        if self.git_queue.is_running(&wt.to_path_buf()) {
+        if self.git.queue.is_running(&wt.to_path_buf()) {
             return false;
         }
-        let branch = match self.checkout_refs.branch_of(wt) {
+        let branch = match self.git.checkout_refs.branch_of(wt) {
             BranchState::Named(b) => b,
             BranchState::Detached => return self.try_patch_detached_for_base(root, wt, base, fast_forward_delta, changed_files),
             BranchState::Unknown => return false,
@@ -585,7 +634,7 @@ impl Engine {
         if &last_head != head_now {
             return false;
         }
-        let Some(g) = self.git.get(wt) else { return false };
+        let Some(g) = self.git.info.get(wt) else { return false };
         if g.base.as_deref() != Some(base) || g.base_ahead != Some(*new_ahead) {
             return false;
         }
@@ -606,7 +655,7 @@ impl Engine {
         if !unpushed_ok {
             return false;
         }
-        let g = self.git.get_mut(wt).expect("checked above");
+        let g = self.git.info.get_mut(wt).expect("checked above");
         let mut changed = false;
         if g.base_behind != Some(*new_behind) {
             g.base_behind = Some(*new_behind);
@@ -619,7 +668,7 @@ impl Engine {
         }
         git::patch_base_counts(wt, head_now, base, *new_ahead, *new_behind, changed_files);
         if changed {
-            self.dirty_git = true;
+            self.git.dirty = true;
             self.asked(|| "git base".into());
         }
         true
@@ -635,7 +684,7 @@ impl Engine {
         if git::last_head(wt).as_deref() != Some(head_now.as_str()) {
             return false;
         }
-        let Some(g) = self.git.get_mut(wt) else { return false };
+        let Some(g) = self.git.info.get_mut(wt) else { return false };
         if g.base.as_deref() != Some(base) || g.base_ahead != Some(0) || g.unpushed != Some(0) {
             return false;
         }
@@ -643,7 +692,7 @@ impl Engine {
         let new_behind = old_behind.saturating_add(delta);
         if g.base_behind != Some(new_behind) {
             g.base_behind = Some(new_behind);
-            self.dirty_git = true;
+            self.git.dirty = true;
             self.asked(|| "git base".into());
         }
         git::patch_base_counts(wt, &head_now, base, 0, new_behind, changed_files);
@@ -659,7 +708,7 @@ impl Engine {
             return;
         }
         for wt in self.checkout_worktrees(root) {
-            if let BranchState::Named(b) = self.checkout_refs.branch_of(&wt) {
+            if let BranchState::Named(b) = self.git.checkout_refs.branch_of(&wt) {
                 if targets.contains(b.as_str()) {
                     self.queue_git(wt);
                 }
@@ -668,17 +717,17 @@ impl Engine {
     }
 
     fn apply_snapshot_diff(&mut self, root: &Path, new_snap: HashMap<String, String>, seed_only: bool) {
-        let default_branch = self.default_branch.get(root).cloned().flatten();
-        let old_snap = self.checkout_refs.snapshots.insert(root.to_path_buf(), new_snap.clone());
+        let default_branch = self.git.default_branch.get(root).cloned().flatten();
+        let old_snap = self.git.checkout_refs.snapshots.insert(root.to_path_buf(), new_snap.clone());
         if seed_only {
             if let Some(base) = default_branch.as_deref() {
-                if self.checkout_refs.base_oid(root).is_none() {
+                if self.git.checkout_refs.base_oid(root).is_none() {
                     if let Some(oid) = new_snap.get(&full_base_ref(base)).filter(|v| !v.starts_with("symref:")) {
-                        self.checkout_refs.base_oid.insert(root.to_path_buf(), oid.clone());
+                        self.git.checkout_refs.base_oid.insert(root.to_path_buf(), oid.clone());
                     }
                 }
             }
-            self.checkout_refs.sync_seen_from_snapshot(root, &new_snap);
+            self.git.checkout_refs.sync_seen_from_snapshot(root, &new_snap);
             return;
         }
         let Some(old) = old_snap else {
@@ -686,17 +735,17 @@ impl Engine {
             // conservatively once while caching the baseline for all future packs/reftable writes.
             if let Some(base) = default_branch.as_deref() {
                 if let Some(oid) = new_snap.get(&full_base_ref(base)).filter(|v| !v.starts_with("symref:")) {
-                    self.checkout_refs.base_oid.insert(root.to_path_buf(), oid.clone());
+                    self.git.checkout_refs.base_oid.insert(root.to_path_buf(), oid.clone());
                 }
             }
-            self.checkout_refs.sync_seen_from_snapshot(root, &new_snap);
+            self.git.checkout_refs.sync_seen_from_snapshot(root, &new_snap);
             self.notify_team_files_moved(root);
             self.queue_checkout_worktrees(root);
             return;
         };
         let watched: HashSet<String> = self.checkout_watched_branches(root).into_iter().collect();
         let resolved = diff_ref_snapshots(&old, &new_snap, default_branch.as_deref(), &watched);
-        self.checkout_refs.sync_seen_from_snapshot(root, &new_snap);
+        self.git.checkout_refs.sync_seen_from_snapshot(root, &new_snap);
         if resolved.is_empty() {
             return;
         }
@@ -710,7 +759,7 @@ impl Engine {
         for l in lanes {
             self.queue_git(l);
         }
-        self.checkout_refs.enqueue(root.to_path_buf(), ask);
+        self.git.checkout_refs.enqueue(root.to_path_buf(), ask);
     }
 
     /// Routes resolved ref changes for one checkout to only the worktrees that can be affected,
@@ -729,15 +778,15 @@ impl Engine {
                 ResolvedRef::DefaultHead => {
                     // Clear the cached default branch and let the rescan recompute `lane_base`
                     // before queueing git in existing worktrees (`AfterScan::git_all`).
-                    self.default_branch.remove(root);
-                    self.checkout_refs.clear_base(root);
+                    self.git.default_branch.remove(root);
+                    self.git.checkout_refs.clear_base(root);
                     *reload_repos = true;
                     *reload_git_all = true;
                     self.notify_team_files_moved(root);
                     return CheckoutAsk::default();
                 }
                 ResolvedRef::DefaultBranch { oid } => {
-                    if oid.is_some() && self.checkout_refs.base_oid(root) == oid.as_deref() {
+                    if oid.is_some() && self.git.checkout_refs.base_oid(root) == oid.as_deref() {
                         continue;
                     }
                     default_moved = true;
@@ -760,8 +809,8 @@ impl Engine {
 
     fn apply_local_branch_move(&self, root: &Path, branch: &str, oid: Option<&str>, lanes: &mut BTreeSet<PathBuf>) {
         for wt in self.checkout_worktrees(root) {
-            let state = self.checkout_refs.branch_of(&wt);
-            let tracks_local = self.git.get(&wt).and_then(|g| g.upstream.as_deref()) == Some(branch);
+            let state = self.git.checkout_refs.branch_of(&wt);
+            let tracks_local = self.git.info.get(&wt).and_then(|g| g.upstream.as_deref()) == Some(branch);
             let is_base = self.base_for(&wt).as_deref() == Some(branch);
             if tracks_local || is_base {
                 lanes.insert(wt);
@@ -772,7 +821,7 @@ impl Engine {
                     lanes.insert(wt);
                 }
                 BranchState::Named(b) if b == branch => {
-                    let already_read = oid.is_some() && git::last_head(&wt).as_deref() == oid && !self.git_queue.is_running(&wt);
+                    let already_read = oid.is_some() && git::last_head(&wt).as_deref() == oid && !self.git.queue.is_running(&wt);
                     if !already_read {
                         lanes.insert(wt);
                     }
@@ -794,8 +843,8 @@ impl Engine {
         let mut need_remote_match = false;
 
         for wt in self.checkout_worktrees(root) {
-            let state = self.checkout_refs.branch_of(&wt);
-            let Some(g) = self.git.get(&wt) else {
+            let state = self.git.checkout_refs.branch_of(&wt);
+            let Some(g) = self.git.info.get(&wt) else {
                 lanes.insert(wt);
                 continue;
             };
@@ -959,7 +1008,7 @@ pub(super) fn run_checkout_job(job: CheckoutJob) -> CheckoutResult {
     CheckoutResult(outcome)
 }
 
-pub(super) fn spawn_git_workers(back: Sender<Msg>) -> Sender<GitJob> {
+fn spawn_git_workers(back: Sender<Msg>) -> Sender<GitJob> {
     let (jobs, rx) = channel::<GitJob>();
     let rx = Arc::new(Mutex::new(rx));
     for i in 0..GIT_WORKERS {
@@ -1064,15 +1113,15 @@ mod tests {
         engine.seeds = vec![folder_seed(wt.clone(), "p", "app", false)];
         let info = GitInfo { ahead: 1, dirty: 2, ..GitInfo::default() };
         engine.on_git(wt.clone(), Some(info.clone()));
-        assert!(engine.dirty_git, "the first word on it");
-        engine.dirty_git = false;
+        assert!(engine.git.dirty, "the first word on it");
+        engine.git.dirty = false;
         engine.on_git(wt.clone(), Some(info.clone()));
-        assert!(!engine.dirty_git, "the same again");
+        assert!(!engine.git.dirty, "the same again");
         engine.on_git(wt.clone(), Some(GitInfo { dirty: 3, ..info }));
-        assert!(engine.dirty_git, "a file changed");
-        engine.dirty_git = false;
+        assert!(engine.git.dirty, "a file changed");
+        engine.git.dirty = false;
         engine.on_git(wt, None);
-        assert!(!engine.dirty_git, "a run that fell over leaves it as it was");
+        assert!(!engine.git.dirty, "a run that fell over leaves it as it was");
     }
 
     /// Git isn't run in a worktree (or checkout) while a run there is out, so every run has to answer.
@@ -1113,18 +1162,18 @@ mod tests {
         let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let wt = PathBuf::from("/x/wt");
         engine.seeds = vec![folder_seed(wt.clone(), "P", "repo", false)];
-        assert_eq!(engine.git_queue.request(wt.clone(), Instant::now()), Verdict::Run);
+        assert_eq!(engine.git.queue.request(wt.clone(), Instant::now()), Verdict::Run);
         engine.on_git(wt.clone(), None);
-        assert_eq!(engine.git_queue.running(), 0);
-        assert!(!engine.git.contains_key(&wt) && !engine.dirty_git);
+        assert_eq!(engine.git.queue.running(), 0);
+        assert!(!engine.git.info.contains_key(&wt) && !engine.git.dirty);
         engine.on_git(wt.clone(), Some(GitInfo::default()));
-        assert!(engine.git.contains_key(&wt) && engine.dirty_git);
+        assert!(engine.git.info.contains_key(&wt) && engine.git.dirty);
 
         // With no worker to take a job, nothing is left running either.
         let (gone, _) = channel::<GitJob>();
-        engine.git_jobs = gone;
-        engine.git_queue = GitQueue::default();
+        engine.git.jobs = gone;
+        engine.git.queue = GitQueue::default();
         engine.queue_git(wt.clone());
-        assert_eq!(engine.git_queue.running(), 0);
+        assert_eq!(engine.git.queue.running(), 0);
     }
 }

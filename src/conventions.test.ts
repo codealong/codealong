@@ -1481,7 +1481,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     // the fields say nothing of which belong together, and any method can write any of them.
     const file = 'src-tauri/crates/engine/src/engine.rs';
     const found = { [file]: fieldsOf(engineFiles[file] ?? '', 'Engine') };
-    const allowed = { [file]: 121 };
+    const allowed = { [file]: 109 };
     expect(drift(found, allowed, "Engine's fields only go down: what a subsystem keeps is a struct of its own in a module of its own, with on_* methods the engine calls, as GhPoll (ghpoll.rs) is, and one field here. What goes with a subsystem that has its struct goes in that.")).toEqual([]);
   });
 

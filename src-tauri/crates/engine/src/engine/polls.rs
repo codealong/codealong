@@ -338,11 +338,12 @@ impl Engine {
     /// The team files due to be read now (`TeamFiles::due`), marked under way.
     pub(super) fn team_file_asks(&mut self) -> Vec<teamfile::Ask> {
         let repos: Vec<teamfile::Repo> = self
+            .git
             .checkouts
             .iter()
             .filter_map(|(_, c)| {
                 let (owner, name) = c.github.clone()?;
-                let default = self.default_branch.get(&c.root).cloned().flatten().and_then(|b| b.strip_prefix("origin/").map(String::from));
+                let default = self.git.default_branch.get(&c.root).cloned().flatten().and_then(|b| b.strip_prefix("origin/").map(String::from));
                 Some(teamfile::Repo { slug: format!("{owner}/{name}"), root: c.root.clone(), default })
             })
             .collect();

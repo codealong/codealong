@@ -178,7 +178,7 @@ impl Engine {
             apps: &apps,
             seeds: &seeds,
             sessions,
-            git: &self.git,
+            git: &self.git.info,
             prs: self.github.prs(),
             requested: self.github.requested(),
             made: self.github.made(),
@@ -296,7 +296,7 @@ impl Engine {
         perf::doing("Codealong's own worktrees");
         // Codealong's own source's worktrees, and where a session that improves it goes.
         let sources: HashSet<PathBuf> = self.codealong_sources.iter().map(|(root, _)| root.clone()).collect();
-        crate::improve_model::mark(&mut board.lanes, &self.lane_checkout, &sources);
+        crate::improve_model::mark(&mut board.lanes, &self.git.lane_checkout, &sources);
         board.improve = crate::improve_model::Improve { installed: crate::build_info::is_release_build(), ..crate::improve_model::target(&board.lanes, &self.codealong_sources) };
         board.decisions = self.cfg.decisions.clone();
         board.experimental = self.cfg.experimental.clone();
@@ -458,7 +458,7 @@ impl Engine {
             perf::log(&line);
         }
         self.dirty = false;
-        self.dirty_git = false;
+        self.git.dirty = false;
         let since_last = self.last_publish.map(|t| t.elapsed());
         self.last_publish = Some(Instant::now());
         // Keep archived sessions off the live Board and serve them on demand via `archived_sessions`.
@@ -527,7 +527,7 @@ impl Engine {
             // A whole pass: read, composed and out (`run_guarded`).
             self.passed = true;
             if perf::enabled() {
-                let line = self.perf.publish_line(&board, composed, hashed, emitted, since_last, self.git_queue.running());
+                let line = self.perf.publish_line(&board, composed, hashed, emitted, since_last, self.git.queue.running());
                 perf::log(&line);
             }
         }

@@ -438,7 +438,7 @@ impl Engine {
             cwds: self.session_cwds(),
             chats: chat_roots(),
             own_chats: config::chats_dir(),
-            known_bases: self.default_branch.clone(),
+            known_bases: self.git.default_branch.clone(),
             reads: self.reads.clone(),
         }
     }
@@ -446,20 +446,20 @@ impl Engine {
     /// Applies the results of a repo scan to the engine's state.
     fn apply_repos(&mut self, scan: RepoScan) {
         self.codealong_sources = scan.codealong_sources;
-        self.checkouts = scan.checkouts;
-        self.gitdir_to_lane = scan.gitdir_to_lane;
-        self.lane_base = scan.lane_base;
-        self.lane_checkout = scan.lane_checkout;
+        self.git.checkouts = scan.checkouts;
+        self.git.gitdir_to_lane = scan.gitdir_to_lane;
+        self.git.lane_base = scan.lane_base;
+        self.git.lane_checkout = scan.lane_checkout;
         self.ignores = scan.ignores;
-        self.held_worktrees = scan.held_worktrees;
+        self.git.held_worktrees = scan.held_worktrees;
         for (root, base) in scan.default_branches {
-            self.default_branch.insert(root, base);
+            self.git.default_branch.insert(root, base);
         }
         let live: HashSet<&PathBuf> = scan.seeds.iter().map(|s| &s.path).collect();
-        self.git.retain(|p, _| live.contains(p));
-        self.drops.retain(|p| live.contains(p));
+        self.git.info.retain(|p, _| live.contains(p));
+        self.git.drops.retain(|p| live.contains(p));
         self.seeds = scan.seeds;
-        let reftables = self.checkout_refs.on_repos(&self.checkouts, &self.seeds, &self.lane_checkout, &self.default_branch);
+        let reftables = self.git.checkout_refs.on_repos(&self.git.checkouts, &self.seeds, &self.git.lane_checkout, &self.git.default_branch);
         if !self.passing {
             for root in reftables {
                 self.request_checkout_git(root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
@@ -491,11 +491,11 @@ impl Engine {
     }
 
     pub(super) fn git_targets(&self) -> Vec<PathBuf> {
-        self.seeds.iter().filter(|s| !s.elsewhere && s.origin != Origin::Folder && !self.held_worktrees.contains(&s.path)).map(|s| s.path.clone()).collect()
+        self.seeds.iter().filter(|s| !s.elsewhere && s.origin != Origin::Folder && !self.git.held_worktrees.contains(&s.path)).map(|s| s.path.clone()).collect()
     }
 
     pub(super) fn base_for(&self, path: &Path) -> Option<String> {
-        self.lane_base.get(path).cloned().flatten()
+        self.git.lane_base.get(path).cloned().flatten()
     }
 
     /// Starts a background repo scan off the engine's thread; its result lands as `Msg::Repos`.
@@ -556,7 +556,7 @@ impl Engine {
                 self.set_trouble(Trouble::Repos, None);
             }
             let touched = self.reposcan.take_touched_gitdirs();
-            recreated = touched.iter().any(|admin| !self.gitdir_to_lane.contains_key(admin) && admin.exists());
+            recreated = touched.iter().any(|admin| !self.git.gitdir_to_lane.contains_key(admin) && admin.exists());
             if after.git_all {
                 self.queue_git_all();
             } else {
@@ -1199,12 +1199,12 @@ mod tests {
         let seeds_a: Vec<_> = engine_a.seeds.iter().map(seed_key).collect();
         let seeds_c: Vec<_> = engine_c.seeds.iter().map(seed_key).collect();
         assert_eq!(seeds_c, seeds_a);
-        assert_eq!(engine_c.checkouts.iter().map(|(p, c)| (p.clone(), c.root.clone())).collect::<Vec<_>>(), engine_a.checkouts.iter().map(|(p, c)| (p.clone(), c.root.clone())).collect::<Vec<_>>());
-        assert_eq!(engine_c.gitdir_to_lane, engine_a.gitdir_to_lane);
-        assert_eq!(engine_c.lane_base, engine_a.lane_base);
-        assert_eq!(engine_c.lane_checkout, engine_a.lane_checkout);
-        assert_eq!(engine_c.default_branch, engine_a.default_branch);
-        assert_eq!(engine_c.held_worktrees, engine_a.held_worktrees);
+        assert_eq!(engine_c.git.checkouts.iter().map(|(p, c)| (p.clone(), c.root.clone())).collect::<Vec<_>>(), engine_a.git.checkouts.iter().map(|(p, c)| (p.clone(), c.root.clone())).collect::<Vec<_>>());
+        assert_eq!(engine_c.git.gitdir_to_lane, engine_a.git.gitdir_to_lane);
+        assert_eq!(engine_c.git.lane_base, engine_a.git.lane_base);
+        assert_eq!(engine_c.git.lane_checkout, engine_a.git.lane_checkout);
+        assert_eq!(engine_c.git.default_branch, engine_a.git.default_branch);
+        assert_eq!(engine_c.git.held_worktrees, engine_a.git.held_worktrees);
 
         std::fs::write(home().join("ran"), "").unwrap();
     }
@@ -1389,7 +1389,7 @@ mod tests {
             default_branch: Arc::new(|_| Some("origin/main".into())),
         };
         engine.load_repos();
-        assert!(engine.gitdir_to_lane.contains_key(&admin));
+        assert!(engine.git.gitdir_to_lane.contains_key(&admin));
 
         // Scan 1 observes `wt` gone.
         include_wt.store(false, Ordering::SeqCst);
@@ -1419,7 +1419,7 @@ mod tests {
         engine.on_repos(id2, scan2);
         assert!(!engine.reposcan.is_inflight());
         assert!(engine.seeds.iter().any(|s| s.path == wt));
-        assert!(engine.gitdir_to_lane.contains_key(&admin));
+        assert!(engine.git.gitdir_to_lane.contains_key(&admin));
         std::fs::write(home().join("ran"), "").unwrap();
     }
 

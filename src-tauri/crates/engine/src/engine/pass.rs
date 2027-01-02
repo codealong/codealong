@@ -69,7 +69,7 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     lap("1st paint", &t);
     let jobs: Vec<(PathBuf, Option<String>)> = e.git_targets().into_iter().map(|p| (p.clone(), e.base_for(&p))).collect();
     for (p, info) in parallel_map(jobs, |(p, base)| Some((p.clone(), git::status(&p, base.as_deref())))) {
-        e.git.insert(p, info);
+        e.git.info.insert(p, info);
     }
     lap("git", &t);
     if with_usage {
