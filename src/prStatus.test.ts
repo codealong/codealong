@@ -343,12 +343,16 @@ describe('review comments', () => {
     expect(commentPreview('**Please** add a [test](http://x)\n\n```ts\ncode\n```')).toBe('Please add a test [code]');
     expect(commentPreview('a'.repeat(300), 10)).toBe('aaaaaaaaa…');
     expect(commentPreview('<details><summary>Preview</summary>\n\nDeployed <img src="x"> here</details>')).toBe('Preview Deployed here');
+    expect(commentPreview('One<br>two\n\n| a |\n|---|\n| <ul><li>x</li><li>y</li></ul> |')).toBe('One two | a | |---| | x y |');
   });
 
   it('shows a comment as the Markdown view draws it, without GitHub’s hidden marks or HTML', () => {
     const posted = 'Looks right.\n\n<sub>An agent’s review of 1111111, posted by Codealong.</sub>\n<!-- codealong-review o/r#7 1111111aaaa -->';
     expect(commentText(posted)).toBe('Looks right.\n\n*An agent’s review of 1111111, posted by Codealong.*');
-    expect(commentText('<p align="center">Hi<br/>there</p>\n\n\n\nBye')).toBe('Hi\nthere\n\nBye');
+    expect(commentText('<p align="center">Hi<br/>there</p>\n\n\n\nBye')).toBe('Hi<br>there\n\nBye');
+    // The Markdown view reads a `<br>`, and a list in a table's row, which GitHub gives attributes.
+    const row = '| atlas | `a`<br/>`b` | <ul dir="auto"><li><b>One</b></li><LI>Two</li></ul> |';
+    expect(commentText(`<ul>\n<li>Loose</li>\n</ul>\n\n| a | b | c |\n|---|---|---|\n${row}`)).toBe('Loose\n\n| a | b | c |\n|---|---|---|\n| atlas | `a`<br>`b` | <ul><li>One</li><li>Two</li></ul> |');
     // A type in a comment isn't a tag.
     expect(commentText('Use `Vec<String>` and `Option<T>`.')).toBe('Use `Vec<String>` and `Option<T>`.');
     // Nor is anything in its code: spans and fenced blocks keep every character.

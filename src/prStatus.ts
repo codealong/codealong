@@ -3,6 +3,7 @@
 // they fold into a single "Ready to merge". The PRs view also flags the rows that are your move.
 
 import { absolute, count } from './format';
+import { READ_TAG } from './markdownHtml';
 import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrAsked, PrComment, PrDeploy, PrimaryBy, PrItem, PrState, PrStopped, StaleApproval, TeamAsk, Turn } from './types';
 
 /** A pill's color: green for approved and passing, amber for what needs you, red for failing. */
@@ -666,8 +667,9 @@ export function asksFor(comments: PrComment[], asks: Record<string, number>): Se
 }
 
 /** The HTML tags people and bots write into GitHub comments, which GitHub draws and the Markdown
- *  view doesn't. Named, so that `Vec<String>` in a comment keeps its type. */
-const HTML_TAG = /<\/?(?:a|b|br|details|div|em|h[1-6]|hr|i|img|li|ol|p|picture|source|span|strong|summary|sup|table|tbody|td|th|thead|tr|ul)\b[^>]*>/gi;
+ *  view mostly doesn't: whether it closes, and which it is. Named, so that `Vec<String>` in a
+ *  comment keeps its type. */
+const HTML_TAG = /<(\/?)(a|b|br|details|div|em|h[1-6]|hr|i|img|li|ol|p|picture|source|span|strong|summary|sup|table|tbody|td|th|thead|tr|ul)\b[^>]*>/gi;
 
 /** What a comment's text is read as, whichever starts first, code as the Markdown view reads it
  *  (ui/Markdown.tsx): a fenced block, from a line starting with a fence, indented or not, to the
@@ -679,15 +681,22 @@ const PARTS = /^[ \t]*```[^\n]*(?:\n[\s\S]*?^[ \t]*```[^\n]*$|[\s\S]*)|<!--[\s\S
 
 /** A GitHub comment's text as the Markdown view shows it (ui/Markdown.tsx): its hidden HTML
  *  comments dropped (Codealong's marks on the reviews it posts are some), the line naming the agent
- *  it was reviewed with, which GitHub shows small (`<sub>`), in italics, and the HTML tags it draws left out,
+ *  it was reviewed with, which GitHub shows small (`<sub>`), in italics, and the HTML tags it draws left out
+ *  but for those the view reads (markdownHtml.ts: a `<br>`, and a list in a table's row),
  *  everywhere but in its code, which keeps every character. */
 export function commentText(body: string): string {
   const code: string[] = [];
   let out = '';
   let from = 0;
-  const prose = (text: string) => text.replace(/<br\s*\/?>/gi, '\n').replace(HTML_TAG, '');
+  const inRow = (at: number) => /^\s*\|/.test(body.slice(body.lastIndexOf('\n', at) + 1, at));
+  const prose = (start: number, end?: number) =>
+    body.slice(start, end).replace(HTML_TAG, (_, closes: string, tag: string, at: number) => {
+      const name = tag.toLowerCase();
+      if (name === 'br') return '<br>';
+      return /^(?:ul|ol|li)$/.test(name) && inRow(start + at) ? `<${closes}${name}>` : '';
+    });
   for (const m of body.matchAll(PARTS)) {
-    out += prose(body.slice(from, m.index));
+    out += prose(from, m.index);
     const part = m[0];
     // Code is set aside as it is, its place held by a mark no comment has, so that running
     // blank lines together below never touches it.
@@ -696,7 +705,7 @@ export function commentText(body: string): string {
     else out += `\u0000${code.push(part) - 1}\u0000`;
     from = m.index + part.length;
   }
-  out += prose(body.slice(from));
+  out += prose(from);
   return out
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -707,6 +716,7 @@ export function commentText(body: string): string {
 export function commentPreview(body: string, max = 280): string {
   const text = commentText(body)
     .replace(/```[\s\S]*?```/g, ' [code] ')
+    .replace(READ_TAG, (m) => (m.startsWith('`') ? m : ' '))
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/[*_`>#]+/g, '')

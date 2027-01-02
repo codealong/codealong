@@ -19,6 +19,8 @@ const BR = /`[^`]+`|<br\s*\/?>/gi;
 const ONLY_BR = /^\s*(?:<br\s*\/?>\s*)+$/i;
 /** A code span, or a list's tag outside one: whether it closes, and which it is. */
 const LIST_TAG = /`[^`]+`|<(\/?)(ul|ol|li)\s*>/gi;
+/** A code span, or any of the tags read here outside one. */
+export const READ_TAG = /`[^`]+`|<\/?(?:br|ul|ol|li)\s*\/?>/gi;
 /** How many lists one in another are read in a cell. One further in leaves the cell as written. */
 const DEEP = 8;
 /** A tag at the end of a cell that's still being written. */
