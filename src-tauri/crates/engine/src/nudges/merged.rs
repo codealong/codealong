@@ -37,7 +37,7 @@ const RECENT_ITEMS: usize = 60;
 /// Whether the session is actively in a turn (working, or waiting on an approval/question rather
 /// than sitting at its prompt or stalled). Matches `rerequest.rs` and `agentdone.rs`.
 pub fn in_turn(s: &Session) -> bool {
-    s.status == Status::Working || (s.status == Status::Needs && !s.asks && s.stalled_since.is_none())
+    s.status == Status::Working || (s.status == Status::Needs && !s.asks && s.stalled_since.is_none() && !crate::board::only_schedule_asks(s))
 }
 
 /// Whether `session_key` already merged `pr` or reported it merged/landed, checked lazily on the
@@ -645,6 +645,15 @@ mod tests {
     use crate::transcript::item;
 
     const MERGED_AT: i64 = 1_800_000_000_000;
+
+    /// The news waits for an approval to be answered, but not for a schedule's commands to be
+    /// allowed: that's asked once the session's turn is over.
+    #[test]
+    fn a_schedule_waiting_for_you_isnt_a_turn() {
+        let needs = |excerpt: String| Session { status: Status::Needs, excerpt: Some(excerpt), ..Session::new(crate::model::Harness::Claude, "claude", "a") };
+        assert!(in_turn(&needs("Bash · `make`".into())));
+        assert!(!in_turn(&needs(format!("{}`./deploys` · Every 2 hours, in ~", crate::model::SCHEDULE_ASKS))));
+    }
 
     fn pr(number: u64) -> PrItem {
         PrItem {

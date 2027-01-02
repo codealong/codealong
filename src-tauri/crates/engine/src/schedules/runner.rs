@@ -56,7 +56,7 @@ const PICTURE_AGAIN_MS: i64 = 5 * 60_000;
 /// A time run this much after it came is late: the Mac slept, or Codealong was closed.
 const GRACE_MS: i64 = 2 * 60_000;
 /// A missed time older than this isn't run at all.
-const CATCH_UP_MS: i64 = 7 * DAY_MS;
+pub(super) const CATCH_UP_MS: i64 = 7 * DAY_MS;
 /// The most of a command-only run's output kept in its record's `said`.
 const COMMAND_SAID: usize = 500;
 /// A session started from a run may show this long before the run itself (clocks disagree).
@@ -482,9 +482,11 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             }
             continue;
         };
-        // Runs asked for: by hand even while it's paused or finished, which drops the rest.
+        // Runs asked for: by hand even while it's paused or finished, which drops the rest. None
+        // while its commands wait for you (asks.rs).
         let stopped = s.paused || s.finished_at.is_some();
-        let (go, drop): (Vec<&Fired>, Vec<&Fired>) = asked.into_iter().partition(|f| !stopped || f.by_hand);
+        let held = s.command_ask.is_some();
+        let (go, drop): (Vec<&Fired>, Vec<&Fired>) = asked.into_iter().partition(|f| !held && (!stopped || f.by_hand));
         if !drop.is_empty() {
             notes.push(Note::Dropped { fired: drop.iter().map(|f| f.id.clone()).collect() });
         }
@@ -508,6 +510,11 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             } else if takes_waiting(board, cx, s, track, q, now) {
                 jobs.push(Job::Deliver { id: s.id.clone(), queued: q.clone() });
             }
+            continue;
+        }
+        // A time that comes while its commands wait for you isn't let pass: it's run late, as one
+        // that came while Codealong was closed is, once you allow them.
+        if held {
             continue;
         }
         // Shared with your other machines: whether this one can run it, and for one that runs on
@@ -564,7 +571,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                     c.hour * 60 + c.minute
                 });
                 let (mut why, mut said) = match late {
-                    true => (format!("{at}, late"), format!("its {at} run, late: the machine was asleep or Codealong was closed at {at}")),
+                    true => (format!("{at}, late"), format!("its {at} run, late: {} at {at}", asks::why_late(s))),
                     false => (at.clone(), format!("its {at} run")),
                 };
                 if let Some(other) = instead_of(line.as_ref()) {
@@ -824,7 +831,7 @@ pub(crate) fn after_waiting(step: Step, board: &Board, archived: &ArchivedIndex,
 /// the session's turn: not while it waits on you at a prompt, which what's sent would answer and
 /// so is never typed into (send.rs `ensure_not_waiting`); it waits for that as any run does.
 pub(crate) fn sends_now(board: &Board, archived: &ArchivedIndex, s: &Schedule, track: &Track, q: &Queued) -> bool {
-    q.now && target(board, archived, s, Some(track)).and_then(|k| find(board, archived, &k).map(|(_, x)| !x.waits_at_a_prompt())).unwrap_or(true)
+    q.now && target(board, archived, s, Some(track)).and_then(|k| find(board, archived, &k).map(|(_, x)| !crate::send::waits_on_you(x))).unwrap_or(true)
 }
 
 /// Whether a waiting run can go to its session: it's there and doesn't hold it back (at work, or
@@ -858,7 +865,7 @@ fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
             // it leaves that one: times only go forward.
             t.last_due = Some(t.last_due.map_or(*due, |d| d.max(*due)));
             if *missed {
-                note_run(t, RunRecord { at: now_ms(), due: Some(*due), why: "Missed".into(), outcome: Outcome::Missed, said: "The machine was asleep or Codealong was closed when it came.".into(), ..RunRecord::default() });
+                note_run(t, RunRecord { at: now_ms(), due: Some(*due), why: "Missed".into(), outcome: Outcome::Missed, said: "The machine was asleep, Codealong was closed or it waited to be allowed when it came.".into(), ..RunRecord::default() });
             }
         }
         Note::Shown { id, run_at, key, thread } => {
@@ -1091,6 +1098,7 @@ pub(crate) fn sender_for(s: &Schedule, codealong: bool) -> Sender {
 /// `run.command` / `only_if` that preserve `updated_at`.
 fn watch_matches(expected: &Schedule, cur: &Schedule) -> bool {
     !cur.paused
+        && cur.command_ask.is_none()
         && cur.finished_at.is_none()
         && cur.updated_at == expected.updated_at
         && cur.when == expected.when
@@ -1608,6 +1616,9 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     let now = now_ms();
     if s.bot_archived {
         return skipped(&cause, "The bot is archived.");
+    }
+    if let Some(why) = asks::held(s) {
+        return skipped(&cause, why);
     }
     if s.bot.is_some() {
         return crate::bots::run::fire(engine, &board, cfg, s, track, cause, support);
@@ -3486,6 +3497,47 @@ mod tests {
         assert_eq!(said("echo 'not signed in' >&2; exit 1"), (Outcome::Skipped, "Its check failed: not signed in".to_string()));
         assert_eq!(said("[ 1 -eq 1 ] && echo ready").0, Outcome::Ran);
         let _ = std::fs::remove_dir_all(&support);
+    }
+
+    /// Nothing of a schedule runs while its shell commands wait for you (asks.rs), whatever asks for
+    /// it: its time, a run asked for, a look, or a run that had begun being planned.
+    #[test]
+    fn nothing_runs_while_its_shell_commands_wait_for_you() {
+        let support = crate::store::test_dir("schedule-held");
+        let marker = support.join("ran.marker");
+        let cmd = format!("touch '{}'; echo triggered", marker.display());
+        let sh = crate::procs::posix_tool("sh");
+        let cfg = crate::config::Config::default();
+        let ask = |denied_at| CommandAsk { id: "schedule-ask-1".into(), session: "a".into(), at: 1, denied_at };
+        let watches = Schedule { when: When::Watch { command: cmd.clone(), every: "5m".into(), mode: WatchMode::Lines }, run: Run { to: To::Command, command: cmd.clone(), ..Run::default() }, ..schedule("s-1", When::Fired) };
+        let engine = Handle::over(board());
+        for denied in [None, Some(2)] {
+            let held = Schedule { command_ask: Some(ask(denied)), ..watches.clone() };
+            change_in(&support, |f| {
+                f.schedules = vec![held.clone()];
+                Ok(())
+            })
+            .unwrap();
+            watch_in(&engine, &held, &support, &cfg, Some(&sh));
+            // Planned before its agent changed what it runs.
+            watch_in(&engine, &watches, &support, &cfg, Some(&sh));
+            let done = fire_from(&engine, "s-1", Cause { why: "Run now".into(), said: "run by hand".into(), by_hand: true, ..Cause::default() }, &support, &cfg, Some(&sh)).unwrap();
+            let rec = done.record.unwrap();
+            assert!(rec.outcome == Outcome::Skipped && rec.said.contains("allow"), "{rec:?}");
+            assert!(!marker.exists());
+        }
+
+        // Its time, and a run asked for by hand: neither goes, and the time isn't let pass.
+        let (due, now) = (ms(&Fake::utc(), 2026, 10, 21, 9, 0), ms(&Fake::utc(), 2026, 10, 21, 10, 0));
+        let daily = Schedule { run: Run { to: To::Command, command: "sh tidy.sh".into(), ..Run::default() }, command_ask: Some(ask(None)), ..schedule("a", When::Time { rule: "daily 9:00".into() }) };
+        let runs = Runs { of: [("a".to_string(), Track { armed_at: due - DAY_MS / 2, ..Track::default() })].into(), fired: vec![Fired { id: "f-1".into(), schedule: "a".into(), at: now, by_hand: true, ..Fired::default() }], ..Runs::default() };
+        let planned = |s: &Schedule, runs: &Runs| plan_in(&File { schedules: vec![s.clone()], ..File::default() }, runs, &board(), &HashSet::new(), &Cx { archived: &Default::default(), cfg: &cfg, noticed: &HashMap::new(), woke_at: 0, moving: |_| false, leaving: |_| false, crossing: |_| false, team: &[] }, now, &Fake::utc());
+        let (jobs, notes, _) = planned(&daily, &runs);
+        assert!(jobs.is_empty(), "{jobs:?}");
+        assert_eq!(notes, vec![Note::Dropped { fired: vec!["f-1".into()] }]);
+        // Once you allow it, the time that came meanwhile is run late, saying why it may be.
+        let (jobs, ..) = planned(&Schedule { command_ask: None, ..daily }, &Runs { fired: Vec::new(), ..runs });
+        assert!(matches!(jobs.as_slice(), [Job::Fire { cause, .. }] if cause.due == Some(due) && cause.said.contains("hadn't allowed its shell command yet")), "{jobs:?}");
     }
 
     #[test]

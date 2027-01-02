@@ -127,6 +127,10 @@ describe('boxAnswers', () => {
     expect(boxAnswers(session({ hosted: true, status: 'needs', need: 'approval' }))).toBe(false);
     // Its questions hold the turn a message would wait for.
     expect(boxAnswers(session({ hosted: true, status: 'needs', need: 'question' }))).toBe(true);
+    // A schedule's shell commands are asked about once its turn is over, so a message isn't a no.
+    const schedule = { status: 'needs', need: 'approval', excerpt: 'Run on a schedule · `./deploys` · Every 2 hours, in ~' } as const;
+    expect(boxAnswers(session(schedule))).toBe(false);
+    expect(replyPlaceholder(session({ ...schedule, hosted: true }), 'Ghostty')).toBe('Send to claude');
   });
 });
 

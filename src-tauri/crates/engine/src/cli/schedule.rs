@@ -3,7 +3,9 @@
 //! (`Schedule::orchestrates`).
 //!
 //! A change is an `Op` (`schedules::apply_op`), made from here; the server's scheduler runs what
-//! the schedules then say, so with no server a change waits for one. `with_options` reads what
+//! the schedules then say, so with no server a change waits for one. One that says what a schedule
+//! does goes through the server while it's there (`save`), which knows who asks: an agent's shell
+//! command waits for its user (schedules/asks.rs). `with_options` reads what
 //! `schedule add` and `schedule edit` were given onto a schedule: each option given changes what
 //! it names and the rest stay. `orchestrator_guard` turns down what an orchestrator's session may
 //! not ask for, in the commands that ask without saying who does (a start, a fork, removing a
@@ -149,7 +151,7 @@ pub(super) struct ScheduleOptions {
     /// The prompt from a file, or from stdin with `-`.
     #[arg(long, conflicts_with = "prompt")]
     pub(super) prompt_file: Option<String>,
-    /// Run this shell command through your login shell in the schedule's worktree (or your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`, `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when triggered by a watch, event, check or fire).
+    /// Run this shell command through your login shell in the schedule's worktree (or your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`, `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when triggered by a watch, event, check or fire). A command an agent's session gives a schedule here, or with --watch or --only-if, waits for its user to allow it, once: nothing of the schedule runs until then.
     #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["prompt", "prompt_file", "thread", "to", "fresh_after", "new_worktree", "account", "model", "effort", "place", "quiet", "notes", "allow_overlap"])]
     pub(super) command: Option<String>,
     /// Keep one session going: the first run starts it, and each later one is sent to it (once its turn ends, if it's at work), going on out of sight with it if it stopped. Once its session is archived (Mark as done, `session done`), the next run starts a new one. `--thread=no` starts a new session each run.
@@ -275,7 +277,7 @@ pub(super) enum ScheduleEventArg {
 // ---- schedule ----
 
 pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<()> {
-    use crate::schedules::{self, rule::Local, Op};
+    use crate::schedules::{self, rule::Local, Op, OpResult};
     let now = now_ms();
     let op = match cmd {
         ScheduleCmd::List => {
@@ -289,10 +291,12 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
             let rows = items
                 .iter()
                 .map(|i| {
-                    let next = match (i.finished, i.schedule.paused, i.next_at) {
-                        (Some(_), _, _) => "finished".to_string(),
-                        (_, true, _) => "paused".to_string(),
-                        (_, _, Some(at)) => schedules::clock_text(at, &Local),
+                    let next = match (i.finished, &i.schedule.command_ask, i.schedule.paused, i.next_at) {
+                        (Some(_), ..) => "finished".to_string(),
+                        (_, Some(a), ..) if a.denied_at.is_some() => "not allowed".to_string(),
+                        (_, Some(_), ..) => "waits to be allowed".to_string(),
+                        (_, _, true, _) => "paused".to_string(),
+                        (_, _, _, Some(at)) => schedules::clock_text(at, &Local),
                         _ => String::new(),
                     };
                     let last = i.runs.first().map(|r| format!("{:?} {}", r.outcome, ago(now - r.at)).to_lowercase()).unwrap_or_default();
@@ -337,7 +341,7 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
             if let Some(at) = item.next_at {
                 println!("Next: {}", schedules::clock_text(at, &Local));
             }
-            if let Some(p) = &item.problem {
+            if let Some(p) = item.problem.clone().or_else(|| schedules::asks::held(&item.schedule)) {
                 println!("Can't run: {p}");
             }
             if let Some(check) = &item.check {
@@ -406,14 +410,23 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
     };
     let asks_to_run = matches!(op, Op::Run { .. } | Op::Fire { .. });
     let by = match &op {
-        Op::Save { schedule } if schedule.id.is_empty() => find_me(c)?.0,
+        Op::Save { .. } => find_me(c)?.0,
         _ => None,
     };
-    let cfg = c.cfg()?.clone();
-    let board = c.board()?.clone();
-    let done = schedules::apply_op(op, by.as_deref(), Some(&board), &cfg, now, &Local)?;
+    let done = match op {
+        Op::Save { schedule } => OpResult::Schedule(save(c, schedule, by.as_deref(), now)?),
+        op => {
+            let cfg = c.cfg()?.clone();
+            let board = c.board()?.clone();
+            schedules::apply_op(op, None, Some(&board), &cfg, now, &Local)?
+        }
+    };
+    let waits = match &done {
+        OpResult::Schedule(s) => schedules::asks::saved_words(s, by.is_some()),
+        _ => None,
+    };
     if json {
-        return print_json(&done);
+        return print_json(&Done { done, waits });
     }
     match done {
         _ if asks_to_run && c.app.is_none() => println!("Asked. Codealong's server isn't running: it runs once the server starts."),
@@ -421,6 +434,9 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
         schedules::OpResult::Removed { .. } => println!("Removed."),
         schedules::OpResult::Schedule(s) => {
             println!("{}", saved_line(c, &s.name, s.paused)?);
+            if let Some(waits) = waits {
+                println!("{waits}");
+            }
             if c.app.is_none() {
                 println!("Codealong's server isn't running: schedules run in it.");
             }
@@ -690,6 +706,32 @@ fn unread_shown(u: &crate::schedules::unread::Unread, json: bool) -> Result<Stri
         u.at + 1,
         u.raw
     ))
+}
+
+/// What a change came to, with why what was saved doesn't run yet, when it doesn't.
+#[derive(Serialize)]
+struct Done {
+    #[serde(flatten)]
+    done: crate::schedules::OpResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waits: Option<String>,
+}
+
+/// Saves a schedule: through the server while it's there, which knows who asks (calls.rs
+/// `schedule_op`), else here, as the session found (`by`).
+fn save(c: &mut Client, schedule: crate::schedules::Schedule, by: Option<&str>, now: i64) -> Result<crate::schedules::Schedule> {
+    use crate::schedules::{self, rule::Local, Op, OpResult};
+    let op = Op::Save { schedule };
+    let (cfg, board) = (c.cfg()?.clone(), c.board()?.clone());
+    if c.app.is_some() {
+        if let Some(saved) = c.ask_server(&crate::server::Request::call("schedule_op", serde_json::json!({ "op": op, "by": by }))) {
+            return Ok(serde_json::from_value(saved.map_err(anyhow::Error::msg)?)?);
+        }
+    }
+    match schedules::apply_op(op, by, Some(&board), &cfg, now, &Local)? {
+        OpResult::Schedule(s) => Ok(s),
+        other => bail!("Saving a schedule came to {other:?}."),
+    }
 }
 
 /// A schedule just saved, in a line: when it runs, when next, and whether it's paused.

@@ -629,6 +629,9 @@ pub struct Outbox {
     /// It runs schedules on spare usage (`proto::SCHEDULES_SPARE`); one from before gets none
     /// (`schedules::for_peer`).
     knows_spare: bool,
+    /// It runs no shared schedule whose shell commands wait for you (`proto::SCHEDULES_ASK`); one
+    /// from before gets none (`schedules::for_peer`).
+    knows_ask: bool,
     /// The other device draws emblems as emoji and pictures (`proto::EMBLEM_PICTURES`); one from
     /// before gets none.
     knows_emblems: bool,
@@ -664,6 +667,7 @@ impl Outbox {
             knows_once: says(codealong_peer::proto::SCHEDULES_ONCE),
             knows_command: says(codealong_peer::proto::SCHEDULES_COMMAND),
             knows_spare: says(codealong_peer::proto::SCHEDULES_SPARE),
+            knows_ask: says(codealong_peer::proto::SCHEDULES_ASK),
             knows_emblems: says(codealong_peer::proto::EMBLEM_PICTURES),
             knows_sessions: says(codealong_peer::proto::SESSIONS),
             knows_archived: says(codealong_peer::proto::ARCHIVED),
@@ -678,7 +682,7 @@ impl Outbox {
 
     /// Starts over, so the next feed carries everything, for the same device.
     pub fn restart(&mut self) {
-        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_bots: self.knows_bots, knows_once: self.knows_once, knows_command: self.knows_command, knows_spare: self.knows_spare, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, trusted: self.trusted, ..Outbox::default() };
+        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_bots: self.knows_bots, knows_once: self.knows_once, knows_command: self.knows_command, knows_spare: self.knows_spare, knows_ask: self.knows_ask, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, trusted: self.trusted, ..Outbox::default() };
     }
 
     /// Picks up where the other device's copy leaves off (`Msg::Have`): the lanes it has, by the
@@ -731,7 +735,7 @@ impl Outbox {
             self.prs = Some(snap.prs_hash);
         }
         if self.knows_schedules && self.schedules != Some(snap.schedules_hash) {
-            msg.schedules = Some(codealong_peer::schedules::for_peer(&snap.schedules, self.knows_once, self.knows_command, self.knows_spare));
+            msg.schedules = Some(codealong_peer::schedules::for_peer(&snap.schedules, self.knows_once, self.knows_command, self.knows_spare, self.knows_ask));
             self.schedules = Some(snap.schedules_hash);
         }
         if self.knows_archived && (full || self.archived_counts != Some(snap.archived_counts_hash)) {
@@ -1763,6 +1767,12 @@ mod tests {
         assert!(sent.list.is_empty() && sent.gone == vec![codealong_peer::schedules::Gone { id: "s-3".into(), at: 19 }]);
         let sent = Outbox::for_device(&codealong_peer::proto::KNOWS.map(String::from)).next(&snapshot(&Board { shared_schedules: spare.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules;
         assert_eq!(sent, Some(spare));
+        // Nor does one that runs a schedule whose shell commands wait for you get one while they do.
+        let asks = codealong_peer::schedules::Shared { list: vec![codealong_peer::schedules::SharedSchedule { id: "s-4".into(), schedule: serde_json::json!({ "name": "Deploys", "when": { "kind": "watch", "command": "./deploys", "every": "5m" }, "commandAsk": { "id": "schedule-ask-1", "session": "claude:claude:a", "at": 20 }, "updatedAt": 20 }), able: false, ..Default::default() }], gone: Vec::new() };
+        let no_ask: Vec<String> = codealong_peer::proto::KNOWS.iter().filter(|k| **k != codealong_peer::proto::SCHEDULES_ASK).map(|k| k.to_string()).collect();
+        let sent_to = |knows: &[String]| Outbox::for_device(knows).next(&snapshot(&Board { shared_schedules: asks.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules.unwrap();
+        assert!(sent_to(&no_ask).list.is_empty());
+        assert_eq!(sent_to(&codealong_peer::proto::KNOWS.map(String::from)), asks);
     }
 
     #[test]

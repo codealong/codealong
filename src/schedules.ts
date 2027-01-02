@@ -124,6 +124,16 @@ export function scheduleRowLabel(s: Pick<ScheduleItem, 'name' | 'orchestrates'>)
   return `${s.name}, for ${project || ALL_PROJECTS}`;
 }
 
+/** Where the shell commands an agent gave a schedule stand with you (`Schedule.commandAsk`): they
+ *  wait for you to allow them, or you said no, and nothing runs it either way. None for one you
+ *  allowed, or made yourself. */
+export function commandStand(s: Pick<ScheduleItem, 'commandAsk'>): { denied: boolean; text: string; title: string } | null {
+  if (!s.commandAsk) return null;
+  return s.commandAsk.deniedAt != null
+    ? { denied: true, text: 'Not allowed', title: 'You didn’t allow the shell command an agent gave it, so it doesn’t run' }
+    : { denied: false, text: 'Waits for your OK', title: 'It doesn’t run until you allow the shell command an agent gave it' };
+}
+
 /** What the strip over a schedule's panel says of one with no time it runs next: how it runs. */
 const UNTIMED: Partial<Record<ScheduleWhen['kind'], string>> = { fired: 'Runs when it’s fired', spare: 'Waits for an account with room' };
 
@@ -132,9 +142,12 @@ const UNTIMED: Partial<Record<ScheduleWhen['kind'], string>> = { fired: 'Runs wh
  *  it, so the words say what comes next (`Next run in 2h`, `Next look in 5m`) and why none comes
  *  where that's so, as the panel's tag does (`Finished`, `Can’t run`, `Paused`). One on spare
  *  usage has a chance, not a time: an account's room may go to other work before then. */
-export function nextWords(item: Pick<ScheduleItem, 'paused' | 'nextAt' | 'when' | 'finished' | 'problem'>, now: number, on: 'row' | 'strip' = 'row'): string {
+export function nextWords(item: Pick<ScheduleItem, 'paused' | 'nextAt' | 'when' | 'finished' | 'problem' | 'commandAsk'>, now: number, on: 'row' | 'strip' = 'row'): string {
   const strip = on === 'strip';
   if (item.finished != null) return strip ? 'Finished' : '';
+  // The row's chip says it there.
+  const stand = commandStand(item);
+  if (stand) return strip ? stand.text : '';
   if (strip && item.problem) return 'Can’t run';
   if (item.paused) return 'Paused';
   if (item.nextAt == null) return strip ? (UNTIMED[item.when.kind] ?? '') : '';
@@ -215,16 +228,18 @@ const SORTED = (sort: ScheduleSort) => (a: ScheduleItem, b: ScheduleItem) => BY[
 
 /** The Schedules view's lists: the schedules that go on running; the ones still to run that run
  *  once (`runsOnce`: a follow-up an agent left itself, mostly), apart so they don't crowd the
- *  rest; the paused ones, one-offs among them, which nothing runs until they're turned back on;
+ *  rest; the paused ones, one-offs among them, which nothing runs until they're turned back on,
+ *  and with them the ones whose commands you didn't allow;
  *  each in the order picked (`ScheduleSort`), by default the next to come first and the ones with
  *  no time to say (a watch, an event) after, as they were made; and the finished ones, the latest
  *  to finish first whatever the order, which the view folds away. */
 export function scheduleSections(items: ScheduleItem[], sort: ScheduleSort = 'next'): { active: ScheduleItem[]; oneOff: ScheduleItem[]; paused: ScheduleItem[]; finished: ScheduleItem[] } {
-  const running = items.filter((x) => x.finished == null && !x.paused);
+  const off = (x: ScheduleItem) => x.paused || !!commandStand(x)?.denied;
+  const running = items.filter((x) => x.finished == null && !off(x));
   return {
     active: running.filter((x) => !runsOnce(x)).sort(SORTED(sort)),
     oneOff: running.filter(runsOnce).sort(SORTED(sort)),
-    paused: items.filter((x) => x.finished == null && x.paused).sort(SORTED(sort)),
+    paused: items.filter((x) => x.finished == null && off(x)).sort(SORTED(sort)),
     finished: items.filter((x) => x.finished != null).sort((a, b) => (b.finished ?? 0) - (a.finished ?? 0)),
   };
 }

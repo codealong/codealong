@@ -57,6 +57,9 @@ pub(super) fn able_in(s: &Schedule, board: &Board, archived: &crate::archived::A
 
 pub(super) fn able_at(s: &Schedule, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, zone: &dyn Zone, lane: Option<&crate::model::Lane>) -> std::result::Result<(), String> {
     check(s, cfg, timed_at(s), zone)?;
+    if let Some(why) = asks::held(s) {
+        return Err(why);
+    }
     if let Some(why) = board_problem_at(s, board, archived, || lane) {
         return Err(why);
     }

@@ -11,7 +11,7 @@ import { scheduleOp } from '../api';
 import { BY_HAND, EACH_RUN, freeName, ruleOf, whenOf, type JobWhen } from '../botJobs';
 import { triggersOf } from '../bots';
 import { resetsPhrase } from '../format';
-import { blankSchedule, runsOnce, scheduleOf, whenIcon } from '../schedules';
+import { blankSchedule, commandStand, runsOnce, scheduleOf, whenIcon } from '../schedules';
 import type { Board, BotItem, Schedule, ScheduleItem } from '../types';
 import { WhenFields } from './BotCard';
 import { Icon } from './primitives';
@@ -119,11 +119,12 @@ export function BotRuns({ runs, watching, now, paused, onResume, onShowSchedule 
 
 /** A schedule that wakes a bot, a click from Schedules: on its card, and in Its work. */
 export function WakeRow({ schedule: s, paused, now, onShow }: { schedule: ScheduleItem; paused: boolean; now: number; onShow?: (id: string) => void }): ReactNode {
+  const stand = s.finished == null ? commandStand(s) : null;
   return (
-    <button type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${s.name}: ${s.whenWords}${onShow ? '. Click to show it in Schedules.' : ''}`} disabled={!onShow} onClick={() => onShow?.(s.id)}>
-      <Icon name={s.finished != null ? 'check' : s.paused || paused ? 'player-pause' : whenIcon(s.when)} size={11} />
+    <button type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${s.name}: ${s.whenWords}${stand ? `. ${stand.title}` : ''}${onShow ? '. Click to show it in Schedules.' : ''}`} disabled={!onShow} onClick={() => onShow?.(s.id)}>
+      <Icon name={s.finished != null ? 'check' : s.paused || paused || stand?.denied ? 'player-pause' : whenIcon(s.when)} size={11} />
       <span className="ca-sessinsp-kin-title">{s.name}</span>
-      <span className="ca-sessinsp-kin-age">{s.finished != null ? 'Finished' : s.whenWords}</span>
+      <span className="ca-sessinsp-kin-age">{s.finished != null ? 'Finished' : (stand?.text ?? s.whenWords)}</span>
       {s.nextAt != null && s.finished == null && !s.paused && !paused && <span className="ca-sessinsp-kin-age">{resetsPhrase(s.nextAt, now)}</span>}
     </button>
   );

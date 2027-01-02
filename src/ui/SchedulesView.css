@@ -39,6 +39,10 @@
   font: var(--type-caption-strong);
   color: var(--alert);
 }
+.ca-chip.ca-schedrow-asks {
+  font: var(--type-caption-strong);
+  color: var(--attn);
+}
 .ca-chip.ca-schedrow-queued {
   gap: 3px;
   font: var(--type-caption-strong);

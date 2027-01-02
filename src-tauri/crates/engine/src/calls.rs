@@ -1758,11 +1758,19 @@ calls! {
         crate::bots::home::remote_settings(&c.peers, &bot, save).map_err(words)
     }
 
-    /// A change to the schedules (schedules/mod.rs `Op`): what it came to.
-    fn schedule_op(c, op: schedules::Op) -> Result<schedules::OpResult, String> {
+    /// A change to the schedules (schedules/mod.rs `Op`): what it came to. One an agent's session
+    /// makes is its own, whichever way it asks: a shell command it gives a schedule waits for you
+    /// (schedules/asks.rs), and only Codealong's windows allow it. `by` is the session the command
+    /// found it runs in, for one the board doesn't show yet.
+    fn schedule_op(c, op: schedules::Op, by: Option<String>) -> Result<schedules::OpResult, String> {
+        let by = caller_session(c)?.or(by);
+        if let schedules::Op::Answer { ask, allow } = &op {
+            app_only(c, "A schedule's commands are allowed or denied in Codealong's windows.")?;
+            return schedules::asks::answer_in_panel(&c.engine, ask, *allow).map(schedules::OpResult::Schedule);
+        }
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
-        schedules::apply_op(op, None, Some(&board), &cfg, util::now_ms(), &schedules::rule::Local).map_err(words)
+        schedules::apply_op(op, by.as_deref(), Some(&board), &cfg, util::now_ms(), &schedules::rule::Local).map_err(words)
     }
 
     /// The emoji Bot settings offers a bot as it's named, likeliest first, those your other bots

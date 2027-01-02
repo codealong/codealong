@@ -3272,12 +3272,39 @@ session each run still knows what the last ones found. What a schedule you made 
 yours. One an agent made with `codealong schedule add` sends as Codealong's (*What Codealong sends
 by itself*), and the sessions it starts are that agent's own (*Started by*); its panel says so.
 
+**A shell command an agent adds.** A schedule's shell commands (*Run command*, a watch's, *Only
+if*'s) run by themselves, as you, outside whatever sandbox the agent that wrote them is in, so an
+agent that adds a schedule with one, or changes one, asks you first, once: you allow the command,
+and its runs don't ask again. The agent goes on with its turn, told that its user has to allow it,
+and the ask waits on its session once that turn ends, in the card a command for your terminal has
+(*Commands in your terminal*) and in the same places, headed "Run on a schedule": the schedule's
+name, when it runs, what else it does, each command whole under what it's for, and the folder. One
+schedule is one card, however many commands it has. Nothing of it runs meanwhile, its looks and
+Run now among it, and its row, its panel and `schedule list` say *Waits for your OK*. A time that
+comes before you answer is run late once you allow it, as one missed while Codealong was closed is.
+What you write in the session's box meanwhile is a message as any other, not a no. Deny keeps the
+schedule, off and marked *Not allowed*, listed under Paused, and tells the agent. The schedule's panel has Allow and Deny
+too, and can still allow one you denied. What you allowed is those exact commands in that folder:
+changing one, adding one beside it, or moving them to another folder, where the same words can run
+another script, asks again, and the whole schedule waits until you answer; another name, time or
+prompt doesn't. Only you allow it: here, from your phone, or in another of your
+Macs' windows, as with a command for your terminal, never the `codealong` command. What you add or
+change yourself, in the app or from your own terminal, doesn't ask, nor does a schedule from before
+Codealong asked, until an agent changes its command or its folder.
+
+A bot's schedules ask the same way, the checks it sets itself to wait on something
+(`--only-if`, `--watch`) among them: the ask is on the session the bot has now, whichever of its
+sessions added the schedule, and waits for nothing else of the bot's: its other schedules go on
+waking it, and what you write to it goes in. Where the session that asked is done and there's no
+bot, a notice says a schedule waits for you, and you answer it in Schedules. A schedule your
+machines share waits on all of them; one on a build from before this isn't sent it until you allow it.
+
 **One-off.** A schedule that runs once and hasn't yet (*Run once, then stop*, or a `once` time
 still to come) is listed apart under One-off, after the ones that go on running (Repeating): mostly the
 follow-ups agents leave themselves (`codealong schedule add --to me --once`), which would
 otherwise crowd the schedules you keep. The next to come is first, and the ones with no time to
 say (a watch, an event, a script's fire) after it, as they were made. Once it has run it moves to
-Finished; paused, it's listed under Paused.
+Finished; paused, or with a shell command you didn't allow, it's listed under Paused.
 
 **Paused.** The schedules you've turned off, one-offs among them, are listed apart under Paused,
 after the one-offs, in the order the others are in, until you turn them back on. A follow-up alone leaves its session in Your turn until the run comes,
@@ -5516,8 +5543,8 @@ typed). Only
 Codealong's windows ask: the `codealong` command, which an agent may type, never does, here or of
 another Mac, and a Mac takes them only from one whose build says so. A Mac from before shows no
 drawer for its sessions. Once both Macs are updated (with remote control on there), allowing an
-agent's `Run in your terminal` prompt, clicking Run on a shell block, and running `!` commands in
-the box also run on the session's Mac from here.
+agent's `Run in your terminal` prompt or a schedule's shell commands, clicking Run on a shell
+block, and running `!` commands in the box also run on the session's Mac from here.
 
 ### Sessions in Codealong's terminal
 

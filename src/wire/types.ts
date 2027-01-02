@@ -5522,6 +5522,14 @@ questions?: Array<Question>,
  */
 terminal?: PendingTerminalRun | null, 
 /**
+ * It's a schedule the session's agent added, or changed the shell commands of (`codealong
+ * schedule add --command`, `--watch`, `--only-if`), which runs none of them until you allow
+ * it: `input` is the commands, Allow lets its runs go from then on without asking again, and
+ * Deny keeps it off. Only you allow it, as with `terminal`. Devices that don't know it show a
+ * call to allow, whose `label` says when and where it runs, which comes to the same.
+ */
+schedule?: PendingSchedule | null, 
+/**
  * It's its harness asking, as the session exits, whether to keep the worktree it made for
  * it (Claude Code's "Exiting worktree session", which Mark as done's `/exit` can bring up):
  * `questions` has the one question, whose choices are all it takes, and Deny calls the exit
@@ -5599,6 +5607,30 @@ noMessageAnswer?: boolean,
 held?: Array<HeldMessage>, };
 
 export type PendingMove = { ticket: string, device: string, cancelling: boolean, };
+
+export type PendingSchedule = { 
+/**
+ * The schedule's id, and its name.
+ */
+id: string, name: string, 
+/**
+ * When it runs, or how often its watch looks, in a few words.
+ */
+when: string, 
+/**
+ * What it does besides running a command of its own: "Wakes the bot “Ops”".
+ */
+does?: string | null, 
+/**
+ * The folder its commands run in, as the windows show a path (`~/…`).
+ */
+cwd: string, 
+/**
+ * Each command, in the order they run.
+ */
+commands: Array<PendingScheduleCommand>, };
+
+export type PendingScheduleCommand = { says: string, command: string, };
 
 export type PendingStart = { 
 /**
@@ -7101,7 +7133,15 @@ finishedAt?: number | null,
  * It's an orchestrator: it keeps watch over a project's sessions, or every project's without
  * one of its own, and its session is listed first in their Sessions (orchestrate.rs).
  */
-orchestrates?: Orchestrates | null, };
+orchestrates?: Orchestrates | null, 
+/**
+ * An agent's session added a shell command of its, changed one, or moved them to another folder,
+ * and you haven't allowed it: nothing runs it meanwhile, its looks and Run now among it, on any
+ * of your machines. None for one you allowed or made yourself, and for one from before
+ * schedules asked. Worked out as it's saved, by who saves it, never taken from what's sent
+ * (schedules/asks.rs).
+ */
+commandAsk?: ScheduleCommandAsk | null, };
 
 export type ScheduleCatchUp = "once" | "skip";
 
@@ -7128,6 +7168,20 @@ repo: string,
  * A linked worktree's branch; none for the main checkout.
  */
 branch?: string | null, };
+
+export type ScheduleCommandAsk = { 
+/**
+ * What an answer names: other commands are another ask.
+ */
+id: string, 
+/**
+ * The session whose agent asked, by its key.
+ */
+session: string, at: number, 
+/**
+ * When you said no; none while it waits for you.
+ */
+deniedAt?: number | null, };
 
 export type ScheduleEnded = "stale" | "fresh" | "done" | "gone";
 
@@ -7213,6 +7267,16 @@ worktree?: string,
  */
 finished?: number, 
 /**
+ * The shell commands of its you haven't allowed, and when and where they would run
+ * (`Schedule::command_ask`), as the ask's card shows them.
+ */
+asks?: PendingSchedule, 
+/**
+ * The session its ask to run its shell commands shows on (`Schedule::command_ask`), while it
+ * waits for you: none where no session is left to show it, and it's answered here alone.
+ */
+asksOn?: string, 
+/**
  * What its sessions show beside their titles (emblems.rs), which the engine fills in.
  */
 emblem?: Emblem, id: string, name: string, 
@@ -7289,9 +7353,17 @@ finishedAt?: number | null,
  * It's an orchestrator: it keeps watch over a project's sessions, or every project's without
  * one of its own, and its session is listed first in their Sessions (orchestrate.rs).
  */
-orchestrates?: Orchestrates | null, };
+orchestrates?: Orchestrates | null, 
+/**
+ * An agent's session added a shell command of its, changed one, or moved them to another folder,
+ * and you haven't allowed it: nothing runs it meanwhile, its looks and Run now among it, on any
+ * of your machines. None for one you allowed or made yourself, and for one from before
+ * schedules asked. Worked out as it's saved, by who saves it, never taken from what's sent
+ * (schedules/asks.rs).
+ */
+commandAsk?: ScheduleCommandAsk | null, };
 
-export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "remove-unread", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "send-waiting", id: string, } | { "op": "drop-waiting", id: string, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
+export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "remove-unread", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "send-waiting", id: string, } | { "op": "drop-waiting", id: string, } | { "op": "answer", ask: string, allow: boolean, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
 /**
  * Lets it message sessions, or stops it; as it was when not given.
  */

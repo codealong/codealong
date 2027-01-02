@@ -163,6 +163,7 @@ describe('Accept all button on approval cards', () => {
       ['plan', hosted, { ...cmdPending, plan: true }],
       ['link', hosted, { ...cmdPending, link: 'https://example.com' }],
       ['terminal run', hosted, { ...cmdPending, terminal: { app: 'Ghostty', cwd: '/w' } }],
+      ['schedule', hosted, { ...cmdPending, schedule: { id: 's-1', name: 'Tidy', when: 'Every 2 hours', cwd: '~', commands: [{ says: 'Run', command: 'sh tidy.sh' }] } }],
       ['non-hosted', fx.session({ ...hosted, hosted: false }), cmdPending],
       ['asks-first bot', fx.session({ ...hosted, bot: { id: 'b1', slug: 'bot', name: 'Bot', n: 1, current: true, paused: false, asksFirst: true } }), cmdPending],
       ['already accepting all', fx.session({ ...hosted, acceptAll: true }), cmdPending],

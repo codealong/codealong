@@ -533,6 +533,7 @@ pub(super) fn asked_pending(a: &Asked) -> crate::harness::Pending {
         always_rule: always_text(&a.suggestions),
         questions,
         terminal: None,
+        schedule: None,
         exiting: false,
         dialog: false,
         move_to: None,

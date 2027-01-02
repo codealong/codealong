@@ -11,13 +11,14 @@ import { scheduleSessions } from '../boardLists';
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
 import type { Placed } from '../lanes';
-import { nextWords, scheduleLane, scheduleMark, unreadKey, unreadName, whenIcon, type ScheduleMark } from '../schedules';
+import { commandStand, nextWords, scheduleLane, scheduleMark, unreadKey, unreadName, whenIcon, type ScheduleMark } from '../schedules';
 import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session, UnreadSchedule } from '../types';
 import { DeleteUnreadDialog } from './DeleteUnreadDialog';
 import { LaneName } from './LaneName';
 import { PanelSessions, type PlaceActs } from './PanelSession';
 import { prPlaces } from './PrsView';
 import { Icon, SessionEmblem, SessionGlyph, cx, headerMenu } from './primitives';
+import { ScheduleAskPanel } from './ScheduleAsk';
 import { ScheduleRuns } from './ScheduleRuns';
 import type { StripAction } from './Hotkey';
 import { QueueStrip } from './SessionPanel';
@@ -67,6 +68,8 @@ export interface SchedulePanelProps {
   onPause: (paused: boolean) => void;
   onEdit: () => void;
   onMenu: (at?: { x: number; y: number }) => void;
+  /** Allows the shell commands an agent gave it, or doesn't (ScheduleAsk.tsx). */
+  onAnswer: (allow: boolean) => Promise<unknown>;
 }
 
 /** What a schedule does besides start or send, in a sentence each. */
@@ -125,6 +128,14 @@ function OnSwitch({ paused, problem, onPause }: { paused: boolean; problem: bool
       <span className={cx('ca-switch', 'is-lg', !paused && 'is-on')} aria-hidden="true" />
     </button>
   );
+}
+
+/** What's after a schedule's name: its switch, or that it's finished. One whose shell commands wait
+ *  for you has neither, as no switch would have it run: the line under its name says so. */
+function ScheduleState({ item: s, onPause }: { item: ScheduleItem; onPause: (paused: boolean) => void }) {
+  if (s.finished != null) return <span className="ca-tag">Finished</span>;
+  if (commandStand(s)) return null;
+  return <OnSwitch paused={s.paused} problem={!!s.problem} onPause={onPause} />;
 }
 
 /** A schedule a harness keeps, beside the list: what it is and where, when it runs, what keeps it
@@ -265,7 +276,7 @@ function ScheduleHeadMark({ mark, when }: { mark: ScheduleMark | null; when: Sch
   return <Icon name={whenIcon(when)} size={16} />;
 }
 
-export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
+export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, onRun, onPause, onEdit, onMenu, onAnswer }: SchedulePanelProps) {
   if (!item) {
     return (
       <aside className="ca-insp ca-insp--empty" aria-label="Schedule details">
@@ -296,10 +307,10 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
         mark={<ScheduleHeadMark mark={scheduleMark(s, { botOf })} when={s.when} />}
         name={s.name}
         next={next}
-        after={s.finished != null ? <span className="ca-tag">Finished</span> : <OnSwitch paused={s.paused} problem={!!s.problem} onPause={onPause} />}
+        after={<ScheduleState item={s} onPause={onPause} />}
         onMenu={onMenu}
         buttons={[
-          { label: 'Run now', headIcon: 'player-play', inHead: 'main', title: archived ? 'Restore the bot to run this schedule' : 'Run it now, as its time coming would', run: archived ? undefined : onRun },
+          { label: 'Run now', headIcon: 'player-play', inHead: 'main', title: archived ? 'Restore the bot to run this schedule' : (commandStand(s)?.title ?? 'Run it now, as its time coming would'), run: archived || s.commandAsk ? undefined : onRun },
           { label: 'Edit', headIcon: 'pencil', title: 'Change when it runs and what it does', run: onEdit },
         ]}
       />
@@ -327,6 +338,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
           <span>{s.problem}</span>
         </div>
       )}
+      <ScheduleAskPanel key={s.commandAsk?.id} item={s} onAnswer={onAnswer} />
       {s.finished != null && (
         <p className="ca-schedinsp-note" title={absolute(s.finished)}>
           Finished {agoPhrase(s.finished, now)}: {s.once ? 'it ran once, as it was set to.' : 'its times are over.'} Only Run now runs it, unless you change when it runs.
@@ -334,8 +346,9 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
       )}
       {s.createdBy && <p className="ca-schedinsp-note">An agent made it, so what it sends goes as Codealong’s, not as yours, and the sessions it starts are that agent’s.</p>}
 
-      {/* The header says when; this is what more there is to it. */}
-      {(s.when.kind === 'watch' || s.when.kind === 'fired' || s.onlyIf.trim()) && (
+      {/* The header says when; this is what more there is to it, but for commands that wait for you,
+          which are above. */}
+      {(s.when.kind === 'fired' || (!s.asks && (s.when.kind === 'watch' || s.onlyIf.trim()))) && (
         <section className="ca-insp-sec">
           <h4 className="ca-label">When</h4>
           {s.when.kind === 'watch' && <code className="ca-schedinsp-code">{s.when.command}</code>}
@@ -349,7 +362,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
               Run it from a script with <code>codealong schedule fire</code>; <code>codealong schedule fire --help</code> says how.
             </p>
           )}
-          {s.onlyIf.trim() && (
+          {!s.asks && s.onlyIf.trim() && (
             <>
               <p className="ca-schedinsp-note">Only when this succeeds and prints something:</p>
               <code className="ca-schedinsp-code">{s.onlyIf}</code>
@@ -386,7 +399,7 @@ export function SchedulePanel({ item, now, homes, places, onShowSession, botOf, 
             <li key={w}>{w}</li>
           ))}
         </ul>
-        {s.run.to === 'command' ? <code className="ca-schedinsp-code">{s.run.command}</code> : <div className="ca-schedinsp-prompt">{s.run.prompt}</div>}
+        {s.run.to === 'command' ? !s.asks && <code className="ca-schedinsp-code">{s.run.command}</code> : <div className="ca-schedinsp-prompt">{s.run.prompt}</div>}
       </section>
 
       {s.queued && (

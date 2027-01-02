@@ -23,10 +23,13 @@
 //! runs in the app: with the app closed nothing runs, and a time missed meanwhile runs once when
 //! it's back, unless the schedule says to skip it (`CatchUp`).
 //!
+//! One an agent gives a shell command to run waits for you to allow it first (asks.rs).
+//!
 //! A schedule runs on this machine alone, or on your machines (`RunsOn`): on one of them, the one
 //! it prefers while it's around and can, else the next, or on each of them. Every machine keeps a
 //! copy of the ones they share, from the others' feeds (machines.rs).
 
+pub mod asks;
 pub mod harnesses;
 pub mod kept;
 mod looks;
@@ -51,7 +54,7 @@ use crate::model::{Board, PrState, Status};
 use crate::sharing::team::TeamSessionSummary;
 
 use rule::Zone;
-pub use codealong_model::schedules::{CatchUp, Check, Checkout, Event, Item, Outcome, Overlap, Pending, Queued, Run, RunRecord, RunsOn, Schedule, To, WatchMode, When};
+pub use codealong_model::schedules::{CatchUp, Check, Checkout, CommandAsk, Event, Item, Outcome, Overlap, Pending, Queued, Run, RunRecord, RunsOn, Schedule, To, WatchMode, When};
 pub use succession::{confirmed_successor, keeps_going, kept, next_n, successor, took_over, watched, Ended, PastSession};
 pub use target::{targeting, targeting_note, targeting_note_many};
 
@@ -850,7 +853,8 @@ pub fn items_in(file: &File, runs: &Runs, board: &Board, archived: &crate::archi
             let lane = place(s, board);
             // Checked as it was when its times were said: a time once that has since run isn't a
             // problem, and a finished one has none, as nothing will run it.
-            let finished = s.finished_at.or_else(|| spent(s, track, now, zone));
+            let held = s.command_ask.is_some();
+            let finished = s.finished_at.or_else(|| spent(s, track, now, zone).filter(|_| !held));
             let saved = checked(s, cfg, finished.is_none().then(|| timed_at(s)), zone).err();
             // Whether its watch looks from this machine: what it last saw, and when it looks next,
             // are another's to say once that one looks.
@@ -873,7 +877,8 @@ pub fn items_in(file: &File, runs: &Runs, board: &Board, archived: &crate::archi
                     }
                 }
             };
-            if finished.is_some() {
+            // Nor has one whose commands wait for you, or that you turned down: that's what's said.
+            if finished.is_some() || held {
                 (problem, here) = (None, None);
             }
             let mut shown: Vec<RunRecord> = track.map(|t| t.runs.iter().rev().take(20).cloned().collect()).unwrap_or_default();
@@ -882,7 +887,7 @@ pub fn items_in(file: &File, runs: &Runs, board: &Board, archived: &crate::archi
                 shown.sort_by(|a, b| b.at.cmp(&a.at));
                 shown.truncate(20);
             }
-            let next_at = match (&s.when, s.paused || finished.is_some()) {
+            let next_at = match (&s.when, s.paused || held || finished.is_some()) {
                 (_, true) => None,
                 (When::Time { .. }, _) => next_due(s, track, now, zone),
                 (When::Watch { every, .. }, _) => track.filter(|_| looks_here).and_then(|t| runner::next_watch(every, t)),
@@ -914,6 +919,8 @@ pub fn items_in(file: &File, runs: &Runs, board: &Board, archived: &crate::archi
                 runs_in: lane.map(|l| l.path.clone()).filter(|p| std::path::Path::new(p) != crate::util::expand(s.run.folder.trim())),
                 worktree: lane.map(|l| l.id.clone()),
                 finished,
+                asks: asks::shown(s, board),
+                asks_on: asks::asks_on(s, runs, &moves, board),
                 emblem: None,
             }
         })
@@ -1045,6 +1052,9 @@ pub enum Op {
     SendWaiting { id: String },
     /// Drops what waits for its session's turn to end (under its box, Drop), noted in its runs.
     DropWaiting { id: String },
+    /// Allows the shell commands an agent gave a schedule, or doesn't, by their ask's id
+    /// (`Schedule::command_ask`): only Codealong's windows do (asks.rs `answer_in_panel`).
+    Answer { ask: String, allow: bool },
     /// Has a bot keep watch over a project, or over All projects with none (`orchestrate_op`): the
     /// bot named (`bot`), which takes the watch over from the one that kept it and keeps no other,
     /// else the one that keeps watch now, resumed, else a new one made from the template
@@ -1123,8 +1133,9 @@ pub enum OpResult {
     Waiting(Queued),
 }
 
-/// Makes a change to the schedules. `by` is the session whose agent asked, from the command: a
-/// schedule it adds is its own. `board` says which worktree its folder is (`checkout_for`). What
+/// Makes a change to the schedules. `by` is the session whose agent asked, none for you: a
+/// schedule it adds is its own, and a shell command it gives one waits for you (asks.rs). `board`
+/// says which worktree its folder is (`checkout_for`). What
 /// the change came to, for its window or command to show.
 pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<OpResult> {
     let _guard = crate::bots::home::schedule_edit(&support_dir(), &op)?;
@@ -1136,6 +1147,14 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
         match file.find(id) {
             Some(s) => Ok(s.id.clone()),
             None => Err(file.missing(id)),
+        }
+    };
+    // One to run now, which one whose commands wait for you isn't.
+    let runs_now = |file: &File, id: &str| -> Result<String> {
+        let id = found(file, id)?;
+        match file.schedules.iter().find(|s| s.id == id).and_then(asks::held) {
+            Some(why) => bail!("{why}"),
+            None => Ok(id),
         }
     };
     let out = match op {
@@ -1185,7 +1204,7 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
             OpResult::Schedule(s)
         }
         Op::Run { id } => {
-            let id = found(&load()?, &id)?;
+            let id = runs_now(&load()?, &id)?;
             let asked = Fired { id: fired_id(), schedule: id, at: now, by_hand: true, ..Fired::default() };
             change_runs(|r| r.fired.push(asked.clone()))?;
             OpResult::Fired(asked)
@@ -1200,6 +1219,7 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
                     _ => unreachable!("Op::Fresh always yields OpResult::Sent"),
                 },
                 None => {
+                    let id = runs_now(&file, &id)?;
                     let asked = Fired { id: fired_id(), schedule: id, at: now, by_hand: true, fresh: true, ..Fired::default() };
                     change_runs(|r| r.fired.push(asked.clone()))?;
                     OpResult::Fired(asked)
@@ -1207,7 +1227,7 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
             }
         }
         Op::Fire { id, key, title, text } => {
-            let id = found(&load()?, &id)?;
+            let id = runs_now(&load()?, &id)?;
             let key = key.trim().to_string();
             let asked = Fired { id: fired_id(), schedule: id.clone(), at: now, key: key.clone(), title: title.trim().to_string(), text: text.trim().to_string(), by_hand: false, fresh: false, codealong: false };
             let ran = change_runs(|r| {
@@ -1224,6 +1244,7 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
         }
         Op::SendWaiting { id } => waiting(&id, true, now)?,
         Op::DropWaiting { id } => waiting(&id, false, now)?,
+        Op::Answer { .. } => bail!("A schedule's commands are allowed or denied in Codealong."),
         Op::Orchestrate { project, account, model, send, start, bot } => orchestrate_in(&support_dir(), Watch { project, account, model, send, start, bot }, by, board, cfg, now, zone)?,
     };
     runner::poke();
@@ -1456,6 +1477,8 @@ fn save_replacing_in(support: &std::path::Path, mut schedule: Schedule, gone: &[
             }
         }
         schedule.updated_at = now;
+        // Who saves it says whether its shell commands wait for you, whatever was sent.
+        schedule.command_ask = asks::on_save(old.map(|i| &file.schedules[i]), &schedule, by, now)?;
         (schedule.checkout, schedule.folder_only) = checkout_for(&schedule, old.map(|i| &file.schedules[i]), board);
         // A time that's the same as it was isn't checked again: one whose `once` time has run
         // can still be renamed, told something else, paused and resumed.
@@ -1627,7 +1650,7 @@ const FAILING_MS: i64 = 3_600_000;
 pub fn failing_notices(items: &[Item], now: i64, zone: &dyn Zone) -> Vec<crate::model::Notice> {
     items
         .iter()
-        .filter(|i| !i.schedule.paused && !i.bot_paused && i.finished.is_none() && matches!(i.schedule.when, When::Watch { .. }))
+        .filter(|i| !i.schedule.paused && i.schedule.command_ask.is_none() && !i.bot_paused && i.finished.is_none() && matches!(i.schedule.when, When::Watch { .. }))
         .filter_map(|i| {
             let c = i.check.as_ref().filter(|c| !c.ok)?;
             let since = c.since.filter(|since| c.at - since >= FAILING_MS)?;
@@ -1672,6 +1695,7 @@ pub(crate) fn holds_runs_in(board: &Board, archived: &crate::archived::ArchivedI
                 Status::Working => !turn_over(s),
                 Status::Needs => match s.need() {
                     Some(Need::Reply | Need::Start) => false,
+                    _ if crate::board::only_schedule_asks(s) => false,
                     Some(Need::Stuck) => !turn_over(s),
                     Some(Need::Message) if crate::board::holds_only_a_message(s) => !passes(s),
                     _ => true,

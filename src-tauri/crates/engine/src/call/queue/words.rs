@@ -119,14 +119,14 @@ pub fn command(words: &str, c: &Context) -> Option<Intent> {
 }
 
 /// Whether what a session waits on you for is a call that can be let run by voice, once it's been said.
-/// What isn't one is for the screen: a plan, a message to let in, or something let across a boundary or
-/// to another account, of which a "yes" can last.
+/// What isn't one is for the screen: a plan, a message to let in, a schedule's commands, or something
+/// let across a boundary or to another account, of which a "yes" can last.
 pub fn is_call(p: &Pending) -> bool {
     p.questions.is_empty() && p.cannot.is_none() && !p.no_once && !for_the_screen(p)
 }
 
 fn for_the_screen(p: &Pending) -> bool {
-    p.plan || p.message || p.wake.is_some() || p.read.is_some() || p.leaves.is_some() || p.move_to.is_some() || p.link.is_some()
+    p.plan || p.message || p.wake.is_some() || p.read.is_some() || p.leaves.is_some() || p.move_to.is_some() || p.link.is_some() || p.schedule.is_some()
 }
 
 /// Which of several things on their way `said` stops, by id: every one, or those it names by a word of
@@ -529,6 +529,7 @@ mod tests {
             Pending { leaves: Some(crossing()), ..label("Send to “Tile review” · leaves Atlas") },
             Pending { move_to: Some(Default::default()), ..label("Move to codex · skips permission prompts") },
             Pending { message: true, ..label("A message") },
+            Pending { schedule: Some(Default::default()), ..label("Run on a schedule · `./deploys` · Every 2 hours, in ~") },
             Pending { link: Some("https://example.com".into()), ..label("Sign in") },
         ];
         for p in &on_screen {

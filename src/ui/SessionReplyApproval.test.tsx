@@ -694,6 +694,37 @@ describe('Reply approval box on another device', () => {
     unmount();
   });
 
+  it('asks once about a schedule’s shell commands, each whole on one card, with no Always', async () => {
+    const pending: Pending = {
+      id: 'schedule-ask-1',
+      label: 'Run on a schedule · `./deploys` and 1 more',
+      input: 'Watch:\n./deploys\n\nCheck before each run:\ntest -f ready',
+      cannot: null,
+      schedule: { id: 's-1', name: 'After the deploy', when: 'Looks every 5m for something new', does: 'wakes the bot Ops', cwd: '~/app', commands: [{ says: 'Watch', command: './deploys' }, { says: 'Check before each run', command: 'test -f ready' }] },
+    };
+    engine.answer('session_pending', () => pending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Ghostty' }));
+    engine.answer('session_answer', () => 'Allowed.');
+    const { host, unmount } = renderReply(waiting({ key: 'claude:claude:local-9', harness: 'claude', account: 'claude' }));
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval')!;
+    expect(box.querySelector('.ca-approval-head')?.textContent).toContain('Run on a schedule');
+    expect(box.querySelector('.ca-schedask-line')?.textContent).toBe('After the deploy · Looks every 5m for something new · wakes the bot Ops');
+    expect([...box.querySelectorAll('.ca-schedask-commands > div')].map((d) => [d.querySelector('.ca-label')?.textContent, d.querySelector('.ca-approval-input')?.textContent])).toEqual([
+      ['Watch', './deploys'],
+      ['Check before each run', 'test -f ready'],
+    ]);
+    expect(box.querySelector('.ca-composer-note')?.textContent).toBe('In ~/app, as you, outside any sandbox. Its runs don’t ask again.');
+    const buttons = [...box.querySelectorAll('.ca-composer-foot button')];
+    expect(buttons.some((b) => b.textContent?.includes('Always'))).toBe(false);
+    act(() => (buttons.find((b) => b.textContent?.includes('Allow')) as HTMLButtonElement).click());
+    await settle();
+    expect(engine.calls.filter((c) => c.cmd === 'session_answer').at(-1)?.args).toMatchObject({ id: 'schedule-ask-1', answer: 'allow' });
+    unmount();
+  });
+
   it('shows a read-only approval card without an Answer in Rex button when the engine marks the session noOpen', async () => {
     const extPending: Pending = {
       id: '5',

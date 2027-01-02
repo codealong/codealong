@@ -154,6 +154,10 @@ pub const TABLET: &str = "tablet";
 /// account has much of its weekly or monthly limit left as that limit is about to reset): one from
 /// before can't read the kind, so it is sent none and told any copy it had before the switch is
 /// gone (`schedules::for_peer`), which it would otherwise go on running as it was.
+/// `SCHEDULES_ASK` says a machine runs none of a shared schedule's shell commands while they wait
+/// for you to allow them (`commandAsk`): one from before would pass the field over and run them, so
+/// it is sent none that waits and told any copy it had is gone (`schedules::for_peer`), until you
+/// allow it.
 /// `SESSIONS`
 /// says its copy of a feed takes a changed lane with only the sessions that changed in it and
 /// every session's key in order (`FeedMsg::keys`); a device that doesn't say it gets the whole
@@ -193,6 +197,7 @@ pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
 pub const SCHEDULES_COMMAND: &str = "schedules-command";
 pub const SCHEDULES_SPARE: &str = "schedules-spare";
+pub const SCHEDULES_ASK: &str = "schedules-ask-1";
 pub const ARCHIVED: &str = "archived";
 /// Supports the extended `ArchivedQuery` ranking/project hints (`preferred_lane_ids`,
 /// `lane_projects`, and `sort_by`).
@@ -341,7 +346,7 @@ pub enum PersonalTodos {
     Snapshot(String),
 }
 
-pub const KNOWS: [&str; 60] = [LINK_DIGITS, RESUME_MODE, PHONE_NOTICES, PHONE_ASKS, PHONE_MERGES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, LET_OUT, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
+pub const KNOWS: [&str; 61] = [LINK_DIGITS, RESUME_MODE, SCHEDULES_ASK, PHONE_NOTICES, PHONE_ASKS, PHONE_MERGES, SESSION_FILES, FOLDER_TREE, BOT_SAID, HTML_ASSETS, EARS, LISTEN_TALK, PHONE_EARS, PHONE_CALLS, MAC_CALLS, QUEUE_TALK, PERSONAL_TODOS, SENT_PICTURES, TEAM_LINK, LEDGER_REPORT, MACHINE_PULSE, DASHBOARDS, REPLICA, BOT_HOME, BOT_SETTINGS, BOT_PUT_AWAY, BOT_TAKES, HEARD, BOT_START_UNDER, BOT_ARCHIVE, DELEGATION, LET_OUT, HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, FORK_POINT, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, SCHEDULES_SPARE, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS, BOT_ALONG, TODO_LIST, TERMINALS, MAC_TERMINALS, MAC_RUN, MAC_ACCEPT_ALL, MAC_READS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

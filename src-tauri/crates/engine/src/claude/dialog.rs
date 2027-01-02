@@ -346,6 +346,7 @@ pub fn pending(ctx: &Ctx, s: &Session) -> Option<Pending> {
         always_rule: None,
         questions: vec![question_of(&dialog)],
         terminal: None,
+        schedule: None,
         exiting: false,
         dialog: true,
         move_to: None,

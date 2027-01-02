@@ -30,19 +30,21 @@ impl Shared {
 }
 
 /// What a machine that lacks newer schedule capabilities (`proto::SCHEDULES_ONCE`,
-/// `proto::SCHEDULES_COMMAND`, `proto::SCHEDULES_SPARE`) is sent of `shared`: any schedule it can't read or hold is left out
+/// `proto::SCHEDULES_COMMAND`, `proto::SCHEDULES_SPARE`, `proto::SCHEDULES_ASK`) is sent of
+/// `shared`: any schedule it can't read or hold (one whose commands wait for you) is left out
 /// and said gone as of just before its latest change, so a copy it took before the switch goes (a
 /// copy goes when it's older than that). Just before, so the change itself is newer than the word
 /// it went: a machine that hears the word back from it still takes the change in, and drops the
 /// word once it has (schedules/machines.rs `merged`).
-pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool, knows_spare: bool) -> Shared {
-    if knows_once && knows_command && knows_spare {
+pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool, knows_spare: bool, knows_ask: bool) -> Shared {
+    if knows_once && knows_command && knows_spare && knows_ask {
         return shared.clone();
     }
     let drop = |x: &SharedSchedule| {
         (!knows_once && x.schedule.get("once").and_then(serde_json::Value::as_bool) == Some(true))
             || (!knows_command && x.schedule.get("run").and_then(|r| r.get("to")).and_then(serde_json::Value::as_str) == Some("command"))
             || (!knows_spare && x.schedule.get("when").and_then(|w| w.get("kind")).and_then(serde_json::Value::as_str) == Some("spare"))
+            || (!knows_ask && x.schedule.get("commandAsk").is_some_and(|a| !a.is_null()))
     };
     let mut out = Shared { list: shared.list.iter().filter(|x| !drop(x)).cloned().collect(), gone: shared.gone.clone() };
     for x in shared.list.iter().filter(|x| drop(x)) {
@@ -56,10 +58,10 @@ pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool, knows_sp
 }
 
 /// What a machine that doesn't keep `once` (`proto::SCHEDULES_ONCE`), command-only schedules
-/// (`proto::SCHEDULES_COMMAND`) or schedules on spare usage (`proto::SCHEDULES_SPARE`) is sent of
-/// `shared`.
+/// (`proto::SCHEDULES_COMMAND`), schedules on spare usage (`proto::SCHEDULES_SPARE`) or ones whose
+/// commands wait for you (`proto::SCHEDULES_ASK`) is sent of `shared`.
 pub fn for_older(shared: &Shared) -> Shared {
-    for_peer(shared, false, false, false)
+    for_peer(shared, false, false, false, false)
 }
 
 /// One schedule, as the machine that sends it has it.
@@ -168,10 +170,10 @@ mod tests {
             ],
             gone: Vec::new(),
         };
-        let without_cmd = for_peer(&shared, true, false, true);
+        let without_cmd = for_peer(&shared, true, false, true, true);
         assert_eq!(without_cmd.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
         assert_eq!(without_cmd.gone, vec![Gone { id: "s-2".into(), at: 89 }]);
-        let with_both = for_peer(&shared, true, true, true);
+        let with_both = for_peer(&shared, true, true, true, true);
         assert_eq!(with_both.list.len(), 2);
         assert!(with_both.gone.is_empty());
     }
@@ -188,11 +190,29 @@ mod tests {
             ],
             gone: Vec::new(),
         };
-        let without = for_peer(&shared, true, true, false);
+        let without = for_peer(&shared, true, true, false, true);
         assert_eq!(without.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
         assert_eq!(without.gone, vec![Gone { id: "s-2".into(), at: 89 }]);
         assert_eq!(for_older(&shared).gone, vec![Gone { id: "s-2".into(), at: 89 }]);
-        assert_eq!(for_peer(&shared, true, true, true), shared);
+        assert_eq!(for_peer(&shared, true, true, true, true), shared);
+    }
+
+    /// A machine from before schedules asked would pass over the mark and run the commands, so it's
+    /// sent none that waits, or that you turned down, and drops the copy it had: it gets the
+    /// schedule once it's allowed.
+    #[test]
+    fn a_machine_that_doesnt_hold_commands_back_gets_no_schedule_that_waits_for_you() {
+        let copy = |id: &str, schedule: serde_json::Value| SharedSchedule { id: id.into(), schedule, able: true, ..SharedSchedule::default() };
+        let of = |ask: serde_json::Value| Shared {
+            list: vec![copy("s-1", serde_json::json!({ "id": "s-1", "updatedAt": 90, "run": { "to": "command", "command": "sh tidy.sh" }, "commandAsk": ask }))],
+            gone: Vec::new(),
+        };
+        for ask in [serde_json::json!({ "id": "a", "session": "s", "at": 90 }), serde_json::json!({ "id": "a", "session": "s", "at": 90, "deniedAt": 95 })] {
+            let sent = for_peer(&of(ask.clone()), true, true, true, false);
+            assert_eq!((sent.list.len(), sent.gone), (0, vec![Gone { id: "s-1".into(), at: 89 }]));
+            assert_eq!(for_peer(&of(ask.clone()), true, true, true, true), of(ask));
+        }
+        assert_eq!(for_peer(&of(serde_json::Value::Null), true, true, true, false).list.len(), 1, "allowed");
     }
 
     #[test]

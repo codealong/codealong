@@ -111,6 +111,20 @@ describe('SchedulesView sections', () => {
     expect(picked).toEqual(['unread:s-2']);
   });
 
+  it('marks one whose shell commands wait for you, and lists one you didn’t allow with the paused', () => {
+    const commandAsk = { id: 'schedule-ask-1', session: 'claude:claude:a', at: NOW };
+    for (const slim of [true, false]) {
+      const host = mount([item({ id: 's-waits', name: 'Waits', nextAt: undefined, commandAsk }), item({ id: 's-no', name: 'No', nextAt: undefined, commandAsk: { ...commandAsk, deniedAt: NOW } })], { slim });
+      const rows = [...host.querySelectorAll('.ca-schedrow')];
+      expect(rows.map((r) => [headingOf(r)?.replace(/\d+.*$/, ''), r.querySelector('.ca-chip')?.textContent, r.classList.contains('is-paused')])).toEqual([
+        ['Repeating', 'Waits for your OK', false],
+        ['Paused', 'Not allowed', true],
+      ]);
+      cleanup?.();
+      cleanup = null;
+    }
+  });
+
   it('folds Repeating away under its heading', () => {
     const host = mount([item({ id: 's-run' })], { folded: ['active'] });
     expect(host.querySelector('.ca-schedrow')).toBeNull();

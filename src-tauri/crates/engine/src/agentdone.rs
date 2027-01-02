@@ -402,7 +402,7 @@ fn moved_on_since(s: &Session, entry: &DoneAfterEntry) -> bool {
 /// appeared on the board yet.
 fn still_running(s: &Session, entry: &DoneAfterEntry) -> bool {
     if s.status == Status::Working
-        || s.waits_at_a_prompt()
+        || crate::send::waits_on_you(s)
         || s.background.is_some()
         || s.running.is_some()
         || !s.agents.is_empty()
