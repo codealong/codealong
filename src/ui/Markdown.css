@@ -205,6 +205,18 @@
 .ca-md td .ca-ic {
   overflow-wrap: normal;
 }
+/* A list in a cell, which an agent writes as HTML (markdownHtml.ts): the cell's padding is its
+   margin, and words before or after it stand as near as an item does to the next. */
+.ca-md :is(th, td) > :is(ul, ol, p) {
+  margin: 0;
+}
+.ca-md :is(th, td) > :is(ul, ol) {
+  padding-left: 15px;
+}
+.ca-md :is(th, td) > * + :is(ul, ol, p),
+.ca-md :is(th, td) li + li {
+  margin-top: 2px;
+}
 .ca-md th {
   background: var(--neutral-tint);
   font-weight: 600;
