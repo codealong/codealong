@@ -115,8 +115,11 @@ fn asked_as(op: &crate::bots::Op) -> Option<&'static str> {
     use crate::bots::Op;
     match op {
         Op::Send { .. } => Some(api::BOT_SEND),
-        // What it's sent first goes as yours too.
-        Op::Make { first, .. } if !first.trim().is_empty() => Some(api::BOT_SEND),
+        // What it's sent first goes as yours too, and so does what its schedules send it. One with
+        // neither is saved as any bot is.
+        Op::Make { first, wakes, .. } if !first.trim().is_empty() || !wakes.is_empty() => Some(api::BOT_SEND),
+        // Work given to a bot in this call is from you, and taken back by you.
+        Op::HandOver { .. } => Some(api::BOT_SEND),
         Op::Answer { .. } => Some(api::BOT_ANSWER),
         Op::DismissAsk { .. } => Some(api::BOT_DISMISS),
         Op::Pause { .. } => Some(api::BOT_PAUSE),
