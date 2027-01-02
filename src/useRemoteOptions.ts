@@ -40,12 +40,11 @@ export function useRemoteOptions(shown: boolean, deviceNow: string | null): { re
     const wait = remote ? remote.at + (remote.error ? RETRY_MS : OPTIONS_FOR_MS) - Date.now() : 0;
     const again = wait > 0 ? setTimeout(ask, wait) : undefined;
     if (wait <= 0) ask();
-    const off = onStartMade(ask);
-    return () => {
-      clearTimeout(again);
-      off();
-    };
+    return () => clearTimeout(again);
   }, [shown, deviceNow, remote]);
+  // As a start goes, whatever's kept is from before it: asked again at once while the panel is up, and
+  // as it next opens where a start put it away first, showing what was said meanwhile.
+  useEffect(() => onStartMade(() => setRemoteOptions((r) => Object.fromEntries(Object.entries(r).map(([d, o]) => [d, { ...o, at: 0 }])))), []);
   const askAgain = (d: string) => setRemoteOptions(({ [d]: _, ...rest }) => rest);
   return { remote, askAgain };
 }

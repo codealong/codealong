@@ -103,7 +103,7 @@ export function reviewPicks(accounts: StartAccount[], hasLane: boolean, reviews?
   const named = settingsReviewer(reviews, mine);
   const set = named.account ? can.find((a) => a.name === named.account) : undefined;
   const group = named.account ? isGroup(named.account, groups) : undefined;
-  // Auto goes by the PR's project's own group where it has one.
+  // Auto goes by the PR's project's own group where it has one, which may have nobody who can now.
   const now = (by: string) => {
     const asked = reviewers.filter((r) => r.group === by && r.model === named.model);
     const pick = asked.find((r) => (r.project ?? '') === project) ?? asked.find((r) => !r.project);

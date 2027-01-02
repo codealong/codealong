@@ -205,7 +205,7 @@ export function useStartBox({ settings, board, devices, options, shown, now, imp
   const planFor = (prompted: boolean): StartPlan & { lane: Lane | null } => ({
     lane,
     account,
-    unavailable: accountInfo?.unavailable,
+    unavailable: accountInfo?.unavailable ?? chosen.nobody,
     place: placeNow,
     mac: deviceNow ? { name: deviceInfo?.name ?? null, error: remote?.error ?? null } : null,
     reading: !board || board.loading,

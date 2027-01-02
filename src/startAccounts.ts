@@ -77,20 +77,12 @@ export function useStartAccounts(wanted = true): StartAccount[] {
   return accounts;
 }
 
-/** This Mac's routing groups, read alongside its accounts. */
+/** None, held: a new list each render would draw the menus again. */
+const NO_GROUPS: RoutingGroup[] = [];
+
+/** This Mac's routing groups, with whom each would start now, read again as `useStartOptions` is. */
 export function useStartGroups(wanted = true): RoutingGroup[] {
-  const [groups, setGroups] = useState<RoutingGroup[]>(() => read?.groups ?? []);
-  useEffect(() => {
-    if (!wanted) return;
-    let live = true;
-    void refresh().then((r) => {
-      if (live) setGroups(r.groups);
-    });
-    return () => {
-      live = false;
-    };
-  }, [wanted]);
-  return groups;
+  return useStartOptions(wanted)?.groups ?? NO_GROUPS;
 }
 
 /** Every start option, read alongside the accounts: for a box that starts a session as the quick

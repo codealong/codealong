@@ -5,7 +5,7 @@
 
 import { useMemo, useState, type RefObject } from 'react';
 import type { RepoChoice } from './quick';
-import { agentId, agentOptions, autoPick, autoPicksIn, effortStep, initialChoice, OWN_EFFORT, parseAgent, placeTakesModel, settledPlace, startChoice, withLists } from './start';
+import { agentId, agentOptions, autoPick, autoPicksIn, effortStep, initialChoice, nobodyWhy, OWN_EFFORT, parseAgent, placeTakesModel, settledPlace, startChoice, stoppedGroup, withLists } from './start';
 import type { StartOptions, StartPlace } from './types';
 
 /** What a box opens picked already: what isn't said is as it would be with nothing picked. */
@@ -67,8 +67,9 @@ export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options:
   const anyEfforts = useMemo(() => accounts.find((a) => (a.efforts?.length ?? 0) > 0)?.efforts ?? [], [accounts]);
   // Whom Auto starts, as the options were last read: again while the box is up (`useFreshOptions`).
   const pick = useMemo(() => autoPick(accounts, autoPicks), [accounts, autoPicks]);
-  const agents = useMemo(() => agentOptions(accounts, models, pick, groups), [accounts, models, pick, groups]);
-  const first = useMemo(() => initialChoice(accounts, pick, undefined, groups), [accounts, pick, groups]);
+  const stopped = stoppedGroup(options, project);
+  const agents = useMemo(() => agentOptions(accounts, models, pick, groups, !!stopped), [accounts, models, pick, groups, stopped]);
+  const first = useMemo(() => initialChoice(accounts, pick, undefined, groups, !!stopped), [accounts, pick, groups, stopped]);
   const chosen = startChoice(accounts, models, anyEfforts, pick, agents, first, { agent, effort, place, newWorktree, inApp: !!picks.appName }, () => undefined, groups);
   const { choice, chosenModel } = chosen;
 
@@ -99,5 +100,5 @@ export function useStartChoice(picks: ReturnType<typeof useStartPicks>, options:
   const stepEffort = (delta: -1 | 1) => setEffort((e) => effortStep(chosen.efforts, e === OWN_EFFORT ? null : (e ?? chosen.effortShown), delta) ?? OWN_EFFORT);
   const pickEffort = (e: string | null) => setEffort(e ?? OWN_EFFORT);
 
-  return { ...chosen, accounts, groups, autoPicks, models, pick, agents, first, pickAgent, pickPlace, stepEffort, pickEffort };
+  return { ...chosen, nobody: nobodyWhy(chosen, stopped), accounts, groups, autoPicks, models, pick, agents, first, pickAgent, pickPlace, stepEffort, pickEffort };
 }

@@ -201,6 +201,8 @@ describe('reviewPicks', () => {
     const reviewers = [{ group: '', model: '', account: 'claude' }, { group: '', model: '', project: 'Kestrel', account: 'opencode' }];
     // A project whose Auto goes by a group of its own has its own.
     expect(reviewPicks(more, true, null, false, [], reviewers, 'Kestrel')[0].label).toBe('Auto (opencode) in Codealong');
+    // One whose own group has nobody who can review now names nobody, not everyone else's pick.
+    expect(reviewPicks(more, true, null, false, [], [...reviewers, { group: '', model: '', project: 'Wren', account: '' }], 'Wren')[0].label).toBe('claude in the background');
     expect(reviewPicks(more, true, null, false, [], reviewers, 'Atlas')).toEqual([
       { kind: 'review', label: 'Auto (claude) in the background', account: null },
       { kind: 'review', label: 'claude in the background', account: 'claude' },

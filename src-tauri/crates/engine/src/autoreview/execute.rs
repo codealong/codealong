@@ -141,7 +141,9 @@ pub fn reviewers_now(cfg: &Config, board: &Board, accounts: &[crate::start::Star
         })
         .filter_map(|(group, model, project)| {
             let some = |s: &'_ str| Some(s.to_string()).filter(|s| !s.is_empty());
-            let account = ranks.reviewer(&group, some(project).as_deref(), some(&model).as_deref(), can)?;
+            let account = ranks.reviewer(&group, some(project).as_deref(), some(&model).as_deref(), can);
+            // A project's own is said though nobody can, or it'd be taken to go by everyone's.
+            let account = if project.is_empty() { account? } else { account.unwrap_or_default() };
             Some(codealong_peer::api::ReviewerPick { group, model, project: project.to_string(), account })
         })
         .collect()
@@ -1242,6 +1244,9 @@ mod tests {
         let pick = |group: &str, project: &str, account: &str| ReviewerPick { group: group.into(), model: String::new(), project: project.into(), account: account.into() };
         // Not the first member, which only starts in its app; the account Settings names is itself.
         assert_eq!(reviewers_now(&cfg, &Board::default(), &accounts, 1_000), [pick("", "", "solo"), pick("", "Kestrel", "second"), pick("turns", "", "solo")]);
+        // One whose group has nobody who can review still has its entry, naming nobody.
+        let appless = [starts_in(&cfg.accounts[0], Place::Background), starts_in(&cfg.accounts[1], Place::ClaudeApp)];
+        assert_eq!(reviewers_now(&cfg, &Board::default(), &appless, 1_000), [pick("", "", "solo"), pick("", "Kestrel", ""), pick("turns", "", "solo")]);
         // Having reviewed, the next takes its turn; a start of your own isn't a review.
         let reviewed = |helper: Option<crate::model::Helper>| {
             let s = crate::model::Session { account: "solo".into(), started_at: Some(900), helper, ..crate::fixtures::session("claude:solo:r1") };

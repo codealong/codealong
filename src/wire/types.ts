@@ -6776,7 +6776,7 @@ model: string,
  */
 project?: string, 
 /**
- * The account it picks.
+ * The account it picks; empty where none of a project's own group can review now.
  */
 account: string, };
 

@@ -358,7 +358,7 @@ pub struct ReviewerPick {
     #[serde(skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub project: String,
-    /// The account it picks.
+    /// The account it picks; empty where none of a project's own group can review now.
     pub account: String,
 }
 
