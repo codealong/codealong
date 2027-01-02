@@ -582,7 +582,7 @@ pub(crate) fn board_hash_with(board: &mut Board, github_confirmed: u64, unreache
     // which goes to your other machines in its feed (peerfeed.rs).
     let lifted = crate::reconnect::lifted(board, board.generated_at);
     let cut_turns = crate::reconnect::cut_turns(board);
-    let settled: Vec<String> = crate::rerequest::settled(board, board.generated_at).into_iter().map(String::from).collect();
+    let settled: Vec<String> = crate::board::unsaid::settled(board, board.generated_at).into_iter().map(String::from).collect();
     let shared: Vec<&codealong_peer::pr::SharedReview> = board.prs.iter().map(|p| &p.shared_review).collect();
     let at = std::mem::take(&mut board.generated_at);
     let github_at = board.github_at.take();

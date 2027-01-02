@@ -15,6 +15,7 @@
 //! - `board/done.rs`: whether a session you've finished with is Done or Archived.
 //! - `board/prs.rs`: PRs with their worktrees and sessions, and whose move a PR is.
 //! - `board/teamasks.rs`: what teammates' agents asked you about a PR, and whether you answered.
+//! - `board/unsaid.rs`: a PR whose fixes went unsaid, once it's been quiet long enough to ask about.
 //! - `board/asked.rs`: what a PR itself asks you, and which of your bots or its reviewer puts it to you.
 //! - `board/worktrees.rs`: whether a worktree is reusable, and whether it can go.
 //! - `board/headlines.rs`: a lane's bay and its headline, a session's headline, and where a
@@ -62,6 +63,7 @@ pub use done::*;
 pub use headlines::*;
 pub use overlays::*;
 pub use prs::*;
+pub mod unsaid;
 pub use sessions::*;
 pub use standing::*;
 pub use worktrees::*;

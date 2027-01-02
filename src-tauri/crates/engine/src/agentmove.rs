@@ -516,7 +516,7 @@ impl Queue {
             return None;
         }
         match off(left.as_deref())? {
-            Off::Itself(req) if board.session(key).is_some_and(|(_, s)| crate::limits::would_end_work(s)) => {
+            Off::Itself(req) if board.session(key).is_some_and(|(_, s)| codealong_core::board::would_end_work(s)) => {
                 self.entries.insert(key.to_string(), Entry { req, phase: Phase::Settling { read: now } });
                 None
             }
@@ -999,7 +999,7 @@ fn leave_signed_out_with(q: &mut Queue, board: &Board, cfg: &Config, origins: &c
             None => {
                 q.entries.remove(key);
             }
-            Some(Off::Itself(_)) if settled && crate::limits::would_end_work(s) => {}
+            Some(Off::Itself(_)) if settled && codealong_core::board::would_end_work(s) => {}
             Some(Off::Itself(req) | Off::Ask(req)) => {
                 let phase = if settled { Phase::Looking } else { Phase::Settling { read: began } };
                 q.entries.insert(key.to_string(), Entry { req, phase });
