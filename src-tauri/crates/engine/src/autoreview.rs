@@ -150,6 +150,7 @@ use crate::util::{now_ms, DAY_MS};
 mod execute;
 mod flags;
 mod format;
+mod over;
 mod own;
 mod project;
 mod questions;
@@ -162,6 +163,7 @@ use project::*;
 pub(crate) use execute::review_ref;
 pub use execute::{again, begun, glance, is_held_notice, plan, review_now, reviewers_now, run, send_now, submit_now, Begun};
 pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, numbered, parse_reply, reply_after, skipped, Reading};
+pub use over::OverBoard;
 pub use own::{back_message, nest_own, review_file};
 pub use questions::{asks, question_of};
 #[cfg(test)]
@@ -6036,7 +6038,7 @@ mod tests {
                 previews: &Default::default(),
                 reusable: &HashMap::new(),
                 review_snoozes: &[],
-                auto_reviews: (s, &own_cfg, &Default::default()),
+                auto_reviews: &crate::autoreview::OverBoard::new(s, &own_cfg, &Default::default()),
                 session_settings: &Default::default(),
                 machines: &Default::default(),
                 at_merged: &HashSet::new(),

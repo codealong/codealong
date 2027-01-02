@@ -710,7 +710,7 @@ pub fn board(now: i64) -> Board {
         previews: &previews,
         reusable: &HashMap::from([(SPARE.to_string(), true)]),
         review_snoozes: &[],
-        auto_reviews: (&Default::default(), &cfg.reviews, &Default::default()),
+        auto_reviews: &crate::autoreview::OverBoard::new(&Default::default(), &cfg.reviews, &Default::default()),
         session_settings: &cfg.sessions,
         machines: &Default::default(),
         at_merged: &HashSet::from([PathBuf::from(FLAGS)]),
