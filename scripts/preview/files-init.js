@@ -2,7 +2,7 @@
 // one devices-sample.json has on the Mac mini, or with `here` one on this machine.
 // `window.__FILES_SHOW__`, set by an init that goes on to this one, says what of it, in words:
 // thread (the default), image, coming, markdown, pdf, code, folder, filter (with folder: words typed in its
-// filter), page, binary or protected.
+// filter), page, binary or protected; and find, with markdown, code or pdf: words found in it.
 (async function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
@@ -46,6 +46,12 @@
   if (has('binary')) {
     await pick('kestrel-mark/');
     await pick('sculpture');
+  }
+  if (has('find')) {
+    (await until(() => q('.ca-fileview-foot [aria-label="Find in the file"]'), 10000, 'the file’s find')).click();
+    const field = await until(() => q('.ca-fileview .ca-findbar input'), 3000, 'its bar');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, has('pdf') ? 'studio' : has('code') ? 'room' : 'render');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
   }
   if (['code', 'page', 'binary', 'coming', 'protected'].some(has)) q('.ca-fileview-toggle').click();
 })().catch((e) => { document.title = 'init: ' + e.message; });

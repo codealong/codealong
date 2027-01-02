@@ -2,7 +2,8 @@
 // own size or zoomed, by usePictureZoom.ts, and the way to the next), a film or a recording in its
 // player, a Markdown document as a reply is drawn or its source, code and text with its lines
 // numbered, an HTML page in a frame that reaches nothing (filepage.rs) or its source. A folder's is
-// FolderView.tsx.
+// FolderView.tsx. ⌘F finds words in what's shown as text, by the window's own find kept to the stage
+// (WindowFind.tsx `within`), which the window's passes over (`data-find-skip`).
 
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { fileText, pageUrl, sentFileUrl } from '../../api';
@@ -17,7 +18,8 @@ import { CopyButton } from '../CopyButton';
 import { ImagesFrom } from '../DescriptionEditor';
 import { Markdown } from '../Markdown';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
-import { CantShow, factsOf, Foot, Note, type StageProps } from './FileStage';
+import { WindowFind } from '../WindowFind';
+import { CantShow, factsOf, FindButton, Foot, Note, type StageProps } from './FileStage';
 import { FilesHereContext, NamesAt, type FilesHere } from './filesHere';
 import { usePictureZoom, type PictureSize } from './usePictureZoom';
 
@@ -142,6 +144,7 @@ export function TextView(props: Here & { markdown: boolean }) {
   const read = useText(path, asked || from.away);
   const [as, setAs] = useState<'rendered' | 'source'>(markdown && line == null ? 'rendered' : 'source');
   const [wrap, setWrap] = useState(true);
+  const stage = useRef<HTMLDivElement>(null);
   if (!read) return <Foot facts={factsOf(name, file.entry)} />;
   if (read.kind === 'binary') return <CantShow name={name} entry={file.entry} away={from.away} acts={acts} />;
   if (read.kind === 'failed')
@@ -153,8 +156,8 @@ export function TextView(props: Here & { markdown: boolean }) {
   const drawn = markdown && as === 'rendered';
   const lines = markdown ? null : count(read.text.replace(/\n$/, '').split('\n').length, 'line');
   return (
-    <>
-      <div className="ca-fileview-stage">{drawn ? <Doc {...props} text={read.text} /> : <Source name={name} text={read.text} clipped={read.clipped} wrap={wrap || markdown} line={line} />}</div>
+    <WindowFind within={stage}>
+      <div ref={stage} className="ca-fileview-stage" data-find-skip>{drawn ? <Doc {...props} text={read.text} /> : <Source name={name} text={read.text} clipped={read.clipped} wrap={wrap || markdown} line={line} />}</div>
       <Foot facts={factsOfText(name, lines, file.entry?.size ?? 0)}>
         {!markdown && (
           <label className="ca-fileview-wrap">
@@ -162,10 +165,11 @@ export function TextView(props: Here & { markdown: boolean }) {
             Wrap lines
           </label>
         )}
+        <FindButton />
         <CopyButton text={read.text} label="Copy content" title={read.clipped ? 'Copy what’s shown' : 'Copy all of it'} />
         {markdown && <Seg options={DOC} value={as} onPick={setAs} label="Shown as" />}
       </Foot>
-    </>
+    </WindowFind>
   );
 }
 
@@ -274,9 +278,12 @@ export function HtmlView({ path, name, at, from, asked, file }: Here) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, asked, away, key]);
   const source = as === 'source';
+  const text = source && read?.kind === 'text';
+  const stage = useRef<HTMLDivElement>(null);
   return (
-    <>
-      <div className="ca-fileview-stage">
+    // The page itself is out of reach in its frame: it's its source that's found in.
+    <WindowFind within={stage} off={!text}>
+      <div ref={stage} className="ca-fileview-stage" data-find-skip>
         {source ? (
           read?.kind === 'text' && <Source name={name} text={read.text} clipped={read.clipped} wrap line={null} />
         ) : page && 'why' in page ? (
@@ -300,9 +307,10 @@ export function HtmlView({ path, name, at, from, asked, file }: Here) {
           )
         }
       >
-        {source && read?.kind === 'text' && <CopyButton text={read.text} label="Copy content" title="Copy all of it" />}
+        {text && <FindButton />}
+        {text && <CopyButton text={read.text} label="Copy content" title="Copy all of it" />}
         <Seg options={PAGE} value={as} onPick={setAs} label="Shown as" />
       </Foot>
-    </>
+    </WindowFind>
   );
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveZoom, fitZoom, isPdfCancelled, keptZoom, openPdfDocument, pdfErrorKind, PDF_TO_CSS_UNITS, renderPixelRatio, safePdfUrl, stepZoom, visiblePage, ZOOM_STEPS } from './pdf';
+import { effectiveZoom, fitZoom, isPdfCancelled, keptZoom, openPdfDocument, pagesFound, pagesFrom, pdfErrorKind, PDF_TO_CSS_UNITS, renderPixelRatio, safePdfUrl, stepZoom, visiblePage, wordsOf, ZOOM_STEPS } from './pdf';
+import { findPattern } from './windowFind';
 
 /** Builds a minimal valid two-page PDF with selectable text, for parsing tests without fixtures. */
 function minimalPdf(pages: string[]): Uint8Array {
@@ -93,6 +94,25 @@ describe('PDF zoom and layout helpers', () => {
     expect(visiblePage(slides, 217, false)).toBe(1);
     expect(visiblePage(slides, 217, true)).toBe(2);
     expect(visiblePage([], 0)).toBe(1);
+  });
+});
+
+describe('finding words in a PDF', () => {
+  it('reads its pages from the one in view on, and round', () => {
+    expect(pagesFrom(3, 5)).toEqual([3, 4, 5, 1, 2]);
+    expect(pagesFrom(1, 2)).toEqual([1, 2]);
+  });
+
+  it('reads a page’s words with a break where a line of it ends, as its text layer has them', () => {
+    const items = [{ str: 'Interior' }, { str: ' ' }, { str: 'Lighting', hasEOL: true }, { type: 'beginMarkedContent' }, { str: 'Schedule', hasEOL: false }];
+    expect(wordsOf({ items })).toBe('Interior Lighting\nSchedule');
+  });
+
+  it('names the pages that say it, as far as they’ve been read, and no more than hold what a find marks', () => {
+    const words = new Map([[1, 'A lamp.'], [2, 'Nothing here.'], [4, 'Two lamps, one LAMP.']]);
+    expect(pagesFound(findPattern('lamp')!, words, 2, 5)).toEqual([4, 1]);
+    const many = new Map(Array.from({ length: 9 }, (_, i) => [i + 1, 'lamp '.repeat(400)] as const));
+    expect(pagesFound(findPattern('lamp')!, many, 1, 9)).toEqual([1, 2, 3]);
   });
 });
 

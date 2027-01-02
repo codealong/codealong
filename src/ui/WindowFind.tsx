@@ -4,7 +4,8 @@
 // to the next match, ⇧⏎ and ⇧⌘G back to the one before, round from the last to the first; Escape
 // in the bar closes it and gives the keyboard back to where it was. It narrows nothing: filtering
 // a list, or a PR's files, is ⌥⌘F's (findKeys.ts). A dialog keeps ⌘F (Settings searches itself,
-// SettingsFind.tsx), and so does the quick panel, whose ⌘F is Send to.
+// SettingsFind.tsx), and so does the quick panel, whose ⌘F is Send to. A file's text in the file
+// preview has a find of its own, this same one kept to it (`within`; filePreview/FileViews.tsx).
 //
 // It finds what's laid out and shown, in the order it reads: not what an element hides (by
 // display, visibility or opacity), what a field holds, what's marked `data-find-skip`, nor a row
@@ -22,15 +23,16 @@
 // keeps changing (a running session's line, a time going on), and not at all while the bar is
 // closed.
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { findArea } from '../findKeys';
 import { useLatest } from '../latest';
 import { appKeyInTerminal, held, keysIn, typed } from '../platform';
 import { countWords, findPattern, MOST, spansIn, startOf, stepTo, type Place } from '../windowFind';
 import { scaleOf } from '../zoom';
 import { ALL, clipsIn, type Clip } from './clips';
-import { dialogUp } from './focusTrap';
-import { Button, Icon } from './primitives';
+import { dialogUp, isTopDialog } from './focusTrap';
+import { Button, cx, Icon } from './primitives';
+import { useEscape } from './useDismiss';
 
 /** What's being found while the bar is open, for what folds lines away to show the ones it finds. */
 export const FindContext = createContext<RegExp | null>(null);
@@ -74,6 +76,8 @@ export interface FindSource {
 
 /** The window's find, as a source and a search asking for words have it. */
 export interface WindowFinder {
+  /** Opens the bar with the keyboard in it, as ⌘F does. */
+  open: () => void;
   /** Adds a source; what it returns takes it away. */
   register: (source: FindSource) => () => void;
   /** A source's `earlier`, `partial` or `reading` changed. */
@@ -329,13 +333,14 @@ function coversIn(root: Element, skip: readonly (Element | null)[]): Element[] {
  * window for seconds at each repaint, as Settings' search did (SettingsFind.tsx `paint`). A box
  * is cut off where the boxes around its text clip it (a list scrolled, an ellipsis), and the parts
  * of a match on one line (a word half in bold) are one box. The boxes are reused as they're drawn
- * again, for each scroll.
+ * again, for each scroll. `name` is the highlight's: a page has one of each name, and a file's find
+ * can be open over the window's.
  */
-function paint(layer: HTMLElement | null, all: Hit[], at: Hit | null, covers: readonly Element[]): void {
+function paint(name: string, layer: HTMLElement | null, all: Hit[], at: Hit | null, covers: readonly Element[]): void {
   const reg = typeof CSS !== 'undefined' ? CSS.highlights : undefined;
   if (reg && at) {
-    if (reg.get('ca-find-at')?.has(at.range) !== true) reg.set('ca-find-at', new Highlight(at.range));
-  } else reg?.delete('ca-find-at');
+    if (reg.get(name)?.has(at.range) !== true) reg.set(name, new Highlight(at.range));
+  } else reg?.delete(name);
   if (!layer) return;
   layer.dataset.shown = String(all.length);
   const clipOf = clipsInWindow();
@@ -369,14 +374,18 @@ function paint(layer: HTMLElement | null, all: Hit[], at: Hit | null, covers: re
     }
     if (line) cut(line, clip, h.range);
   }
+  // The boxes are on the page's scale, and a layer over a part of the window starts where that
+  // does and is drawn at its card's zoom (zoom.ts).
+  const from = layer.getBoundingClientRect();
+  const scale = scaleOf(layer);
   boxes.forEach((b, i) => {
     const el = (layer.children[i] as HTMLElement | undefined) ?? layer.appendChild(document.createElement('span'));
-    el.style.cssText = `left:${b.left}px;top:${b.top}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px`;
+    el.style.cssText = `left:${(b.left - from.left) / scale}px;top:${(b.top - from.top) / scale}px;width:${(b.right - b.left) / scale}px;height:${(b.bottom - b.top) / scale}px`;
   });
   while (layer.children.length > boxes.length) layer.lastElementChild!.remove();
 }
-function unpaint(layer: HTMLElement | null): void {
-  if (typeof CSS !== 'undefined') CSS.highlights?.delete('ca-find-at');
+function unpaint(name: string, layer: HTMLElement | null): void {
+  if (typeof CSS !== 'undefined') CSS.highlights?.delete(name);
   layer?.replaceChildren();
   if (layer) layer.dataset.shown = '0';
 }
@@ -405,9 +414,78 @@ function between(el: Element, from: Hit | undefined, to: Hit | undefined, dir: -
 /** A source shown that says it further back, or is still reading to find out. */
 const further = (s: FindSource | undefined): s is FindSource => !!s && (s.earlier > 0 || s.reading) && showing(s);
 
+interface FindBarProps {
+  bar: Ref<HTMLDivElement>;
+  input: Ref<HTMLInputElement>;
+  /** Over the part of the window it finds in, rather than at the window's corner. */
+  within: boolean;
+  query: string;
+  /** Where the match you're on is among them; null with nothing to find. */
+  count: string | null;
+  canBack: boolean;
+  canNext: boolean;
+  onQuery: (words: string) => void;
+  onFocus: () => void;
+  onStep: (dir: -1 | 1) => void;
+  onClose: () => void;
+}
+
+/** The find's bar: the words, the count, and the steps between matches. */
+function FindBar({ bar, input, within, query, count, canBack, canNext, onQuery, onFocus, onStep, onClose }: FindBarProps) {
+  return (
+    <div className={cx('ca-findbar', within && 'is-within')} role="search" ref={bar} data-find-skip>
+      <label className="ca-findbar-field">
+        <Icon name="search" size={12} />
+        <input
+          ref={input}
+          value={query}
+          placeholder="Find"
+          aria-label={within ? 'Find in the file' : 'Find in the window'}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          onChange={(e) => onQuery(e.target.value)}
+          onFocus={onFocus}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || !typed(e)) return;
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              onStep(e.shiftKey ? -1 : 1);
+            } else if (e.key === 'Escape') {
+              // The bar's, not the window's (which would put a panel or the window away).
+              e.preventDefault();
+              onClose();
+            }
+          }}
+        />
+      </label>
+      {count !== null && (
+        <span className="ca-findbar-count" role="status">
+          {count}
+        </span>
+      )}
+      {/* The cursor stays in the field. */}
+      <Button variant="ghost" size="sm" icon="chevron-up" title={keysIn('Previous match (⇧⏎)')} aria-label="Previous match" disabled={!canBack} onMouseDown={(e) => e.preventDefault()} onClick={() => onStep(-1)} />
+      <Button variant="ghost" size="sm" icon="chevron-down" title={keysIn('Next match (⏎)')} aria-label="Next match" disabled={!canNext} onMouseDown={(e) => e.preventDefault()} onClick={() => onStep(1)} />
+      <Button variant="ghost" size="sm" icon="x" title="Close (esc)" aria-label="Close find" onClick={onClose} />
+    </div>
+  );
+}
+
+interface WindowFindProps {
+  /** What it finds in, when that's a part of the window and not all of it: a file's text in the
+   *  preview, a dialog that keeps the window's own find out. The bar and the marks go in the
+   *  positioned box around it, and Escape closes the bar before the dialog. */
+  within?: RefObject<HTMLElement | null>;
+  /** There's no text in it for now (an HTML page in its frame): ⌘F does nothing, and the bar goes. */
+  off?: boolean;
+  children: ReactNode;
+}
+
 /** The window's find, around everything the window shows: the bar, the keys, and what a source or
  *  a search asking for words reach it through (`useWindowFinder`). */
-export function WindowFind({ children }: { children: ReactNode }) {
+export function WindowFind({ within, off = false, children }: WindowFindProps) {
+  const mark = within ? 'ca-find-in' : 'ca-find-at';
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const pattern = useMemo(() => (open ? findPattern(query) : null), [open, query]);
@@ -453,8 +531,8 @@ export function WindowFind({ children }: { children: ReactNode }) {
     current.current = at;
     const i = at ? hits.current.indexOf(at) : -1;
     setView({ at: i < 0 ? null : i, shown: hits.current.length, capped: capped.current });
-    paint(layer.current, hits.current, at, covers.current);
-  }, []);
+    paint(mark, layer.current, hits.current, at, covers.current);
+  }, [mark]);
 
   const goTo = useCallback(
     (i: number) => {
@@ -472,12 +550,14 @@ export function WindowFind({ children }: { children: ReactNode }) {
       const el = s.el();
       if (el) at.set(el, s);
     }
-    const found = scan(document.body, p, at);
+    const root = within ? within.current : document.body;
+    const found = root ? scan(root, p, at) : { hits: [], capped: false };
     hits.current = found.hits;
     capped.current = found.capped;
-    covers.current = coversIn(document.body, [bar.current, layer.current]);
+    // Nothing's drawn over a file's text but the bar, which is over the marks too.
+    covers.current = within ? [] : coversIn(document.body, [bar.current, layer.current]);
     return found.hits;
-  }, []);
+  }, [within]);
 
   const startSeek = useCallback((source: FindSource, from: Hit | null, then: Hit | null = null) => {
     seek.current = { source, from, then, showing: false };
@@ -538,7 +618,7 @@ export function WindowFind({ children }: { children: ReactNode }) {
         capped.current = false;
         current.current = null;
         setView({ at: null, shown: 0, capped: false });
-        unpaint(layer.current);
+        unpaint(mark, layer.current);
         return;
       }
       // Where you were among them, for when what it was in is drawn anew.
@@ -567,10 +647,14 @@ export function WindowFind({ children }: { children: ReactNode }) {
         seek.current = null;
         setLooking(false);
       }
-      if (near) return start(found);
-      show(was ? (found.find((h) => same(h, was)) ?? found[Math.min(wasAt, found.length - 1)] ?? null) : null);
+      const kept = was && found.find((h) => same(h, was));
+      // A file's text changes as it's shown another way (a document's source) or more of it is laid
+      // out (a PDF's pages), not by itself as the window's does: with no match to stay on, it starts
+      // again.
+      if (near || (within && !kept)) return start(found);
+      show(was ? (kept ?? found[Math.min(wasAt, found.length - 1)] ?? null) : null);
     },
-    [patternNow, read, goTo, show, start],
+    [patternNow, read, goTo, show, start, mark, within],
   );
   const refreshNow = useLatest(refresh);
 
@@ -610,8 +694,31 @@ export function WindowFind({ children }: { children: ReactNode }) {
     if (to?.isConnected) to.focus();
   }, []);
 
+  // The keyboard stays where it is: on the switch that turned it off.
+  useLayoutEffect(() => {
+    if (off) setOpen(false);
+  }, [off]);
+
+  // Over a dialog, the bar goes first wherever the keyboard is in it, as a folder's filter does.
+  useEscape(close, open && !!within);
+
+  /** ⌘F: the bar with the keyboard in it, its words ready to type over. */
+  const openBar = useCallback(() => {
+    if (!openNow.current) {
+      const at = document.activeElement;
+      back.current = at instanceof HTMLElement && at !== document.body ? at : null;
+    }
+    // Again from the bar itself, it's where you were when it opened.
+    if (!bar.current?.contains(document.activeElement)) openedIn.current = findArea();
+    quiet.current = false;
+    askedBy.current = null;
+    setOpen(true);
+    setFocusAsk((n) => n + 1);
+  }, [openNow]);
+
   const finder = useMemo<WindowFinder>(
     () => ({
+      open: openBar,
       register: (source) => {
         sources.current.add(source);
         return () => {
@@ -667,7 +774,7 @@ export function WindowFind({ children }: { children: ReactNode }) {
         refreshNow.current(true);
       },
     }),
-    [goTo, close, openNow, patternNow, queryNow, refreshNow],
+    [goTo, close, openBar, openNow, patternNow, queryNow, refreshNow],
   );
 
   // A new query, or the bar opened or closed: found again, and where it starts brought into view.
@@ -692,7 +799,7 @@ export function WindowFind({ children }: { children: ReactNode }) {
       if (frame != null) return;
       frame = window.requestAnimationFrame(() => {
         frame = null;
-        paint(layer.current, hits.current, current.current, covers.current);
+        paint(mark, layer.current, hits.current, current.current, covers.current);
       });
     };
     const later = () => {
@@ -711,31 +818,36 @@ export function WindowFind({ children }: { children: ReactNode }) {
       redraw();
       later();
     });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open'] });
+    // Around a file, its dialog: what's beside the file takes room from it.
+    observer.observe(within?.current?.closest('[role="dialog"]') ?? document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open'] });
     const resized = () => {
       redraw();
       later();
     };
     window.addEventListener('resize', resized);
+    // A picture that comes in takes its room without a change to the page.
+    document.addEventListener('load', resized, { capture: true });
     document.addEventListener('scroll', redraw, { capture: true, passive: true });
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', resized);
+      document.removeEventListener('load', resized, { capture: true });
       document.removeEventListener('scroll', redraw, { capture: true });
       if (timer != null) window.clearTimeout(timer);
       if (frame != null) window.cancelAnimationFrame(frame);
     };
-  }, [pattern, refreshNow]);
+  }, [pattern, refreshNow, mark, within]);
 
   // ⌘F opens the bar (or takes the keyboard back to it), and ⌘G and ⇧⌘G step while it's open,
-  // ahead of the window's own keys. Not while a dialog is up: what's typed is the dialog's.
+  // ahead of the window's own keys. Not while a dialog is up: what's typed is the dialog's, and
+  // its own find's, if it has one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       const key = e.key.toLowerCase();
       const find = key === 'f' && held(e, 'Cmd');
       const again = key === 'g' && (held(e, 'Cmd') || held(e, 'Shift', 'Cmd'));
-      if ((!find && !again) || dialogUp()) return;
+      if ((!find && !again) || off || (within ? !isTopDialog(within.current) : dialogUp())) return;
       // A terminal of Codealong's own keeps the keys that are its program's (Ctrl+F on Linux).
       if (document.activeElement?.closest('.ca-term') && !appKeyInTerminal(e)) return;
       if (again) {
@@ -745,20 +857,11 @@ export function WindowFind({ children }: { children: ReactNode }) {
         return;
       }
       e.preventDefault();
-      if (!openNow.current) {
-        const at = document.activeElement;
-        back.current = at instanceof HTMLElement && at !== document.body ? at : null;
-      }
-      // Again from the bar itself, it's where you were when it opened.
-      if (!bar.current?.contains(document.activeElement)) openedIn.current = findArea();
-      quiet.current = false;
-      askedBy.current = null;
-      setOpen(true);
-      setFocusAsk((n) => n + 1);
+      openBar();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [openNow, patternNow, stepNow]);
+  }, [openBar, openNow, patternNow, stepNow, within, off]);
 
   // Opened, or ⌘F again: the keyboard goes to the bar, with what was found last ready to type
   // over, unless the open was asked for (`ask`).
@@ -771,10 +874,10 @@ export function WindowFind({ children }: { children: ReactNode }) {
 
   useEffect(
     () => () => {
-      unpaint(null);
+      unpaint(mark, null);
       if (settle.current != null) window.clearTimeout(settle.current);
     },
-    [],
+    [mark],
   );
 
   // What the conversations say further back counts too: before a match, those whose pages come
@@ -789,47 +892,24 @@ export function WindowFind({ children }: { children: ReactNode }) {
   return (
     <FinderContext.Provider value={finder}>
       <FindContext.Provider value={pattern}>{children}</FindContext.Provider>
-      {open && <div className="ca-findmarks" ref={layer} aria-hidden="true" data-find-skip />}
+      {open && <div className={cx('ca-findmarks', within && 'is-within')} ref={layer} aria-hidden="true" data-find-skip />}
       {open && (
-        <div className="ca-findbar" role="search" ref={bar} data-find-skip>
-          <label className="ca-findbar-field">
-            <Icon name="search" size={12} />
-            <input
-              ref={input}
-              value={query}
-              placeholder="Find"
-              aria-label="Find in the window"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              onChange={(e) => {
-                askedBy.current = null;
-                setQuery(e.target.value);
-              }}
-              onFocus={() => (askedBy.current = null)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || !typed(e)) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  step(e.shiftKey ? -1 : 1);
-                } else if (e.key === 'Escape') {
-                  // The bar's, not the window's (which would put a panel or the window away).
-                  e.preventDefault();
-                  close();
-                }
-              }}
-            />
-          </label>
-          {pattern && (
-            <span className="ca-findbar-count" role="status">
-              {countWords({ at: view.at == null ? null : before + view.at, total, capped: view.capped, partial, reading, looking })}
-            </span>
-          )}
-          {/* The cursor stays in the field. */}
-          <Button variant="ghost" size="sm" icon="chevron-up" title={keysIn('Previous match (⇧⏎)')} aria-label="Previous match" disabled={!pattern || looking || (total === 0 && !reading)} onMouseDown={(e) => e.preventDefault()} onClick={() => step(-1)} />
-          <Button variant="ghost" size="sm" icon="chevron-down" title={keysIn('Next match (⏎)')} aria-label="Next match" disabled={!pattern || looking || view.shown === 0} onMouseDown={(e) => e.preventDefault()} onClick={() => step(1)} />
-          <Button variant="ghost" size="sm" icon="x" title="Close (esc)" aria-label="Close find" onClick={close} />
-        </div>
+        <FindBar
+          bar={bar}
+          input={input}
+          within={!!within}
+          query={query}
+          count={pattern && countWords({ at: view.at == null ? null : before + view.at, total, capped: view.capped, partial, reading, looking })}
+          canBack={!!pattern && !looking && (total > 0 || reading)}
+          canNext={!!pattern && !looking && view.shown > 0}
+          onQuery={(words) => {
+            askedBy.current = null;
+            setQuery(words);
+          }}
+          onFocus={() => (askedBy.current = null)}
+          onStep={step}
+          onClose={close}
+        />
       )}
     </FinderContext.Provider>
   );

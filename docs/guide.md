@@ -1201,6 +1201,10 @@ it loads the pictures, styles and scripts it names from its own folder, but noth
 network. A link like `../images/view.webp` can also go up one level within the session's worktree
 or a bot's folder, here or on another Mac. If you opened the page inside a folder the session
 showed you, the link stays inside that folder. (On Windows a page's source shows, not the page.)
+In a file, ⌘F (or the magnifying glass at the foot) finds words in what it shows, as it does in the
+window (*Find in the window*): a document as it's drawn or its source, code and text as far as its
+lines are shown, every page of a PDF, and an HTML page's source, though not the page itself. esc
+closes the find, then the preview.
 Along the top: **Copy image**, **Open
 in** your editor (`[apps] editor`), **Open** in the app that opens its kind, **Reveal in Finder**
 and **Copy path**. An app, a script or a program is shown in the Finder rather than opened, so a
@@ -3838,7 +3842,7 @@ hides, what a field holds, nor a row a list hasn't drawn (under List 28 more ses
 the list's find narrows to instead). Past 1000 matches it marks the first 1000 and says 1000+. A
 session's conversation is found further back than it's laid out (*Find*, under the
 conversation): its older matches are reached by going back from its first one shown. A dialog
-keeps ⌘F, and Settings' is its own search.
+keeps ⌘F: Settings' is its own search, and the file preview's finds in the file it shows.
 
 ### Find in the list
 
