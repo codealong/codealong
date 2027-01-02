@@ -1,9 +1,9 @@
 // Tips on using Codealong, shown where a window has nothing to show yet but that it's reading
 // (ui/Tip.tsx): the main window's board before the engine's first scan, a conversation being
 // read, the waiting window and the quick panel before the board comes, a PR's description on its
-// way from GitHub, the PRs view before its PRs come; at the end of what waits on you, in the notch
-// and the waiting window, with nothing to deal with (ui/QueueEnd.tsx); and now and then under a
-// conversation whose agent is working, while you wait on it (ui/Working.tsx). This is the one list
+// way from GitHub, the PRs view before its PRs come; at the end of what waits on you, in the notch,
+// the waiting window and Queue, with nothing to deal with (ui/QueueEnd.tsx); and now and then under
+// a conversation whose agent is working, while you wait on it (ui/Working.tsx). This is the one list
 // of them. A window asks
 // for the tips of its place, and they come round in this order, the ones never shown first, then
 // the one shown longest ago, wherever it showed: so the list's order is what someone new sees
@@ -23,9 +23,9 @@ import { shortcutKeys, shortcutLabel } from './quick';
 import { SNOOZE_CHORDS } from './snooze';
 
 /** Where a tip can show: the main window's board, a session's conversation, the waiting window,
- *  the quick panel, a PR's panel and the PRs view, the end of what waits on you (the notch's and
- *  the waiting window's, with nothing waiting), and the end of a conversation while its agent
- *  works. */
+ *  the quick panel, a PR's panel and the PRs view, the end of what waits on you (the notch's,
+ *  the waiting window's and Queue's, with nothing waiting), and the end of a conversation while its
+ *  agent works. */
 export type TipPlace = 'board' | 'session' | 'waiting' | 'quick' | 'pr' | 'end' | 'working';
 
 /** The shortcuts that work in every app, which config.toml sets (`[shortcuts]`), as config.toml
@@ -81,9 +81,10 @@ export const TIPS: readonly Tip[] = [
   { id: 'improve', places: ['board', 'session', 'waiting', 'pr', 'end'], says: says`${IMPROVE} starts a session that improves Codealong itself, with pictures of its windows as they are: describe what to change.` },
   { id: 'waiting-window', places: ['board', 'session', 'quick', 'pr', 'working'], says: says`${WAITING} goes through what waits on you, one at a time, from any app.` },
   { id: 'main-window', places: ['board', 'session', 'waiting', 'quick', 'pr', 'end'], says: says`${MAIN} brings Codealong's window to the front from any app, and hides Codealong when you're in it.` },
+  { id: 'queue-view', places: BOARD, says: says`${key(VIEW_CHORDS.queue)} shows Queue: the sessions, PRs and todos that wait on you in one list, with the one you're on beside it, ready to answer or review.` },
   { id: 'right-click', places: BOARD, says: says`Right-click a session, worktree, PR or todo for everything it can do, each action with its keys beside it.` },
-  { id: 'view-letters', places: BOARD, says: says`${key(VIEW_CHORDS.sessions)} Sessions, ${key(VIEW_CHORDS.prs)} PRs, ${key(VIEW_CHORDS.todo)} Todo and ${key(VIEW_CHORDS.schedules)} Schedules go straight to a view, from a text field too.` },
-  { id: 'group-by', places: BOARD, says: says`View, over each list, sorts rows and groups them by project, repo or worktree, and each worktree says its branch, PR and diff.` },
+  { id: 'view-letters', places: BOARD, says: says`${key(VIEW_CHORDS.queue)} Queue, ${key(VIEW_CHORDS.sessions)} Sessions, ${key(VIEW_CHORDS.prs)} PRs, ${key(VIEW_CHORDS.todo)} Todo and ${key(VIEW_CHORDS.schedules)} Schedules go straight to a view, from a text field too.` },
+  { id: 'group-by', places: BOARD, says: says`View, over most lists, sorts rows and groups them by project, repo or worktree, and each worktree says its branch, PR and diff.` },
   { id: 'list-filter', places: BOARD, says: says`${key('Alt+Cmd+F')} or ${key('/')} narrows the view's list to the rows that match what you type. ${key('Cmd+F')} finds words in the whole window, hiding nothing.` },
   { id: 'mark-done', places: SESSION_KEYS, says: says`${key(CHORDS.done)} marks a session done: it's closed where it runs, and the worktree made for it is kept a few days by default, so it can come back as it was.` },
   { id: 'archive', places: SESSION_KEYS, says: says`${key(CHORDS.archive)} archives a session: it's closed like one marked done, but the worktree made for it goes at once, unless that would lose work.` },
@@ -94,7 +95,7 @@ export const TIPS: readonly Tip[] = [
   // that sees this as new.
   { id: 'auto-snooze', places: [...SESSION_KEYS, 'pr'], says: says`${key(CHORDS.snooze)} snoozes a session or PR by what it waits on: until its checks finish, its turn ends or its limit lifts, else for a time that suits.` },
   { id: 'bar-peek', places: ['board', 'session', 'working'], says: says`Click a session on the notch's line, or rest the pointer on one in the floating bar, to read and answer it without leaving your app.` },
-  { id: 'history', places: SESSION_KEYS, says: says`${key(QUEUE_CHORDS.historyBack[0])} goes back to the session you looked at before, and ${key(QUEUE_CHORDS.historyForward[0])} forward again.` },
+  { id: 'history', places: SESSION_KEYS, says: says`${key(QUEUE_CHORDS.historyBack[0])} goes back to what you looked at before, a session, a PR or a todo say, and ${key(QUEUE_CHORDS.historyForward[0])} goes forward again.` },
   { id: 'terminal', places: ['board', 'session'], says: says`${key(CHORDS.terminal)} opens a terminal in the folder of what's shown, as VS Code does: for a session, in a drawer under its box by default.` },
   { id: 'queue-next', places: [...SESSION_KEYS, 'working'], says: says`${key(QUEUE_CHORDS.next[0])} skips to what waits on you next, and ${key(QUEUE_CHORDS.back[0])} goes back.` },
   { id: 'pin', places: BOARD, says: says`${key(CHORDS.pin)} pins a session to the top of Sessions. Drag the pinned ones into the order you want.` },
@@ -102,7 +103,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'desktop', places: BOARD, says: says`Drag a row out of the window to pin its card to the desktop, where it floats over every app.` },
   { id: 'pop-out', places: ['board', 'working'], says: says`The picture-in-picture button in a session's header pops it out into a window of its own, which floats over your other apps.` },
   { id: 'pr-chip', places: BOARD, says: says`A click on a PR's chip in a session's header shows the PR in its place, with a way back. On a row, point at the PR icon to see where it stands.` },
-  { id: 'send-now', places: CONVERSATION, says: says`${key(REPLY_CHORDS.sendNow)} sends your message at once, into the turn a session is taking, where its agent can take it. With ${key('Enter')}, most hold it until a step or the turn ends.` },
+  { id: 'send-now', places: CONVERSATION, says: says`${key(REPLY_CHORDS.sendNow)} sends your message into the turn a session is taking, where its agent can take it. With nothing written, it sends what you have queued.` },
   { id: 'send-done', places: ['session', 'waiting', 'working'], says: says`${key(REPLY_CHORDS.sendDone)} sends a last prompt and marks the session done once its turn ends, unless that leaves something for you to answer or finish.` },
   { id: 'side', places: ['session', 'waiting', 'working'], says: says`${code('/side')} and a question asks a throwaway copy of a Claude, Codex or Antigravity session. It carries on, unaware unless you ask the copy to tell it.` },
   { id: 'bang', places: ['session', 'waiting'], says: says`A message that starts with ${code('!')} runs in a terminal under the session, which is told what it printed. ${key('Alt+Enter')} runs it in the session's own shell instead.` },
@@ -146,10 +147,12 @@ export const TIPS: readonly Tip[] = [
   { id: 'pr-links', places: ['session', 'pr', 'working'], says: says`Point at a PR linked in a conversation to see where it stands: its review, checks and the sessions that worked on it.` },
   { id: 'quick-tab', places: QUICK_PANEL, says: says`${key('Tab')} on a session answers it in the waiting window; ${key('Alt+Enter')} opens it where it runs.` },
   { id: 'quick-start', places: QUICK_PANEL, says: says`${key('Cmd+Enter')} always starts a new session, with what you typed as its prompt.` },
+  { id: 'quick-bot', places: QUICK_PANEL, says: says`Start a prompt with ${code('@')} and a bot's name to hand it to that bot, rather than start a new session.` },
   { id: 'show-started', places: QUICK_PANEL, says: says`The caret beside Start says whether Codealong's window comes up on a session as it starts, and ${key('Alt+Cmd+Enter')} does the other for one start.` },
   { id: 'quick-repo', places: QUICK_PANEL, says: says`${key('Cmd+T')} picks the repo a new session starts in, and ${key('Cmd+B')} the worktree in it: New worktree makes one for it.` },
+  { id: 'incognito', places: ['board', 'quick'], says: says`The hat and glasses in a new session's box start it incognito: Codealong keeps it apart from your other sessions, your bots and your team.` },
   { id: 'quick-recall', places: QUICK_PANEL, says: says`${key('Up')} brings back what you typed before closing, then the prompts you sent before that.` },
-  { id: 'quick-rows', places: QUICK_PANEL, says: says`${key('Cmd+1')} to ${key('Cmd+9')} do a row without going to it, and ${key('Cmd+P')} narrows the panel to one project.` },
+  { id: 'quick-rows', places: QUICK_PANEL, says: says`${key('Cmd+1')} to ${key('Cmd+9')} do a row without going to it. ${key('Cmd+P')} narrows the list to one project, and ${key('Cmd+S')} to one type of thing: PRs or bots, say.` },
   { id: 'todos', places: ['board', 'quick', 'end'], says: says`A todo is work you mean to hand an agent. ${key('Enter')} on one in the quick panel gets a session ready for it.` },
   { id: 'todo-due', places: ['board', 'waiting', 'end'], says: says`A todo waits on you in the notch and the waiting window from the day it's due until a session takes it on: ${key('Cmd+Enter')} on its card starts one.` },
   { id: 'projects', places: BOARD, says: says`${key('Cmd+P')} switches project, ${key('Alt+Cmd+1')} to ${key('Alt+Cmd+9')} go straight to one, and ${key('Alt+Cmd+0')} shows them all.` },
@@ -162,6 +165,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'boards', places: BOARD, says: says`Boards, in Settings › Experimental, lay your work out on a map of what's related, in Kanban columns, or on a canvas you arrange.` },
   { id: 'preview', places: BOARD, says: says`Set preview URL…, in a worktree's right-click menu, gives it a globe that opens its app, green while its server runs.` },
   { id: 'clean-up', places: BOARD, says: says`Clean up worktree…, in a worktree's right-click menu, removes it only where nothing in it would be lost, and says why not.` },
+  { id: 'ask-setup', places: ['board', 'quick', 'end'], says: says`Ask an agent for a bot, a schedule or a change to Codealong's settings, in a general chat say, and it sets that up for you.` },
   { id: 'schedules', places: ['board', 'end'], says: says`${key(VIEW_CHORDS.schedules)} shows Schedules: each starts a session, messages one or runs a command when its time comes or something happens, a deploy say.` },
   { id: 'spare-usage', places: ['board', 'end'], says: says`A schedule set to Spare usage runs when an account has much of its weekly limit left shortly before it resets, to use what would go to waste.` },
   { id: 'bots', places: ['board', 'end'], says: says`New bot, in the sidebar, keeps an agent going under a name, with notes, woken by schedules or what you send it. Drop a session there to make it one.` },
@@ -184,7 +188,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'agents', places: ['board', 'session'], says: says`Agents can run the ${code('codealong')} command to list todos, message other sessions and start work.` },
   { id: 'terminal-run', places: ['board', 'session'], says: says`An agent can ask to run a command in your terminal, as you: a sign-in, say. Allow runs it under the session, and what it prints goes back.` },
   // Not `orchestrate`, which told of /codealong:orchestrate: whoever saw that sees this as new.
-  { id: 'orchestrator', places: ['board', 'session', 'end', 'working'], says: says`A bot can keep watch over a project for you: Keeps watch over, in its settings, wakes it when sessions or PRs there need a look.` },
+  { id: 'orchestrator', places: ['board', 'session', 'end', 'working'], says: says`A bot can keep watch over a project for you, woken when sessions or PRs there need a look. Pick the project under All settings, in its settings.` },
 ];
 
 /** Whether a tip can show: a shortcut it names must be on and readable. */
