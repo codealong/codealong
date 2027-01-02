@@ -17,7 +17,8 @@
 //!   table they look at.
 //! - `engine/reposcan.rs`: the repo scan: checkouts and their worktrees as seeds for lanes,
 //!   and the reads macOS may hold.
-//! - `engine/gitruns.rs`: git in the worktrees: the workers, the queue, what comes back.
+//! - `engine/gitruns.rs`: git in the worktrees (`GitRuns`): the workers, the queue, what comes
+//!   back.
 //! - `engine/reload.rs`: what a change to config.toml has read again (`Reload`), and an
 //!   account's folder as it appears.
 //! - `engine/watch.rs`: the file watcher, and what a batch of changed paths calls for
@@ -45,15 +46,16 @@
 //!
 //! A part starts with `use super::*`, so the imports below serve them all, and what it makes
 //! `pub` is named from here by the `pub use` lines. A method this file or another part calls
-//! is `pub(super)`. The fields stay on `Engine`, whichever part works on them.
+//! is `pub(super)`. The fields stay on `Engine`, whichever part works on them, but for a
+//! subsystem's, which are its own struct's.
 //!
 //! Before adding to it:
 //!
 //! - A subsystem is a struct of its own with `on_*` methods the engine calls, as `GhPoll`
 //!   (ghpoll.rs) is, its rules tested on made-up clocks: not more fields on `Engine` and another
-//!   arm's worth of logic in `run`. src/conventions.test.ts holds this file and each part to
-//!   what one reading holds, so new work goes in a module of its own, or in the part it's
-//!   about.
+//!   arm's worth of logic in `run`. src/conventions.test.ts counts `Engine`'s fields, which only
+//!   go down, and holds this file and each part to what one reading holds, so new work goes in
+//!   a module of its own, or in the part it's about.
 //! - Work the engine waits on from another thread goes through `throttle::background`, which
 //!   tells whoever started it that it's over however it ends (with nothing when it fell over or
 //!   never started): the mark set for it is taken off there. A mark that only the work's own
@@ -483,7 +485,7 @@ pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
                 let mut engine = Engine::new(Box::new(emit), tx, published);
                 engine.terminal_use = terminal_use;
                 engine.github.keep_heads_in(github::heads_file());
-                engine.git_kept = gitkept::GitKept::in_cache();
+                engine.git.kept = gitkept::GitKept::in_cache();
                 engine.servers = previews::watch(move |servers| back.send(Msg::Servers(servers)).is_ok());
                 engine
             }));
@@ -592,10 +594,7 @@ struct Engine {
     /// todos.json is there but doesn't read as a todo list: nothing is written over it, and
     /// changes are turned away, until it's fixed or deleted.
     todos_unreadable: bool,
-    checkouts: Vec<(String, Checkout)>,
     seeds: Vec<LaneSeed>,
-    /// `<main>/.git/worktrees/<name>` → the linked worktree's path.
-    gitdir_to_lane: HashMap<PathBuf, PathBuf>,
     ignores: HashMap<PathBuf, Gitignore>,
     /// Each harness's sessions as its files last said (`harness::Reader`), in the adapters' order.
     readers: Vec<Box<dyn harness::Reader>>,
@@ -605,9 +604,6 @@ struct Engine {
     reposcan: RepoScanner,
     /// When a held read last landed: the repos are read again once they stop landing.
     landed_at: Option<Instant>,
-    /// Worktrees whose files the last scan couldn't read. Git would wait on them too, so it
-    /// runs there once a scan has read them.
-    held_worktrees: HashSet<PathBuf>,
     /// Hash of the last published board, to skip publishing when nothing changed.
     last_hash: u64,
     /// The last published board's number (`Board::rev`).
@@ -699,21 +695,9 @@ struct Engine {
     store_warnings: Vec<(String, String)>,
     /// The thread that finds servers, told which worktrees to look in; none in a snapshot.
     servers: Option<previews::Watcher>,
-    git: HashMap<PathBuf, GitInfo>,
-    git_jobs: Sender<GitJob>,
-    /// Which worktrees git runs in, and which wait their turn (see throttle.rs).
-    git_queue: GitQueue<PathBuf>,
-    /// Per-checkout ref state and checkout-level git job coordination (`engine/gitruns.rs`).
-    checkout_refs: CheckoutRefs,
-    /// What events the watcher dropped call for (throttle.rs `Drops`).
-    drops: Drops<PathBuf>,
-    /// What git said of the idle worktrees, for the next server (engine/gitkept.rs).
-    git_kept: gitkept::GitKept,
-    /// Checkout root → default branch ref (`origin/main`).
-    default_branch: HashMap<PathBuf, Option<String>>,
-    lane_base: HashMap<PathBuf, Option<String>>,
-    /// Lane path → the main checkout it belongs to.
-    lane_checkout: HashMap<PathBuf, PathBuf>,
+    /// Git as the engine has it: what it said of each worktree, where it runs and where it waits,
+    /// and the checkouts they're of (engine/gitruns.rs).
+    git: GitRuns,
     /// The checkouts of Codealong's source the scan found, in a project or not: each one's main
     /// checkout and identity (`github.com/owner/name`).
     codealong_sources: Vec<(PathBuf, Option<String>)>,
@@ -781,8 +765,6 @@ struct Engine {
     /// Polls `[apps.session_target]`'s socket for native sessions hosted by that app.
     target_poll: crate::session_target::TargetPoll,
     dirty: bool,
-    /// Only git results changed since the last publish; they go out in batches.
-    dirty_git: bool,
     loading: bool,
     last_publish: Option<Instant>,
     perf: perf::Counters,
@@ -821,7 +803,7 @@ struct Engine {
 
 impl Engine {
     fn new(emit: Box<dyn Fn(&Arc<Board>) + Send>, tx: Sender<Msg>, published: Arc<RwLock<Published>>) -> Engine {
-        let git_jobs = spawn_git_workers(tx.clone());
+        let git = GitRuns::new(tx.clone());
         let reads = RepoReads::new(&tx);
         let back = tx.clone();
         let github = GhPoll::new(Arc::new(move |event| {
@@ -860,15 +842,12 @@ impl Engine {
             todos: TodoStore::default(),
             todos_text: String::new(),
             todos_unreadable: false,
-            checkouts: Vec::new(),
             seeds: Vec::new(),
-            gitdir_to_lane: HashMap::new(),
             ignores: HashMap::new(),
             readers: harness::readers(&wake),
             reads,
             reposcan: RepoScanner::default(),
             landed_at: None,
-            held_worktrees: HashSet::new(),
             last_hash: 0,
             rev: 0,
             asked_by: BTreeSet::new(),
@@ -906,15 +885,7 @@ impl Engine {
             machines: Default::default(),
             store_warnings: Vec::new(),
             servers: None,
-            git: HashMap::new(),
-            git_jobs,
-            git_queue: GitQueue::default(),
-            checkout_refs: CheckoutRefs::default(),
-            drops: Drops::default(),
-            git_kept: gitkept::GitKept::default(),
-            default_branch: HashMap::new(),
-            lane_base: HashMap::new(),
-            lane_checkout: HashMap::new(),
+            git,
             codealong_sources: Vec::new(),
             github,
             deploys,
@@ -947,7 +918,6 @@ impl Engine {
             target_poll: crate::session_target::TargetPoll::default(),
             dirty: false,
             loading: true,
-            dirty_git: false,
             last_publish: None,
             perf: perf::Counters::default(),
             jev_jobs,
@@ -1153,11 +1123,11 @@ impl Engine {
             let now = Instant::now();
             let mut wait = if !pending.is_empty() || !dropped.is_empty() || self.dirty || self.landed_at.is_some() { Duration::from_millis(50) } else { Duration::from_secs(2) };
             // Wake for a git batch that's due, or a held git run.
-            if self.dirty_git {
+            if self.git.dirty {
                 let due = self.last_publish.map(|t| (t + throttle::GIT_PUBLISH_EVERY).saturating_duration_since(now)).unwrap_or_default();
                 wait = wait.min(due.max(Duration::from_millis(10)));
             }
-            for at in [self.git_queue.next_due(), self.drops.next_due(), self.read_holds.next_due()].into_iter().flatten() {
+            for at in [self.git.queue.next_due(), self.git.drops.next_due(), self.read_holds.next_due()].into_iter().flatten() {
                 wait = wait.min(at.saturating_duration_since(now).max(Duration::from_millis(10)));
             }
             match rx.recv_timeout(wait) {
@@ -1622,15 +1592,15 @@ impl Engine {
                 self.landed_at = None;
                 self.rescan_repos();
             }
-            for path in self.git_queue.due(Instant::now()) {
+            for path in self.git.queue.due(Instant::now()) {
                 self.send_git(path);
             }
-            for path in self.drops.due(Instant::now()) {
+            for path in self.git.drops.due(Instant::now()) {
                 self.queue_git(path);
             }
             // What the watcher brought goes out before the readers look about: at a high load
             // their glance and tick take a while, and a session's new line would wait for them.
-            if throttle::publish_now(self.dirty, self.dirty_git, self.last_publish.map(|t| t.elapsed()), PUBLISH_EVERY) {
+            if throttle::publish_now(self.dirty, self.git.dirty, self.last_publish.map(|t| t.elapsed()), PUBLISH_EVERY) {
                 self.publish();
             }
             if last_databases.elapsed() >= DATABASES_EVERY {
@@ -1646,7 +1616,7 @@ impl Engine {
                 last_heartbeat = Instant::now();
                 self.mark_dirty("heartbeat");
             }
-            if throttle::publish_now(self.dirty, self.dirty_git, self.last_publish.map(|t| t.elapsed()), PUBLISH_EVERY) {
+            if throttle::publish_now(self.dirty, self.git.dirty, self.last_publish.map(|t| t.elapsed()), PUBLISH_EVERY) {
                 self.publish();
             }
         }
@@ -1820,7 +1790,7 @@ impl Engine {
         self.github.tick(&self.seeds, Now::real());
         self.refresh_org_avatars();
         // A worktree with commits on no remote can go once GitHub says a merged PR ends at its HEAD.
-        self.github.ask_heads(&board::heads_on_no_remote(&self.seeds, &self.git, &self.heads_now()), Now::real());
+        self.github.ask_heads(&board::heads_on_no_remote(&self.seeds, &self.git.info, &self.heads_now()), Now::real());
         self.deploys.ask(crate::deploys::wanted(self.github.prs(), self.github.deploys(), &self.seeds), Instant::now());
         let every = if self.usage_backoff { USAGE_BACKOFF } else { USAGE_EVERY };
         if self.usage_last.map(|t| t.elapsed() >= every).unwrap_or(true) {
