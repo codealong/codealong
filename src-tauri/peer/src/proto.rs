@@ -437,6 +437,8 @@ pub fn proof_ends(ends: Option<Ends>, their_nonce: &str, does: bool) -> Result<O
     if does {
         bail!("It connected as an older Codealong does, and it has been on a newer one. Update Codealong there, or unlink it here and link it again.");
     }
+    // Retire once no linked Mac runs 0.69.0 or earlier: a hello over TCP that isn't marked is then
+    // refused, and `does` and the engine's `Linked::names_ends` go. iroh's proofs stay as they are.
     Ok(None)
 }
 

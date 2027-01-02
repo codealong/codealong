@@ -38,7 +38,8 @@ pub struct Linked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<codealong_peer::api::params::NotifyMe>,
     /// Its proofs name the connection's ends (hello.rs), as it has shown once: on the tailnet, only
-    /// one that does is taken from it, or given to it.
+    /// one that does is taken from it, or given to it. Retires with the older kind (proto.rs
+    /// `proof_ends`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub names_ends: bool,
 }
