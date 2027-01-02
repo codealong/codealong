@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::Harness;
+use crate::usage::Meter;
 
 /// Where a new session runs.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,6 +24,25 @@ pub enum Place {
     CodexApp,
     /// In Codealong itself, through the account's Agent Client Protocol adapter (acp.rs).
     Codealong,
+}
+
+impl Place {
+    pub const ALL: [Place; 5] = [Place::Terminal, Place::Background, Place::ClaudeApp, Place::CodexApp, Place::Codealong];
+
+    /// As config.toml and the command line write it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Place::Terminal => "terminal",
+            Place::Background => "background",
+            Place::ClaudeApp => "claude-app",
+            Place::CodexApp => "codex-app",
+            Place::Codealong => "codealong",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Place> {
+        Place::ALL.into_iter().find(|p| p.word() == w.trim())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -170,6 +190,52 @@ pub struct RoutingGroup {
     pub name: String,
     pub strategy: String,
     pub members: Vec<GroupMember>,
+    /// Whom a start on it goes on now: the account it picks first, then the one it would without
+    /// that one, and so on, each account once (`start/groups.rs` `note_picks`). None when none of
+    /// its accounts can start a session. Missing from devices before 2027-01-02, whose first picks
+    /// are asked for apart (`ask_picks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub picks: Vec<AutoPick>,
+}
+
+/// Why Auto or a routing group starts the account it does: its weekly limit resets soonest, so its
+/// room is the first to be lost (`reset`); its burn rate to its reset leads (`pace`); it has the
+/// most room (`room`); or it's its turn, or there are no numbers to go by (`first`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum AutoReason {
+    Reset,
+    Pace,
+    Room,
+    #[default]
+    First,
+}
+
+/// An account Auto or a routing group would start, on what and why.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoPick {
+    pub account: String,
+    pub reason: AutoReason,
+    /// The reset it goes by, for `reset` and `pace`.
+    pub resets_at: Option<i64>,
+    /// The model to ask for: the group member's, else the one to fall back to where the account's
+    /// own is nearly used up (`spent`). None for the account's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort level the group member names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The limit of the account's own model that's nearly used up, where no member names a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<Meter>,
+    /// It isn't of the harness Auto prefers, whose accounts are all out of room or can't start.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub fallback: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -232,6 +298,31 @@ pub struct StartOptions {
     /// `auto_group` everywhere.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_defaults: std::collections::BTreeMap<String, String>,
+    /// Whom Auto starts now where it goes by no group, in the order a group's `picks` are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub auto_picks: Vec<AutoPick>,
+    /// Whom a new review goes to now, for each reviewer the settings name that's Auto or a group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub reviewers: Vec<ReviewerPick>,
+}
+
+/// Whom Auto or a routing group has review a PR now (`StartOptions::reviewers`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewerPick {
+    /// The group the settings name; empty for Auto.
+    pub group: String,
+    /// The model they name with it; empty for none.
+    pub model: String,
+    /// The project whose own group Auto goes by there; empty for the rest.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub project: String,
+    /// The account it picks.
+    pub account: String,
 }
 
 /// What the sheet asks for.
@@ -276,6 +367,11 @@ pub struct StartSpec {
     /// saying so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incognito: bool,
+    /// `auto` or the routing group a window had pick `account` (`RoutingGroup::picks`), so the
+    /// start can see the account may still take it (`start/groups.rs` `ensure_may_take`). None for
+    /// an account picked by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_by: Option<String>,
 }
 
 /// A list of todo ids, or the one id (or null) that `todo` held.

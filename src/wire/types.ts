@@ -825,6 +825,31 @@ name: string, };
 
 export type AttachmentKind = "image" | "file";
 
+export type AutoPick = { account: string, reason: AutoReason, 
+/**
+ * The reset it goes by, for `reset` and `pace`.
+ */
+resetsAt: number | null, 
+/**
+ * The model to ask for: the group member's, else the one to fall back to where the account's
+ * own is nearly used up (`spent`). None for the account's own.
+ */
+model?: string | null, 
+/**
+ * The effort level the group member names.
+ */
+effort?: string | null, 
+/**
+ * The limit of the account's own model that's nearly used up, where no member names a model.
+ */
+spent?: Meter | null, 
+/**
+ * It isn't of the harness Auto prefers, whose accounts are all out of room or can't start.
+ */
+fallback?: boolean, };
+
+export type AutoReason = "reset" | "pace" | "room" | "first";
+
 export type AutoReview = { stage: ReviewStage, 
 /**
  * The commit it reviews, as GitHub names it.
@@ -6718,6 +6743,24 @@ export type ReviewStart = "no-terminal" | "codealong" | "background" | "terminal
 
 export type ReviewSubmit = "never" | "approve" | "approve-or-request-changes" | "approve-or-comment" | "request-changes" | "comment";
 
+export type ReviewerPick = { 
+/**
+ * The group the settings name; empty for Auto.
+ */
+group: string, 
+/**
+ * The model they name with it; empty for none.
+ */
+model: string, 
+/**
+ * The project whose own group Auto goes by there; empty for the rest.
+ */
+project?: string, 
+/**
+ * The account it picks.
+ */
+account: string, };
+
 export type ReviewsCfg = { 
 /**
  * Start a review session for each open PR that waits on your review, and have it review the
@@ -6853,6 +6896,12 @@ projectAgents?: { [key in string]: Array<AgentPick> },
  */
 needs?: NeedPick | null, 
 /**
+ * What a start goes on where it's `agents`' pick or for `needs`, by the project it's in (empty
+ * for a chat in none): the account and model they come to now (route/agents.rs). A project
+ * without one starts as the panel would anyway. Macs of earlier builds don't send it.
+ */
+starts?: { [key in string]: StartOn }, 
+/**
  * Bots weighed for coordinating new work (`b-1` locally, `@dev:b-1` on a linked Mac), most
  * likely first, alongside `standalone`. Macs of earlier builds don't send it.
  */
@@ -6913,7 +6962,14 @@ prompt: string,
  */
 buffer?: number | null, groups: Array<RoutingGroupCfg>, };
 
-export type RoutingGroup = { name: string, strategy: string, members: Array<GroupMember>, };
+export type RoutingGroup = { name: string, strategy: string, members: Array<GroupMember>, 
+/**
+ * Whom a start on it goes on now: the account it picks first, then the one it would without
+ * that one, and so on, each account once (`start/groups.rs` `note_picks`). None when none of
+ * its accounts can start a session. Missing from devices before 2027-01-02, whose first picks
+ * are asked for apart (`ask_picks`).
+ */
+picks?: Array<AutoPick>, };
 
 export type RoutingGroupCfg = { name: string, strategy: RoutingStrategy, 
 /**
@@ -8903,6 +8959,8 @@ usageCap?: number | null,
  */
 buffer?: number | null, };
 
+export type StartOn = { account: string, model?: string | null, };
+
 export type StartOptions = { 
 /**
  * In config order.
@@ -8934,7 +8992,15 @@ autoGroup?: string,
  * (`[[projects]] default`). Missing from devices that don't know it, whose Auto goes by
  * `auto_group` everywhere.
  */
-projectDefaults?: { [key in string]: string }, };
+projectDefaults?: { [key in string]: string }, 
+/**
+ * Whom Auto starts now where it goes by no group, in the order a group's `picks` are.
+ */
+autoPicks?: Array<AutoPick>, 
+/**
+ * Whom a new review goes to now, for each reviewer the settings name that's Auto or a group.
+ */
+reviewers?: Array<ReviewerPick>, };
 
 export type StartSpec = { laneId: string, account: string, place: Place, prompt: string, 
 /**
@@ -8976,7 +9042,13 @@ report?: boolean,
  * (`Session::incognito`). What a session in an incognito group starts is in it without
  * saying so.
  */
-incognito?: boolean, };
+incognito?: boolean, 
+/**
+ * `auto` or the routing group a window had pick `account` (`RoutingGroup::picks`), so the
+ * start can see the account may still take it (`start/groups.rs` `ensure_may_take`). None for
+ * an account picked by name.
+ */
+pickedBy?: string | null, };
 
 export type Started = { 
 /**

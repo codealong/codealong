@@ -6891,6 +6891,7 @@ done
             helper: true,
             report: true,
             incognito: false,
+            picked_by: None,
         };
         let human_spec = crate::start::StartSpec { from: None, helper: false, report: false, ..helper_spec.clone() };
         assert_eq!(QueueAuthor::for_start(&helper_spec), Some(QueueAuthor::Agent));

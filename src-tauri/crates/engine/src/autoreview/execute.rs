@@ -119,6 +119,34 @@ pub(super) fn reviewer_place(cfg: &Config, board: &Board, seat: &Seat, avoid: Op
     Ok((name, model, effort, place))
 }
 
+/// Whom a new review goes to now (`reviewer_place`), for each reviewer the settings name that's Auto
+/// or a routing group: `[reviews]`'s, `[reviews.own]`'s, and a repo's over them. Review with… says
+/// it beside the reviewer Settings has; the round asks again as it starts.
+pub fn reviewers_now(cfg: &Config, board: &Board, accounts: &[crate::start::StartAccount], now: i64) -> Vec<codealong_peer::api::ReviewerPick> {
+    let ranks = crate::start::Ranks::new(cfg, board, accounts, now);
+    let can = |a: &AccountCfg| first_of(cfg.reviews.start, has_service(a), &ranks.places(a)).is_some();
+    let all = std::iter::once(cfg.reviews.clone()).chain(cfg.repos.values().map(|r| crate::config::reviews_for(&cfg.reviews, None, Some(r))));
+    let named: std::collections::BTreeSet<(String, String)> = all
+        .flat_map(|r| [(r.account, r.model), (r.own.account, r.own.model)])
+        .map(|(account, model)| (account.trim().to_string(), model.trim().to_string()))
+        .filter(|(account, _)| account.is_empty() || cfg.routing.groups.iter().any(|g| g.name == *account))
+        .collect();
+    // Auto goes by a project's own group where it has one, and a group is the same in them all.
+    let own = || cfg.projects.iter().filter(|p| p.default.as_deref().is_some_and(|d| !d.trim().is_empty())).map(|p| p.name.as_str());
+    named
+        .into_iter()
+        .flat_map(|(group, model)| {
+            let projects: Vec<&str> = std::iter::once("").chain(own().filter(|_| group.is_empty())).collect();
+            projects.into_iter().map(move |p| (group.clone(), model.clone(), p))
+        })
+        .filter_map(|(group, model, project)| {
+            let some = |s: &'_ str| Some(s.to_string()).filter(|s| !s.is_empty());
+            let account = ranks.reviewer(&group, some(project).as_deref(), some(&model).as_deref(), can)?;
+            Some(codealong_peer::api::ReviewerPick { group, model, project: project.to_string(), account })
+        })
+        .collect()
+}
+
 /// Links a review's session to its PR, so the PR's card lists it.
 pub(super) fn link(engine: &Handle, pr: &PrItem, session: &str) {
     match crate::prlinks::change(|s| s.set(&pr.key, session, true, now_ms())) {
@@ -325,7 +353,7 @@ pub(super) fn new_start(board: &Board, cfg: &Config, pr: &PrItem, head: &str, si
     let (account, model, effort, place) = reviewer_place(cfg, board, seat, avoid, in_lane.as_ref().map(|(l, _)| l.project.as_str()))?;
     let (lane, holds) = in_lane.ok_or_else(|| format!("there's no checkout of {} on this machine", pr.repo_slug))?;
     let prompt = first_prompt(pr, head, since, holds, login, &goes(&reviews, &board.lanes, pr), &instructions_for(&reviews, pr), files) + &questions::beside(board, cfg, pr, login, &account);
-    Ok(StartSpec { lane_id: lane.id.clone(), account, place, prompt, model, effort, worktree: false, todos: Vec::new(), from: None, helper: false, report: false, incognito: false })
+    Ok(StartSpec { lane_id: lane.id.clone(), account, place, prompt, model, effort, worktree: false, todos: Vec::new(), from: None, helper: false, report: false, incognito: false , picked_by: None})
 }
 
 /// Reads the review a turn wrote after `at`: its session's last message once the turn ended.
@@ -1181,3 +1209,46 @@ pub(super) fn show(engine: &Handle, job: &Job, said: Result<(), Said>, submitted
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{GroupMemberCfg, OwnReviewsCfg, ProjectCfg, RepoCfg, RoutingGroupCfg, RoutingStrategy};
+    use codealong_peer::api::{PlaceOption, ReviewerPick, StartAccount};
+
+    fn account(name: &str, harness: &str) -> AccountCfg {
+        AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: Some(name.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
+    }
+
+    fn starts_in(a: &AccountCfg, place: Place) -> StartAccount {
+        let places = vec![PlaceOption { place, label: String::new(), behind: false, service: false, isolates_in: Vec::new() }];
+        StartAccount { places, ..crate::start::account_options(a, Err(String::new()), "Terminal", || None, Vec::new) }
+    }
+
+    /// What Review with… says beside the reviewer Settings has: the group's or Auto's own pick of
+    /// the accounts that can review, by the reviews each gave before, not by every start.
+    #[test]
+    fn says_whom_each_reviewer_settings_name_comes_to_now() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let group = |name: &str, members: &[&str]| RoutingGroupCfg { name: name.into(), strategy: RoutingStrategy::RoundRobin, members: members.iter().map(|a| member(a)).collect() };
+        let mut cfg = Config { accounts: vec![account("solo", "claude"), account("second", "claude"), account("appless", "codex")], ..Config::default() };
+        cfg.routing.groups = vec![group("turns", &["appless", "solo", "second"]), group("for-kestrel", &["second"])];
+        cfg.reviews = ReviewsCfg { account: "turns".into(), own: OwnReviewsCfg { account: "solo".into(), ..OwnReviewsCfg::default() }, ..ReviewsCfg::default() };
+        // A repo whose reviews are left on Auto, in a project with a group of its own for it.
+        let mut repo = RepoCfg::default();
+        repo.reviews.account = Some(String::new());
+        cfg.repos = [("kestrel/app".to_string(), repo)].into();
+        cfg.projects = vec![ProjectCfg { name: "Kestrel".into(), default: Some("for-kestrel".into()), ..ProjectCfg::default() }, ProjectCfg { name: "Atlas".into(), ..ProjectCfg::default() }];
+        let accounts = [starts_in(&cfg.accounts[0], Place::Background), starts_in(&cfg.accounts[1], Place::Background), starts_in(&cfg.accounts[2], Place::CodexApp)];
+        let pick = |group: &str, project: &str, account: &str| ReviewerPick { group: group.into(), model: String::new(), project: project.into(), account: account.into() };
+        // Not the first member, which only starts in its app; the account Settings names is itself.
+        assert_eq!(reviewers_now(&cfg, &Board::default(), &accounts, 1_000), [pick("", "", "solo"), pick("", "Kestrel", "second"), pick("turns", "", "solo")]);
+        // Having reviewed, the next takes its turn; a start of your own isn't a review.
+        let reviewed = |helper: Option<crate::model::Helper>| {
+            let s = crate::model::Session { account: "solo".into(), started_at: Some(900), helper, ..crate::fixtures::session("claude:solo:r1") };
+            let board = Board { lanes: vec![crate::fixtures::lane("/w", vec![s])], ..Board::default() };
+            reviewers_now(&cfg, &board, &accounts, 1_000).last().unwrap().account.clone()
+        };
+        assert_eq!(reviewed(Some(crate::model::Helper { pr: Some("kestrel/app#7".into()), ..Default::default() })), "second");
+        assert_eq!(reviewed(None), "solo");
+    }
+}

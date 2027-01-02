@@ -1363,7 +1363,9 @@ calls! {
 
     /// Where each account on another device can start a session, asked of that device.
     fn device_start_options(c, device: String) -> Result<start::StartOptions, String> {
-        actions::typed(actions::run_on(&c.engine, &c.peers, api::START_OPTIONS, Some(&device), serde_json::json!({}))?)
+        let mut options = actions::typed(actions::run_on(&c.engine, &c.peers, api::START_OPTIONS, Some(&device), serde_json::json!({}))?)?;
+        start::ask_picks(&mut options, |asked| actions::run_on(&c.engine, &c.peers, api::START_PICK, Some(&device), asked.clone()).and_then(actions::typed).ok());
+        Ok(options)
     }
 
     /// Starts a session in a worktree: in the terminal, in the Claude or Codex app, in the

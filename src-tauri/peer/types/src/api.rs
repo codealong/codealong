@@ -456,7 +456,7 @@ pub mod params;
 mod starts;
 
 pub use files::{FileAt, FileBundle, FileEntry, FileKind, FolderHolds, FolderList, FolderTree, SessionFiles, TreeFile, TreeFolder, BOT_SAID, FILE_STATS_MAX, NOTED, SESSION_FILES, SESSION_FILE_STAT, SESSION_FOLDER_LIST, SESSION_FOLDER_TREE};
-pub use starts::{GroupMember, ModelOption, Place, PlaceOption, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
+pub use starts::{AutoPick, AutoReason, GroupMember, ModelOption, Place, PlaceOption, ResumeIn, ReviewerPick, RoutingGroup, StartAccount, StartOptions, StartSpec, Started};
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1485,27 +1485,6 @@ pub enum TodoStatus {
 
 pub use crate::bots::{BotAsk, BotCard, BotChanged, BotConversation, BotEnded, BotEntry, BotEntryKind, BotPast, BotSent, BotStatusLine};
 
-// ---- starting a session (`start-options`, `start`) ----
-
-impl Place {
-    pub const ALL: [Place; 5] = [Place::Terminal, Place::Background, Place::ClaudeApp, Place::CodexApp, Place::Codealong];
-
-    /// As config.toml and the command line write it.
-    pub fn word(self) -> &'static str {
-        match self {
-            Place::Terminal => "terminal",
-            Place::Background => "background",
-            Place::ClaudeApp => "claude-app",
-            Place::CodexApp => "codex-app",
-            Place::Codealong => "codealong",
-        }
-    }
-
-    pub fn from_word(w: &str) -> Option<Place> {
-        Place::ALL.into_iter().find(|p| p.word() == w.trim())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1631,7 +1610,7 @@ mod tests {
         assert_eq!(v(&params::Search { words: vec!["webhook".into()], limit: Some(1000) }), json!({ "words": ["webhook"], "limit": 1000 }));
         assert_eq!(serde_json::from_value::<params::Search>(json!({ "words": ["webhook"] })).unwrap(), params::Search { words: vec!["webhook".into()], limit: None });
         assert_eq!(v(&params::Route { project: "All projects".into(), text: "fix it".into() }), json!({ "project": "All projects", "text": "fix it" }));
-        let spec = StartSpec { lane_id: "/r/app".into(), account: "claude".into(), place: Place::Terminal, prompt: String::new(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: false };
+        let spec = StartSpec { lane_id: "/r/app".into(), account: "claude".into(), place: Place::Terminal, prompt: String::new(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: false, picked_by: None };
         assert_eq!(v(&params::Start { spec }), json!({ "spec": { "laneId": "/r/app", "account": "claude", "place": "terminal", "prompt": "", "model": null, "effort": null, "worktree": false, "todos": [] } }));
         let pick = params::StartPick { repo: "acme/app".into(), account: "auto".into(), place: Some(Place::Background), ..Default::default() };
         assert_eq!(v(&pick), json!({ "repo": "acme/app", "account": "auto", "place": "background", "model": null, "effort": null }));
@@ -1819,6 +1798,16 @@ pub struct NeedPick {
     pub p: f64,
 }
 
+/// The account and model a suggested start goes on (`Route::starts`); None for the account's own.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StartOn {
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
 /// A repo's latest starts from the quick panel: how many went into a new worktree, of how many.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1877,6 +1866,12 @@ pub struct Route {
     /// don't send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<NeedPick>,
+    /// What a start goes on where it's `agents`' pick or for `needs`, by the project it's in (empty
+    /// for a chat in none): the account and model they come to now (route/agents.rs). A project
+    /// without one starts as the panel would anyway. Macs of earlier builds don't send it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub starts: std::collections::BTreeMap<String, StartOn>,
     /// Bots weighed for coordinating new work (`b-1` locally, `@dev:b-1` on a linked Mac), most
     /// likely first, alongside `standalone`. Macs of earlier builds don't send it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

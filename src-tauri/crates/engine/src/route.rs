@@ -37,6 +37,8 @@
 //! mcp` lists the same services, each led by the account Auto would start (`reach`), for an
 //! agent that needs one its own account doesn't reach.
 
+mod agents;
+
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
@@ -1338,6 +1340,7 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
         agents,
         project_agents,
         needs,
+        starts: Default::default(),
         bots,
         standalone,
         model: response["model"].as_str().unwrap_or_default().to_string(),
@@ -1381,7 +1384,8 @@ pub fn route_on(board: &Board, elsewhere: &Elsewhere, team: &[Lane], cfg: &crate
     let started = Instant::now();
     req.images.attach(&mut req.body);
     let response = crate::decisions::ask_while(crate::jev::Feature::QuickPanel, decider, &req.body, || then.is_some_and(crate::decisions::still))?;
-    let route = read(&req, &response, started.elapsed().as_millis() as u64)?;
+    let mut route = read(&req, &response, started.elapsed().as_millis() as u64)?;
+    route.starts = agents::starts_on(&route, cfg, board, crate::util::now_ms());
     crate::routelog::asked(project, text, crate::routelog::Asked { model: route.model.clone(), ms: route.ms, related: req.related.clone() });
     let habit = route.repos.first().map(|r| crate::starts::habit(&r.id)).unwrap_or_default();
     Ok(with_habit(route, habit))

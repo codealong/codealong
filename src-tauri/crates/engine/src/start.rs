@@ -37,7 +37,7 @@ pub use codealong_peer::api::{GroupMember, ModelOption, Place, PlaceOption, Resu
 mod auto;
 mod groups;
 pub use auto::{auto_model, auto_pick, limit_moves, near_limit, preferred_names, refused_accounts, spends, AutoPick, AutoReason, Candidate, BUFFER};
-pub use groups::{all_sessions, pick_account_where, pick_from_group, pick_from_group_in, recent_sessions, resolve_group, resolve_group_for_target, GroupPick};
+pub use groups::{all_sessions, ask_picks, note_picks, pick_account_where, pick_from_group, pick_from_group_in, recent_sessions, resolve_group, resolve_group_for_target, resolve_own, GroupPick, Ranks};
 pub(crate) use groups::qualifies_on;
 pub(crate) use auto::budget;
 
@@ -226,7 +226,7 @@ pub fn options(accounts_in: &[AccountCfg], terminal: &str, codex_projects: Vec<S
     let accounts = accounts_in.iter().map(|a| account_options(a, places_of(a, home), terminal, || default_model(a), || adapter_of(a).models(a))).collect();
     // Devices that read the lists from here, before each account had its own, start Claude Code.
     let (claude_models, claude_efforts) = crate::harness::legacy_claude_lists(accounts_in);
-    StartOptions { accounts, codex_projects, claude_models, claude_efforts, groups: Vec::new(), auto_group: String::new(), project_defaults: Default::default() }
+    StartOptions { accounts, codex_projects, claude_models, claude_efforts, ..StartOptions::default() }
 }
 
 /// An account as the sheet offers it, given the places it can start in and what reads its
@@ -314,6 +314,7 @@ pub fn options_for(cfg: &Config) -> StartOptions {
                 .iter()
                 .map(|m| GroupMember { account: m.account.clone(), model: m.model.trim().to_string(), effort: m.effort.trim().to_string() })
                 .collect(),
+            picks: Vec::new(),
         })
         .collect();
     out
@@ -324,18 +325,19 @@ pub fn options_for(cfg: &Config) -> StartOptions {
 pub fn options_here(board: &Board) -> Result<StartOptions> {
     let cfg = config::current()?;
     let mut out = options_for(&cfg);
-    note_board(&mut out, &cfg.accounts, board);
+    note_board(&mut out, &cfg, board, now_ms());
     Ok(out)
 }
 
 /// Each place's `isolates_in`: the main checkouts on `board` that a session started there moves
 /// out of into a worktree of its own before it changes anything (`Adapter::isolates`), where the
 /// quick panel starts it whatever work is under way there (src/quick.ts `startLaneIn`). And each
-/// model's name with the version the account's sessions there show it to be (`name_versions`).
-pub fn note_board(options: &mut StartOptions, accounts: &[AccountCfg], board: &Board) {
+/// model's name with the version the account's sessions there show it to be (`name_versions`). And
+/// whom Auto and each routing group would start now (`note_picks`), and have review a PR.
+pub fn note_board(options: &mut StartOptions, config: &Config, board: &Board, now: i64) {
     let mains: Vec<&str> = board.lanes.iter().filter(|l| l.origin == Origin::Main).map(|l| l.path.as_str()).collect();
     for a in &mut options.accounts {
-        let Some(cfg) = accounts.iter().find(|c| c.name == a.name) else { continue };
+        let Some(cfg) = config.accounts.iter().find(|c| c.name == a.name) else { continue };
         let adapter = adapter_of(cfg);
         let ran: Vec<&str> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.account == a.name).filter_map(|s| s.model.as_deref()).collect();
         adapter.name_versions(cfg, &mut a.models, &ran);
@@ -343,6 +345,8 @@ pub fn note_board(options: &mut StartOptions, accounts: &[AccountCfg], board: &B
             p.isolates_in = mains.iter().filter(|m| adapter.isolates(cfg, p.place, Path::new(m))).map(|m| m.to_string()).collect();
         }
     }
+    note_picks(options, config, board, now);
+    options.reviewers = crate::autoreview::reviewers_now(config, board, &options.accounts, now);
 }
 
 /// The account, model, effort and place a start goes on (`pick`).
@@ -456,7 +460,7 @@ pub fn picked(board: &Board, cfg: &Config, asked: &codealong_peer::api::params::
     if asked.helper && crate::exhausted::check(board, cfg, &p.account, p.model.as_deref(), now).is_some() {
         bail!("{} is at a usage limit.", p.account);
     }
-    Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: asked.helper, report: false, incognito: false })
+    Ok(StartSpec { lane_id, account: p.account, place: p.place, prompt: String::new(), model: p.model, effort: p.effort, worktree: false, todos: Vec::new(), from: None, helper: asked.helper, report: false, incognito: false , picked_by: None})
 }
 
 /// The main checkout of `repo` (`owner/name`, as either name GitHub has for it) among the board's
@@ -697,6 +701,7 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
     let lane = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or_else(|| anyhow!("That worktree just changed. Try again."))?;
     let account = cfg.accounts.iter().find(|a| a.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
     account.ensure_on()?;
+    groups::ensure_may_take(board, cfg, spec, &lane.project, now_ms())?;
     check_start_exhausted(board, cfg, spec, author, now_ms())?;
     let offered = ordered_places(account, &home());
     if !offered.as_ref().is_ok_and(|ps| ps.contains(&spec.place)) {
@@ -1725,7 +1730,7 @@ mod tests {
 
     #[test]
     fn a_start_from_todos_links_them_to_its_session_or_waits_for_it() {
-        let spec = |place: Place, worktree: bool, todos: &[&str]| StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place, prompt: String::new(), model: None, effort: None, worktree, todos: todos.iter().map(|t| t.to_string()).collect(), from: None, helper: false, report: false, incognito: false };
+        let spec = |place: Place, worktree: bool, todos: &[&str]| StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place, prompt: String::new(), model: None, effort: None, worktree, todos: todos.iter().map(|t| t.to_string()).collect(), from: None, helper: false, report: false, incognito: false , picked_by: None};
         let known = Started { key: Some("claude:claude:abc".into()), message: None };
         let unknown = Started { key: None, message: None };
         // No todo, nothing to link.
@@ -1880,17 +1885,17 @@ mod tests {
         // Claude's week resets in 8h vs Antigravity's week in 25h; Antigravity's 4h 5h window doesn't win.
         assert_eq!(
             auto_pick(&cs, &[claude.clone(), ag(25, 2.0, 4)], NOW),
-            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR), ..AutoPick::default() })
         );
         // When Antigravity's weekly meter really resets sooner (6h), it wins with the weekly reset, not the 4h 5h reset.
         assert_eq!(
             auto_pick(&cs, &[claude.clone(), ag(6, 2.0, 4)], NOW),
-            Some(AutoPick { account: "antigravity".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 6 * HOUR) })
+            Some(AutoPick { account: "antigravity".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 6 * HOUR), ..AutoPick::default() })
         );
         // The 5h meter still counts toward fullness / near-limit.
         assert_eq!(
             auto_pick(&cs, &[claude.clone(), ag(6, 95.0, 4)], NOW),
-            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR), ..AutoPick::default() })
         );
 
         // Codex: a 5h Spark window resetting in 1h must not beat another account's 24h weekly reset,
@@ -1907,16 +1912,16 @@ mod tests {
         let codex_soon = usage("codex2", 10.0, 30.0, Some(24));
         assert_eq!(
             auto_pick(&codex_cs, &[codex_spark("codex", 72, "5h window, GPT-5.3-Codex-Spark only", 15.0, 1), codex_soon.clone()], NOW),
-            Some(AutoPick { account: "codex2".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 24 * HOUR) })
+            Some(AutoPick { account: "codex2".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 24 * HOUR), ..AutoPick::default() })
         );
         // A weekly Spark window resetting sooner still counts as a weekly reset, unless near its cap.
         assert_eq!(
             auto_pick(&codex_cs, &[codex_spark("codex", 72, "Weekly, GPT-5.3-Codex-Spark only", 15.0, 12), codex_soon.clone()], NOW),
-            Some(AutoPick { account: "codex".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 12 * HOUR) })
+            Some(AutoPick { account: "codex".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 12 * HOUR), ..AutoPick::default() })
         );
         assert_eq!(
             auto_pick(&codex_cs, &[codex_spark("codex", 12, "5h window, GPT-5.3-Codex-Spark only", 95.0, 1), codex_soon], NOW),
-            Some(AutoPick { account: "codex2".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 24 * HOUR) })
+            Some(AutoPick { account: "codex2".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 24 * HOUR), ..AutoPick::default() })
         );
 
         // Cursor: monthly billing limits don't beat a weekly reset, while still counting toward room and caps.
@@ -1931,16 +1936,16 @@ mod tests {
         };
         assert_eq!(
             auto_pick(&cursor_cs, &[claude, cursor_usage(20.0, 4)], NOW),
-            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR), ..AutoPick::default() })
         );
         // Without a weekly reset under way, Cursor's monthly percent still decides room and caps.
         assert_eq!(
             auto_pick(&cursor_cs, &[usage("claude", 10.0, 50.0, None), cursor_usage(20.0, 4)], NOW),
-            Some(AutoPick { account: "cursor".into(), reason: AutoReason::Room, resets_at: None })
+            Some(AutoPick { account: "cursor".into(), reason: AutoReason::Room, resets_at: None, ..AutoPick::default() })
         );
         assert_eq!(
             auto_pick(&cursor_cs, &[usage("claude", 10.0, 50.0, None), cursor_usage(95.0, 4)], NOW),
-            Some(AutoPick { account: "claude".into(), reason: AutoReason::Room, resets_at: None })
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Room, resets_at: None, ..AutoPick::default() })
         );
     }
 
@@ -2094,7 +2099,6 @@ mod tests {
         );
     }
 
-    // start.test.ts's "Auto's model" tests the same cases.
     #[test]
     fn autos_model_is_the_default_until_its_own_limit_is_nearly_used() {
         let fable = |percent: f64, opus: Option<f64>| {
@@ -2185,7 +2189,6 @@ mod tests {
         assert_eq!(picked_every(&[usage("claude", 10.0, 89.0, None), usage("claude2", 10.0, 88.0, None), usage("codex", 10.0, 86.0, None)]).as_deref(), Some("codex"));
     }
 
-    // start.test.ts's "pace routing group" tests the same cases.
     #[test]
     fn a_pace_group_balances_burn_rate_short_headroom_and_active_load() {
         use config::{GroupMemberCfg, RoutingGroupCfg, RoutingStrategy};
@@ -2341,8 +2344,7 @@ mod tests {
     /// (`Adapter::default_model`), not to every pool its account has: Antigravity's Gemini week,
     /// barely used and ending tomorrow, was scored by its Claude & GPT week, which a start on a
     /// Gemini default never spends, so its room went unused while other members took the starts
-    /// (2026-12-18). With no default known, every pool still counts. start.test.ts's "a member
-    /// with no model counts its default model's limits" tests the same cases.
+    /// (2026-12-18). With no default known, every pool still counts.
     #[test]
     fn a_member_with_no_model_counts_its_default_models_limits() {
         let pools = |gemini: f64, claude_gpt: f64| Usage {
@@ -2363,7 +2365,7 @@ mod tests {
         };
         let paced = |default| pace_pick_indexed(&cs(default), &usages, NOW).map(|(_, p)| p);
         // Gemini's (90 - 18) / 26h leads Claude's (90 - 30) / 72h, and the pick names Gemini's reset.
-        assert_eq!(paced(Some("gemini-4-neon-xhigh")), Some(AutoPick { account: "agy".into(), reason: AutoReason::Pace, resets_at: Some(NOW + 26 * HOUR) }));
+        assert_eq!(paced(Some("gemini-4-neon-xhigh")), Some(AutoPick { account: "agy".into(), reason: AutoReason::Pace, resets_at: Some(NOW + 26 * HOUR), ..AutoPick::default() }));
         // Unknown, the tightest pool rules: Claude & GPT's (90 - 40) / 75h trails Claude's.
         assert_eq!(paced(None).map(|p| p.account).as_deref(), Some("claude"));
 
@@ -3011,7 +3013,7 @@ accounts = ["work"]
         let mut chats = crate::fixtures::lane("/Users/me/chats", vec![]);
         chats.starts_chats = true;
         let board = Board { lanes: vec![crate::fixtures::lane("/Users/me/app", vec![]), chats], ..Board::default() };
-        let spec = |lane_id: &str, acc: &str, place: Place| StartSpec { lane_id: lane_id.into(), account: acc.into(), place, prompt: String::new(), model: None, effort: None, worktree: true, todos: vec![], from: None, helper: false, report: false, incognito: false };
+        let spec = |lane_id: &str, acc: &str, place: Place| StartSpec { lane_id: lane_id.into(), account: acc.into(), place, prompt: String::new(), model: None, effort: None, worktree: true, todos: vec![], from: None, helper: false, report: false, incognito: false , picked_by: None};
         assert!(offers_worktree(&board, &cfg, &spec("/Users/me/app", "antigravity", Place::Terminal)));
         assert!(offers_worktree(&board, &cfg, &spec("/Users/me/app", "antigravity", Place::Background)));
         assert!(offers_worktree(&board, &cfg, &spec("/Users/me/app", "antigravity", Place::Codealong)));
@@ -3404,7 +3406,7 @@ accounts = ["work"]
         let lim = crate::model::SessionLimit { meter: Some("session".into()), at: now - 60_000, resets_at: Some(now + 3_600_000), ..Default::default() };
         let s = Session { account: "claude-work".into(), status: crate::model::Status::Error, last_activity: now - 60_000, limit: Some(lim), ..crate::fixtures::session("claude:claude-work:s1") };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Board::default() };
-        let agent_spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "hi".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:boss".into()), helper: true, report: true, incognito: false };
+        let agent_spec = StartSpec { lane_id: "/work".into(), account: "claude-work".into(), place: Place::Background, prompt: "hi".into(), model: None, effort: None, worktree: false, todos: vec![], from: Some("claude:claude2:boss".into()), helper: true, report: true, incognito: false , picked_by: None};
         let err = check_start_exhausted(&board, &cfg, &agent_spec, Some(crate::acp::QueueAuthor::Agent), now).unwrap_err().to_string();
         assert!(err.contains("claude-work is at its 5-hour limit (resets in 1h)"), "{err}");
         let under_bot = StartSpec { from: Some("bot:b-1".into()), ..agent_spec.clone() };

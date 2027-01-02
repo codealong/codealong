@@ -1,33 +1,13 @@
-//! Which account Auto starts a session on, by its usage (groups.rs `resolve_group` and the quick
-//! panel ask it): how near each is to a limit and to its cap, the room a buffer keeps, the accounts
+//! Which account Auto starts a session on, by its usage (groups.rs asks it, for every start and for
+//! what the windows show): how near each is to a limit and to its cap, the room a buffer keeps, the accounts
 //! a limit refused lately, the model to fall back to once an account's own is at its cap, and the
 //! one picked and why.
-
-use serde::Serialize;
 
 use crate::config::AccountCfg;
 use crate::model::{Harness, Meter, Session, Severity, Usage};
 
-/// Why Auto starts the account it does: its weekly limit resets soonest, so its room is the
-/// first to be lost (`reset`); its burn rate to reset leads (`pace`); it has the most room
-/// (`room`); or there are no numbers to go by (`first`).
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub enum AutoReason {
-    Reset,
-    Pace,
-    Room,
-    First,
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct AutoPick {
-    pub account: String,
-    pub reason: AutoReason,
-    /// The weekly reset, for `reset`.
-    pub resets_at: Option<i64>,
-}
+/// Whom Auto or a group starts, and why: what the windows are sent of it too (`note_picks`).
+pub use codealong_peer::api::{AutoPick, AutoReason};
 
 /// An account Auto could start: whether it's preferred (see `preferred_names`), the model it
 /// would start on (None when that could be any), its usage cap (`AccountCfg::usage_cap`) and the
@@ -88,15 +68,15 @@ const REFUSED_FOR: i64 = 31 * 24 * 3_600_000;
 /// it was refused (`Session::limit`), the limit hasn't lifted by its harness's word, and no
 /// session of it has ended a turn without one since. The meters can't say this alone: a spend
 /// limit has none, and they're read every few minutes.
-pub fn refused_accounts(sessions: &[Session], now: i64) -> std::collections::HashSet<String> {
+pub fn refused_accounts<S: std::borrow::Borrow<Session>>(sessions: &[S], now: i64) -> std::collections::HashSet<String> {
     let mut refused: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
-    for s in sessions {
+    for s in sessions.iter().map(|s| s.borrow()) {
         let Some(l) = s.limit.as_ref().filter(|l| !l.resets_at.is_some_and(|r| r <= now) && now - l.at < REFUSED_FOR) else { continue };
         let at = refused.entry(s.account.as_str()).or_insert(l.at);
         *at = (*at).max(l.at);
     }
     // A working session hasn't said yet whether it got through.
-    let through = |acct: &str, at: i64| sessions.iter().any(|s| s.account == acct && s.limit.is_none() && s.status != crate::model::Status::Working && s.last_activity > at);
+    let through = |acct: &str, at: i64| sessions.iter().map(|s| s.borrow()).any(|s| s.account == acct && s.limit.is_none() && s.status != crate::model::Status::Working && s.last_activity > at);
     refused.into_iter().filter(|&(acct, at)| !through(acct, at)).map(|(acct, _)| acct.to_string()).collect()
 }
 
@@ -166,7 +146,7 @@ fn once<K: std::hash::Hash + Eq>(answers: &std::cell::RefCell<std::collections::
 
 /// The accounts Auto prefers among those that can start sessions (`startable`, in config
 /// order): those of the first account's harness, so Auto keeps to one agent until its accounts
-/// are out of room. `src/start.ts`'s `preferredNames` has the same rule.
+/// are out of room.
 pub fn preferred_names<'a>(startable: &[&'a AccountCfg]) -> Vec<&'a str> {
     let first = startable.first().map(|a| a.harness.as_str());
     startable.iter().filter(|a| Some(a.harness.as_str()) == first).map(|a| a.name.as_str()).collect()
@@ -180,17 +160,21 @@ const FALLBACK: [&str; 2] = ["opus", "sonnet"];
 
 /// The model Auto starts an account on: None for its own (`default`), unless that model's own
 /// limit is at the account's cap, as Fable's week can be while the account has room; then the
-/// best other model with room, with the default's context size. `src/start.ts`'s `autoModel` has
-/// the same rule.
+/// best other model with room, with the default's context size.
 pub fn auto_model(default: Option<&str>, u: Option<&Usage>, cap: Option<u8>) -> Option<String> {
-    let (default, u) = (default?.to_lowercase(), u?);
-    let family = FAMILIES.iter().copied().find(|f| default.contains(f))?;
+    auto_model_and_spent(default, u, cap).0
+}
+
+/// `auto_model`, and the limit of its own model that's at the cap, which there may be no other
+/// model with room for.
+pub(super) fn auto_model_and_spent(default: Option<&str>, u: Option<&Usage>, cap: Option<u8>) -> (Option<String>, Option<Meter>) {
+    let (Some(default), Some(u)) = (default.map(str::to_lowercase), u) else { return (None, None) };
+    let Some(family) = FAMILIES.iter().copied().find(|f| default.contains(f)) else { return (None, None) };
     let meter = |f: &str| u.meters.iter().find(|m| m.model.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(f)));
-    if !meter(family).is_some_and(|m| near(m, cap)) {
-        return None;
-    }
+    let Some(spent) = meter(family).filter(|m| near(m, cap)) else { return (None, None) };
     let long = default.ends_with("[1m]");
-    FALLBACK.iter().filter(|f| **f != family).find(|f| !meter(f).is_some_and(|m| near(m, cap))).map(|f| if long { format!("{f}[1m]") } else { f.to_string() })
+    let other = FALLBACK.iter().filter(|f| **f != family).find(|f| !meter(f).is_some_and(|m| near(m, cap))).map(|f| if long { format!("{f}[1m]") } else { f.to_string() });
+    (other, Some(spent.clone()))
 }
 
 /// The families a limit for `limit_model` is for: one, or several joined by ` & ` as
@@ -202,7 +186,8 @@ fn families_of(limit_model: &str) -> impl Iterator<Item = String> + '_ {
 /// Whether a session on `model` spends a limit for `limit_model` (None: every model), one of an
 /// account's `meters`: the model's name has one of the limit's families. A model whose name has
 /// none of Claude's families nor any the account's limits are for could be any of them, so it
-/// spends every limit. `src/start.ts`'s `metersFor` has the same rule.
+/// spends every limit. `src/start/auto.ts`'s `metersFor` has the same rule, for the
+/// meters beside an account.
 pub fn spends(model: Option<&str>, limit_model: Option<&str>, meters: &[Meter]) -> bool {
     let m = model.unwrap_or("").to_lowercase();
     let Some(limit) = limit_model else { return true };
@@ -219,8 +204,7 @@ pub fn spends(model: Option<&str>, limit_model: Option<&str>, meters: &[Meter]) 
 /// others the same way, and only when all are near a limit the least full of them. Among accounts
 /// with room, the one whose weekly limit resets soonest wins, so no week's room goes unused, while
 /// its fullest limit is under its cap less its buffer (`BUFFER`); without such a reset, the one
-/// whose fullest limit is least full. Signed-out accounts are passed over. `src/start.ts`'s
-/// `autoPick` has the same rule.
+/// whose fullest limit is least full. Signed-out accounts are passed over.
 pub fn auto_pick(candidates: &[Candidate], usages: &[Usage], now: i64) -> Option<AutoPick> {
     auto_pick_indexed(candidates, usages, now).map(|(_, p)| p)
 }
@@ -228,8 +212,7 @@ pub fn auto_pick(candidates: &[Candidate], usages: &[Usage], now: i64) -> Option
 /// Whether `m` is a weekly limit whose upcoming reset Auto spends before it expires: `"week"`, or
 /// a weekly `"model:<name>"` meter. Shorter per-model windows (Antigravity's `model:Gemini:5h`,
 /// Codex's `"5h window, …"`) and monthly billing limits (Cursor's `"Monthly, …"`) still count
-/// toward fullness and caps, not weekly reset ordering. `src/start.ts` `isWeeklyReset` has the
-/// same rule.
+/// toward fullness and caps, not weekly reset ordering.
 fn is_weekly_reset(m: &Meter) -> bool {
     if m.key == "week" {
         return true;
@@ -243,7 +226,7 @@ fn is_weekly_reset(m: &Meter) -> bool {
 }
 
 /// Whether `m` is a monthly budget limit (`"Monthly, …"`), used by `pace_pick_indexed` when an
-/// account has no weekly limit. `src/start.ts` `isMonthlyReset` has the same rule.
+/// account has no weekly limit.
 fn is_monthly_reset(m: &Meter) -> bool {
     !is_weekly_reset(m) && m.window.trim().to_ascii_lowercase().starts_with("monthly")
 }
@@ -270,7 +253,7 @@ const MONTH_HOURS: f64 = 30.0 * 24.0;
 const HOUR_MS: f64 = 3_600_000.0;
 
 /// How long after a session starts it still counts as in-flight load for `pace`, covering usage
-/// meter polling lag and burst launches (`src/start.ts` `PACE_ACTIVE_MS`).
+/// meter polling lag and burst launches.
 pub(super) const PACE_ACTIVE_MS: i64 = 15 * 60 * 1000;
 
 /// One member offered to `pace_pick_indexed`, with its live/recent in-flight session count and
@@ -319,7 +302,6 @@ fn pace_score(meters: &[&Meter], cap: f64, active: usize, now: i64) -> (f64, Opt
 /// `usage_cap - buffer`), picks the highest `(cap - budget_pct) / hours_left * short_headroom /
 /// (1 + active)`, breaking ties by least-recently-started; falls back to least-recently-started
 /// unmeasured members, then least-full measured members when all are inside their buffer or cap.
-/// `src/start.ts`'s `pickByPace` has the same rule.
 pub(super) fn pace_pick_indexed(candidates: &[PaceCandidate], usages: &[Usage], now: i64) -> Option<(usize, AutoPick)> {
     struct Paced<'a> {
         idx: usize,
@@ -349,15 +331,15 @@ pub(super) fn pace_pick_indexed(candidates: &[PaceCandidate], usages: &[Usage], 
         measured.push(Paced { idx, name: c.name, clear, full, score, reset, last: c.last_started });
     }
     if let Some(best) = measured.iter().filter(|m| m.clear).min_by(|a, b| b.score.total_cmp(&a.score).then(a.last.cmp(&b.last)).then(a.idx.cmp(&b.idx))) {
-        return Some((best.idx, AutoPick { account: best.name.to_string(), reason: AutoReason::Pace, resets_at: best.reset }));
+        return Some((best.idx, AutoPick { account: best.name.to_string(), reason: AutoReason::Pace, resets_at: best.reset, ..AutoPick::default() }));
     }
     if let Some(&(idx, c)) = unknown.iter().min_by(|a, b| a.1.last_started.cmp(&b.1.last_started).then(a.0.cmp(&b.0))) {
-        return Some((idx, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None }));
+        return Some((idx, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None, ..AutoPick::default() }));
     }
     if let Some(best) = measured.iter().min_by(|a, b| a.full.total_cmp(&b.full).then(a.last.cmp(&b.last)).then(a.idx.cmp(&b.idx))) {
-        return Some((best.idx, AutoPick { account: best.name.to_string(), reason: AutoReason::Room, resets_at: None }));
+        return Some((best.idx, AutoPick { account: best.name.to_string(), reason: AutoReason::Room, resets_at: None, ..AutoPick::default() }));
     }
-    candidates.first().map(|c| (0, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None }))
+    candidates.first().map(|c| (0, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None, ..AutoPick::default() }))
 }
 
 pub(super) fn auto_pick_indexed(candidates: &[Candidate], usages: &[Usage], now: i64) -> Option<(usize, AutoPick)> {
@@ -392,15 +374,15 @@ pub(super) fn auto_pick_indexed(candidates: &[Candidate], usages: &[Usage], now:
             reset: meters.iter().filter(|m| is_weekly_reset(m)).filter_map(|m| m.resets_at).filter(|&at| at > now).min(),
         });
     }
-    let least_full = |pool: &[&Measured]| pool.iter().min_by(|a, b| a.full.total_cmp(&b.full)).map(|m| (m.idx, AutoPick { account: m.name.to_string(), reason: AutoReason::Room, resets_at: None }));
+    let least_full = |pool: &[&Measured]| pool.iter().min_by(|a, b| a.full.total_cmp(&b.full)).map(|m| (m.idx, AutoPick { account: m.name.to_string(), reason: AutoReason::Room, resets_at: None, ..AutoPick::default() }));
     let best = |pool: Vec<&Measured>| {
         let soonest = pool.iter().filter(|m| m.reset.is_some() && m.full < m.line).min_by(|a, b| a.reset.cmp(&b.reset).then(a.full.total_cmp(&b.full)));
         match soonest {
-            Some(m) => Some((m.idx, AutoPick { account: m.name.to_string(), reason: AutoReason::Reset, resets_at: m.reset })),
+            Some(m) => Some((m.idx, AutoPick { account: m.name.to_string(), reason: AutoReason::Reset, resets_at: m.reset, ..AutoPick::default() })),
             None => least_full(&pool),
         }
     };
-    let first = |(idx, c): (usize, &Candidate)| (idx, AutoPick { account: c.name.to_string(), reason: AutoReason::Reset.into_first(), resets_at: None });
+    let first = |(idx, c): (usize, &Candidate)| (idx, AutoPick { account: c.name.to_string(), reason: AutoReason::First, resets_at: None, ..AutoPick::default() });
     for preferred in [true, false] {
         let roomy: Vec<&Measured> = measured.iter().filter(|m| m.preferred == preferred && !m.near).collect();
         if !roomy.is_empty() {
@@ -412,10 +394,4 @@ pub(super) fn auto_pick_indexed(candidates: &[Candidate], usages: &[Usage], now:
     }
     let all: Vec<&Measured> = measured.iter().collect();
     least_full(&all).or_else(|| candidates.iter().enumerate().find(|(_, c)| c.preferred).or_else(|| candidates.first().map(|c| (0, c))).map(first))
-}
-
-impl AutoReason {
-    fn into_first(self) -> Self {
-        AutoReason::First
-    }
 }

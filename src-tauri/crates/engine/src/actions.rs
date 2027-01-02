@@ -1418,7 +1418,7 @@ mod tests {
     /// it: another device's start can't make a helper of a session here.
     #[test]
     fn only_the_command_names_who_asked_for_a_start() {
-        let spec = crate::start::StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place: crate::start::Place::Background, prompt: String::new(), model: None, effort: None, worktree: false, todos: Vec::new(), from: Some("claude:claude:boss".into()), helper: true, report: true, incognito: false };
+        let spec = crate::start::StartSpec { lane_id: "/r/app".into(), account: "codex".into(), place: crate::start::Place::Background, prompt: String::new(), model: None, effort: None, worktree: false, todos: Vec::new(), from: Some("claude:claude:boss".into()), helper: true, report: true, incognito: false , picked_by: None};
         let named = |s: &crate::start::StartSpec| (s.from.clone(), s.helper, s.report);
         assert_eq!(named(&asked_by(spec.clone(), &From::Command(Some("claude:claude:boss".into())))), (Some("claude:claude:boss".into()), true, true));
         for from in [From::Command(Some("claude:claude:other".into())), From::Command(None), From::Device, From::Phone, From::Here] {

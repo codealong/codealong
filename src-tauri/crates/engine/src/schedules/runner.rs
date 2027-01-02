@@ -1403,6 +1403,7 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
         helper: false,
         report: false,
         incognito: false,
+        picked_by: None,
     };
     Step::Start { spec }
 }

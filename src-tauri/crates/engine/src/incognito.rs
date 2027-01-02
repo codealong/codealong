@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn an_incognito_start_and_what_it_starts_are_told_after_their_prompt() {
-        let spec = StartSpec { lane_id: "/r/app".into(), account: "atlas".into(), place: crate::start::Place::Codealong, prompt: "Look at my accounts\n".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: true };
+        let spec = StartSpec { lane_id: "/r/app".into(), account: "atlas".into(), place: crate::start::Place::Codealong, prompt: "Look at my accounts\n".into(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false, incognito: true , picked_by: None};
         let board = board();
         let asked = told(&board, &spec).unwrap();
         assert!(asked.incognito && asked.prompt.starts_with("Look at my accounts\n\n[Codealong · This session is incognito"), "{}", asked.prompt);

@@ -674,6 +674,7 @@ mod tests {
                     helper: true,
                     report: true,
                     incognito: false,
+                    picked_by: None,
                 },
             },
         }).unwrap();

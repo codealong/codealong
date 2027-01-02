@@ -534,6 +534,7 @@ mod tests {
             helper: true,
             report: true,
             incognito: false,
+            picked_by: None,
         };
         // Non-window callers cannot use the quick-panel start-under-bot path.
         let cmd_ctx = Ctx {
