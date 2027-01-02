@@ -97,8 +97,19 @@ export function autoPicksIn(options: StartOptions | null | undefined, project?: 
   return (group ? group.picks : options?.autoPicks) ?? [];
 }
 
-/** The account Auto starts, of `accounts`, given its picks where it starts (`autoPicksIn`). */
-export function autoPick(accounts: StartAccount[], picks: readonly AutoPick[]): AutoPick | null {
+/** The group Auto goes by in `project`, where none of its accounts can start a session now: none of
+ *  their sign-ins qualifies for the group's boundary, say. Auto stays what's picked there and starts
+ *  nothing (`startChoice`), rather than an account from outside the group. Null where it can start,
+ *  or goes by no group. */
+export function stoppedGroup(options: StartOptions | null | undefined, project?: string | null): string | null {
+  const name = autoGroupIn(options, project);
+  const group = name ? options?.groups?.find((g) => g.name === name) : undefined;
+  return group && !group.picks?.length ? group.name : null;
+}
+
+/** The account Auto starts, of `accounts`, given its picks where it starts (`autoPicksIn`); null
+ *  where it isn't offered them. */
+export function autoPick(accounts: StartAccount[], picks: readonly AutoPick[] | undefined): AutoPick | null {
   return firstOf(picks, accounts);
 }
 

@@ -30,6 +30,7 @@ import {
   modelName,
   modelWords,
   nearestEffort,
+  nobodyWhy,
   newWorktreeTitle,
   onCommandLine,
   onModelWords,
@@ -58,6 +59,7 @@ import {
   startsOnFirstSend,
   startTitleWords,
   startWhereWords,
+  stoppedGroup,
   takesModel,
   withGroupRenamed,
   withLists,
@@ -160,6 +162,31 @@ describe('Auto', () => {
     expect([starts(known, 'Northwind'), starts(known, 'Atlas'), starts({ ...known, autoGroup: undefined }, 'Atlas')]).toEqual([['claude2'], ['claude'], ['codex']]);
     // A group whose accounts can't start leaves nobody, rather than Auto's own pick from outside it.
     expect(starts({ ...known, groups: [{ ...groups[1], picks: [] }] }, 'Northwind')).toEqual([]);
+  });
+
+  // The review of #1450: with nobody to pick, the box fell to the first account on the list, which a
+  // boundary's group is there to keep the work off.
+  it('stays on Auto, starting nothing, where the group it goes by has nobody who can start now', () => {
+    const group = (name: string, picks: AutoPick[]): RoutingGroup => ({ name, strategy: 'usage', members: [{ account: 'claude2' }], picks });
+    const options: StartOptions = { accounts: ACCOUNTS, codexProjects: [], claudeModels: [], groups: [group('sealed', []), group('open', [{ account: 'claude', reason: 'first', resetsAt: null }])], projectDefaults: { Kestrel: 'sealed', Atlas: 'open' }, autoPicks: picksOf(ACCOUNTS) };
+    expect(['Kestrel', 'Atlas', null].map((p) => stoppedGroup(options, p))).toEqual(['sealed', null, null]);
+    // The engine leaves an empty list out of what it sends.
+    expect(stoppedGroup({ ...options, groups: [{ ...options.groups![0], picks: undefined }] }, 'Kestrel')).toBe('sealed');
+    const groups = options.groups!;
+    const chosenIn = (project: string, agent: string | null = null) => {
+      const [stopped, auto] = [stoppedGroup(options, project), autoPick(ACCOUNTS, autoPicksIn(options, project))];
+      const c = startChoice(ACCOUNTS, [], [], auto, agentOptions(ACCOUNTS, [], auto, groups, !!stopped), initialChoice(ACCOUNTS, auto, undefined, groups, !!stopped), { agent, effort: null, place: null, newWorktree: false }, () => undefined, groups);
+      return [c.choice, c.account, c.placeNow, nobodyWhy(c, stopped)];
+    };
+    const why = 'No account in sealed can start a session now. Pick an account to start on that one.';
+    expect(chosenIn('Kestrel')).toEqual([AUTO, null, null, why]);
+    // So does a group picked by name, wherever that is.
+    expect(chosenIn('Atlas', 'sealed')).toEqual(['sealed', null, null, why]);
+    // An account picked by name is yours to pick, and anywhere else Auto starts as it did.
+    expect(chosenIn('Kestrel', 'claude|')).toEqual(['claude', 'claude', 'terminal', null]);
+    expect(chosenIn('Atlas')).toEqual([AUTO, 'claude', 'terminal', null]);
+    // Even with a lone account, which isn't the group's.
+    expect(initialChoice([ACCOUNTS[0]], null, undefined, groups, true)).toBe(AUTO);
   });
 
   it('carries projects along as their group is renamed or removed', () => {

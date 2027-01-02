@@ -29,13 +29,16 @@ fn start_on(route: &Route, cfg: &Config, board: &Board, project: Option<&str>, n
     // Auto's in the project, from the accounts `keep` takes. Only where the group it goes by there has
     // none of them does it look past the group: one that has some and can't start them now (their
     // sign-ins no longer qualify for its boundary, say) leaves the start to the panel's own choice.
-    let auto = |model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| group("auto", model, keep).or_else(|| (!autos_group_has(cfg, project, keep)).then(|| resolve_own(cfg, Some(board), model, now, keep)).flatten());
+    let autos = crate::config::auto_group(cfg, project);
+    let auto = |model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| group("auto", model, keep).or_else(|| (!group_has(cfg, autos, keep)).then(|| resolve_own(cfg, Some(board), model, now, keep)).flatten());
     let on = |p: GroupPick| StartOn { account: p.account, model: p.model };
     // The service is what the work can't do without, so one that reaches it, whatever it's on.
     let any_that_reaches = || needs.and_then(|_| auto(None, &reaches)).map(on);
     let Some(pick) = picks.first() else { return any_that_reaches() };
     if cfg.routing.groups.iter().any(|g| g.name == pick.account) {
-        return group(&pick.account, None, &reaches).map(on).or_else(any_that_reaches);
+        // The same of a group your rule names: work it was to keep on its accounts stays off others.
+        let past = || (!group_has(cfg, &pick.account, &reaches)).then(any_that_reaches).flatten();
+        return group(&pick.account, None, &reaches).map(on).or_else(past);
     }
     let named = cfg.accounts.iter().find(|a| a.name == pick.account);
     let harness = Harness::from_config(named.map_or(&pick.account, |a| &a.harness));
@@ -43,9 +46,8 @@ fn start_on(route: &Route, cfg: &Config, board: &Board, project: Option<&str>, n
     auto(pick.model.as_deref(), &of_it).map(on).or_else(any_that_reaches)
 }
 
-/// Whether the routing group Auto goes by in `project` has an account `keep` takes, turned on.
-fn autos_group_has(cfg: &Config, project: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool) -> bool {
-    let name = crate::config::auto_group(cfg, project);
+/// Whether the routing group `name` has an account `keep` takes, turned on; false for no group's name.
+fn group_has(cfg: &Config, name: &str, keep: &dyn Fn(&AccountCfg) -> bool) -> bool {
     let Some(g) = cfg.routing.groups.iter().find(|g| g.name == name) else { return false };
     cfg.accounts.iter().any(|a| !a.disabled && (g.members.is_empty() || g.members.iter().any(|m| m.account == a.name)) && keep(a))
 }
@@ -154,5 +156,11 @@ mod tests {
         assert_eq!([&claude, &mail].map(|r| start_on(r, &cfg, &board, Some("Kestrel"), NOW).unwrap().account), ["work", "work"]);
         board.sign_ins = signed(false);
         assert_eq!([&claude, &mail].map(|r| start_on(r, &cfg, &board, Some("Kestrel"), NOW)), [None, None]);
+        // Nor does one your rule put on the boundary's group, in a project Auto doesn't keep to it in,
+        // or a chat (the review of #1450).
+        let ruled = Route { agents: picked("for-work", None), needs: mail.needs.clone(), ..nothing() };
+        assert_eq!([Some("Atlas"), None].map(|p| start_on(&ruled, &cfg, &board, p, NOW)), [None, None]);
+        board.sign_ins = signed(true);
+        assert_eq!(start_on(&ruled, &cfg, &board, Some("Atlas"), NOW), on("work", None));
     }
 }

@@ -217,7 +217,7 @@ function useStartHere(lane: Lane | null, todo: Todo, homes: ReturnType<typeof se
     if (!lane || launching.has(todo.id)) return;
     const { account, placeNow } = chosen;
     if (!account || !placeNow) {
-      report.error('No account can start a session here now.');
+      report.error(chosen.nobody ?? 'No account can start a session here now.');
       return;
     }
     const prompt = [todosPrompt([todo], (t) => primaryHolds(t, homes, now)), written.trim()].filter(Boolean).join('\n\n');

@@ -291,6 +291,18 @@ describe.each(PLATFORMS)('the quick panel’s keys wherever the keyboard is in i
     expect(agent()).toBe('Auto');
   });
 
+  it('starts nothing on Auto in a project whose group has nobody who can start, and says so under the box', async () => {
+    setPlatform(platform);
+    const other = { ...OPTIONS.accounts[0], name: 'solo' };
+    const options: StartOptions = { ...OPTIONS, accounts: [other, ...OPTIONS.accounts], groups: [{ name: 'sealed', strategy: 'usage', members: [{ account: 'northwind' }] }], projectDefaults: { Northwind: 'sealed' }, autoPicks: [first('solo'), first('northwind')] };
+    await panel({ options, open: { project: 'Northwind' } });
+    await write(PROMPT);
+    expect(document.querySelector('.ca-quick-agent .ca-quick-chip > span')?.textContent).toBe('Auto');
+    expect(document.body.textContent).toContain('No account in sealed can start a session now. Pick an account to start on that one.');
+    await key('Cmd+Enter');
+    expect(engine.sent('start_from_quick')).toEqual([]);
+  });
+
   it('shows Auto’s and a routing group’s picked account and model in the bar, keeping the model as the bar tightens', async () => {
     setPlatform(platform);
     const ag = fx.startAccount({

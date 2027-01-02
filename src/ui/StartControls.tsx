@@ -157,6 +157,8 @@ export function agentMenuSections(agents: AgentOption[], accounts: StartAccount[
   const routed = (said: RoutedWords, title: string) => ({ text: said.text, also: said.also, detail: said.detail, lead, title: said.why ? `Now ${said.detail}: ${said.why}\n\n${title}` : title });
   const auto = agents.find((o) => isAuto(o.choice));
   if (auto && pick) autoOptions.push({ id: auto.id, label: 'Auto', ...routed(autoOptionWords(pick, accounts, models, now), autoTitle) });
+  // It goes by a group whose accounts can't start now, which a box says under it (start.ts `nobodyWhy`).
+  else if (auto) autoOptions.push({ id: auto.id, label: 'Auto', text: 'auto', detail: 'No account in its group can start here', lead, title: autoTitle });
   for (const g of groups) {
     const title = `Routing group (${g.strategy})`;
     const opt = agents.find((o) => o.choice === g.name);

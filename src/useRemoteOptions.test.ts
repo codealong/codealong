@@ -39,6 +39,14 @@ async function panel(shown: boolean, deviceNow: string | null) {
     get remote() {
       return w.current.remote;
     },
+    hide: async () => {
+      w.rerender({ shown: false, deviceNow });
+      await settle();
+    },
+    show: async () => {
+      w.rerender({ shown: true, deviceNow });
+      await settle();
+    },
     /** The panel is put away and opened again. */
     reopen: async () => {
       w.rerender({ shown: false, deviceNow });
@@ -106,10 +114,21 @@ describe('where another machine’s accounts can start, as the quick panel asks'
     act(() => startMade());
     await settle();
     expect(asked()).toEqual([MINI, MINI]);
-    // Not while the panel is away, nor of a machine nothing starts on.
+    // Not of a machine nothing starts on.
     await p.choose(null);
     act(() => startMade());
     expect(asked()).toHaveLength(2);
+  });
+
+  it('asks again as the panel opens after a start that put it away first, showing what it knew', async () => {
+    const p = await panel(true, MINI);
+    await p.hide();
+    act(() => startMade());
+    await settle();
+    expect(asked()).toEqual([MINI]);
+    expect(p.remote?.options).toEqual(options(MINI));
+    await p.show();
+    expect(asked()).toEqual([MINI, MINI]);
   });
 
   it('says why a machine didn’t answer, keeping what it said before, and asks it again five seconds on', async () => {

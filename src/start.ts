@@ -13,7 +13,7 @@ import { readStored, writeStored, type Codec } from './stored';
 import { AUTO, isAuto, isGroup, modelFamily, offersModel, pickFromGroup, startable, type Choice } from './start/auto';
 import type { AutoPick, Harness, Lane, Notice, ResumeIn, ResumeModes, RoutingGroup, Session, SessionMode, StartAccount, StartOptions, StartPlace, Usage } from './types';
 
-export { AUTO, autoGroupIn, autoPick, autoPicksIn, BUFFER, isAuto, isGroup, metersFor, modelFamily, pickFromGroup, withGroupRenamed, type Choice } from './start/auto';
+export { AUTO, autoGroupIn, autoPick, autoPicksIn, BUFFER, isAuto, isGroup, metersFor, modelFamily, pickFromGroup, stoppedGroup, withGroupRenamed, type Choice } from './start/auto';
 
 /** The notice while where each account can start a session can't be read (the main window's
  *  Review with and the quick panel ask), which ends once it's read. */
@@ -28,14 +28,15 @@ export function keepPlaceFailed(e: unknown): string {
   return `Couldn’t make it the default in config.toml: ${errorText(e)}`;
 }
 
-/** The choices the sheet lists: Auto when there's more than one account to choose between,
- *  any routing groups, then every account. */
-export function choices(accounts: StartAccount[], pick: AutoPick | null, groups: RoutingGroup[] = []): Choice[] {
-  return [...(offersAuto(accounts, pick) ? [AUTO] : []), ...groups.map((g) => g.name), ...accounts.map((a) => a.name)];
+/** The choices the sheet lists: Auto when there's more than one account to choose between, or it
+ *  goes by a group whose accounts can't start now (`stopped`, auto.ts `stoppedGroup`), any routing
+ *  groups, then every account. */
+export function choices(accounts: StartAccount[], pick: AutoPick | null, groups: RoutingGroup[] = [], stopped = false): Choice[] {
+  return [...(offersAuto(accounts, pick, stopped) ? [AUTO] : []), ...groups.map((g) => g.name), ...accounts.map((a) => a.name)];
 }
 
-function offersAuto(accounts: StartAccount[], pick: AutoPick | null): boolean {
-  return !!pick && startable(accounts).length > 1;
+function offersAuto(accounts: StartAccount[], pick: AutoPick | null, stopped: boolean): boolean {
+  return stopped || (!!pick && startable(accounts).length > 1);
 }
 
 /** Where a choice can open. Auto or a routing group opens where the account it picks can. */
@@ -54,10 +55,13 @@ export function accountFor(choice: Choice | null, pick: AutoPick | null, groups:
 }
 
 /** The choice the panel opens with: `wanted` (what a failed start had) while it's still
- *  offered, else the first on the list that can start a session, which is Auto where there's one. */
-export function initialChoice(accounts: StartAccount[], pick: AutoPick | null, wanted: Choice | undefined, groups: RoutingGroup[] = []): Choice | null {
-  const offered = choices(accounts, pick, groups).filter((c) => placesFor(c, accounts, pick, groups).length > 0);
-  return wanted && offered.includes(wanted) ? wanted : (offered[0] ?? null);
+ *  offered, else the first on the list that can start a session, which is Auto where there's one.
+ *  Auto too where its group can't start now (`stopped`): the first account on the list may be one
+ *  that group is there to keep the work off. */
+export function initialChoice(accounts: StartAccount[], pick: AutoPick | null, wanted: Choice | undefined, groups: RoutingGroup[] = [], stopped = false): Choice | null {
+  const offered = choices(accounts, pick, groups, stopped).filter((c) => placesFor(c, accounts, pick, groups).length > 0);
+  if (wanted && offered.includes(wanted)) return wanted;
+  return stopped ? AUTO : (offered[0] ?? null);
 }
 
 /** A model as `--model` takes it, and what menus call it (start.rs's CLAUDE_MODELS). */
@@ -111,8 +115,8 @@ export function takesModel(a: StartAccount | undefined): boolean {
 /** What the agent menu lists: Auto when it's offered, any routing groups that can start here,
  *  then every account, on its own default and, where Codealong can ask for one, on each of its
  *  models (`models` for an account that came without its own list). */
-export function agentOptions(accounts: StartAccount[], models: ModelOption[], pick: AutoPick | null, groups: RoutingGroup[] = []): AgentOption[] {
-  const out: AgentOption[] = offersAuto(accounts, pick) ? [{ id: AUTO, choice: AUTO, model: null }] : [];
+export function agentOptions(accounts: StartAccount[], models: ModelOption[], pick: AutoPick | null, groups: RoutingGroup[] = [], stopped = false): AgentOption[] {
+  const out: AgentOption[] = offersAuto(accounts, pick, stopped) ? [{ id: AUTO, choice: AUTO, model: null }] : [];
   for (const g of groups) {
     if (pickFromGroup(g, accounts)) out.push({ id: g.name, choice: g.name, model: null });
   }
@@ -277,6 +281,13 @@ export function placeNote(place: StartPlace, behind = false, resuming = false): 
   }
 }
 
+/** Why nothing starts where Auto or a group is picked and has no account: none of the group's can
+ *  (`stopped`, the group Auto goes by). Null while an account is, or none is listed yet. */
+export function nobodyWhy(c: Pick<ChosenStart, 'autoFor' | 'choice' | 'account'>, stopped: string | null): string | null {
+  const group = isAuto(c.choice) ? stopped : c.choice;
+  return c.autoFor && !c.account && group ? `No account in ${group} can start a session now. Pick an account to start on that one.` : null;
+}
+
 /** What a start names as having picked its account (`StartSpec::picked_by`), so the engine can see
  *  it may still go there: Auto or a routing group, and nothing for an account you picked. */
 export function pickedBy(c: Pick<ChosenStart, 'autoFor' | 'choice'>): string | undefined {
@@ -354,8 +365,9 @@ function pickPlace(list: readonly { place: StartPlace }[], preferred: StartPlace
   return (fb && list.some((x) => x.place === fb) ? fb : list[0]?.place) ?? null;
 }
 
-function isAcceptedAgent(id: string, agents: readonly AgentOption[], accounts: readonly StartAccount[]): boolean {
-  if (agents.some((o) => o.id === id)) return true;
+function isAcceptedAgent(id: string, agents: readonly AgentOption[], accounts: readonly StartAccount[], groups: RoutingGroup[]): boolean {
+  // A group picked stays picked while none of its accounts can start: it starts nothing then.
+  if (agents.some((o) => o.id === id) || isGroup(id, groups)) return true;
   const { choice: c, model: m } = parseAgent(id);
   const a = accounts.find((x) => x.name === c);
   return !!a && a.places.length > 0 && (!m || (takesModel(a) && offersModel(a, m)));
@@ -381,7 +393,7 @@ export function startChoice(
   groups: RoutingGroup[] = [],
 ): ChosenStart {
   const { agent, effort, place, resuming = false, sessionModel = null } = picks;
-  const agentNow = agent && isAcceptedAgent(agent, agents, accounts) ? agent : first ? agentId(first, null, groups) : null;
+  const agentNow = agent && isAcceptedAgent(agent, agents, accounts, groups) ? agent : first ? agentId(first, null, groups) : null;
   const { choice, model: chosenModel } = agentNow ? parseAgent(agentNow) : { choice: null, model: null };
   const group = isGroup(choice, groups);
   const autoFor = isAuto(choice) || !!group;
@@ -482,7 +494,7 @@ export interface StartPlan {
   /** The worktree it starts in, when there's one. */
   lane: Pick<Lane, 'repo' | 'callsign' | 'startsChats'> | null;
   account: string | null;
-  /** Why the selected account has nowhere to start on this machine. */
+  /** Why the selected account has nowhere to start on this machine, or Auto or a group no account. */
   unavailable?: string | null;
   place: StartPlace | null;
   /** On another Mac: its name once your devices are read, and why it didn't say where its
