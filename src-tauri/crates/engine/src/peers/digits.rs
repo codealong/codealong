@@ -38,29 +38,42 @@ impl Peers {
     /// both then show, which it returns. None when they're linked already: that device still had
     /// this one.
     pub fn link(&self, key: &str) -> std::result::Result<Option<String>, String> {
+        self.link_within(key, DIGITS_WAIT)
+    }
+
+    fn link_within(&self, key: &str, wait: Duration) -> std::result::Result<Option<String>, String> {
         let inner = &self.0;
         let name = inner.ask_by_digits(key)?;
         inner.wake.notify_all();
-        let until = Instant::now() + DIGITS_WAIT;
-        while Instant::now() < until {
+        let until = Instant::now() + wait;
+        loop {
             std::thread::sleep(Duration::from_millis(20));
-            let st = inner.lock();
+            let mut st = inner.lock();
             if Inner::is_linked(&st, key) {
                 return Ok(None);
             }
+            // It said yes at once, and the link couldn't be kept here.
+            if let Some(why) = st.link_failed.remove(key) {
+                return Err(why);
+            }
             match st.asking.get(key) {
                 Some(Some(digits)) => return Ok(Some(digits.clone())),
-                Some(None) => {}
+                Some(None) if Instant::now() < until => {}
+                Some(None) => {
+                    st.asking.remove(key);
+                    // A step that still comes is answered with nothing, so the ask doesn't show there.
+                    if let Some(c) = st.conns.get_mut(key) {
+                        c.asked_here = None;
+                    }
+                    st.view_dirty = true;
+                    drop(st);
+                    inner.wake.notify_all();
+                    return Err(format!("{name} didn't answer in time."));
+                }
                 None if st.conns.contains_key(key) => return Err(format!("{name} isn't taking asks to link just now. Try again in ten minutes, or link it with a link code.")),
                 None => return Err(format!("{name} went away.")),
             }
         }
-        let mut st = inner.lock();
-        st.asking.remove(key);
-        st.view_dirty = true;
-        drop(st);
-        inner.wake.notify_all();
-        Err(format!("{name} didn't answer in time."))
     }
 }
 
@@ -84,6 +97,7 @@ impl Inner {
             let digits = Digits::new(me.key, theirs);
             let _ = conn.tx.send(Msg::LinkAsk { secret: None, commit: Some(digits.commit()) });
             conn.asked_here = Some(digits);
+            st.link_failed.remove(key);
             st.asking.insert(key.to_string(), None);
             st.view_dirty = true;
         }
@@ -307,6 +321,42 @@ mod tests {
         let (asked, _) = ask(&mut mac);
         mac.there.get_ref().shutdown(std::net::Shutdown::Both).unwrap();
         assert_eq!(asked.join().unwrap().unwrap_err(), "Attic went away.");
+        gone(&[&a]);
+    }
+
+    #[test]
+    fn an_ask_given_up_on_goes_no_further() {
+        let a = device("Book", vec![]);
+        let mut mac = ByHand::joins(&a, &[]);
+        assert_eq!(a.peers.link_within(&mac.hex, Duration::from_millis(50)).unwrap_err(), "Attic didn't answer in time.");
+        assert!(!a.peers.view().found[0].asking);
+        let Msg::LinkAsk { secret: None, commit: Some(commit) } = mac.hears() else { panic!("no ask") };
+        // Its digest comes after all, and gets no nonce: what's heard next answers what it asks next.
+        let mut digits = mac.digits(&a);
+        digits.hold(commit).unwrap();
+        mac.step(LinkStep::Commit(digits.commit()));
+        mac.says(Msg::LinkAsk { secret: Some("no such code".into()), commit: None });
+        let heard = mac.hears();
+        assert!(matches!(heard, Msg::LinkAnswer { accepted: false }), "{heard:?}");
+        gone(&[&a]);
+    }
+
+    #[test]
+    fn a_link_that_cant_be_kept_where_you_asked_says_why() {
+        let a = device("Book", vec![]);
+        let mut mac = ByHand::joins(&a, &[]);
+        // devices.json can't be replaced (a folder in its place, as a full disk would refuse it).
+        let file = linked_path(&a.dir);
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir(&file).unwrap();
+        let (peers, hex) = (a.peers.clone(), mac.hex.clone());
+        let asked = std::thread::spawn(move || peers.link(&hex));
+        assert!(matches!(mac.hears(), Msg::LinkAsk { .. }));
+        // It still has this device, so it says yes at once.
+        mac.says(Msg::LinkAnswer { accepted: true });
+        let why = asked.join().unwrap().unwrap_err();
+        assert!(why.starts_with("Attic isn't linked: ") && why.contains("devices.json"), "{why}");
+        assert!(a.peers.view().devices.is_empty() && a.peers.0.lock().link_failed.is_empty());
         gone(&[&a]);
     }
 
