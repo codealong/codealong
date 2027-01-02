@@ -338,7 +338,7 @@ jobs:
       - if: needs.plan.outputs.engine != 'true'
         name: Placeholder dist for cache warm
         run: mkdir -p dist && printf '<!doctype html>' > dist/index.html
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         id: rust
         with:
           toolchain: stable
@@ -433,7 +433,7 @@ jobs:
       - if: needs.plan.outputs.macos_tests != 'true'
         name: Placeholder dist for cache warm
         run: mkdir -p dist && printf '<!doctype html>' > dist/index.html
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1, of 2026-12-10
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         id: rust
         with:
           toolchain: stable
