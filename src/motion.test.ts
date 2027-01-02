@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { moveBy, stopped } from './motion';
+import { moveBy, msOf, stopped } from './motion';
 
 const code = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./testing/**'], { query: '?raw', import: 'default', eager: true });
 
@@ -41,5 +41,12 @@ describe('moveBy', () => {
   it('is what starts every animation a window runs from a script', () => {
     const starts = Object.entries(code).filter(([, text]) => /\.animate\(/.test(text));
     expect(starts.map(([file]) => file)).toEqual(['./motion.ts']);
+  });
+});
+
+describe('msOf', () => {
+  it('reads a time as it’s written, and as the build shortens it', () => {
+    expect(['180ms', '.18s', ' 180ms', '2s', '0s'].map(msOf)).toEqual([180, 180, 180, 2000, 0]);
+    expect(['', '180', 'fast', '180px'].map(msOf)).toEqual([null, null, null, null]);
   });
 });
