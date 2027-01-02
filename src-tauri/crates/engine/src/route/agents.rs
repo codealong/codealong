@@ -24,30 +24,30 @@ fn start_on(route: &Route, cfg: &Config, board: &Board, project: Option<&str>, n
     // A project with rules of its own has its own answer, which can be none.
     let picks = project.and_then(|p| route.project_agents.get(p)).unwrap_or(&route.agents);
     let needs = route.needs.as_ref().filter(|n| !n.accounts.is_empty());
-    let (target, model) = match picks.first() {
-        Some(p) => (p.account.as_str(), p.model.as_deref()),
-        None => needs.map(|n| (n.accounts[0].as_str(), n.model.as_deref()))?,
-    };
     let reaches = |a: &AccountCfg| needs.is_none_or(|n| n.accounts.contains(&a.name));
-    let on = |p: GroupPick| StartOn { account: p.account, model: model.map(str::to_string).or(p.model) };
     let group = |name: &str, model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| resolve_group(cfg, Some(board), name, project, &[], model, None, false, now, keep).and_then(Result::ok);
+    // Auto's in the project, from the accounts `keep` takes. Only where the group it goes by there has
+    // none of them does it look past the group: one that has some and can't start them now (their
+    // sign-ins no longer qualify for its boundary, say) leaves the start to the panel's own choice.
+    let auto = |model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| group("auto", model, keep).or_else(|| (!autos_group_has(cfg, project, keep)).then(|| resolve_own(cfg, Some(board), model, now, keep)).flatten());
+    let on = |p: GroupPick| StartOn { account: p.account, model: p.model };
     // The service is what the work can't do without, so one that reaches it, whatever it's on.
-    let any_that_reaches = || {
-        needs?;
-        let p = group("auto", None, &reaches).or_else(|| resolve_own(cfg, Some(board), None, now, reaches))?;
-        Some(StartOn { account: p.account, model: p.model })
-    };
-    if cfg.routing.groups.iter().any(|g| g.name == target) {
-        return group(target, None, &reaches).map(|p| StartOn { account: p.account, model: p.model }).or_else(any_that_reaches);
+    let any_that_reaches = || needs.and_then(|_| auto(None, &reaches)).map(on);
+    let Some(pick) = picks.first() else { return any_that_reaches() };
+    if cfg.routing.groups.iter().any(|g| g.name == pick.account) {
+        return group(&pick.account, None, &reaches).map(on).or_else(any_that_reaches);
     }
-    let named = cfg.accounts.iter().find(|a| a.name == target);
-    // Already the one Auto would start of those that reach the service (`led_by_auto`).
-    if needs.is_some_and(|n| n.accounts.iter().any(|a| a == target)) && named.is_some_and(|a| !a.disabled) {
-        return Some(StartOn { account: target.to_string(), model: model.map(str::to_string) });
-    }
-    let harness = named.map_or_else(|| Harness::from_config(target), |a| Harness::from_config(&a.harness));
+    let named = cfg.accounts.iter().find(|a| a.name == pick.account);
+    let harness = Harness::from_config(named.map_or(&pick.account, |a| &a.harness));
     let of_it = |a: &AccountCfg| Harness::from_config(&a.harness) == harness && reaches(a);
-    group("auto", model, &of_it).or_else(|| resolve_own(cfg, Some(board), model, now, of_it)).map(on).or_else(any_that_reaches)
+    auto(pick.model.as_deref(), &of_it).map(on).or_else(any_that_reaches)
+}
+
+/// Whether the routing group Auto goes by in `project` has an account `keep` takes, turned on.
+fn autos_group_has(cfg: &Config, project: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool) -> bool {
+    let name = crate::config::auto_group(cfg, project);
+    let Some(g) = cfg.routing.groups.iter().find(|g| g.name == name) else { return false };
+    cfg.accounts.iter().any(|a| !a.disabled && (g.members.is_empty() || g.members.iter().any(|m| m.account == a.name)) && keep(a))
 }
 
 #[cfg(test)]
@@ -126,12 +126,33 @@ mod tests {
     #[test]
     fn work_that_needs_a_service_starts_on_an_account_that_reaches_it() {
         let (cfg, board) = setup();
-        let needs = |accounts: &[&str], model: Option<&str>| Some(NeedPick { name: "Mail".into(), accounts: accounts.iter().map(|a| a.to_string()).collect(), model: model.map(String::from), p: 0.9 });
-        let at = |r: Route| start_on(&r, &cfg, &board, Some("Atlas"), NOW);
-        // With no agent picked, the one Auto picked of them, on its model, though another has more room.
-        assert_eq!(at(Route { needs: needs(&["work", "solo"], Some("sonnet")), ..nothing() }), on("work", Some("sonnet")));
+        let needs = |accounts: &[&str]| Some(NeedPick { name: "Mail".into(), accounts: accounts.iter().map(|a| a.to_string()).collect(), model: None, p: 0.9 });
+        let at = |project: &str, r: Route| start_on(&r, &cfg, &board, Some(project), NOW);
+        // With no agent picked, the one Auto would start of them.
+        assert_eq!(at("Atlas", Route { needs: needs(&["work", "solo"]), ..nothing() }), on("solo", None));
         // An agent or a group with none that reaches it gives way to one that does.
-        assert_eq!(at(Route { agents: picked("solo", Some("opus")), needs: needs(&["codex"], None), ..nothing() }), on("codex", None));
-        assert_eq!(at(Route { agents: picked("fast", None), needs: needs(&["work"], None), ..nothing() }), on("work", None));
+        assert_eq!(at("Atlas", Route { agents: picked("solo", Some("opus")), needs: needs(&["codex"]), ..nothing() }), on("codex", None));
+        assert_eq!(at("Atlas", Route { agents: picked("fast", None), needs: needs(&["work"]), ..nothing() }), on("work", None));
+        // In a project with a group of its own, that group's, though the answer leads with another:
+        // in All projects it's worked out for no project (the review of #1442).
+        assert_eq!(at("Kestrel", Route { needs: needs(&["solo", "work"]), ..nothing() }), on("work", None));
+        assert_eq!(at("Kestrel", Route { agents: picked("solo", Some("opus")), needs: needs(&["solo", "work"]), ..nothing() }), on("work", Some("opus")));
+        // And past it only for a service none of the group's reach.
+        assert_eq!(at("Kestrel", Route { needs: needs(&["solo"]), ..nothing() }), on("solo", None));
+    }
+
+    /// A group that has the agent, on sign-ins its boundary won't take now, was passed over for an
+    /// account outside the boundary (the review of #1442).
+    #[test]
+    fn a_suggested_start_never_leaves_a_boundary_whose_sign_ins_lapsed() {
+        let (mut cfg, mut board) = setup();
+        cfg.boundaries = vec![crate::config::BoundaryCfg { name: "sealed".into(), accounts: vec!["work".into()], ..Default::default() }];
+        let signed = |ok: bool| vec![crate::signin::SignIn { account: "work".into(), commercial: ok, verified: ok, ..Default::default() }];
+        let claude = Route { agents: picked("solo", Some("opus")), ..nothing() };
+        let mail = Route { needs: Some(NeedPick { name: "Mail".into(), accounts: vec!["solo".into(), "work".into()], model: None, p: 0.9 }), ..nothing() };
+        board.sign_ins = signed(true);
+        assert_eq!([&claude, &mail].map(|r| start_on(r, &cfg, &board, Some("Kestrel"), NOW).unwrap().account), ["work", "work"]);
+        board.sign_ins = signed(false);
+        assert_eq!([&claude, &mail].map(|r| start_on(r, &cfg, &board, Some("Kestrel"), NOW)), [None, None]);
     }
 }
