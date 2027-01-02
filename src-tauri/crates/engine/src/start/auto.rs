@@ -4,7 +4,10 @@
 //! one picked and why.
 
 use crate::config::AccountCfg;
-use crate::model::{Harness, Meter, Session, Severity, Usage};
+use crate::model::{Harness, Meter, Session, Usage};
+pub use codealong_core::spending::{near_limit, spends};
+pub(super) use codealong_core::spending::FAMILIES;
+use codealong_core::spending::{near, NEAR_LIMIT};
 
 /// Whom Auto or a group starts, and why: what the windows are sent of it too (`note_picks`).
 pub use codealong_peer::api::{AutoPick, AutoReason};
@@ -20,9 +23,6 @@ pub struct Candidate<'a> {
     pub buffer: Option<u8>,
 }
 
-/// An account this close to any limit could stall a new session.
-const NEAR_LIMIT: f64 = 90.0;
-
 /// The room below an account's cap that Auto leaves on the account whose week resets soonest,
 /// and a fallback group on each member in turn, rather than spend it first: the sessions already
 /// running there go on using it, and with every start sent their way too they'd run into the
@@ -37,20 +37,6 @@ fn cap_pct(cap: Option<u8>) -> f64 {
 /// their room.
 fn buffer_line(cap: Option<u8>, buffer: Option<u8>) -> f64 {
     (cap_pct(cap) - f64::from(buffer.unwrap_or(BUFFER))).max(0.0)
-}
-
-/// A limit with no room to start or move a session onto.
-fn near(m: &Meter, cap: Option<u8>) -> bool {
-    match cap {
-        Some(c) => m.percent >= f64::from(c),
-        None => m.severity == Severity::Critical || m.percent >= NEAR_LIMIT,
-    }
-}
-
-/// Whether an account's meters say it's near a limit a session on `model` spends, against `cap`
-/// (`NEAR_LIMIT` when None).
-pub fn near_limit(u: &Usage, model: Option<&str>, cap: Option<u8>) -> bool {
-    u.meters.iter().any(|m| spends(model, m.model.as_deref(), &u.meters) && near(m, cap))
 }
 
 /// Whether an account's meters say a session on `model` would start within its buffer: a limit
@@ -152,9 +138,6 @@ pub fn preferred_names<'a>(startable: &[&'a AccountCfg]) -> Vec<&'a str> {
     startable.iter().filter(|a| Some(a.harness.as_str()) == first).map(|a| a.name.as_str()).collect()
 }
 
-/// The families of models with weekly limits of their own on Claude plans.
-pub(super) const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
-
 /// What Auto falls back to, best first, when an account's own model is nearly used up.
 const FALLBACK: [&str; 2] = ["opus", "sonnet"];
 
@@ -175,27 +158,6 @@ pub(super) fn auto_model_and_spent(default: Option<&str>, u: Option<&Usage>, cap
     let long = default.ends_with("[1m]");
     let other = FALLBACK.iter().filter(|f| **f != family).find(|f| !meter(f).is_some_and(|m| near(m, cap))).map(|f| if long { format!("{f}[1m]") } else { f.to_string() });
     (other, Some(spent.clone()))
-}
-
-/// The families a limit for `limit_model` is for: one, or several joined by ` & ` as
-/// Antigravity's `Claude & GPT` is, lowercased.
-fn families_of(limit_model: &str) -> impl Iterator<Item = String> + '_ {
-    limit_model.split(" & ").map(|f| f.trim().to_lowercase()).filter(|f| !f.is_empty())
-}
-
-/// Whether a session on `model` spends a limit for `limit_model` (None: every model), one of an
-/// account's `meters`: the model's name has one of the limit's families. A model whose name has
-/// none of Claude's families nor any the account's limits are for could be any of them, so it
-/// spends every limit. `src/start/auto.ts`'s `metersFor` has the same rule, for the
-/// meters beside an account.
-pub fn spends(model: Option<&str>, limit_model: Option<&str>, meters: &[Meter]) -> bool {
-    let m = model.unwrap_or("").to_lowercase();
-    let Some(limit) = limit_model else { return true };
-    if families_of(limit).any(|f| m.contains(&f)) {
-        return true;
-    }
-    let named = FAMILIES.iter().any(|f| m.contains(f)) || meters.iter().filter_map(|x| x.model.as_deref()).flat_map(families_of).any(|f| m.contains(&f));
-    !named
 }
 
 /// The account Auto starts, from `candidates` in config order. Only the limits each one's model

@@ -16,7 +16,8 @@
 
 use crate::config::{self, AccountCfg, Config};
 use crate::model::{Board, Meter, Session, Status};
-use crate::start::{self, StartSpec};
+use codealong_core::spending::{near_limit, spends};
+use codealong_peer::api::StartSpec;
 pub use codealong_core::board::limit_model;
 pub use codealong_sys::util::in_words;
 
@@ -81,7 +82,7 @@ fn check_with_model_among(board: &Board, account: &str, model: Option<&str>, now
             continue;
         }
         let lm = limit_model(lim.meter.as_deref());
-        if !start::spends(model, lm, meters) {
+        if !spends(model, lm, meters) {
             continue;
         }
         // A later non-working turn without a limit that spends the same limit proves the refusal
@@ -90,7 +91,7 @@ fn check_with_model_among(board: &Board, account: &str, model: Option<&str>, now
             other.limit.is_none()
                 && other.status != Status::Working
                 && other.last_activity > lim.at
-                && (lm.is_none() || (other.model.is_some() && start::spends(other.model.as_deref(), lm, meters)))
+                && (lm.is_none() || (other.model.is_some() && spends(other.model.as_deref(), lm, meters)))
         });
         if cleared {
             continue;
@@ -158,9 +159,9 @@ fn alternate_model(board: &Board, cfg: &Config, account: &str, out: &Out, now: i
     let u = board.usage.iter().find(|u| u.account == account);
     let meters = u.map(|u| u.meters.as_slice()).unwrap_or(&[]);
     let ok = |id: &str| {
-        !start::spends(Some(id), Some(lm), meters)
+        !spends(Some(id), Some(lm), meters)
             && check_with_model(board, account, Some(id), now).is_none()
-            && !u.is_some_and(|u| start::near_limit(u, Some(id), acct.usage_cap))
+            && !u.is_some_and(|u| near_limit(u, Some(id), acct.usage_cap))
     };
     let offered = adapter.models(acct);
     for preferred in ["opus", "sonnet"] {
@@ -180,7 +181,7 @@ fn alternate_accounts(board: &Board, cfg: &Config, spec: &StartSpec, now: i64) -
     let caller_acct = spec.from.as_deref().and_then(|k| board.session(k).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(k)));
     let caller_boundary = caller_acct.and_then(|a| crate::boundary::group_of(cfg, a));
     let target_boundary = crate::boundary::group_of(cfg, &spec.account);
-    let project = start::project_at(board, &spec.lane_id);
+    let project = codealong_core::board::project_at(board, &spec.lane_id);
     let auto_name = config::auto_group(cfg, project);
     let default_group = (!auto_name.is_empty()).then(|| cfg.routing.groups.iter().find(|g| g.name == auto_name)).flatten();
 
@@ -201,7 +202,7 @@ fn alternate_accounts(board: &Board, cfg: &Config, spec: &StartSpec, now: i64) -
         if check_with_model(board, &a.name, model.as_deref(), now).is_some() {
             return false;
         }
-        !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || start::near_limit(u, model.as_deref(), a.usage_cap)))
+        !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || near_limit(u, model.as_deref(), a.usage_cap)))
     };
 
     if let Some(bg) = boundary {

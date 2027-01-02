@@ -5,7 +5,7 @@
 //! folder opens in (`editors`), files handed to agents (`attachments`) and boundary groups'
 //! routing (`boundary`). With them, the words a session is sent in: the lines that say who a
 //! message is from, written and read (`marks`), and what a send comes to (`sent`); how much of a
-//! long text its conversation shows (`clip`), who asks for what's done to a session (`from`), what a running session is switched to (`switch`),
+//! long text its conversation shows (`clip`), who asks for what's done to a session (`from`), which limits a session spends (`spending`), what a running session is switched to (`switch`),
 //! and the board's rules that need nothing above them (`board`). Nothing here names the engine:
 //! what a save's check or a terminal's show needs of it, the engine hands in (`config::parse_with`,
 //! `launch::show_own_terminals_by`). The engine's lib.rs re-exports each
@@ -43,4 +43,5 @@ pub mod perf;
 pub mod prices;
 pub mod sent;
 pub mod shortcut;
+pub mod spending;
 pub mod switch;

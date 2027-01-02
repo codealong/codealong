@@ -1603,20 +1603,17 @@ describe('the engine', { timeout: 300_000 }, () => {
       'accountpoll', 'acp', 'analytics', 'archived', 'artifacts', 'autosnooze', 'barfeed', 'began', 'board',
       'boards', 'build_info', 'bysession', 'chatter', 'chrome', 'chrometabs', 'cleanup', 'cliversion',
       'clones', 'cycle', 'decisions', 'deploys', 'detect', 'devicekey', 'dismissed', 'ear', 'echo', 'emblems',
-      'ghpoll', 'git', 'github', 'harness', 'held', 'hygiene', 'improve_model', 'incognito', 'insights',
-      'install', 'jev', 'ledger', 'load', 'mcp', 'model', 'open_http', 'orgavatars', 'origins', 'prasks',
-      'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'pulse', 'repos', 'resets', 'reusable',
-      'routelog', 'rule', 'runcode', 'search', 'sentfile', 'session_env', 'setup', 'shared', 'shown', 'side',
-      'signin', 'signinrun', 'skills', 'snoozewhen', 'sounds', 'stance', 'starting', 'starts', 'state',
-      'stops', 'suggestions', 'tags', 'tailnet', 'teamfile', 'terminal', 'todojev', 'todos', 'traffic',
-      'training', 'turns', 'usage', 'views', 'windowfeed', 'worktree',
+      'exhausted', 'ghpoll', 'git', 'github', 'harness', 'held', 'hygiene', 'improve_model', 'incognito',
+      'insights', 'install', 'jev', 'ledger', 'load', 'mcp', 'model', 'open_http', 'orgavatars', 'origins',
+      'prasks', 'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'pulse', 'repos', 'resets',
+      'reusable', 'routelog', 'rule', 'runcode', 'search', 'sentfile', 'session_env', 'setup', 'shared',
+      'shown', 'side', 'signin', 'signinrun', 'skills', 'snoozewhen', 'sounds', 'stance', 'starting',
+      'starts', 'state', 'stops', 'suggestions', 'tags', 'tailnet', 'teamfile', 'terminal', 'todojev',
+      'todos', 'traffic', 'training', 'turns', 'usage', 'views', 'windowfeed', 'worktree',
     ]);
     const gone = [...floor].filter((m) => !engineModule(m));
     expect(gone, 'These engine modules are gone: take them out of the floor’s list.').toEqual([]);
-    const allowed: Record<string, number> = {
-      // Whether a session's model spends a limit, which start/auto.rs picks an account by.
-      'board -> start': 2,
-    };
+    const allowed: Record<string, number> = {};
     expect(drift(namesAbove((m) => floor.has(m), (m) => floor.has(m)), allowed, 'A module of the engine’s floor names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down to where its kind is, or hand in what it has to call, rather than naming an engine module above.')).toEqual([]);
     // Nor round among themselves: one that the interface named, and that asks it for a harness, as
     // most here do, would be a loop again with nothing above it named. These few are left.

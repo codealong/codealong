@@ -16,7 +16,7 @@ use crate::model::{Board, Harness, Lane, Origin};
 use crate::todos::PendingStart;
 use crate::util::{home, now_ms, tilde};
 pub use crate::harness::effort_levels;
-pub use codealong_core::board::{lane_at, lane_for_path};
+pub use codealong_core::board::{lane_at, lane_for_path, project_at};
 pub use codealong_sys::util::new_session_id;
 
 /// The environment variable a terminal start hands the prompt over in. The command Codealong
@@ -528,12 +528,6 @@ fn main_checkout(board: &Board, repo: &str) -> Result<String> {
         [] => bail!("{repo} has no main checkout Codealong knows. Name one of its worktrees: {}.", paths(&of_repo)),
         more => bail!("{repo} has {} main checkouts. Name one: {}.", more.len(), paths(more)),
     }
-}
-
-/// The project of the worktree a start goes in (`lane_at`), for the group Auto starts from there
-/// (`config::auto_group`).
-pub fn project_at<'a>(board: &'a Board, lane_id: &str) -> Option<&'a str> {
-    lane_at(board, Path::new(lane_id)).map(|l| l.project.as_str())
 }
 
 /// Whether `dir` is in a checkout of its own (a `.git` there or in a folder above it) that the
