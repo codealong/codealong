@@ -10,37 +10,26 @@
 //! its `Err` as the words the window shows. `calls!` makes the table from the functions.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 pub use crate::actions::Pulled;
 use crate::sharing::network::files as shared_files;
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
 mod archive_checks;
 use archive_checks::check_archive_add_folder;
 mod bots;
-pub(crate) use bots::merge_for as merge_for_bot;
 #[cfg(test)]
 use bots::{attach_bot_session_in, put_away_there};
 mod retention;
 use retention::check_settings_change;
 mod terminal;
 mod who;
-pub use who::Caller;
+pub use crate::actions::{Caller, Ctx};
+pub use crate::agentmove::MovedAnswer;
 use who::{app_only, app_only_asked, by_app, caller_session, team_caller, theirs, user_only, yours_to_call};
-
-/// What a call runs with: the server's engine, your other devices, the automatic reviewer, and
-/// who invoked the call.
-#[derive(Clone)]
-pub struct Ctx {
-    pub engine: engine::Handle,
-    pub peers: peers::Peers,
-    pub reviews: Arc<Mutex<autoreview::Reviewer>>,
-    pub caller: Caller,
-}
 
 /// The newest page of a conversation on the device `short`, as that device answered a window:
 /// kept here once it's shown, and while the device can't be asked, the one kept before
@@ -171,20 +160,6 @@ pub struct DoneOutcome {
     /// session is on another device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
-}
-
-/// Outcome of confirming a local move request (`session_answer`): message plus whether the move
-/// replaced the source session (`moved: true`, with the copy's exact `key` when known or `None`
-/// for a confirmed async launch) or left the source open (`moved: false`).
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct MovedAnswer {
-    pub message: String,
-    pub moved: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-bindings", ts(optional))]
-    pub key: Option<String>,
 }
 
 /// Result of `session_answer`: plain message for ordinary approvals and remote answers, or
@@ -1959,6 +1934,7 @@ calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine;
 
     fn ctx() -> (Ctx, crate::fixtures::Scratch) {
         let dir = crate::fixtures::scratch("calls");

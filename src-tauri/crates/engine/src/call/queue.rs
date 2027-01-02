@@ -576,7 +576,7 @@ fn done_to(engine: &Handle, what: &What, item: &Item) -> Result<String> {
         What::Approve => box_of(engine, pr()?).and_then(|_| review(engine, pr()?, Verdict::Approve, ""))?,
         What::Changes(words) => review(engine, pr()?, Verdict::RequestChanges, words)?,
         What::Merge => match (&item.ask, item.merges()) {
-            (Some(a), Some(m)) => return crate::calls::merge_for_bot(engine, &a.bot, &a.id(), &m.head).map(|p| match (item.kept, p.queued) {
+            (Some(a), Some(m)) => return crate::bots::merge::merge_for(engine, &a.bot, &a.id(), &m.head).map(|p| match (item.kept, p.queued) {
                 (false, _) => p.message,
                 (true, true) => "That one is in its merge queue.".into(),
                 (true, false) => act_said(what, item),

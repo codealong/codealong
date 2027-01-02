@@ -872,12 +872,12 @@ fn answer_with(
     }
 }
 
-/// Encodes a confirmed move answer: local windows receive `calls::MovedAnswer` so they know
+/// Encodes a confirmed move answer: local windows receive `MovedAnswer` so they know
 /// whether the move replaced the source and which copy key to follow; remote callers (phone/peer)
 /// still receive a plain string for wire compatibility.
 fn answer_move_value(from: &crate::actions::From, message: String, moved: bool, key: Option<String>) -> serde_json::Value {
     if matches!(from, crate::actions::From::Here) {
-        let out = crate::calls::MovedAnswer { message: message.clone(), moved, key: moved.then_some(key).flatten() };
+        let out = MovedAnswer { message: message.clone(), moved, key: moved.then_some(key).flatten() };
         serde_json::to_value(out).unwrap_or(serde_json::Value::String(message))
     } else {
         serde_json::Value::String(message)
@@ -1286,6 +1286,20 @@ pub fn spawn(engine: Handle) {
     if let Err(e) = started {
         eprintln!("codealong: couldn't start deferred move watcher: {e}");
     }
+}
+
+/// Outcome of confirming a local move request (`session_answer`): message plus whether the move
+/// replaced the source session (`moved: true`, with the copy's exact `key` when known or `None`
+/// for a confirmed async launch) or left the source open (`moved: false`).
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MovedAnswer {
+    pub message: String,
+    pub moved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub key: Option<String>,
 }
 
 #[cfg(test)]
