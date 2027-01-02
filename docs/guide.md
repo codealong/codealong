@@ -8952,8 +8952,11 @@ from it as they show. A device whose Codealong is from before 2026-12-31 takes o
 message with any other file isn't sent to it, and you're told. Devices
 find each other on your tailnet when Tailscale runs, and reach linked devices
 anywhere through iroh; they talk directly, encrypted end to end, with no server of Codealong's in
-between. You link a device once: on your tailnet, both show the same six digits and you say yes on
-the other one; elsewhere, with a link code made on one device and entered on the other. As two
+between. You link a device once: on your tailnet, both show the same six digits, new ones each time
+you ask, and you say yes on the other one; elsewhere, with a link code made on one device and
+entered on the other. Linking by the digits needs a Codealong later than 0.69.0 on both: Settings ›
+Devices says which of yours to update first, and a link code links an older one as it is. At most five
+asks show on a device in ten minutes. As two
 devices connect on your tailnet, each proves it holds its device key for that one connection. A
 linked Mac that has done so goes on having to: put back on a Codealong of 0.69.0 or earlier, whose
 proofs don't name the connection, it's reached through iroh alone until you unlink it and link it

@@ -1300,8 +1300,9 @@ calls! {
         c.peers.set_color(&key, color)
     }
 
-    /// Asks one of your devices on your tailnet to link; returns the code both show.
-    fn link_device(c, key: String) -> Result<String, String> {
+    /// Asks one of your devices on your tailnet to link; returns the code both show, or none when
+    /// that linked them, since it still had this device.
+    fn link_device(c, key: String) -> Result<Option<String>, String> {
         c.peers.link(&key)
     }
 

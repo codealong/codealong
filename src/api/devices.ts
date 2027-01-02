@@ -14,8 +14,9 @@ export function onDevices(cb: (view: DevicesView) => void): () => void {
   return onServerEvent('devices', cb);
 }
 
-/** Asks one of your devices on your tailnet to link. Resolves to the code both devices show. */
-export async function linkDevice(key: string): Promise<string> {
+/** Asks one of your devices on your tailnet to link. Resolves to the code both devices show, or
+ *  null when that linked them: it still had this device. */
+export async function linkDevice(key: string): Promise<string | null> {
   return serverCall('link_device', { key });
 }
 

@@ -3,6 +3,7 @@
 //! the two sides can't drift apart:
 //!
 //! - `proto`: the messages, and each side's proof that it holds its device key.
+//! - `digits`: the six digits two devices show as one asks to link with the other.
 //! - `sharing`: the smaller public view of one project for other people.
 //! - `feed`: a device's worktrees and sessions as it sends them, and the copy another keeps.
 //! - `net`: link codes, and reaching a device anywhere through iroh by its key.
@@ -23,6 +24,7 @@ pub use codealong_peer_types::{api, bots, calls, ears, glance, lane, load, model
 
 pub mod client;
 pub mod dashboards;
+pub mod digits;
 pub mod feed;
 #[cfg(test)]
 #[path = "../types/src/fixtures.rs"]

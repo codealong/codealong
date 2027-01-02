@@ -70,6 +70,11 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
   proof comes to depend on has to be settled the same way.
 - A build from before (0.69.0 and earlier) is given and asked for the older proof, unless its link
   says it has named the ends (`Linked::names_ends`, kept in devices.json and gone with the link).
+- The six digits of an ask to link are `peer/src/digits.rs`'s: both keys and a nonce from each side,
+  each fixed by its digest before the other's is seen, the one asked sending its nonce last.
+  `peers/digits.rs` has the engine's side, and how many asks show in a while. A build that doesn't say
+  `proto::LINK_DIGITS` isn't linked by digits, with no older way to fall back on (asked 2027-01-01).
+  Link codes, all the iPhone app links with, are apart from this.
 - `peers/hello.rs`'s tests have an older build written out by hand, over loopback.
 
 ## A Mac's screen

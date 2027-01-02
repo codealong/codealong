@@ -188,10 +188,14 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
               <div className="ca-ucard-head">
                 <span className="ca-ucard-name ca-device-name">{f.name}</span>
                 <span className="ca-ucard-plan">On your tailnet</span>
-                {f.asking && <span className="ca-device-code">{f.code}</span>}
+                {f.asking && f.code && <span className="ca-device-code">{f.code}</span>}
               </div>
               {f.asking ? (
-                <p className="ca-acct-note">Waiting for you to link on {f.name}: it shows the same code.</p>
+                <p className="ca-acct-note">{f.code ? `Waiting for you to link on ${f.name}: it shows the same code.` : `Asking ${f.name}…`}</p>
+              ) : f.older ? (
+                <p className="ca-acct-note">
+                  Update Codealong on {f.name} to link it here{d.iroh ? ', or use a link code, below' : ''}.
+                </p>
               ) : (
                 <div className="ca-acct-actions">
                   <Button size="sm" icon="link" disabled={busy !== null} onClick={() => void run('link', () => linkDevice(f.key).then(() => null))}>

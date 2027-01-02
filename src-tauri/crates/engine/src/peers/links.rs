@@ -1,11 +1,12 @@
-//! The devices this one is linked with, and how one gets on that list and off it: asking a device
-//! of yours on your tailnet and answering its ask, link codes, unlinking, and what you say of a
-//! linked one (its color). The list is `devices.json`, and it's what's trusted: a change is taken
-//! here only once the file has it (`change_linked`), so what this device trusts now is what its
-//! next launch trusts.
+//! The devices this one is linked with, and how one gets on that list and off it: answering the ask
+//! of a device of yours on your tailnet, link codes, unlinking, and what you say of a linked one
+//! (its color). The list is `devices.json`, and it's what's trusted: a change is taken here only
+//! once the file has it (`change_linked`), so what this device trusts now is what its next launch
+//! trusts.
 //!
-//! hello.rs has the proof of a device's key, and peers.rs the rest: how devices are found and
-//! dialed, and what goes over a connection, with the asks and codes under way in its `State`.
+//! digits.rs asks a device to link, and has the digits both show; hello.rs has the proof of a
+//! device's key, and peers.rs the rest: how devices are found and dialed, and what goes over a
+//! connection, with the asks and codes under way in its `State`.
 
 use super::*;
 use crate::irohnet::Ticket;
@@ -59,24 +60,6 @@ pub(super) struct Ask {
 }
 
 impl Peers {
-    /// Asks a device of yours on your tailnet to link. Returns the code both devices show.
-    pub fn link(&self, key: &str) -> std::result::Result<String, String> {
-        let inner = &self.0;
-        let me = inner.me.get().ok_or("Turn on Devices first.")?;
-        let mut st = inner.lock();
-        let conn = st.conns.get(key).ok_or("That device isn't connected any more.")?;
-        if conn.peer_user.is_none() || conn.peer_user != st.my_user {
-            return Err("Only your own devices on your tailnet can be linked this way; use a link code.".into());
-        }
-        let _ = conn.tx.send(Msg::LinkAsk { secret: None });
-        let code = peerproto::link_code(&me.key, &peerproto::parse_key(key).map_err(|e| e.to_string())?);
-        st.asking.insert(key.to_string());
-        st.view_dirty = true;
-        drop(st);
-        inner.wake.notify_all();
-        Ok(code)
-    }
-
     /// Your answer to a device asking to link.
     pub fn answer_link(&self, key: &str, accept: bool) -> std::result::Result<(), String> {
         let inner = &self.0;
@@ -189,8 +172,8 @@ impl Peers {
             if let Some(why) = st.link_failed.remove(&hex) {
                 return Err(why);
             }
-            asked |= st.asking.contains(&hex);
-            if asked && !st.asking.contains(&hex) {
+            asked |= st.asking.contains_key(&hex);
+            if asked && !st.asking.contains_key(&hex) {
                 return Err("The other device didn't take that code; make a new one there.".into());
             }
         }
@@ -260,8 +243,9 @@ impl Inner {
     }
 }
 
-/// A device asks to link (`Msg::LinkAsk`), with a link code's secret when it has one.
-pub(super) fn asked(inner: &Inner, key: &str, tx: &Out, secret: Option<String>) {
+/// A device asks to link (`Msg::LinkAsk`), with a link code's secret when it has one, or the first
+/// step of settling the digits.
+pub(super) fn asked(inner: &Inner, key: &str, tx: &Out, secret: Option<String>, commit: Option<String>) {
     let mut st = inner.lock();
     let Some(conn) = st.conns.get(key) else { return };
     let (name, via, theirs) = (conn.name.clone(), conn.via, conn.peer_user.clone());
@@ -277,15 +261,8 @@ pub(super) fn asked(inner: &Inner, key: &str, tx: &Out, secret: Option<String>) 
         }
         Some(found.is_some())
     } else if theirs.is_some() && theirs == st.my_user {
-        // Your own device on your tailnet: you answer here (`answer_link`).
-        let code = match (inner.me.get(), peerproto::parse_key(key)) {
-            (Some(m), Ok(k)) => peerproto::link_code(&m.key, &k),
-            _ => String::new(),
-        };
-        st.asks.retain(|a| a.key != key);
-        st.asks.push(Ask { key: key.to_string(), name: name.clone(), code });
-        st.view_dirty = true;
-        None
+        // Your own device on your tailnet: you answer here (`answer_link`), once its digits show.
+        inner.asked_by_digits(&mut st, key, commit)
     } else {
         Some(false)
     };
@@ -302,7 +279,7 @@ pub(super) fn asked(inner: &Inner, key: &str, tx: &Out, secret: Option<String>) 
 /// The answer of a device this one asked to link (`Msg::LinkAnswer`).
 pub(super) fn answered(inner: &Inner, key: &str, tx: &Out, accepted: bool) {
     let mut st = inner.lock();
-    if st.asking.remove(key) {
+    if st.asking.remove(key).is_some() {
         if accepted {
             let (name, via) = st.conns.get(key).map(|c| (c.name.clone(), c.via)).unwrap_or(("device".into(), Via::Test));
             match inner.add_linked(&mut st, key, &name, via) {
@@ -385,7 +362,7 @@ mod tests {
         let alex_key = key_of(&c);
         let a_key = key_of(&a);
         let tx = c.peers.0.lock().conns.get(&a_key).unwrap().tx.clone();
-        tx.send(Msg::LinkAsk { secret: None }).unwrap();
+        tx.send(Msg::LinkAsk { secret: None, commit: Some("00".repeat(32)) }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(a.peers.view().asks.is_empty() && !a.peers.view().devices.iter().any(|d| d.key == alex_key));
         for m in [&a, &b, &c] {
@@ -464,8 +441,8 @@ mod tests {
         until("connected", || a.peers.0.lock().conns.len() == 1);
         let a_key = key_of(&a);
         let tx = b.peers.0.lock().conns.get(&a_key).unwrap().tx.clone();
-        b.peers.0.lock().asking.insert(a_key.clone());
-        tx.send(Msg::LinkAsk { secret: Some(t.secret.clone()) }).unwrap();
+        b.peers.0.lock().asking.insert(a_key.clone(), None);
+        tx.send(Msg::LinkAsk { secret: Some(t.secret.clone()), commit: None }).unwrap();
         until("linked by code", || a.peers.view().devices.len() == 1 && b.peers.view().devices.len() == 1);
         // The code is used up.
         assert!(a.peers.0.lock().codes.is_empty());

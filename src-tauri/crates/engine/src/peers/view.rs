@@ -252,9 +252,13 @@ pub struct FoundView {
     pub key: String,
     pub short: String,
     pub name: String,
+    /// The digits both devices show, once you asked it to link and the two have settled them.
     pub code: String,
     /// You asked it to link; it's waiting for an answer there.
     pub asking: bool,
+    /// Its Codealong is from before digits were settled as they are now: it's linked once it's updated, or
+    /// with a link code.
+    pub older: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -409,7 +413,6 @@ impl Inner {
         };
         let devices = st.linked.iter().filter(|l| !l.watches()).map(view_of).collect();
         let phones = st.linked.iter().filter(|l| l.watches()).map(view_of).collect();
-        let my_key = self.me.get().map(|m| m.key);
         let mut found: Vec<FoundView> = st
             .conns
             .iter()
@@ -418,11 +421,9 @@ impl Inner {
                 key: k.clone(),
                 short: short_of(k).to_string(),
                 name: c.name.clone(),
-                code: match (my_key, peerproto::parse_key(k)) {
-                    (Some(a), Ok(b)) => peerproto::link_code(&a, &b),
-                    _ => String::new(),
-                },
-                asking: st.asking.contains(k),
+                code: st.asking.get(k).cloned().flatten().unwrap_or_default(),
+                asking: st.asking.contains_key(k),
+                older: !digits::settles(c),
             })
             .collect();
         found.sort_by(|a, b| a.name.cmp(&b.name));
