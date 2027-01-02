@@ -40,6 +40,7 @@ use crate::send::Sender;
 use crate::start::{Place, ResumeIn, StartSpec};
 use crate::util::{now_ms, DAY_MS};
 
+use super::looks;
 use super::rule::{self, Zone};
 use super::shell::{command_cwd, run_command_at, shell_cwd, watch_look_in, CHECK_WAIT, COMMAND_WAIT, WORDLESS};
 pub use super::target::copy_takes_place;
@@ -69,7 +70,6 @@ const WOKE_AFTER_MS: i64 = 60_000;
 struct Files {
     schedules: crate::store::Cached<File>,
     bots: crate::store::Cached<crate::bots::File>,
-    runs: crate::store::Cached<Runs>,
     merged: Option<(Arc<File>, Arc<crate::bots::File>, Arc<File>)>,
 }
 
@@ -79,7 +79,7 @@ impl Files {
     }
 
     fn runs(&self) -> Result<Arc<Runs>> {
-        self.runs.read(&runs_path(), WHAT_RUNS)
+        looks::read(&crate::config::support_dir())
     }
 
     fn all(&mut self) -> Result<Arc<File>> {
@@ -1171,11 +1171,11 @@ fn watch_in(engine: &Handle, expected: &Schedule, support: &std::path::Path, cfg
             }
         },
     };
-    // Write directly via `store::change` so returning `false` when discarding stale watch output
+    // Write directly via `looks::change` so returning `false` when discarding stale watch output
     // leaves `schedule-runs.json` untouched on disk, and capture the updated track so accepting
     // findings and dispatching the action are one decision against the same validated schedule `s`.
     let mut accepted: Option<Track> = None;
-    let noted = crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |r: &mut Runs| {
+    let noted = looks::change(support, |r| {
         if !still_same() {
             return false;
         }

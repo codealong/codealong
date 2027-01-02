@@ -1089,7 +1089,7 @@ impl Engine {
     /// orphans are: a line that tied a session to one may be behind the readers now.
     fn pick_up(&mut self) {
         let unread = self.state_unreadable;
-        self.apply_fs(vec![crate::state::path(), todos::path(), prlinks::path(), autoreview::path(), crate::schedules::path(), crate::schedules::runs_path(), crate::bots::path(), previews::path(), reusable::path()]);
+        self.apply_fs(vec![crate::state::path(), todos::path(), prlinks::path(), autoreview::path(), crate::schedules::path(), crate::schedules::runs_path(), crate::schedules::looks_path(), crate::bots::path(), previews::path(), reusable::path()]);
         let scanned = unread && !self.state_unreadable;
         if !self.config_settled || config::read_text().ok().flatten() != self.config_text {
             self.load_config();
