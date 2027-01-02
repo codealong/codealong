@@ -3,7 +3,7 @@
    a model's. */
 .ca-hovercard .ca-cpu {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 84px 24px;
+  grid-template-columns: minmax(0, 1fr) 84px minmax(24px, max-content);
   gap: 6px var(--space-3);
   align-items: center;
 }

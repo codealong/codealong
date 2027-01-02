@@ -309,6 +309,11 @@ impl Cpu {
         let mut at = pid;
         while at != me && at > 1 && chain.len() < 64 && !chain.contains(&at) {
             let Some(p) = look.procs.get(&at) else { break };
+            // Windows leaves a process the pid of a parent that has gone, which another may have by
+            // now: one that started after what it's above isn't what started it.
+            if chain.last().and_then(|below| look.procs.get(below)).is_some_and(|below| p.used.started > below.used.started) {
+                break;
+            }
             chain.push(at);
             at = p.ppid;
         }
