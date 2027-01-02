@@ -64,14 +64,18 @@ pub(crate) fn read_mode_at(path: &Path) -> DefaultModeInfo {
     };
     let sandbox = str_of("sandbox_mode");
     let approval = str_of("approval_policy");
-    let reviewer = matches!(str_of("approvals_reviewer"), Some("guardian_subagent" | "auto_review"));
-    let current = match (sandbox, approval) {
-        (Some("danger-full-access"), _) => "full-access",
-        (Some("read-only"), _) => "read-only",
-        (_, Some("on-request") | None) if reviewer => "approve-for-me",
-        _ => "ask-for-approval",
+    let reviewer = str_of("approvals_reviewer");
+    // Only report a preset when all three fields match one of Codex's `/permissions` presets; a
+    // custom combination (e.g. `danger-full-access` + `approval_policy = "untrusted"`) stays
+    // `None` so we never falsely report skipping approvals or let Undo drop the approval policy.
+    let current = match (sandbox, approval, reviewer) {
+        (Some("danger-full-access"), Some("never"), None | Some("user")) => Some("full-access"),
+        (Some("read-only"), Some("on-request") | None, None | Some("user")) => Some("read-only"),
+        (Some("workspace-write") | None, Some("on-request") | None, Some("guardian_subagent" | "auto_review")) => Some("approve-for-me"),
+        (Some("workspace-write") | None, Some("on-request") | None, None | Some("user")) => Some("ask-for-approval"),
+        _ => None,
     };
-    DefaultModeInfo { current: Some(current.into()), options, source: Some(path.to_path_buf()), secondary: None }
+    DefaultModeInfo { current: current.map(str::to_string), options, source: Some(path.to_path_buf()), secondary: None }
 }
 
 pub(super) fn set_mode(account: &AccountCfg, mode: &str) -> Result<PathBuf> {
@@ -213,6 +217,11 @@ mod tests {
         assert_eq!(read_mode_at(&cfg).current.as_deref(), Some("approve-for-me"));
         set_model_at(&cfg, Some("gpt-6.3-mini")).unwrap();
         assert_eq!(super::super::models::default_model(&dir).as_deref(), Some("gpt-6.3-mini"));
+
+        // Custom non-preset combinations (e.g. danger-full-access while still requiring approval)
+        // stay unset (`None`) so they aren't mislabeled as Full Access or clobbered by Undo.
+        std::fs::write(&cfg, "sandbox_mode = \"danger-full-access\"\napproval_policy = \"untrusted\"\n").unwrap();
+        assert_eq!(read_mode_at(&cfg).current, None);
 
         // Invalid TOML is never overwritten.
         std::fs::write(&cfg, "not = [valid").unwrap();

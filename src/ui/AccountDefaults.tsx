@@ -12,13 +12,25 @@ import { placeName } from './AccountsSection';
 import { cx, Icon } from './primitives';
 import { useDismiss } from './useDismiss';
 
+/** Key-order-independent JSON representation for comparing `AccountDefaults` across `calls!`
+ *  answers (alphabetically sorted keys) and board pushes (struct field order). */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
+}
+
 /** Optimistic per-account defaults overlay kept after a hover-card save until the board's next
- *  snapshot reflects the same values. */
+ *  snapshot either matches what was saved or moves past what the board held when the save ran. */
 export function useAccountDefaults(
   boardDefaults: readonly AccountDefaults[] | undefined,
   onSaveDefault?: (account: string, change: AccountDefaultChange) => Promise<AccountDefaultSaved>,
 ) {
-  const [saved, setSaved] = useState<Record<string, AccountDefaults>>({});
+  const [saved, setSaved] = useState<Record<string, { defaults: AccountDefaults; fromBoard: string; savedKey: string }>>({});
+  const boardRef = useRef(boardDefaults);
+  boardRef.current = boardDefaults;
   useEffect(() => {
     if (!boardDefaults) return;
     setSaved((prev) => {
@@ -27,8 +39,8 @@ export function useAccountDefaults(
       let changed = false;
       const next = { ...prev };
       for (const k of keys) {
-        const live = boardDefaults.find((d) => d.account === k);
-        if (live && JSON.stringify(live) === JSON.stringify(prev[k])) {
+        const liveKey = stableJson(defaultsOf(boardDefaults, k) ?? null);
+        if (liveKey === prev[k].savedKey || liveKey !== prev[k].fromBoard) {
           delete next[k];
           changed = true;
         }
@@ -36,11 +48,12 @@ export function useAccountDefaults(
       return changed ? next : prev;
     });
   }, [boardDefaults]);
-  const defaultsFor = (account: string) => saved[account] ?? defaultsOf(boardDefaults, account);
+  const defaultsFor = (account: string) => saved[account]?.defaults ?? defaultsOf(boardDefaults, account);
   const saveDefault = onSaveDefault
     ? async (account: string, change: AccountDefaultChange) => {
+        const fromBoard = stableJson(defaultsOf(boardRef.current, account) ?? null);
         const res = await onSaveDefault(account, change);
-        setSaved((prev) => ({ ...prev, [account]: res.defaults }));
+        setSaved((prev) => ({ ...prev, [account]: { defaults: res.defaults, fromBoard, savedKey: stableJson(res.defaults) } }));
         return res;
       }
     : undefined;
@@ -310,7 +323,8 @@ function EffortStepsRow({
 
 interface SaveNotice {
   savedTo: string;
-  undo: AccountDefaultChange;
+  /** Prior setting to revert to, or null when the previous native config had no matching preset. */
+  undo: AccountDefaultChange | null;
   reverted?: boolean;
 }
 
@@ -331,7 +345,7 @@ export function AccountDefaultsSection({ account, harness, defaults: d, terminal
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const commit = async (change: AccountDefaultChange, undo: AccountDefaultChange, reverted = false) => {
+  const commit = async (change: AccountDefaultChange, undo: AccountDefaultChange | null, reverted = false) => {
     setBusy(true);
     setError(null);
     try {
@@ -349,8 +363,8 @@ export function AccountDefaultsSection({ account, harness, defaults: d, terminal
   const activeStart: StartPlace | null = d.start ?? d.startPlaces[0] ?? null;
 
   const pickMode = (id: string) => {
-    const prev = d.mode;
-    const undo: AccountDefaultChange = { field: 'mode', value: prev ?? id };
+    // Only offer Undo when the previous setting matched a known preset we can faithfully write back.
+    const undo: AccountDefaultChange | null = activeMode ? { field: 'mode', value: activeMode.id } : null;
     void commit({ field: 'mode', value: id }, undo);
   };
 
@@ -370,7 +384,7 @@ export function AccountDefaultsSection({ account, harness, defaults: d, terminal
   };
 
   const handleUndo = () => {
-    if (!notice || busy) return;
+    if (!notice?.undo || busy) return;
     const back = notice.undo;
     const currentUndo: AccountDefaultChange =
       back.field === 'mode'
@@ -399,7 +413,7 @@ export function AccountDefaultsSection({ account, harness, defaults: d, terminal
             <span className="ca-defaults-path" title={notice.savedTo}>
               {notice.reverted ? `Reverted in ${notice.savedTo}` : `Saved to ${notice.savedTo}`}
             </span>
-            {!notice.reverted && (
+            {!notice.reverted && notice.undo && (
               <button type="button" className="ca-linkbtn" onClick={handleUndo}>
                 Undo
               </button>
@@ -425,11 +439,13 @@ export function AccountDefaultsSection({ account, harness, defaults: d, terminal
               onPick={pickMode}
               onHover={setHoveredMode}
             />
-            {previewMode && (
+            {previewMode ? (
               <div className={cx('ca-defaults-said', previewMode.kind === 'skips' && 'is-skips')} title={previewMode.detail}>
                 {hoveredMode && hoveredMode.id !== activeMode?.id && <strong>{hoveredMode.label}</strong>}
                 {previewMode.detail}
               </div>
+            ) : (
+              <div className="ca-defaults-said">Not set — uses harness default (pick a mode to save)</div>
             )}
             {d.secondaryMode && <SecondaryModeLine mode={d.secondaryMode} />}
           </div>
@@ -482,7 +498,7 @@ export function AccountDefaultsSection({ account, harness, defaults: d, terminal
 export function AccountDefaultsRows({ defaults: d }: { defaults?: AccountDefaults | null }) {
   if (!d) return null;
   const activeMode = currentModeOf(d);
-  const showMode = d.modes.length > 0 && (!!activeMode || !!d.secondaryMode);
+  const showMode = d.modes.length > 0 || !!d.secondaryMode;
   const showModel = !!d.modelSource;
   return (
     <>
@@ -490,12 +506,16 @@ export function AccountDefaultsRows({ defaults: d }: { defaults?: AccountDefault
         <>
           <dt>Default mode</dt>
           <dd className="ca-acct-default-wrap">
-            {activeMode && (
+            {d.modes.length > 0 && (
               <div className="ca-acct-default">
-                <span className={cx('ca-mode', activeMode.kind === 'skips' && 'is-skips')} title={activeMode.detail}>
-                  <Icon name={modeIconOf(activeMode)} size={12} />
-                  <span className="ca-mode-name">{activeMode.label}</span>
-                </span>
+                {activeMode ? (
+                  <span className={cx('ca-mode', activeMode.kind === 'skips' && 'is-skips')} title={activeMode.detail}>
+                    <Icon name={modeIconOf(activeMode)} size={12} />
+                    <span className="ca-mode-name">{activeMode.label}</span>
+                  </span>
+                ) : (
+                  <span className="ca-acct-from">Not set</span>
+                )}
                 {d.modeSource && <span className="ca-acct-from">{d.modeSource}</span>}
               </div>
             )}
@@ -533,7 +553,7 @@ export function AccountModeField({
       <span id="ca-acct-mode">Default mode</span>
       <ModeSeg modes={d.modes} value={value} labelledBy="ca-acct-mode" onPick={onChange} />
       <small>
-        {current ? `${current.detail}. ` : ''}
+        {current ? `${current.detail}. ` : 'Not set — harness default applies. '}
         {d.modeSource ? `Written to ${d.modeSource}.` : ''}
       </small>
       {d.secondaryMode && <SecondaryModeLine mode={d.secondaryMode} />}

@@ -217,6 +217,9 @@ pub struct MergeDone {
     done_error: Option<String>,
 }
 
+/// Refusal message when a non-window caller attempts to change an account's default permission mode.
+const ACCOUNT_MODE_IS_ITS_USERS: &str = "Only your user can change an account’s default permission mode, in Codealong.";
+
 calls! {
     /// What sessions used and cost in the last `days` days, for the Analytics window (ledger.rs), for
     /// one account or all. Asking reads what's new in the background too, for the next time.
@@ -961,7 +964,12 @@ calls! {
 
     /// Saves one account default (mode, model, effort, or start place) into the harness's native
     /// config or Codealong's config.toml and returns the refreshed defaults and path written.
+    /// Changing an account's default permission mode is limited to Codealong's own windows
+    /// (`app_only`) so an agent or local process cannot persistently disable approvals.
     fn set_account_default(c, account: String, change: model::AccountDefaultChange) -> Result<model::AccountDefaultSaved, String> {
+        if matches!(change, model::AccountDefaultChange::Mode(_)) {
+            app_only(c, ACCOUNT_MODE_IS_ITS_USERS)?;
+        }
         c.engine.set_account_default(&account, change).map_err(words)
     }
 
@@ -2510,6 +2518,50 @@ require_commercial = false
         crate::views::test_gone(app);
         let window = connected(true);
         assert_ne!(toggled(&ctx(model::Board::default(), Caller::Pid(app))), actions::ACCEPT_ALL_IS_ITS_USERS);
+        drop(window);
+        crate::views::test_gone(app);
+    }
+
+    /// Changing an account's default permission mode is limited to Codealong's own windows: an
+    /// agent's session, a local process that isn't a window, and an unverified caller are all
+    /// refused before anything is written to disk.
+    #[test]
+    fn account_default_mode_is_changed_only_from_codealongs_window() {
+        let _t = crate::views::test_turn();
+        let ctx = |board: model::Board, caller: Caller| Ctx { engine: engine::Handle::over(board), peers: peers::Peers::for_tests(), reviews: Default::default(), caller };
+        let set_mode = |c: &Ctx| {
+            call(c, "set_account_default", serde_json::json!({ "account": "missing", "change": { "field": "mode", "value": "bypassPermissions" } }))
+                .expect("a call the server knows")
+                .unwrap_err()
+        };
+        let mut agent = crate::fixtures::session("claude:claude:agent");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let refused = [
+            ctx(model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() }, Caller::Pid(std::process::id())),
+            ctx(model::Board::default(), Caller::Agent("claude:claude:agent".into())),
+            ctx(model::Board::default(), Caller::Pid(std::process::id())),
+        ];
+        for c in &refused {
+            assert_eq!(set_mode(c), ACCOUNT_MODE_IS_ITS_USERS, "{:?}", c.caller);
+        }
+        assert_eq!(set_mode(&ctx(model::Board::default(), Caller::Unverified)), "Couldn't verify caller process.");
+        let connected = |window: bool| {
+            let (server, client) = crate::os::sock::UnixStream::pair().unwrap();
+            std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window, ..Default::default() }, Vec::new));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !crate::views::list().iter().any(|v| v.pid == app) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            client
+        };
+        let unseen = connected(false);
+        assert_eq!(set_mode(&ctx(model::Board::default(), Caller::Pid(app))), ACCOUNT_MODE_IS_ITS_USERS);
+        drop(unseen);
+        crate::views::test_gone(app);
+        let window = connected(true);
+        assert_ne!(set_mode(&ctx(model::Board::default(), Caller::Pid(app))), ACCOUNT_MODE_IS_ITS_USERS);
         drop(window);
         crate::views::test_gone(app);
     }
