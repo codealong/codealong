@@ -30,6 +30,7 @@ mod terminal;
 mod who;
 pub use crate::actions::Caller;
 pub use crate::agentmove::MovedAnswer;
+pub use who::NOT_CONNECTED;
 pub(crate) use who::may_attach;
 use who::{app_only, app_only_asked, ask_as_window, ask_device_as_window, by_app, caller_session, team_caller, theirs, user_only, windows_own, yours_to_call};
 

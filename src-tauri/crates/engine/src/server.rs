@@ -266,12 +266,6 @@ pub const UNKNOWN_REQUEST: &str = "That isn't a request the app knows";
 /// What a server answers a call from an app of another build, which it didn't run.
 pub const FOREIGN_CALL: &str = "That app is another build's than this server's.";
 
-/// What a server answers the app for a call only a window makes (calls/who.rs `app_only`) that
-/// comes while the app isn't connected to it as a view: the server started again, or let the view go
-/// for falling behind, and the app connects again within moments. Nothing was done, so the app
-/// sends it again then (view.rs `call`).
-pub const NOT_CONNECTED: &str = "Codealong's windows aren't connected to its server yet. Try again in a moment.";
-
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Reply {
     pub ok: bool,
@@ -3277,7 +3271,7 @@ mod tests {
         let exe = crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned());
         let args = serde_json::json!({ "key": "claude:claude:gone", "text": "hi" });
         let sent = |engine: Option<&str>| dispatch_call(&ctx, "send_to_session", args.clone(), engine, exe.as_deref(), Some(app)).error.expect("no such session");
-        assert_eq!(sent(Some(crate::serve::ENGINE)), NOT_CONNECTED);
+        assert_eq!(sent(Some(crate::serve::ENGINE)), crate::calls::NOT_CONNECTED);
         let refused = sent(None);
         assert!(refused.contains("for Codealong's windows"), "{refused}");
         let devices = dispatch_call(&ctx, "devices", serde_json::json!({}), Some(crate::serve::ENGINE), exe.as_deref(), Some(app));
@@ -3290,7 +3284,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let got = sent(Some(crate::serve::ENGINE));
-        assert!(got != NOT_CONNECTED && got != refused, "{got}");
+        assert!(got != crate::calls::NOT_CONNECTED && got != refused, "{got}");
         drop(client);
         crate::views::test_gone(app);
     }

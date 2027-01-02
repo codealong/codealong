@@ -11,6 +11,12 @@ use serde_json::Value;
 use super::{Caller, Ctx};
 use crate::actions;
 
+/// What the server answers the app for a call only a window makes (`app_only`) that
+/// comes while the app isn't connected to it as a view: the server started again, or let the view go
+/// for falling behind, and the app connects again within moments. Nothing was done, so the app
+/// sends it again then (view.rs `call`).
+pub const NOT_CONNECTED: &str = "Codealong's windows aren't connected to its server yet. Try again in a moment.";
+
 /// Refuses calls that only your user may make (putting a session under a bot) when the caller
 /// resolves to an agent session or cannot be verified.
 pub(super) fn ensure_user_caller(c: &Ctx) -> Result<(), String> {
@@ -30,7 +36,7 @@ pub(super) fn app_only(c: &Ctx, refused: &str) -> Result<(), String> {
     user_only(c, refused)?;
     match c.caller {
         Caller::Pid(pid) if !crate::views::is_window(pid) => Err(refused.into()),
-        Caller::Connecting(_) => Err(crate::server::NOT_CONNECTED.into()),
+        Caller::Connecting(_) => Err(NOT_CONNECTED.into()),
         _ => Ok(()),
     }
 }
@@ -362,13 +368,13 @@ mod tests {
         let (unverified, connecting) = (ctx(Default::default(), Caller::Unverified), ctx(Default::default(), Caller::Connecting(me)));
         for (name, args, ..) in &own {
             assert_eq!(said(&unverified, name, args).unwrap_err(), UNVERIFIED, "{name}");
-            assert_eq!(said(&connecting, name, args).unwrap_err(), crate::server::NOT_CONNECTED, "{name}");
+            assert_eq!(said(&connecting, name, args).unwrap_err(), NOT_CONNECTED, "{name}");
         }
         connected(true, |app| {
             let window = ctx(Default::default(), Caller::Pid(app));
             for (name, args, why, _) in own.iter().filter(|(.., goes_on)| *goes_on) {
                 let got = said(&window, name, args);
-                assert!(!got.as_ref().is_err_and(|e| e == why || e == crate::server::NOT_CONNECTED), "{name} {args} from the window: {got:?}");
+                assert!(!got.as_ref().is_err_and(|e| e == why || e == NOT_CONNECTED), "{name} {args} from the window: {got:?}");
             }
             for name in [api::TERMINAL_RESIZE, actions::MEETING, actions::LISTEN_NOW, actions::CALENDAR, api::CALL_START] {
                 assert_eq!(windows_own(&window, name, &Value::Null), Ok(()), "{name}");
