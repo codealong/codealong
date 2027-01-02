@@ -537,6 +537,8 @@ fn what_others_send_a_paused_bot_waits_until_its_resumed() {
     let sent = hold_in(&dir, &paused, " The checks failed. ", 5).unwrap();
     assert!(sent.to_bot && sent.message == "Bot security is paused, so this waits until its user resumes it.", "{sent:?}");
     send_in(&dir, &paused, "The build is green.", Some("claude:a:x"), None, 6).unwrap();
+    // An agent on a linked machine is told so too.
+    assert_eq!((sent_words(&paused), sent_words(&Bot { paused: false, ..paused.clone() })), (sent.message, "Sent to Bot security.".to_string()));
     schedules::change_runs_in(&dir, |r| {
         r.of.insert("b-1".into(), Track { armed_at: 1, ..Track::default() });
     })

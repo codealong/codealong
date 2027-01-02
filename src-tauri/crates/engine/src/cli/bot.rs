@@ -278,7 +278,7 @@ pub(super) struct BotOptions {
     /// Have it draft your user's replies to teammates' agents (a new bot's doesn't), or not (`=no`): worded questions an agent on its project's team asks your user about a PR go to it first, whichever project the PR is in here, and it leaves a reply that only your user posts (`bot draft`). Cards with choices come straight to your user. One bot of a project does it, the first set to. Each question is a turn of its own, on your user's accounts, so an agent turns it on only when its user asks.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) drafts_replies: Option<bool>,
-    /// Paused: the schedules that wake it are skipped.
+    /// Paused: only its user wakes it, as `bot pause` says.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) paused: Option<bool>,
     /// Keep watch over a project's sessions for your user, as an orchestrator does (the codealong skill's references/orchestrate.md): it's woken when something there needs a look (a session newly waiting on them, a PR of theirs waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and shows in the Bots band at the top of that project's Sessions. The project by its name in Settings › Projects, or `all` for All projects: every project without a bot keeping watch of its own, and the sessions in none. One bot keeps watch over a project: this one takes it over from the bot that did, and keeps watch over nothing else. Empty (`--watch ""`) to stop.
@@ -694,9 +694,7 @@ fn print_op_result(done: OpResult, has_server: bool, had_session: bool) {
         }
         OpResult::Removed { .. } if had_session => println!("Removed. Its session is marked done once its turn is over, and its notes are still in its folder."),
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
-        OpResult::Sent(f) if !has_server => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
-        OpResult::Sent(f) if f.waits_out_a_pause() && bots::load().is_ok_and(|b| b.find(&f.schedule).is_some_and(|b| b.paused)) => println!("Sent. The bot is paused, so this waits until its user resumes it."),
-        OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
+        OpResult::Sent(f) => println!("{}", sent_line(&f, &bots::load().unwrap_or_default(), has_server)),
         OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => {
             println!("Asked ({}), in its conversation: your user answers there, and their answer comes to you.", e.id);
             if let Some(m) = &e.merge {
@@ -874,13 +872,28 @@ fn saved_line(b: &Bot) -> String {
     format!("{}: {}{}{}.{}", b.name, bots::PREFIX, b.slug, if b.emoji.is_empty() { String::new() } else { format!(" {}", b.emoji) }, if b.paused { " It's paused." } else { "" })
 }
 
+/// What `bot send` and `bot fresh` say they did.
+fn sent_line(sent: &crate::schedules::Fired, bots: &bots::File, has_server: bool) -> String {
+    let did = if sent.fresh { "Asked" } else { "Sent" };
+    match waits_words(sent, bots) {
+        Some(waits) => waits,
+        None if !has_server => format!("{did}. Codealong's server isn't running: it goes once the server starts."),
+        None => format!("{did}: it goes within a few seconds. `codealong bot show` has how it went."),
+    }
+}
+
+/// What's said of a message sent to a paused bot, which waits; None for one that goes.
+pub(super) fn waits_words(sent: &crate::schedules::Fired, bots: &bots::File) -> Option<String> {
+    bots.find(&sent.schedule).filter(|b| b.paused && sent.waits_out_a_pause()).map(|b| bots::held_words(&b.name))
+}
+
 fn show(item: &bots::Item, now: i64) -> Result<()> {
     let b = &item.bot;
     println!("{} ({}{}, {})", b.name, bots::PREFIX, b.slug, b.id);
     if b.archived_at.is_some() {
         println!("Archived. Restore it from its conversation in Codealong.");
     } else if b.paused {
-        println!("Paused: the schedules that wake it are skipped.");
+        println!("Paused: only its user wakes it. Its schedules are skipped, and what others send it waits.");
     }
     match (&item.session, item.starting) {
         (_, true) => println!("Session: a new one is starting."),

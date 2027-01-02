@@ -1554,6 +1554,11 @@ mod tests {
         // To a bot, which takes messages only once its session's turn ends, the answer says so.
         assert_eq!(session::bot_sent_words(false), "Sent to the bot: it goes within a few seconds.");
         assert!(session::bot_sent_words(true).contains("never into the turn") && session::bot_sent_words(true).contains("--now"));
+        // Nor to one that's paused, where it waits, unless it's its user's.
+        let bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), paused: true, ..Default::default() }] };
+        let to = |schedule: &str, codealong| crate::schedules::Fired { schedule: schedule.into(), codealong, by_hand: true, ..Default::default() };
+        assert_eq!(bot::waits_words(&to("b-1", true), &bots).as_deref(), Some("Atlas is paused, so this waits until its user resumes it."));
+        assert_eq!((bot::waits_words(&to("b-1", false), &bots), bot::waits_words(&to("b-2", true), &bots)), (None, None));
         let json = session::bot_sent_json(serde_json::json!({ "sent": { "fresh": false } }), true);
         assert!(json["notNow"].as_str().is_some_and(|w| w.contains("once its turn ends")) && json["sent"]["fresh"] == false);
         assert!(session::bot_sent_json(serde_json::json!({ "sent": {} }), false).get("notNow").is_none());
