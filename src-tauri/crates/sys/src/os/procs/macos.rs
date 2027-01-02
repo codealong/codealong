@@ -708,6 +708,41 @@ fn cpu_ticks(pid: u32) -> Option<u64> {
     }
 }
 
+/// The CPU one of your processes has used and its ended children have (`super::CpuUsed`). None once
+/// it's gone, and for another user's process.
+pub fn cpu_used(pid: u32) -> Option<super::CpuUsed> {
+    // SAFETY: proc_pid_rusage fills a plain-old-data struct of the flavor asked for.
+    unsafe {
+        let mut info: libc::rusage_info_v1 = std::mem::zeroed();
+        let ok = libc::proc_pid_rusage(pid as libc::c_int, libc::RUSAGE_INFO_V1, &mut info as *mut libc::rusage_info_v1 as *mut libc::rusage_info_t) == 0;
+        ok.then(|| super::CpuUsed {
+            own_ns: ticks_ns(info.ri_user_time.saturating_add(info.ri_system_time)),
+            ended_ns: ticks_ns(info.ri_child_user_time.saturating_add(info.ri_child_system_time)),
+            started: info.ri_proc_start_abstime,
+        })
+    }
+}
+
+/// The process macOS holds answerable for this one, itself when that's its own: an app, for the
+/// helpers and XPC services launchd starts for it, whose parent is launchd and whose program is
+/// often the system's (a web view's `com.apple.WebKit.WebContent`, a virtual machine's
+/// `com.apple.Virtualization.VirtualMachine`). It's what the privacy prompts go by. No header has
+/// the call, so it's looked up, and a macOS without it answers None.
+pub fn responsible(pid: u32) -> Option<u32> {
+    type Ask = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+    static ASK: std::sync::OnceLock<Option<Ask>> = std::sync::OnceLock::new();
+    let ask = (*ASK.get_or_init(|| {
+        // SAFETY: dlsym only looks the name up; where there is one it's this function, a pid in and
+        // a pid out (libquarantine's, in libSystem since 10.14).
+        unsafe {
+            let found = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+            (!found.is_null()).then(|| std::mem::transmute::<*mut libc::c_void, Ask>(found))
+        }
+    }))?;
+    // SAFETY: as above; it takes any pid, and answers -1 for one that's gone.
+    u32::try_from(unsafe { ask(pid as libc::pid_t) }).ok().filter(|&p| p > 0)
+}
+
 /// The clock's ticks in nanoseconds (`timebase`).
 fn ticks_ns(ticks: u64) -> u64 {
     let (numer, denom) = timebase();

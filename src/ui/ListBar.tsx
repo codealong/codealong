@@ -124,13 +124,16 @@ export interface ViewSetting {
   said: string | null;
 }
 
+/** A label within a phrase: "by repo", and an abbreviation as it's written, "by CPU". */
+const lowered = (label: string) => (label === label.toUpperCase() ? label : label.toLowerCase());
+
 /** A setting for the View menu. `plain` is its default, which the button leaves unsaid; `say`
  *  words the choice that isn't, from its label. */
 export function viewSetting<T extends string>(label: string, options: ListOption<T>[], value: T, plain: T, onPick: (id: T) => void, say: (label: string) => string): ViewSetting {
   const on = options.find((o) => o.id === value);
   return {
     label,
-    said: value !== plain && on ? say(on.label.toLowerCase()) : null,
+    said: value !== plain && on ? say(lowered(on.label)) : null,
     control: <Seg className="ca-viewmenu-seg" label={label} look="text" options={options} value={value} onPick={onPick} />,
   };
 }

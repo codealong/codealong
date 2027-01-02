@@ -130,8 +130,10 @@ Commands:
                 bot, and `schedule show` the schedule that wakes it, with its runs
   sessions      Sessions on the board: every agent, live or not, with its status and
                 where it works. Lists by default. `find` searches. Use --devices to
-                include your other machines. Use `sessions team` for teammates’ shared
-                activity
+                include your other machines. `cpu` is how many cores a session and
+                everything it runs use, over the last minute, left out where that's next
+                to none: with this machine strained, the highest say whose work it is.
+                Use `sessions team` for teammates’ shared activity
   session       One session: in full (`show`: status, excerpt, folder, branch, PR, how
                 to resume it, and where its own records are), its conversation
                 (`transcript`), replies suggested for its user to send with a click
@@ -4177,8 +4179,10 @@ Options:
 
 ```
 Sessions on the board: every agent, live or not, with its status and where it works.
-Lists by default. `find` searches. Use --devices to include your other machines. Use
-`sessions team` for teammates’ shared activity
+Lists by default. `find` searches. Use --devices to include your other machines. `cpu`
+is how many cores a session and everything it runs use, over the last minute, left out
+where that's next to none: with this machine strained, the highest say whose work it is.
+Use `sessions team` for teammates’ shared activity
 
 Usage: codealong sessions [OPTIONS] [COMMAND]
 

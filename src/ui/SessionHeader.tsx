@@ -2,7 +2,7 @@
 // the main window, the floating bar's peek and the waiting window (SessionPanel.tsx puts
 // it over the conversation in all three). It keeps to a few lines so the conversation has the room:
 // the title with the ways to open it and act on it (its folder in your terminal and your editors
-// among them), one line of where it stands and where it works (its project too, where the window
+// among them), one line of where it stands, what it uses of the CPU (CpuBits.tsx) and where it works (its project too, where the window
 // lists every project: ProjectSaid.tsx), and one of the PRs it worked on
 // (each one's card on hover), the latest page on the web it made (ArtifactBits.tsx) and the todo
 // it's on. The rest is in Details and the ⋯ menu. Merge and done… for a PR's primary session is
@@ -87,6 +87,7 @@ import { FilesChip } from './filePreview/SessionFiles';
 import { LaneName } from './LaneName';
 import { MachineChip } from './MachineChip';
 import { useHoverCard } from './HoverCard';
+import { SessionCpuWords } from './CpuBits';
 
 /** The PRs it worked on, and the pages it made, each shown as chips before a "+N": a long session
  *  can have made many of either. */
@@ -739,6 +740,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         ) : (
           <>
             <span>{status}</span>
+            <SessionCpuWords sessionKey={s.key} />
             <span aria-hidden="true">·</span>
             <LaneName lane={lane} onShow={onShowLane && (() => onShowLane(lane))} />
             {branch && (

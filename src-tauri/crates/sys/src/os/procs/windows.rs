@@ -454,6 +454,18 @@ pub fn table() -> Option<Vec<super::Row>> {
     Some(rows)
 }
 
+/// The CPU a process has used (`super::CpuUsed`); Windows keeps none for its ended children. None
+/// once it's gone, or where Windows won't say (an elevated one's).
+pub fn cpu_used(pid: u32) -> Option<super::CpuUsed> {
+    let (created, cpu) = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?.times()?;
+    Some(super::CpuUsed { own_ns: cpu.saturating_mul(100), ended_ns: 0, started: ticks(created) })
+}
+
+/// Windows holds no process answerable for another; the ones above it say whose it is.
+pub fn responsible(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// Windows uses `table()` in `procs::child_commands`.
 pub fn child_commands(_pid: u32) -> Option<Vec<(u32, Option<i64>, String)>> {
     None

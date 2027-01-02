@@ -58,6 +58,7 @@ pub mod cli;
 pub mod cliversion;
 mod clones;
 pub mod codex;
+pub mod cpu;
 mod cursor;
 mod cycle;
 mod decisions;

@@ -15,7 +15,7 @@ use crate::util::{home, now_ms, program_and_rest, program_name};
 
 // The kernel's process table (os/procs).
 use crate::os::procs::listed;
-pub use crate::os::procs::{cwd_of, environment, listeners, open_files, open_kinds, parent_pid, proc_start_ms, refresh_snapshot, sockets_on, tree, tty, your_tty, Socket, Tree};
+pub use crate::os::procs::{cpu_used, cwd_of, environment, exe_of, listeners, open_files, open_kinds, parent_pid, proc_start_ms, refresh_snapshot, responsible, sockets_on, tree, tty, your_tty, CpuUsed, Socket, Tree};
 
 /// This process's binary, as its path reads once links are followed.
 pub fn this_binary() -> Option<PathBuf> {

@@ -77,6 +77,13 @@ pub trait Processes: Base {
         false
     }
 
+    /// The ID of the session an agent's own process runs, by its command line: how one Codealong
+    /// runs itself is known for its session's, as the board gives those no process. None for any
+    /// other process, and for a copy, whose command line names what it was copied from.
+    fn session_named(&self, _command: &str) -> Option<String> {
+        None
+    }
+
     /// The environment variable its sessions give the commands they run, set to the session's
     /// ID, which whatever those start inherits: a process that has left the session's tree
     /// still says which session started it (`started_under`).

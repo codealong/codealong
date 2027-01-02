@@ -13,6 +13,27 @@ const item = (key: string, lastActivity: number, status: Session['status'] = 'id
 
 const keys = (rows: SessionItem[]) => rows.map((r) => r.session.key);
 
+describe('sessions by CPU', () => {
+  const rows = [item('busy', 5, 'working', 5, 5), item('blocked', 4, 'needs', 4, 4), item('quiet', 3, 'working', 3, 3), item('hungry', 2, 'working', 2, 9), item('resting', 1)];
+  const cores = new Map([['busy', 0.4], ['hungry', 2.1], ['resting', 0.1]]);
+  const by = (flat: boolean, rs = rows, used: ReadonlyMap<string, number> = cores) => sessionSections(rs, 'cpu', 'apart', undefined, flat, false, used).map((s) => keys(s.rows));
+
+  it('puts the one that uses the most first under each heading, or in all of them', () => {
+    expect(by(false)).toEqual([['blocked'], ['hungry', 'busy', 'quiet'], ['resting']]);
+    expect(by(true)).toEqual([['hungry', 'busy', 'resting', 'blocked', 'quiet']]);
+  });
+
+  it('is as it is by status until what they use is known', () => {
+    expect(by(false, rows, new Map())).toEqual(sessionSections(rows, 'status').map((s) => keys(s.rows)));
+  });
+
+  it('counts what’s listed under a session, which goes with it', () => {
+    const helper = item('helper', 6, 'working', 6, 6);
+    helper.session.helper = { parent: 'quiet' } as Session['helper'];
+    expect(by(false, [...rows, helper], new Map([...cores, ['helper', 3]]))[1]).toEqual(['quiet', 'helper', 'hungry', 'busy']);
+  });
+});
+
 describe('sortSessions by status', () => {
   it('orders the rest newest first by last prompt', () => {
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();

@@ -189,7 +189,9 @@ never stopped working. A row that changes places slides to its new one, the ones
 (macOS's Reduce motion turns both off). In a list you've scrolled, what you're looking at stays where it is as
 rows come in above it. While your pointer moves over the list the order waits until it rests, two seconds
 at most, so a row doesn't move out from under a click; what you do yourself shows at once. Started puts the newest session first, under each heading or with no groups
-in all of them, and each row's age then says when it started. A row leads with the session's title, then what it's doing or said last, which
+in all of them, and each row's age then says when it started. CPU puts the session that uses the most of this
+machine's first the same way, counting what's listed under it, and each row's last column says how many cores it uses
+([What uses the CPU](#what-uses-the-cpu)). A row leads with the session's title, then what it's doing or said last, which
 while it works changes every two seconds at most; one
 that needs you has a label beside its title for what it waits on (Asks you, Needs approval,
 Message, Stuck, Error). Its second line says where and why: its worktree, its todo, its
@@ -7718,7 +7720,8 @@ line is flat.
 
 Hover over the line or its dot, or Tab to it, for one card with this machine's readings,
 model calls per minute and tokens written per second over the last minute, and the last hour's
-totals. Click the heartbeat to open Analytics.
+totals. *Using the CPU* says whose the load is ([What uses the CPU](#what-uses-the-cpu)). Click the
+heartbeat to open Analytics.
 
 *Network* is how fast this machine is receiving (*down*) and sending (*up*) over Wi-Fi and Ethernet,
 everything on it together, over the last ten seconds. It has no bar and never changes the dot's
@@ -7747,6 +7750,29 @@ the line has already scrolled in comes in at the right end as it's heard, and ca
 together come in one after another, so no beat appears partway along and the line already drawn stays as it is. The window system slides the line along, not the window drawing it again, and only
 while a beat is on it. With reduced motion on in macOS, the line moves only as each reading comes
 in, every couple of seconds.
+
+#### What uses the CPU
+
+When this machine is slow, *Using the CPU* on the [heartbeat](#heartbeat)'s card says why: the five
+sessions that use the most (a click shows one), then the other sessions together, Codealong itself,
+up to three apps that use a lot, and macOS with the rest. They come to all the machine spends. The
+figures are cores, one CPU kept busy, over the last minute. This machine's card in the sidebar has
+the same.
+
+A session counts with everything it runs: its agent, its commands, and what those left running
+after they ended. Its panel's header says its figure after how long it's been, once it's a tenth of
+a core; rest the pointer on it for the programs behind it. Its row in Sessions says it from half a
+core up, and Sort in View can put the ones that use the most first. `codealong sessions` has it as
+`cpu`, for an agent to see what a strained machine is busy with. Agents are told how much a session
+uses and not what it runs, and nothing of an [incognito](#incognito-sessions) one.
+
+Some of it can't be told apart. Containers run in Docker's one virtual machine, so their CPU is
+Docker's, whichever session started them. Sessions that share a process (Codex's, in its app
+server) are counted by the commands they run, without the agent's own part, and macOS doesn't say
+whose one of its own commands (`git`, `grep`) is when it's run that way: it goes with what ran it. What the system does because of a session, such as
+watching the files it writes, counts as the system's. A command that came and went between two
+readings, ten seconds apart, is counted as *Short commands*; Windows doesn't keep what those used.
+Sessions on your other machines have no figure here.
 
 #### Privacy checks and training on what you send
 
@@ -9115,7 +9141,7 @@ or 50 GB, whichever is less, and almost full under 5% or 20 GB, coming back a le
 more is free. A full disk doesn't slow a machine, so it isn't part of the word, which is how
 quickly something started there gets going. It stops what writes there instead. The dot at the end
 of the [heartbeat](#heartbeat) shows the highest warning from CPUs, memory or disk. Hover over it
-or Tab to it for a bar for each reading. Hover over a bar for the numbers in plain words. Open
+or Tab to it for a bar for each reading, and [what uses the CPU](#what-uses-the-cpu). Hover over a bar for the numbers in plain words. Open
 *More details* to see how busy each of your other machines is (its own card has its readings) and the quick panel's key for a
 calm one when there is one. When the machine a start goes to is strained
 and another that's calm has a checkout of the same GitHub repo (whatever each calls it, a renamed

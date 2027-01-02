@@ -2829,6 +2829,39 @@ continues?: boolean, };
 
 export type ContextUse = { used: number, window?: number | null, };
 
+export type CpuPart = { 
+/**
+ * None for a session's commands that came and went between two looks, which are known only by
+ * the time they took.
+ */
+name: string | null, cores: number, };
+
+export type CpuUse = { 
+/**
+ * How many CPUs there are.
+ */
+cpus: number, 
+/**
+ * When it was last read.
+ */
+asOf: number, 
+/**
+ * The sessions using any, the most first.
+ */
+sessions: Array<SessionCpu>, 
+/**
+ * What Codealong itself uses, with the commands it runs of its own (`gh`, `git`).
+ */
+codealong: number, 
+/**
+ * The apps using the most.
+ */
+apps: Array<CpuPart>, 
+/**
+ * Everything else: the system, and the other apps and commands.
+ */
+other: number, };
+
 export type Crossing = { 
 /**
  * That session, by its key.
@@ -8224,6 +8257,18 @@ asksFirst?: boolean,
  * How much you hear of it. Normal from Macs before 2026-12-28, which had none of it.
  */
 heard?: Heard, };
+
+export type SessionCpu = { key: string, cores: number, 
+/**
+ * Its title and emblem as the board has them, for a window to name it. An agent that asks has
+ * them from the board, as it's told of it.
+ */
+title?: string, emblem?: Emblem, 
+/**
+ * The programs it runs, the most first. Told to you alone (`told`): what a session runs is
+ * its own, and stays in its boundary.
+ */
+programs: Array<CpuPart>, };
 
 export type SessionFiles = { bundles: Array<FileBundle>, };
 

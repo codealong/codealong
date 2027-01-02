@@ -3,6 +3,7 @@
 // downstream see stable arrays between board pushes.
 
 import type { Ahead } from './aheadModel';
+import { useCoresBy } from './cpu';
 import { useTeammates } from './useTeammates';
 import { useCallback, useMemo } from 'react';
 import {
@@ -278,7 +279,7 @@ export function useBoardLists(input: ListsInput) {
   }, [allItems, lanes, botParts.botKeys]);
   const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
   // Under the status headings, or with no groups or grouped by place one list in Sort's order.
-  const settledSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none', !!board?.queue?.newest_first);
+  const settledSecs = useSessionSections(restRows, sessionSort, sessionStarted, sessionGroup !== 'none', !!board?.queue?.newest_first, useCoresBy(sessionSort === 'cpu'));
   // In the order you're reading them in while your pointer moves over them (ui/heldOrder.ts), but
   // for what you chose to see and what you've done.
   const sessionSecs = useHeldOrder(settledSecs, [sessionSort, sessionStarted, sessionGroup, board?.queue?.newest_first, current, query, filter, facets, cutoff, deviceFilter, helpersShown, sessionPins.set, teammates.picked.join(), ahead]);

@@ -262,7 +262,15 @@ impl Engine {
                 uses.save(now);
             }
         }
-        self.processes = Some(Arc::new(listed));
+        let listed = Arc::new(listed);
+        // What each has used of the CPU since the last listing, off this thread. A test's listing is
+        // made up, and what's said of the CPU is this process's alone to say.
+        if !crate::os::in_tests() {
+            if let Ok(p) = self.published.read() {
+                crate::cpu::look_at(Arc::clone(&listed), Arc::clone(&p.board), Arc::clone(&p.archived));
+            }
+        }
+        self.processes = Some(listed);
         self.read_with_readers("processes", |r, accounts, look| r.processes(accounts, look));
     }
 

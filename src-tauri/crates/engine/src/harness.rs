@@ -232,6 +232,11 @@ pub fn author_of_line(line: &str, email_domains: bool) -> Option<Harness> {
     adapters().iter().find(|a| a.matches_author_line(&lower, email_domains)).map(|a| a.harness())
 }
 
+/// The session an agent's own process runs, by its command line (`Adapter::session_named`).
+pub fn session_named(command: &str) -> Option<(Harness, String)> {
+    adapters().iter().find_map(|a| Some((a.harness(), a.session_named(command)?)))
+}
+
 /// The sessions a process's environment (`procs::environment`) says started it, by harness and
 /// ID (`Adapter::session_var`), in the adapters' order. It can name more than one: a harness
 /// passes on what it was started with, so a Codex thread's commands carry the
