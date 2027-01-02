@@ -11,6 +11,7 @@ import { errorText } from '../report';
 import { alreadyOnWords, duplicateOf, routeChoice, routeDone, sameStart, startAgentOf, suggestionWords, toSessionSuggestion, worthRouting, type StartFacts, type Suggestion } from '../route';
 import { onModelWords, ownModels, type ChosenStart, type ModelOption } from '../start';
 import type { Board, DevicesView, Lane, Route, RouteChoice, RouteNote, Session, StartAccount, StartPlace } from '../types';
+import type { SuggestedStart } from '../useStartBox';
 
 /** How long typing has to pause before what's typed goes to Jev. */
 const ROUTE_AFTER_MS = 350;
@@ -40,7 +41,7 @@ export interface QuickRoutingArgs {
   places: StartAccount['places'];
   onModel: string;
   terminalName: string;
-  choiceForAgent: (suggestedAgent: string | undefined, overWorktree: boolean, at?: Lane | null) => ChosenStart | null;
+  choiceForAgent: (over: SuggestedStart) => ChosenStart | null;
 }
 
 export function useQuickRouting(args: QuickRoutingArgs) {
@@ -124,7 +125,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
       const firstLane = board.lanes.find((l) => !l.startsChats && `${l.project}/${l.repo}` === repo.id);
       if (!firstLane) continue;
       const to = startAgentOf(r, firstLane.project);
-      const c = choiceForAgent(to.agent, false, firstLane);
+      const c = choiceForAgent({ ...to, newWorktree: false, lane: firstLane });
       byRepo[repo.id] = c ? c.isolatesIn : isolatesIn;
     }
     return JSON.stringify(byRepo);
@@ -141,19 +142,21 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   /** Whether a suggested start makes a new worktree, as `start` makes it: only where its account
    *  makes worktrees and the worktree isn't for chats. */
   const startsTree = (sg: Suggestion & { kind: 'start' }) => {
-    const c = choiceForAgent(sg.agent, sg.newWorktree, sg.lane);
+    const c = choiceForAgent(sg);
     return (c ? c.makesWorktree : harnessMakesWorktree) && !sg.lane.startsChats && sg.newWorktree;
   };
   // A start Jev suggests that would start just what the box's Start does is left out: that one is
-  // in the box already. What a suggested start starts is what `start` makes of it.
+  // in the box already. What a suggested start starts is what `start` makes of it. One nobody can take
+  // is too: Auto there goes by a group with nobody who can start now.
   const boxStart: StartFacts | null = startLane ? { laneId: startLane.id, newWorktree: inNewWorktree, account, model: modelNow, effort: effortNow, place: placeNow } : null;
-  const isBoxStart = (sg: Suggestion) => {
-    if (sg.kind !== 'start' || !boxStart) return false;
-    const c = choiceForAgent(sg.agent, sg.newWorktree, sg.lane);
-    return sameStart({ laneId: sg.lane.id, newWorktree: startsTree(sg), account: c ? c.account : account, model: c ? c.modelNow : modelNow, effort: c ? c.effortNow : effortNow, place: c ? c.placeNow : placeNow }, boxStart);
+  const leftOut = (sg: Suggestion) => {
+    if (sg.kind !== 'start') return false;
+    const c = choiceForAgent(sg);
+    if (c && !c.account) return true;
+    return !!boxStart && sameStart({ laneId: sg.lane.id, newWorktree: startsTree(sg), account: c ? c.account : account, model: c ? c.modelNow : modelNow, effort: c ? c.effortNow : effortNow, place: c ? c.placeNow : placeNow }, boxStart);
   };
-  const suggested = jevSuggested.filter((r) => !isBoxStart(r.s));
-  const lastSuggested = jevLastSuggested.filter((r) => !isBoxStart(r.s));
+  const suggested = jevSuggested.filter((r) => !leftOut(r.s));
+  const lastSuggested = jevLastSuggested.filter((r) => !leftOut(r.s));
 
   // What Jev said beyond where it goes: a session that may already be on it.
   const duplicate = board ? duplicateOf(route, board, machines) : null;
@@ -190,7 +193,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   /** A suggestion's row: what ⏎ does, and where. */
   const describe = (sg: Suggestion) => {
     const startsChats = sg.kind !== 'look' && sg.kind !== 'bot' && sg.lane.startsChats;
-    const sgChoice = sg.kind === 'start' ? choiceForAgent(sg.agent, sg.newWorktree, sg.lane) : null;
+    const sgChoice = sg.kind === 'start' ? choiceForAgent(sg) : null;
     const sgAccount = sgChoice ? sgChoice.account : account;
     const sgPlace = sgChoice ? sgChoice.placeNow : placeNow;
     const sgMakesWorktree = (sgChoice ? sgChoice.makesWorktree : harnessMakesWorktree) && !startsChats;

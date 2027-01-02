@@ -623,10 +623,10 @@ describe('the agent a suggested start goes on', () => {
   it('starts what Jev suggests on the account and model the engine brought its agent down to', () => {
     // route/agents.rs holds who that is; here it's only read, by the project the start is in.
     const asked = { action: 'start' as const, actions: [['start', 1]] as [['start', number]], lanes: [{ id: '/api', p: 1 }] };
-    const r = route({ ...asked, agents: [{ account: 'claude', model: 'opus', p: 0.8 }], starts: { P: { account: 'claude2', model: 'opus' } } });
-    expect(suggest(r, b)[0]).toMatchObject({ kind: 'start', agent: 'claude2|opus' });
+    const r = route({ ...asked, agents: [{ account: 'claude', model: 'opus', p: 0.8 }], starts: { P: { account: 'claude2', model: 'opus', pickedBy: 'pair' } } });
+    expect(suggest(r, b)[0]).toMatchObject({ kind: 'start', agent: 'claude2|opus', pickedBy: 'pair' });
     // The panel asks for the same agent, for where its place starts (Quick.tsx `isolatedFor`).
-    expect(startAgentOf(r, 'P')).toEqual({ agent: 'claude2|opus' });
+    expect(startAgentOf(r, 'P')).toEqual({ agent: 'claude2|opus', pickedBy: 'pair' });
     expect(startAgentOf(route({}), 'P')).toEqual({});
     // One nothing can take now, or a Mac that doesn't say, leaves the start to the box's own.
     expect(startAgentOf(route({ ...asked, agents: [{ account: 'claude', model: 'opus', p: 0.8 }] }), 'P')).toEqual({});

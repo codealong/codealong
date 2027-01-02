@@ -107,6 +107,15 @@ export function stoppedGroup(options: StartOptions | null | undefined, project?:
   return group && !group.picks?.length ? group.name : null;
 }
 
+/** Auto's picks for a start in the project `to` from a box in another, where that start isn't what
+ *  the box itself would start on: the box is on Auto (`auto`) and the two go by different groups, or
+ *  nothing was picked in it (`picked`) and `to`'s group has nobody who can start now, when the one
+ *  account the box came to by itself is no stand-in. Null where the box's own choice goes. */
+export function autoPicksThere(options: StartOptions | null | undefined, box: { project?: string | null; auto: boolean; picked: boolean }, to: string): AutoPick[] | null {
+  const asked = box.auto || (!box.picked && !!stoppedGroup(options, to));
+  return asked && autoGroupIn(options, to) !== autoGroupIn(options, box.project) ? autoPicksIn(options, to) : null;
+}
+
 /** The account Auto starts, of `accounts`, given its picks where it starts (`autoPicksIn`); null
  *  where it isn't offered them. */
 export function autoPick(accounts: StartAccount[], picks: readonly AutoPick[] | undefined): AutoPick | null {

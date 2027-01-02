@@ -10,7 +10,8 @@ import { CODEALONG_PROJECT, improvePrompt, improveWords, remoteImproveLane, with
 import { useLatest } from '../latest';
 import { errorText } from '../report';
 import { flag, writeStored } from '../stored';
-import type { Attachment, Board, DevicesView, Lane } from '../types';
+import type { Attachment, Board, DevicesView } from '../types';
+import type { SuggestedStart } from '../useStartBox';
 
 /** Don't suggest this again, ticked in Switch to Codealong Dev? (DevSetupDialog.tsx). */
 export const NO_DEV_KEY = 'codealong.quick.no-dev-setup';
@@ -30,7 +31,7 @@ export interface QuickImproveArgs {
   startNow: RefObject<StartFn>;
 }
 
-type StartFn = (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }) => void;
+type StartFn = (over?: SuggestedStart & { prompt?: string }) => void;
 
 export function useQuickImprove(args: QuickImproveArgs) {
   const { board, devices, setLaneId, setDevice, setProject, setError, setInfo, refocus, startNow } = args;

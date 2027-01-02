@@ -13,7 +13,7 @@ import { readStored, writeStored, type Codec } from './stored';
 import { AUTO, isAuto, isGroup, modelFamily, offersModel, pickFromGroup, startable, type Choice } from './start/auto';
 import type { AutoPick, Harness, Lane, Notice, ResumeIn, ResumeModes, RoutingGroup, Session, SessionMode, StartAccount, StartOptions, StartPlace, Usage } from './types';
 
-export { AUTO, autoGroupIn, autoPick, autoPicksIn, BUFFER, isAuto, isGroup, metersFor, modelFamily, pickFromGroup, stoppedGroup, withGroupRenamed, type Choice } from './start/auto';
+export { AUTO, autoGroupIn, autoPick, autoPicksIn, autoPicksThere, BUFFER, isAuto, isGroup, metersFor, modelFamily, pickFromGroup, stoppedGroup, withGroupRenamed, type Choice } from './start/auto';
 
 /** The notice while where each account can start a session can't be read (the main window's
  *  Review with and the quick panel ask), which ends once it's read. */
@@ -290,8 +290,8 @@ export function nobodyWhy(c: Pick<ChosenStart, 'autoFor' | 'choice' | 'account'>
 
 /** What a start names as having picked its account (`StartSpec::picked_by`), so the engine can see
  *  it may still go there: Auto or a routing group, and nothing for an account you picked. */
-export function pickedBy(c: Pick<ChosenStart, 'autoFor' | 'choice'>): string | undefined {
-  return (c.autoFor && c.choice) || undefined;
+export function pickedBy(c: Pick<ChosenStart, 'autoFor' | 'choice' | 'suggestedBy'>): string | undefined {
+  return c.suggestedBy ?? ((c.autoFor && c.choice) || undefined);
 }
 
 /** The effort row's Default, picked: the account's own level, over the one a routing group's
@@ -306,6 +306,8 @@ export interface StartPicks {
   effort: string | null;
   place: StartPlace | null;
   newWorktree: boolean;
+  /** Auto or the group that picked `agent` for you, which a suggested start comes with. */
+  pickedBy?: string;
   /** A configured local app accepts model and effort directly, regardless of the account's default place. */
   inApp?: boolean;
   /** A resume's picks (`resumeChoice`), which an app takes no model for (`placeTakesModel`). */
@@ -324,6 +326,8 @@ export interface ChosenStart {
   /** The model picked with the account; null for its own. */
   chosenModel: string | null;
   autoFor: boolean;
+  /** `StartPicks.pickedBy`, with the agent it picked. */
+  suggestedBy?: string;
   account: string | null;
   accountInfo: StartAccount | undefined;
   harness: Harness | null;
@@ -443,6 +447,7 @@ export function startChoice(
     choice,
     chosenModel,
     autoFor,
+    suggestedBy: picks.pickedBy,
     account,
     accountInfo,
     harness,

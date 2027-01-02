@@ -8987,7 +8987,12 @@ usageCap?: number | null,
  */
 buffer?: number | null, };
 
-export type StartOn = { account: string, model?: string | null, };
+export type StartOn = { account: string, model?: string | null, 
+/**
+ * `auto` or the routing group that picked it, for the start to say (`StartSpec::picked_by`);
+ * None where it's from outside the project's own group.
+ */
+pickedBy?: string | null, };
 
 export type StartOptions = { 
 /**

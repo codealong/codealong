@@ -183,7 +183,7 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
   // Whom Auto would start now, where it's offered.
   const pick = useMemo(() => autoPick(accounts, autoPicks), [accounts, autoPicks]);
   // Its group's accounts can't start now: still what an automation may be left on.
-  const stopped = autoPicks?.length === 0 && accounts.length > 0;
+  const stopped = autoPicks?.length === 0 && accounts.some((a) => a.places.length > 0);
   const group = value ? isGroup(value.account, groups) : undefined;
   const automatic = !!value && (isAuto(value.account) || !!group);
   const chosen = value ? agentId(value.account, value.model, groups) : null;

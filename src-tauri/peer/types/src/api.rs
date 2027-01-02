@@ -1809,6 +1809,10 @@ pub struct StartOn {
     pub account: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// `auto` or the routing group that picked it, for the start to say (`StartSpec::picked_by`);
+    /// None where it's from outside the project's own group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_by: Option<String>,
 }
 
 /// A repo's latest starts from the quick panel: how many went into a new worktree, of how many.
