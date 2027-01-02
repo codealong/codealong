@@ -48,8 +48,12 @@ interface Draft {
   effort: string | null;
   /** Native default permission mode id when editing an existing account; null if unsupported/unset. */
   mode: string | null;
+  /** Native default permission mode captured when Edit opened, so untouched fields never overwrite external edits. */
+  initialMode: string | null;
   /** Native default model id when editing an existing account; null for harness default. */
   model: string | null;
+  /** Native default model captured when Edit opened, so untouched fields never overwrite external edits. */
+  initialModel: string | null;
   /** A new account: the account whose settings, instructions and skills it starts with; null
    *  for an empty folder. */
   copyFrom: string | null;
@@ -259,7 +263,7 @@ export function suggestAccount(harness: Harness, taken: AccountCfg[], wanted?: s
   const nameFor = (i: number) => (i === 1 ? harness : `${harness}${i}`);
   while (!free(nameFor(n))) n++;
   const name = wanted && free(wanted) ? wanted : nameFor(n);
-  return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', effort: null, mode: null, model: null, ...defaultsFor(harness, name) };
+  return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', effort: null, mode: null, initialMode: null, model: null, initialModel: null, ...defaultsFor(harness, name) };
 }
 
 /** Where an account's pages open, as its card says: the browser profile by the name its picker
@@ -566,15 +570,21 @@ function liveDefaultsOf(boardDefaults: AccountDefaults[] | undefined, acct: Pick
   return defaultsOf(boardDefaults, acct.name) ?? acct.defaults;
 }
 
-/** Writes changed native mode/model defaults for an edited account to its harness settings file. */
-async function saveNativeDefaults(name: string, prev: AccountDefaults | null | undefined, mode: string | null, model: string | null): Promise<string | null> {
+/** Writes changed native mode/model defaults for an edited account to its harness settings file.
+ *  Compares against the values captured when Edit opened (`initialMode`/`initialModel`), so a
+ *  setting changed elsewhere while the form was open is never overwritten by an unrelated Save. */
+async function saveNativeDefaults(
+  name: string,
+  prev: AccountDefaults | null | undefined,
+  draft: Pick<Draft, 'mode' | 'initialMode' | 'model' | 'initialModel'>,
+): Promise<string | null> {
   if (!prev) return null;
   try {
-    if (mode && prev.modes.length > 0 && mode !== (prev.mode ?? null)) {
-      await setAccountDefault(name, { field: 'mode', value: mode });
+    if (draft.mode && prev.modes.length > 0 && draft.mode !== draft.initialMode) {
+      await setAccountDefault(name, { field: 'mode', value: draft.mode });
     }
-    if (prev.modelSource && model !== (prev.model ?? null)) {
-      await setAccountDefault(name, { field: 'model', value: model });
+    if (prev.modelSource && draft.model !== draft.initialModel) {
+      await setAccountDefault(name, { field: 'model', value: draft.model });
     }
     return null;
   } catch (e) {
@@ -714,7 +724,9 @@ export function AccountsSection({ focus, usage, training, mcp, accountDefaults, 
       chromeProfile: a.chrome_profile ?? '',
       effort: a.effort ?? null,
       mode: def?.mode ?? null,
+      initialMode: def?.mode ?? null,
       model: def?.model ?? null,
+      initialModel: def?.model ?? null,
       copyFrom: null,
       touched: { home: true, command: true },
     });
@@ -727,7 +739,7 @@ export function AccountsSection({ focus, usage, training, mcp, accountDefaults, 
     const next = draft.original ? accounts.map((a) => (a.name === draft.original ? entry : a)) : [...accounts, entry];
     if (!(await save(next))) return;
     if (draft.original) {
-      const err = await saveNativeDefaults(entry.name, liveDefaultsOf(accountDefaults, was), draft.mode, draft.model);
+      const err = await saveNativeDefaults(entry.name, liveDefaultsOf(accountDefaults, was), draft);
       if (err) {
         setError(err);
         return;

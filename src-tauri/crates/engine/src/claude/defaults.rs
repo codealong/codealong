@@ -86,11 +86,12 @@ pub(crate) fn read_mode_in(own_path: &Path, managed_path: &Path) -> DefaultModeI
         .and_then(|v| v.pointer("/permissions/defaultMode"))
         .and_then(Value::as_str)
         .or_else(|| own.as_ref().and_then(|v| v.pointer("/permissions/defaultMode")).and_then(Value::as_str));
-    let current = match raw.map(super::mode::mode_id) {
-        Some(id) if options.iter().any(|m| m.id == id) => Some(id.to_string()),
-        None => Some("default".to_string()),
-        Some(_) => Some("default".to_string()),
-    };
+    // When `permissions.defaultMode` is unset, Claude Code / claude-agent-acp starts in Auto when
+    // offered and Manual otherwise (acp.md), so report `None` rather than falsely claiming Manual.
+    let current = raw
+        .map(super::mode::mode_id)
+        .filter(|id| options.iter().any(|m| m.id == *id))
+        .map(str::to_string);
     DefaultModeInfo { current, options, source: Some(own_path.to_path_buf()), secondary: None }
 }
 
@@ -198,10 +199,14 @@ mod tests {
         let own = dir.join("settings.json");
         let managed = dir.join("managed-settings.json");
 
-        // Missing file defaults to Manual ("default").
+        // Missing file leaves defaultMode unset (`None`), so Manual can still be picked explicitly.
         let initial = read_mode_in(&own, &managed);
-        assert_eq!(initial.current.as_deref(), Some("default"));
+        assert_eq!(initial.current, None);
         assert_eq!(initial.options.len(), 6);
+
+        // Explicitly setting Manual ("default") writes defaultMode and reads back as Some("default").
+        set_mode_in(&own, &managed, "default").unwrap();
+        assert_eq!(read_mode_in(&own, &managed).current.as_deref(), Some("default"));
 
         // Existing keys and order survive mode + model writes.
         std::fs::create_dir_all(&dir).unwrap();

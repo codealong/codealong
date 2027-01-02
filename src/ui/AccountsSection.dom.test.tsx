@@ -284,4 +284,66 @@ describe('Settings › Accounts default effort and Open settings', () => {
       { account: 'claude', change: { field: 'model', value: 'sonnet' } },
     ]);
   });
+
+  it('does not overwrite mode or model when defaults change externally while Edit is open', async () => {
+    const cfg = { accounts: [], harnesses: {} } as unknown as Config;
+    const initialDefaults = {
+      account: 'claude',
+      mode: 'bypassPermissions',
+      modeSkips: true,
+      modes: [
+        { id: 'auto', kind: 'auto' as const, label: 'Auto', detail: 'Classifier' },
+        { id: 'bypassPermissions', kind: 'skips' as const, label: 'Bypass', detail: 'Skips approvals' },
+      ],
+      modeSource: '~/.claude/settings.json',
+      secondaryMode: null,
+      model: 'opus[1m]',
+      modelLabel: 'Opus 5.6 (1M context)',
+      models: [
+        { id: 'opus[1m]', label: 'Opus 5.6 (1M context)' },
+        { id: 'sonnet', label: 'Sonnet 5.6' },
+      ],
+      modelSource: '~/.claude/settings.json',
+      effort: null,
+      harnessEffort: null,
+      nativeEffort: 'xhigh',
+      start: 'codealong' as const,
+      startPlaces: ['codealong' as const, 'terminal' as const],
+      settingsPath: '~/.claude/settings.json',
+    };
+    const accountsList = [acct({ name: 'claude', harness: 'claude', defaults: initialDefaults })];
+    engine.answer('get_accounts', accountsList);
+    engine.answer('found_accounts', []);
+    engine.answer('chrome_profiles', []);
+    engine.answer('devices_state', { enabled: false, me: '', name: '', tailscale: false, iroh: false, remoteControl: false, inBar: true, online: false, devices: [] });
+    engine.answer('save_accounts', undefined);
+    engine.answer('set_account_default', { defaults: initialDefaults, savedTo: '~/.claude/settings.json' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    unmount = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    act(() => root.render(<AccountsSection focus={null} usage={[]} accountDefaults={[initialDefaults]} terminal="Ghostty" cfg={cfg} now={0} onSaved={() => {}} />));
+    await settle();
+
+    // Open Edit while mode is Bypass and model is Opus.
+    const editBtn = Array.from(host.querySelectorAll('#ca-acct-claude button')).find((b) => b.textContent?.trim() === 'Edit') as HTMLButtonElement;
+    act(() => editBtn.click());
+    await settle();
+
+    // Meanwhile, mode and model change externally (hover card or native config).
+    const externalDefaults = { ...initialDefaults, mode: 'auto', modeSkips: false, model: 'sonnet', modelLabel: 'Sonnet 5.6' };
+    act(() => root.render(<AccountsSection focus={null} usage={[]} accountDefaults={[externalDefaults]} terminal="Ghostty" cfg={cfg} now={0} onSaved={() => {}} />));
+
+    // User changes only Usage cap and clicks Save: untouched mode/model must NOT be written back.
+    const capInput = host.querySelector<HTMLInputElement>('input[aria-label="Usage cap percentage"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(capInput, '80');
+      capInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => void host.querySelector('.ca-acct-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await settle();
+    expect(engine.sent('set_account_default')).toEqual([]);
+  });
 });

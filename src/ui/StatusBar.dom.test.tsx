@@ -445,4 +445,91 @@ describe('StatusBar account defaults', () => {
     expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith('claude');
     expect(document.querySelector('.ca-usage-popover')).toBeNull();
   });
+
+  it('reconciles key-reordered save replies with later outside board changes and handles unset modes without broken Undo', async () => {
+    vi.useFakeTimers();
+    const initial: AccountDefaults = {
+      account: 'claude',
+      mode: null,
+      modeSkips: false,
+      modes: [
+        { id: 'default', kind: 'asks', label: 'Manual', detail: 'Asks first' },
+        { id: 'auto', kind: 'auto', label: 'Auto', detail: 'Classifier' },
+        { id: 'bypassPermissions', kind: 'skips', label: 'Bypass', detail: 'Skips approvals' },
+      ],
+      modeSource: '~/.claude/settings.json',
+      secondaryMode: null,
+      model: 'opus[1m]',
+      modelLabel: 'Opus 5.6 (1M context)',
+      models: [{ id: 'opus[1m]', label: 'Opus 5.6 (1M context)' }],
+      modelSource: '~/.claude/settings.json',
+      effort: null,
+      harnessEffort: null,
+      nativeEffort: 'xhigh',
+      start: 'codealong',
+      startPlaces: ['codealong', 'terminal'],
+      settingsPath: '~/.claude/settings.json',
+    };
+    const sortKeys = (d: AccountDefaults): AccountDefaults =>
+      Object.fromEntries(Object.keys(d).sort().map((k) => [k, d[k as keyof AccountDefaults]])) as AccountDefaults;
+
+    const onSaveDefault = vi.fn(async (_account: string, change: AccountDefaultChange): Promise<AccountDefaultSaved> => {
+      if (change.field === 'mode') {
+        const picked = initial.modes.find((m) => m.id === change.value);
+        // Simulate `calls!` (`serde_json::to_value`) returning alphabetically sorted JSON keys.
+        return {
+          defaults: sortKeys({ ...initial, mode: change.value, modeSkips: picked?.kind === 'skips' }),
+          savedTo: '~/.claude/settings.json',
+        };
+      }
+      return { defaults: sortKeys(initial), savedTo: 'config.toml' };
+    });
+
+    const usage = [fx.usage({ account: 'claude', meters: [fx.meter({ key: '5h', label: '5h', percent: 10 })] })];
+    const renderWith = (defaults: AccountDefaults[]) => (
+      <StatusBar usage={usage} now={NOW} onQuick={() => {}} onAnalytics={() => {}} onSignIn={() => {}} defaults={defaults} terminal="Ghostty" onSaveDefault={onSaveDefault} />
+    );
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+    }
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    act(() => root.render(renderWith([initial])));
+    const chip = () => host.querySelector<HTMLButtonElement>('.ca-statusbar-accts .ca-uchip')!;
+    const card = () => document.querySelector<HTMLElement>('.ca-usage-popover')!;
+
+    act(() => {
+      chip().dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      vi.advanceTimersByTime(200);
+    });
+    // Unset mode shows no selected option, explains harness default, and lets Manual be clicked directly.
+    expect(card().querySelector('.ca-modeseg button.is-on')).toBeNull();
+    expect(card().querySelector('.ca-defaults-said')?.textContent).toContain('Not set');
+
+    const manualBtn = card().querySelector<HTMLButtonElement>('.ca-modeseg button[aria-label="Manual"]')!;
+    await act(async () => {
+      manualBtn.click();
+    });
+    expect(onSaveDefault).toHaveBeenCalledWith('claude', { field: 'mode', value: 'default' });
+    // Because the prior mode was unset (no matching preset), Undo is omitted.
+    expect(card().querySelector('.ca-defaults-status .ca-linkbtn')).toBeNull();
+
+    // Board catches up with struct-ordered keys (different key order from `calls!`), then an
+    // external edit switches the account to Bypass: the overlay must not pin stale Manual.
+    const boardManual: AccountDefaults = { ...initial, mode: 'default', modeSkips: false };
+    act(() => root.render(renderWith([boardManual])));
+    const boardBypass: AccountDefaults = { ...initial, mode: 'bypassPermissions', modeSkips: true };
+    act(() => root.render(renderWith([boardBypass])));
+
+    expect(chip().querySelector('.ca-uchip-skips')).toBeTruthy();
+    expect(card().querySelector('.ca-modeseg button.is-on')?.textContent).toContain('Bypass');
+  });
 });
