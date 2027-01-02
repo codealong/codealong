@@ -232,6 +232,21 @@ describe('⌘F in a PDF', () => {
     await counts('No matches');
   });
 
+  it('never says there are none, nor counts short, as the last of them are laid out', async () => {
+    const pages = Array.from({ length: 30 }, (_, i) => (i < 20 ? ['Nothing.'] : ['A lamp here.']));
+    pdf(pages);
+    await open('brief.pdf');
+    await press('Cmd+F');
+    const said: string[] = [];
+    new MutationObserver(() => count() && said.at(-1) !== count() && said.push(count()!)).observe(q('.ca-fileview')!, { childList: true, characterData: true, subtree: true });
+    await type('lamp');
+    await counts('1 of 10');
+    await type('here');
+    await counts('1 of 10');
+    // Until they're all in, it's looking, or says how many so far.
+    expect(said.filter((c) => c !== 'Looking…' && !c.endsWith(' so far') && c !== '1 of 10')).toEqual([]);
+  });
+
   it('leaves the view where it is as a page found above it turns out another size', async () => {
     pdf(Array.from({ length: 30 }, (_, i) => (i === 9 ? ['A lamp here.'] : ['Nothing.'])), (n) => (n === 10 ? 1500 : 750));
     await open('brief.pdf');

@@ -116,7 +116,10 @@ export function usePdfFind(doc: PDFDocumentProxy, stage: RefObject<HTMLElement |
     if (source.reading === reading) return;
     source.partial = reading;
     source.reading = reading;
-    finder?.changed();
+    if (reading) finder?.changed();
+    // The last of them is laid out: counted at once, or the bar says it's done with the count of
+    // before it, none at all where only it says it.
+    else finder?.shown(source);
   }, [finder, source, reading]);
 
   return { pages, onText };
