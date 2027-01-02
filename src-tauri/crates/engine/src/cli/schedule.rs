@@ -351,7 +351,8 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
             for r in &item.runs {
                 let session = r.session.as_deref().map(|k| format!(" · {k}")).unwrap_or_default();
                 let on = r.machine.as_deref().map(|m| format!(" · on {m}")).unwrap_or_default();
-                println!("  {} · {} · {:?}{on}{session}{}", schedules::clock_text(r.at, &Local), r.why, r.outcome, if r.said.is_empty() { String::new() } else { format!(" · {}", one_line(&r.said, 120)) });
+                let times = r.times.map(|n| format!(" {n} times since {}", schedules::clock_text(r.since.unwrap_or(r.at), &Local))).unwrap_or_default();
+                println!("  {} · {} · {:?}{times}{on}{session}{}", schedules::clock_text(r.at, &Local), r.why, r.outcome, if r.said.is_empty() { String::new() } else { format!(" · {}", one_line(&r.said, 120)) });
             }
             return Ok(());
         }

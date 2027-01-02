@@ -124,6 +124,12 @@
 .ca-schedlog-run.is-failed .ca-schedlog-what > b {
   color: var(--alert);
 }
+/* Times in a row skipped for the same reason, which its line stands for. */
+.ca-schedlog-times {
+  flex: none;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
 .ca-schedlog-late {
   flex: none;
   color: var(--attn);

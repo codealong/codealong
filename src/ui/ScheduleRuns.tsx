@@ -3,12 +3,12 @@
 // is quiet, and what waits, did nothing or failed stands out. Under it a line for each, the newest
 // first: its day where the day changes, its time, how it went, and why where that says more than
 // its time (a watch's find, an event, Run now), else what it said; its session a click away at the
-// end. A press on a line opens it to all there is: what it said in full (a command's output), why it
+// end. Times in a row skipped for the same reason are one line, with how many and since when. A press on a line opens it to all there is: what it said in full (a command's output), why it
 // ran, the machine it ran on and the minute. The latest few are listed, the rest a click away.
 
 import { useState } from 'react';
 import { absolute } from '../format';
-import { OUTCOME_TONE, OUTCOME_WORD, runClock, runDay, runReason } from '../schedules';
+import { OUTCOME_TONE, OUTCOME_WORD, runClock, runDay, runReason, runTimes } from '../schedules';
 import type { Lane, ScheduleItem, Session } from '../types';
 import { cx, SessionGlyph } from './primitives';
 
@@ -17,8 +17,12 @@ type Run = ScheduleItem['runs'][number];
 /** The runs listed until the rest are asked for. */
 const SHOWN = 6;
 
-/** A run's key in the list: two never run at the same moment for the same reason. */
-const keyOf = (r: Run) => `${r.at}-${r.why}`;
+/** A run's key in the list: two never run at the same moment for the same reason. One that stands
+ *  for several goes by the first, so it stays open as the next joins it. */
+const keyOf = (r: Run) => (r.since != null ? `since-${r.since}` : `${r.at}-${r.why}`);
+
+/** How it went, in words: `Skipped 12 times since 13:05`. */
+const howItWent = (r: Run, now: number) => [OUTCOME_WORD[r.outcome], runTimes(r, now)].filter(Boolean).join(' ');
 
 /** What a run's line says after how it went: why it ran, where that says more than its time, else
  *  the first line of what it said. */
@@ -31,7 +35,7 @@ function RunTicks({ runs, now }: { runs: Run[]; now: number }) {
   return (
     <span className="ca-schedticks" aria-hidden="true">
       {[...runs].reverse().map((r) => (
-        <span key={keyOf(r)} className={cx('ca-schedtick', `is-${OUTCOME_TONE[r.outcome]}`)} title={`${OUTCOME_WORD[r.outcome]}, ${runDay(r.at, now).toLowerCase()} at ${runClock(r.at)}: ${runText(r)}`} />
+        <span key={keyOf(r)} className={cx('ca-schedtick', `is-${OUTCOME_TONE[r.outcome]}`)} title={`${howItWent(r, now)}, ${runDay(r.at, now).toLowerCase()} at ${runClock(r.at)}: ${runText(r)}`} />
       ))}
     </span>
   );
@@ -56,6 +60,7 @@ function RunMore({ r, why, late }: { r: Run; why: string | null; late: boolean }
       <p className="ca-schedlog-cause">
         {absolute(r.at)}
         {late && r.due != null && `, late for ${runClock(r.due)}`}
+        {r.since != null && `, the latest of ${r.times} since ${absolute(r.since)}`}
         {r.machine && `, on ${r.machine}`}
       </p>
     </div>
@@ -78,6 +83,7 @@ export function ScheduleRuns({ runs, asked, now, sessionOf, onShowSession }: Sch
           const key = keyOf(r);
           const day = runDay(r.at, now);
           const { why, late } = runReason(r.why);
+          const times = runTimes(r, now);
           const isOpen = open === key;
           const found = r.session ? sessionOf(r.session) : null;
           return (
@@ -89,6 +95,7 @@ export function ScheduleRuns({ runs, asked, now, sessionOf, onShowSession }: Sch
                 <span className="ca-schedlog-at">{runClock(r.at)}</span>
                 <span className="ca-schedlog-what">
                   <b>{OUTCOME_WORD[r.outcome]}</b>
+                  {times && <span className="ca-schedlog-times">{times}</span>}
                   {late && <span className="ca-schedlog-late">late</span>}
                   <span className="ca-schedlog-why">{runText(r)}</span>
                 </span>

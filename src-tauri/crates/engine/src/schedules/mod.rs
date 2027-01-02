@@ -418,15 +418,37 @@ pub fn duration_ms(text: &str) -> Option<i64> {
     Some(n * unit_ms)
 }
 
-/// Adds a run to a schedule's record, keeping the latest few. One that reached a session made a
-/// bot's has told it so (`Track::adopted`).
+/// Adds a run to a schedule's record, keeping the latest few, times skipped for the same reason as
+/// one (`fold`). One that reached a session made a bot's has told it so (`Track::adopted`).
 pub fn note_run(track: &mut Track, run: RunRecord) {
     if matches!(run.outcome, Outcome::Sent | Outcome::Resumed | Outcome::Started) {
         track.adopted = false;
     }
     track.runs.push(run);
+    fold(&mut track.runs);
     let extra = track.runs.len().saturating_sub(KEEP_RUNS);
     track.runs.drain(..extra);
+}
+
+/// Makes times in a row that were skipped for the same reason one record, the latest's, which says
+/// how many they were and since when. A schedule that asks every five minutes whether a PR is merged
+/// is skipped until it is, and a record each left nothing else in its runs within three hours.
+fn fold(runs: &mut Vec<RunRecord>) {
+    runs.dedup_by(|next, last| {
+        if !skipped_again(last, next) {
+            return false;
+        }
+        let (times, since) = (last.times.unwrap_or(1) + next.times.unwrap_or(1), last.since.unwrap_or(last.at));
+        *last = RunRecord { times: Some(times), since: Some(since), ..std::mem::take(next) };
+        true
+    });
+}
+
+/// Whether `next` is another of its times skipped for the reason `last` was. Only times on the
+/// clock: what a watch or an event found and was skipped for is a thing of its own each time.
+fn skipped_again(last: &RunRecord, next: &RunRecord) -> bool {
+    let skip = |r: &RunRecord| r.outcome == Outcome::Skipped && r.due.is_some() && r.session.is_none();
+    skip(last) && skip(next) && last.said == next.said
 }
 
 /// Notes the sessions the runs kept say they started (`Runs::started`): at each write of the runs
@@ -1775,6 +1797,34 @@ mod tests {
         note_seen(&mut t, ["7".to_string()]);
         assert_eq!(t.seen.len(), KEEP_SEEN);
         assert_eq!(t.seen[0], "5");
+    }
+
+    #[test]
+    fn times_skipped_for_the_same_reason_are_one_record() {
+        let skip = |at: i64, said: &str| RunRecord { at, due: Some(at - 1), why: format!("at {at}"), outcome: Outcome::Skipped, said: said.into(), ..RunRecord::default() };
+        let nothing = "Its check printed nothing.";
+        let mut t = Track::default();
+        note_run(&mut t, RunRecord { at: 1, outcome: Outcome::Sent, ..RunRecord::default() });
+        for at in 2..200 {
+            note_run(&mut t, skip(at, nothing));
+        }
+        assert_eq!(t.runs.len(), 2, "the run that went is still there");
+        assert_eq!(t.runs[1], RunRecord { times: Some(198), since: Some(2), ..skip(199, nothing) }, "the latest's, whose time its check is told");
+        // Another reason, and a run that went, each start anew.
+        note_run(&mut t, skip(200, "Its check failed: no network"));
+        note_run(&mut t, skip(201, nothing));
+        note_run(&mut t, RunRecord { at: 202, outcome: Outcome::Sent, ..RunRecord::default() });
+        note_run(&mut t, skip(203, nothing));
+        assert_eq!(t.runs.iter().map(|r| (r.at, r.times)).collect::<Vec<_>>(), [(1, None), (199, Some(198)), (200, None), (201, None), (202, None), (203, None)]);
+        // What a watch found is a thing of its own each time, though it's skipped for the same reason.
+        let found = |at: i64| RunRecord { due: None, ..skip(at, "The bot “Scout” is paused.") };
+        note_run(&mut t, found(204));
+        note_run(&mut t, found(205));
+        assert_eq!(t.runs.len(), 8);
+        // Those noted one by one before this are one from the next run on.
+        let mut before = Track { runs: (1..=30).map(|at| skip(at, nothing)).collect(), ..Track::default() };
+        note_run(&mut before, skip(31, nothing));
+        assert_eq!(before.runs, [RunRecord { times: Some(31), since: Some(1), ..skip(31, nothing) }]);
     }
 
     #[test]
