@@ -1781,6 +1781,12 @@ calls! {
         crate::bots::home::remote_settings(&c.peers, &bot, save).map_err(words)
     }
 
+    /// A linked bot's notes, read from its home machine. A bot's here are a file the app reads.
+    fn bot_notes(c, bot: String) -> Result<crate::bots::home::Notes, String> {
+        app_only(c, "Read a linked bot's notes in its Bot settings.")?;
+        crate::bots::home::remote_notes(&c.peers, &bot).map_err(words)
+    }
+
     /// A change to the schedules (schedules/mod.rs `Op`): what it came to. One an agent's session
     /// makes is its own, whichever way it asks: a shell command it gives a schedule waits for you
     /// (schedules/asks.rs), and only Codealong's windows allow it. `by` is the session the command

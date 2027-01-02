@@ -1667,7 +1667,7 @@ mod tests {
         let key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9".to_string();
         let short = short_of(&key).to_string();
         let (tx, rx) = sync_channel::<Going>(4);
-        let older: Vec<String> = peerproto::KNOWS.iter().filter(|k| **k != peerproto::BOT_SETTINGS).map(|k| k.to_string()).collect();
+        let older: Vec<String> = peerproto::KNOWS.iter().filter(|k| ![peerproto::BOT_SETTINGS, peerproto::BOT_NOTES].contains(k)).map(|k| k.to_string()).collect();
         {
             let mut st = peers.0.lock();
             st.linked.push(Linked { key: key.clone(), name: "Kestrel".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()), tailnet: None, notify: None, names_ends: false });
@@ -1685,6 +1685,8 @@ mod tests {
         let edit = crate::bots::Bot { name: "Patrol".into(), ..Default::default() };
         let saved = crate::bots::home::remote_settings(&peers, &bot, Some(edit)).unwrap_err().to_string();
         assert_eq!(saved, read);
+        let notes = crate::bots::home::remote_notes(&peers, &bot).unwrap_err().to_string();
+        assert_eq!(notes, "Update Codealong on Kestrel to read its bots' notes from here.");
         assert!(rx.try_recv().is_err(), "nothing went to the older Mac");
         assert_eq!(peers.knows(&short, peerproto::BOT_HOME), Some(true), "its moves and wake schedules are still asked of it");
     }
