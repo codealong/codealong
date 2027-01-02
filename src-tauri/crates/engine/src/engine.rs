@@ -483,6 +483,7 @@ pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
                 let mut engine = Engine::new(Box::new(emit), tx, published);
                 engine.terminal_use = terminal_use;
                 engine.github.keep_heads_in(github::heads_file());
+                engine.git_kept = gitkept::GitKept::in_cache();
                 engine.servers = previews::watch(move |servers| back.send(Msg::Servers(servers)).is_ok());
                 engine
             }));
@@ -505,6 +506,7 @@ pub use guard::when_spent;
 // so the imports above serve them all; what a part makes `pub` is named from here, and what
 // this file or another part calls of one is `pub(super)`.
 mod emblems;
+mod gitkept;
 mod gitruns;
 mod handle;
 mod handover;
@@ -704,6 +706,8 @@ struct Engine {
     checkout_refs: CheckoutRefs,
     /// What events the watcher dropped call for (throttle.rs `Drops`).
     drops: Drops<PathBuf>,
+    /// What git said of the idle worktrees, for the next server (engine/gitkept.rs).
+    git_kept: gitkept::GitKept,
     /// Checkout root → default branch ref (`origin/main`).
     default_branch: HashMap<PathBuf, Option<String>>,
     lane_base: HashMap<PathBuf, Option<String>>,
@@ -901,6 +905,7 @@ impl Engine {
             git_queue: GitQueue::default(),
             checkout_refs: CheckoutRefs::default(),
             drops: Drops::default(),
+            git_kept: gitkept::GitKept::default(),
             default_branch: HashMap::new(),
             lane_base: HashMap::new(),
             lane_checkout: HashMap::new(),
@@ -982,7 +987,7 @@ impl Engine {
         self.load_reviews();
         self.loading = false;
         self.publish_for("first board");
-        self.queue_git_all();
+        self.queue_git_at_launch();
         self.github.poll(&self.seeds, true, Now::real());
         self.fetch_usage();
         self.read_target_sessions();
@@ -1774,6 +1779,7 @@ impl Engine {
     fn tick(&mut self) {
         let t = Instant::now();
         self.tick_readers();
+        self.keep_git();
         // What processes came or went is looked at once they're listed (`on_processes`).
         self.list_processes();
         self.poll_readers();

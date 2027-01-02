@@ -293,6 +293,7 @@ impl Engine {
     }
 
     pub(super) fn send_git(&mut self, path: PathBuf) {
+        self.drops.on_run(&path);
         let base = self.base_for(&path);
         // With no worker left to take it, nothing is running there.
         if let Err(unsent) = self.git_jobs.send(GitJob::Lane(path, base)) {
@@ -302,9 +303,16 @@ impl Engine {
         }
     }
 
+    /// Git in every worktree.
+    pub(super) fn queue_git_all(&mut self) {
+        for p in self.git_targets_by_activity() {
+            self.queue_git(p);
+        }
+    }
+
     /// Every worktree, the ones with the latest activity first: with many worktrees and a busy
     /// Mac the first results take a while, and those are the ones on screen.
-    pub(super) fn queue_git_all(&mut self) {
+    pub(super) fn git_targets_by_activity(&self) -> Vec<PathBuf> {
         let activity: HashMap<String, (bool, i64)> = self
             .published
             .read()
@@ -312,9 +320,7 @@ impl Engine {
             .unwrap_or_default();
         let mut targets = self.git_targets();
         targets.sort_by_key(|p| std::cmp::Reverse(activity.get(&p.to_string_lossy().to_string()).copied().unwrap_or((false, 0))));
-        for p in targets {
-            self.queue_git(p);
-        }
+        targets
     }
 
     /// Each worktree's HEAD as git last read it (`git::last_head`), else as the worktree listing
