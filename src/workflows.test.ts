@@ -49,15 +49,15 @@ const workflow = (name: string) => workflows.find((w) => w.name === name)?.text 
 
 // An action that isn't GitHub's own is named by a commit, with the release it is beside it, so every
 // run has the code that was read when it was chosen; docs/development.md (*Keeping main working*)
-// has how to move one. rust-toolchain takes its toolchain from the name it's used at, which a commit
-// doesn't say.
+// has how to move one. Dependabot moves the version with the commit only where the comment ends with
+// it. rust-toolchain takes its toolchain from the name it's used at, which a commit doesn't say.
 test('every action that isn’t GitHub’s own is at a commit, with its version beside it', () => {
   const uses = workflows.flatMap(({ name, text }) =>
     [...text.matchAll(/^\s*(?:- )?uses: (.*)$/gm)].map((m) => ({ name, uses: m[1] })),
   );
   const others = uses.filter((u) => !/^(actions\/|\.\/)/.test(u.uses));
   expect(new Set(others.map((u) => u.uses.split('@')[0]))).toEqual(new Set(['dtolnay/rust-toolchain', 'mlugg/setup-zig', 'Swatinem/rust-cache']));
-  expect(others.filter((u) => !/^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d/.test(u.uses))).toEqual([]);
+  expect(others.filter((u) => !/^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$/.test(u.uses))).toEqual([]);
   // One commit of each, whichever workflow it's in.
   expect(new Set(others.map((u) => u.uses)).size).toBe(3);
   const toolchains = workflows.flatMap(({ text }) => stepsUsing(text, 'dtolnay/rust-toolchain'));

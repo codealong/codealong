@@ -1,0 +1,16 @@
+# On the first of each month, one pull request with the newer releases of the actions the workflows
+# use at a commit: it moves the commit, and the version in the comment beside it where the comment
+# ends with it (src/workflows.test.ts). GitHub's own actions are used at a major version's tag,
+# which takes its releases by itself. docs/development.md (*Keeping main working*) has how to check
+# one before it lands.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "actions/*"
+    groups:
+      actions:
+        patterns: ["*"]
