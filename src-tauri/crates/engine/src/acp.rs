@@ -1803,6 +1803,13 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, account_home: Option<&Path>
         );
 }
 
+/// Text as Codealong sends it by itself, after the line that says so, for the tests: as the engine
+/// answers it (`slot::Above`), which is how acp heads its own.
+#[cfg(test)]
+fn by_codealong(text: &str) -> String {
+    slot::above().by_codealong(text)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1989,7 +1996,7 @@ done"#,
         let key = key_of(Harness::Claude, "test-modes", "s1");
         state().sessions.insert(key.clone(), Hosted { account: "test-modes".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, options: claude_modes("auto"), ..Default::default() });
         let mut s = crate::fixtures::session(&key);
-        s.mode = crate::claude::session_mode("default");
+        s.mode = slot::above().mode(Harness::Claude, "default");
         overlay(&mut s, 0);
         let said = |m: &SessionMode| (m.id.clone(), m.label.clone(), m.kind);
         assert_eq!(s.mode.as_ref().map(said), Some(("auto".into(), "Auto".into(), ModeKind::Auto)));
@@ -6304,7 +6311,7 @@ done
     #[test]
     fn adopt_as_respects_explicit_author_on_failed_turn_start_commit() {
         init(|_| {});
-        let bylined_user = crate::send::by_codealong("Edited review text from user");
+        let bylined_user = by_codealong("Edited review text from user");
         let cases = [
             ("carry-on", "Continue where you left off.", Some(QueueAuthor::Codealong), vec!["User follow-up B"]),
             ("bylined-user", bylined_user.as_str(), Some(QueueAuthor::User), vec![bylined_user.as_str(), "User follow-up B"]),
@@ -6468,7 +6475,7 @@ done
     #[test]
     fn start_as_and_adopt_status_respect_explicit_author_on_stop_before_dispatch() {
         init(|_| {});
-        let bylined_user = crate::send::by_codealong("User first prompt quoting Codealong");
+        let bylined_user = by_codealong("User first prompt quoting Codealong");
         for (origin, label, prompt, author, expected_returned) in [
             ("start", "autoreview", "Review pull request #42 and check every file.", Some(QueueAuthor::Codealong), vec![]),
             ("start", "bylined-user", bylined_user.as_str(), Some(QueueAuthor::User), vec![bylined_user.as_str()]),
@@ -6645,7 +6652,7 @@ done
         let ag = stand_in(account, &script, &dir);
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
 
-        let auto = carry_on(&a, &key, &crate::send::by_codealong(crate::start::CARRY_ON), Some(&work), cut_at).unwrap();
+        let auto = carry_on(&a, &key, &by_codealong(crate::start::CARRY_ON), Some(&work), cut_at).unwrap();
         assert!(matches!(auto, CarriedOn::Sent(_)));
         wait_until("first carry-on prompt reached adapter", 10, || heard(&dir).iter().any(|m| m.contains("\"method\":\"session/prompt\"")));
 
@@ -6694,7 +6701,7 @@ done
         )
         .unwrap();
         assert!(manual.sent.message.contains("Carrying on"), "{}", manual.sent.message);
-        let auto2 = carry_on(&a, &key, &crate::send::by_codealong(crate::start::CARRY_ON), Some(&work), cut_at_2).unwrap();
+        let auto2 = carry_on(&a, &key, &by_codealong(crate::start::CARRY_ON), Some(&work), cut_at_2).unwrap();
         assert!(matches!(auto2, CarriedOn::AlreadyGoing));
         assert!(state().sessions[&key].queue.is_empty(), "automatic Carry on must not queue behind manual Carry on");
 
@@ -6931,7 +6938,7 @@ done
         assert_eq!(QueueAuthor::for_start(&helper_spec), Some(QueueAuthor::Agent));
         assert_eq!(QueueAuthor::for_start(&human_spec), Some(QueueAuthor::User));
 
-        let bylined_human = crate::send::by_codealong("Human CLI prompt quoting Codealong");
+        let bylined_human = by_codealong("Human CLI prompt quoting Codealong");
         for (label, prompt, author, expected_returned) in [
             ("helper", helper_spec.prompt.as_str(), QueueAuthor::for_start(&helper_spec), vec![]),
             ("human", bylined_human.as_str(), QueueAuthor::for_start(&human_spec), vec![bylined_human.as_str()]),
@@ -7907,7 +7914,7 @@ done
         assert!(matches!(carry_on(&a, &key, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
         wait_until("blocked in ready_model", 10, || in_ready_model.exists());
         assert!(send_as(&a, &key, "User B", None, Some(QueueAuthor::User)).unwrap().queued.is_some());
-        assert!(send_as(&a, &key, &crate::send::by_codealong("Auto C"), None, Some(QueueAuthor::Codealong)).unwrap().queued.is_some());
+        assert!(send_as(&a, &key, &by_codealong("Auto C"), None, Some(QueueAuthor::Codealong)).unwrap().queued.is_some());
 
         let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
         assert_eq!(disk[0].turn, Some(5000), "existing unmarked row must receive recovery cut marker");

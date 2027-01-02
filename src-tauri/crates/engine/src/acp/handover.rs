@@ -3217,7 +3217,7 @@ done
         // Once moved to `priority_next` (e.g. after `promptRequired` on a settling turn),
         // hand-over transfers it intact, keeps rollback compatibility in `queue`/`queued_items`,
         // migrates `STEERS_PROMPT_REQUIRED`, and flushes `prio` first and alone before `User queued`.
-        let prio = super::super::queue::make_as(crate::send::by_codealong("Run me next alone"), Some(super::super::queue::QueueAuthor::Codealong));
+        let prio = super::super::queue::make_as(crate::acp::by_codealong("Run me next alone"), Some(super::super::queue::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -5735,7 +5735,7 @@ done
                     remembered_file: Some(hosted_path.clone()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Automated PR review on unwritable adapter"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::acp::by_codealong("Automated PR review on unwritable adapter"), Some(super::super::QueueAuthor::Codealong));
                 {
                     let mut st = state();
                     st.agents.insert(acct.into(), ag.clone());
@@ -6076,7 +6076,7 @@ done
                     pending_model: Some("claude-opus-4-6".into()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Review during EOF handover race"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::acp::by_codealong("Review during EOF handover race"), Some(super::super::QueueAuthor::Codealong));
                 {
                     let mut st = state();
                     st.agents.insert(acct.into(), ag.clone());
@@ -6137,7 +6137,7 @@ done
                     remembered_file: Some(hosted_path.clone()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued review after unverified cleanup"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::acp::by_codealong("Queued review after unverified cleanup"), Some(super::super::QueueAuthor::Codealong));
                 {
                     let mut st = state();
                     st.agents.insert(acct.into(), ag.clone());
@@ -6340,7 +6340,7 @@ done
                     pending_model: Some("claude-opus-4-6".into()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Review preserved across late EOF"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::acp::by_codealong("Review preserved across late EOF"), Some(super::super::QueueAuthor::Codealong));
                 {
                     let mut st = state();
                     st.agents.insert(acct.into(), ag.clone());
@@ -6636,7 +6636,7 @@ done
             {
                 let acct = "test-475-mixed-sibling";
                 let key = format!("{acct}:s-sibling");
-                let review = queue::make_as(crate::send::by_codealong("Automated review on clean sibling"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::make_as(crate::acp::by_codealong("Automated review on clean sibling"), Some(super::super::QueueAuthor::Codealong));
                 let mut ocmd = Command::new(crate::procs::posix_tool("sleep"));
                 crate::os::procs::own_group(&mut ocmd);
                 ocmd.arg("30");
@@ -6741,7 +6741,7 @@ done
                 assert_eq!(outcomes, vec![crate::procs::CleanupOutcome::Pending]);
                 assert!(recovered::is_cleanup_blocked(acct));
 
-                let review = queue::make_as(crate::send::by_codealong("Review waiting for verifiable timeout"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::make_as(crate::acp::by_codealong("Review waiting for verifiable timeout"), Some(super::super::QueueAuthor::Codealong));
                 let rec = HandedRecoveredQueue {
                     key: key.clone(),
                     account: acct.into(),
@@ -6831,7 +6831,7 @@ done
                         ..Default::default()
                     },
                 );
-                let review = queue::make_as(crate::send::by_codealong("Review resumed after background reap"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::make_as(crate::acp::by_codealong("Review resumed after background reap"), Some(super::super::QueueAuthor::Codealong));
                 let rec = HandedRecoveredQueue {
                     key: key.clone(),
                     account: acct.into(),
@@ -6926,7 +6926,7 @@ done
                     pending_model: Some("claude-opus-4-6".into()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Review on writable skipped adapter"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::acp::by_codealong("Review on writable skipped adapter"), Some(super::super::QueueAuthor::Codealong));
                 {
                     let mut st = state();
                     st.agents.insert(acct.into(), ag.clone());
@@ -7037,7 +7037,7 @@ done
                     pending_model: Some("claude-opus-4-6".into()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued prompt on blocked live adapter"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::acp::by_codealong("Queued prompt on blocked live adapter"), Some(super::super::QueueAuthor::Codealong));
                 state().sessions.insert(key.clone(), h);
                 crate::procs::set_cleanup_blocked_for_test(acct, true);
 
@@ -7187,7 +7187,7 @@ done
                 assert_eq!(crate::procs::ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![crate::procs::CleanupOutcome::Pending]);
                 assert!(recovered::is_cleanup_blocked(acct));
 
-                let review = queue::make_as(crate::send::by_codealong("Review on timed-out tree itself"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::make_as(crate::acp::by_codealong("Review on timed-out tree itself"), Some(super::super::QueueAuthor::Codealong));
                 let sess = HandedSession {
                     key: key.clone(),
                     id: "s-pending-idle".into(),
@@ -7269,7 +7269,7 @@ done
                 );
                 // Block account before queue restoration so no `active_idle_dispatches` entry is created.
                 crate::procs::set_cleanup_blocked_for_test(acct, true);
-                let review = queue::make_as(crate::send::by_codealong("Review settled before init"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::make_as(crate::acp::by_codealong("Review settled before init"), Some(super::super::QueueAuthor::Codealong));
                 let rec = HandedRecoveredQueue {
                     key: key.clone(),
                     account: acct.into(),
@@ -7355,7 +7355,7 @@ done
             note_seq: 1000,
             ..Default::default()
         };
-        let review = queue::enqueue(&mut h, crate::send::by_codealong("Followup gated behind sibling cleanup"), Some(super::super::QueueAuthor::Codealong));
+        let review = queue::enqueue(&mut h, crate::acp::by_codealong("Followup gated behind sibling cleanup"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(key.clone(), h);
 
         // Hold a verifiable sibling tree in `CleanupTracker.pending` before takeover.
@@ -7505,7 +7505,7 @@ done
             remembered_file: Some(hosted_path.clone()),
             ..Default::default()
         };
-        let review = queue::enqueue(&mut sess_b, crate::send::by_codealong("Review queued on running sibling"), Some(super::super::QueueAuthor::Codealong));
+        let review = queue::enqueue(&mut sess_b, crate::acp::by_codealong("Review queued on running sibling"), Some(super::super::QueueAuthor::Codealong));
         let user = queue::enqueue(&mut sess_b, "User queued on running sibling".into(), Some(super::super::QueueAuthor::User));
         {
             let mut st = state();
@@ -7601,7 +7601,7 @@ done
         let cmd = super::super::tests::stand_in_sh("sleep 30");
         let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
         let rpc_h = client.hand_over().unwrap();
-        let review = queue::make_as(crate::send::by_codealong("Deferred unloaded idle review"), Some(super::super::QueueAuthor::Codealong));
+        let review = queue::make_as(crate::acp::by_codealong("Deferred unloaded idle review"), Some(super::super::QueueAuthor::Codealong));
         let handed = Handed {
             account: acct.into(),
             who: None,
@@ -7756,7 +7756,7 @@ done
                 dispatch_idle: true,
                 ..Default::default()
             };
-            queue::enqueue(&mut h, crate::send::by_codealong("Queued prompt after autonomous turn"), Some(super::super::QueueAuthor::Codealong));
+            queue::enqueue(&mut h, crate::acp::by_codealong("Queued prompt after autonomous turn"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(key.clone(), h);
 
             let mut board_sess = crate::model::Session {
@@ -7797,7 +7797,7 @@ done
         super::super::remember::remember_in(&path_stop, rem_stop).unwrap();
         let cold_stop = super::super::remember::load_remembered_in(&path_stop, 2500)[0].clone().into_hosted(2500);
         state().sessions.insert(key_stop.clone(), Hosted { remembered_file: Some(path_stop.clone()), ..cold_stop });
-        let auto_q = queue::make_as(crate::send::by_codealong("Stale automated prompt"), Some(queue::QueueAuthor::Codealong));
+        let auto_q = queue::make_as(crate::acp::by_codealong("Stale automated prompt"), Some(queue::QueueAuthor::Codealong));
         let user_q = queue::make_as("Stale user prompt".into(), Some(queue::QueueAuthor::User));
         let sess_stop = HandedSession {
             key: key_stop.clone(),
@@ -8014,7 +8014,7 @@ done
         let send_t = std::thread::spawn(move || super::super::send(&a_bg, &k_bg, "Ordinary direct prompt", None));
         assert!(wait_until(Duration::from_secs(5), || saw_resume.exists()));
 
-        let auto_text = crate::send::by_codealong("Automated follow-up behind ordinary resume");
+        let auto_text = crate::acp::by_codealong("Automated follow-up behind ordinary resume");
         let q = super::super::send_as(&a_cfg, &key, &auto_text, None, Some(queue::QueueAuthor::Codealong)).unwrap();
         assert!(q.queued.is_some());
         assert!(state().sessions[&key].starting_prompt.is_none());
@@ -8097,7 +8097,7 @@ done
         assert!(!state().agents.contains_key(acct), "adapter must not be registered before initialize finishes");
         assert!(!has_active_idle_dispatch(&key), "ordinary cold send has no active idle dispatch");
 
-        let auto_text = crate::send::by_codealong("Automated follow-up during initialize");
+        let auto_text = crate::acp::by_codealong("Automated follow-up during initialize");
         let q = super::super::send_as(&a_cfg, &key, &auto_text, None, Some(queue::QueueAuthor::Codealong)).unwrap();
         assert!(q.queued.is_some());
 
@@ -8286,7 +8286,7 @@ done
         // while `held: true` allows a concurrent `close_when_idle` to send `session/close`.
         state().sessions.insert(key.clone(), Hosted { loaded: false, held: true, remembered_file: Some(hosted_path.clone()), ..cold });
 
-        let q_msg = queue::make_as(crate::send::by_codealong("Recovered cold prompt racing close"), Some(queue::QueueAuthor::Codealong));
+        let q_msg = queue::make_as(crate::acp::by_codealong("Recovered cold prompt racing close"), Some(queue::QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -8351,7 +8351,7 @@ done
 
         // Part A: explicit `after_prompt_model_id` pointing to removed prompt `A` while `B` is still
         // queued must promote `"sonnet"` into `pending_model` (runs before `B`), NOT rebind to `B`.
-        let msg_b = queue::make_as(crate::send::by_codealong("Unrelated prompt B"), Some(queue::QueueAuthor::Codealong));
+        let msg_b = queue::make_as(crate::acp::by_codealong("Unrelated prompt B"), Some(queue::QueueAuthor::Codealong));
         let explicit_missing = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -8402,8 +8402,8 @@ done
         let dir = crate::store::test_dir(acct);
         let key = super::super::key_of(Harness::Antigravity, acct, "s1");
 
-        let msg_a = queue::make_as(crate::send::by_codealong("Queued A after active turn"), Some(queue::QueueAuthor::Codealong));
-        let msg_b = queue::make_as(crate::send::by_codealong("Queued B after A"), Some(queue::QueueAuthor::Codealong));
+        let msg_a = queue::make_as(crate::acp::by_codealong("Queued A after active turn"), Some(queue::QueueAuthor::Codealong));
+        let msg_b = queue::make_as(crate::acp::by_codealong("Queued B after A"), Some(queue::QueueAuthor::Codealong));
         let sess = HandedSession {
             key: key.clone(),
             id: "s1".into(),
@@ -8536,7 +8536,7 @@ done
 
         let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
         state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
-        let msg = queue::make_as(crate::send::by_codealong("Reconciled after pre-init cleanup"), Some(queue::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Reconciled after pre-init cleanup"), Some(queue::QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -8594,7 +8594,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let msg = queue::make_as(crate::send::by_codealong("Order register->block->init->settle"), Some(queue::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Order register->block->init->settle"), Some(queue::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -8666,8 +8666,8 @@ done
 
         let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
         state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path), ..cold });
-        let msg_a = queue::make_as(crate::send::by_codealong("First prompt A"), Some(queue::QueueAuthor::Codealong));
-        let msg_b = queue::make_as(crate::send::by_codealong("Second prompt B"), Some(queue::QueueAuthor::Codealong));
+        let msg_a = queue::make_as(crate::acp::by_codealong("First prompt A"), Some(queue::QueueAuthor::Codealong));
+        let msg_b = queue::make_as(crate::acp::by_codealong("Second prompt B"), Some(queue::QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -8778,7 +8778,7 @@ done
 
         // Queue an automated review, a user follow-up, pending model/effort switches, and an
         // after-prompt switch bound to the automated review.
-        let auto_msg = queue::make_as(crate::send::by_codealong("Automated follow-up"), Some(super::super::QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Automated follow-up"), Some(super::super::QueueAuthor::Codealong));
         let user_msg = queue::make_as("User follow-up".into(), Some(super::super::QueueAuthor::User));
         {
             let mut st = state();
@@ -8928,7 +8928,7 @@ done
                 let mut st = state();
                 let h = st.sessions.get_mut(&key).unwrap();
                 h.close_after_turn = true;
-                queue::enqueue(h, crate::send::by_codealong("Follow-up after close and cleanup"), Some(super::super::QueueAuthor::Codealong));
+                queue::enqueue(h, crate::acp::by_codealong("Follow-up after close and cleanup"), Some(super::super::QueueAuthor::Codealong));
             }
             std::fs::write(&prompt_gate, "go").unwrap();
             super::super::tests::wait_until("session/close in flight", 5, || {
@@ -8975,7 +8975,7 @@ done
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
             let mut h = Hosted { account: acct.into(), id: "s-race".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, ..Default::default() };
-            queue::enqueue(&mut h, crate::send::by_codealong("Prompt after racy clear"), Some(super::super::QueueAuthor::Codealong));
+            queue::enqueue(&mut h, crate::acp::by_codealong("Prompt after racy clear"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(key.clone(), h);
 
             // Cleanup is already clear now, simulating settlement between the earlier
@@ -9059,7 +9059,7 @@ done
                 opts_high.replace('"', r#"\""#),
             );
             let ag = fake_adapter(acct, &script);
-            let msg_b = queue::make_as(crate::send::by_codealong("Surviving prompt B on reusable adapter"), Some(queue::QueueAuthor::Codealong));
+            let msg_b = queue::make_as(crate::acp::by_codealong("Surviving prompt B on reusable adapter"), Some(queue::QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -9125,7 +9125,7 @@ done
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
         let mut h = Hosted { account: acct.into(), id: "s-unloaded-flush".into(), cwd: dir.to_string_lossy().into_owned(), loaded: false, held: true, ..Default::default() };
-        queue::enqueue(&mut h, crate::send::by_codealong("Deliver exactly once via init"), Some(super::super::QueueAuthor::Codealong));
+        queue::enqueue(&mut h, crate::acp::by_codealong("Deliver exactly once via init"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(key.clone(), h);
 
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
@@ -9169,7 +9169,7 @@ done
         state().agents.remove(acct);
         drop(ag);
 
-        let review = queue::make_as(crate::send::by_codealong("Wait for autonomous turn to end"), Some(super::super::QueueAuthor::Codealong));
+        let review = queue::make_as(crate::acp::by_codealong("Wait for autonomous turn to end"), Some(super::super::QueueAuthor::Codealong));
         let handed = Handed {
             account: acct.into(),
             who: None,
@@ -9317,7 +9317,7 @@ done
         super::super::send(&a_cfg, &key_run, "Turn that settles right before handover", None).unwrap();
         super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key_run].prompt_id.is_some());
 
-        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up after settled turn"), Some(super::super::QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Follow-up after settled turn"), Some(super::super::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key_run).unwrap();
@@ -9438,8 +9438,8 @@ done
         .unwrap();
 
         let ag = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
-        let cut_auto = queue::make_as(crate::send::by_codealong("Queued behind reloaded cut"), Some(super::super::QueueAuthor::Codealong));
-        let auto_deferred = queue::make_as(crate::send::by_codealong("Deferred on autonomous session"), Some(super::super::QueueAuthor::Codealong));
+        let cut_auto = queue::make_as(crate::acp::by_codealong("Queued behind reloaded cut"), Some(super::super::QueueAuthor::Codealong));
+        let auto_deferred = queue::make_as(crate::acp::by_codealong("Deferred on autonomous session"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(
             key_ctrl.clone(),
             Hosted { account: acct.into(), id: "s-ctrl".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, loading: 1, ..Default::default() },
@@ -9530,7 +9530,7 @@ done
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
             *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
-            let msg = queue::make_as(crate::send::by_codealong("Hold during cold autonomous race"), Some(super::super::QueueAuthor::Codealong));
+            let msg = queue::make_as(crate::acp::by_codealong("Hold during cold autonomous race"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted { account: acct.into(), id: "s-cold-auto".into(), cwd: dir.to_string_lossy().into_owned(), loaded: false, held: false, ..Default::default() },
@@ -9634,7 +9634,7 @@ done
                 options: serde_json::from_str(opts).unwrap(),
                 ..Default::default()
             };
-            queue::enqueue(&mut h, crate::send::by_codealong("Wait behind autonomous switch"), Some(super::super::QueueAuthor::Codealong));
+            queue::enqueue(&mut h, crate::acp::by_codealong("Wait behind autonomous switch"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(key.clone(), h);
 
             queue::flush_queued(ag.clone(), key.clone());
@@ -9716,7 +9716,7 @@ done
                 dispatch_idle: true,
                 ..Default::default()
             };
-            queue::enqueue(&mut h, crate::send::by_codealong("Wake after close_when_idle on autonomous"), Some(super::super::QueueAuthor::Codealong));
+            queue::enqueue(&mut h, crate::acp::by_codealong("Wake after close_when_idle on autonomous"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(key.clone(), h);
 
             super::super::release::close_when_idle(&key);
@@ -9754,7 +9754,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let msg = queue::make_as(crate::send::by_codealong("Prompt waits for autonomous idle after cleanup"), Some(queue::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt waits for autonomous idle after cleanup"), Some(queue::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -9818,7 +9818,7 @@ done
                 saw_set.display(),
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
-            let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up on autonomous switch"), Some(super::super::QueueAuthor::Codealong));
+            let auto_msg = queue::make_as(crate::acp::by_codealong("Follow-up on autonomous switch"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -9956,7 +9956,7 @@ done
         super::super::send(&a_cfg, &key, "Turn held past TURN_SETTLE_WAIT", None).unwrap();
         super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
 
-        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up after rejected settle wait"), Some(super::super::QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Follow-up after rejected settle wait"), Some(super::super::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -10027,7 +10027,7 @@ done
         super::super::send(&a_cfg, &key_run, "Turn finishing between snapshot and claim", None).unwrap();
         super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key_run].prompt_id.is_some());
 
-        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up after HANDING_OVER finish"), Some(super::super::QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Follow-up after HANDING_OVER finish"), Some(super::super::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key_run).unwrap();
@@ -10113,7 +10113,7 @@ done
             dispatch_idle: true,
             ..Default::default()
         };
-        queue::enqueue(&mut h, crate::send::by_codealong("Must wait on refused close"), Some(super::super::QueueAuthor::Codealong));
+        queue::enqueue(&mut h, crate::acp::by_codealong("Must wait on refused close"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(key.clone(), h);
 
         super::super::release::close_when_idle(&key);
@@ -10198,7 +10198,7 @@ done
                 ..Default::default()
             },
         );
-        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up needing opus + low"), Some(super::super::QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Follow-up needing opus + low"), Some(super::super::QueueAuthor::Codealong));
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
         super::super::send(&a_cfg, &key, "Turn finishing into post-turn switch", None).unwrap();
         super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
@@ -10248,7 +10248,7 @@ done
                 "codealong",
                 queue::QueueAuthor::Codealong,
                 "Held codealong prompt reparked on permission",
-                crate::send::by_codealong("Held codealong prompt reparked on permission"),
+                crate::acp::by_codealong("Held codealong prompt reparked on permission"),
             ),
             (
                 "agent",
@@ -10376,7 +10376,7 @@ done
             opts = opts.replace('"', r#"\""#),
         );
         let ag1 = super::super::tests::stand_in(acct, &script1, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after answered switch perm"), Some(super::super::QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up after answered switch perm"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -10501,7 +10501,7 @@ done
             dispatch_idle: true,
             ..Default::default()
         };
-        queue::enqueue(&mut h, crate::send::by_codealong("Deferred until idle after refused close"), Some(super::super::QueueAuthor::Codealong));
+        queue::enqueue(&mut h, crate::acp::by_codealong("Deferred until idle after refused close"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(key.clone(), h);
 
         super::super::release::close_when_idle(&key);
@@ -10645,7 +10645,7 @@ done
         super::super::tests::wait_until("turn 1 prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
 
         // Queue batch 1 (model = "opus") plus follow-up, then release Turn 1.
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up needs opus and high"), Some(super::super::QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up needs opus and high"), Some(super::super::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -10716,7 +10716,7 @@ done
 
             // Hold a sibling session in `loading > 0` so `hand_over_matching` skips this adapter.
             let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
-            let follow_up = queue::make_as(crate::send::by_codealong("Must NOT run after discarded form"), Some(super::super::QueueAuthor::Codealong));
+            let follow_up = queue::make_as(crate::acp::by_codealong("Must NOT run after discarded form"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -10824,7 +10824,7 @@ done
                     loaded: true,
                     held: true,
                     dispatch_idle: true,
-                    queue: vec![queue::make_as(crate::send::by_codealong(text), Some(queue::QueueAuthor::Codealong))],
+                    queue: vec![queue::make_as(crate::acp::by_codealong(text), Some(queue::QueueAuthor::Codealong))],
                     ..Default::default()
                 },
             );
@@ -10849,7 +10849,7 @@ done
         for (k, text) in [(&key1, "Recovered after transient panic"), (&key2, "Queued behind panicking key")] {
             super::super::set(k, |h| {
                 h.dispatch_idle = true;
-                h.queue.push(queue::make_as(crate::send::by_codealong(text), Some(queue::QueueAuthor::Codealong)));
+                h.queue.push(queue::make_as(crate::acp::by_codealong(text), Some(queue::QueueAuthor::Codealong)));
             });
         }
         recovered::set_on_idle_recheck_hook(
@@ -10896,7 +10896,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Wait for idle after live handover"), Some(super::super::QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Wait for idle after live handover"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -11042,7 +11042,7 @@ done
         super::super::send(&a_cfg, &key, "Turn 1 before post-turn switch", None).unwrap();
         super::super::tests::wait_until("turn 1 prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
 
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up blocked by post-turn form"), Some(super::super::QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up blocked by post-turn form"), Some(super::super::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -11116,7 +11116,7 @@ done
         let log = dir.join("cold-sw.log");
 
         let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Must NOT reinstate after resume form"), Some(super::super::QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Must NOT reinstate after resume form"), Some(super::super::QueueAuthor::Codealong));
         let turn = Claim::default();
         state().sessions.insert(
             key.clone(),
@@ -11472,7 +11472,7 @@ done
         .unwrap();
 
         let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
-        let auto_msg = queue::make_as(crate::send::by_codealong("Automated prompt in cached unflushed queue"), Some(super::super::QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Automated prompt in cached unflushed queue"), Some(super::super::QueueAuthor::Codealong));
         let user_msg = queue::make("User draft in cached unflushed queue".into());
         let turn = Claim::default();
         state().sessions.insert(
@@ -11931,7 +11931,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Wait for idle after discard Working scan"), Some(super::super::QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Wait for idle after discard Working scan"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -12754,7 +12754,7 @@ done
         )
         .unwrap();
 
-        let queued = queue::make_as(crate::send::by_codealong("Already persisted prompt"), Some(super::super::QueueAuthor::Codealong));
+        let queued = queue::make_as(crate::acp::by_codealong("Already persisted prompt"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -12820,7 +12820,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let follow = queue::make_as(crate::send::by_codealong("Follow-up woken on second pass"), Some(super::super::QueueAuthor::Codealong));
+        let follow = queue::make_as(crate::acp::by_codealong("Follow-up woken on second pass"), Some(super::super::QueueAuthor::Codealong));
         let mut h = Hosted {
             account: acct.into(),
             id: "s1".into(),
@@ -12948,7 +12948,7 @@ done
             (&key_b, "s-b", "Prompt B succeeds on retry"),
             (&key_c, "s-c", "Prompt C succeeds cleanly"),
         ] {
-            let msg = queue::make_as(crate::send::by_codealong(text), Some(super::super::QueueAuthor::Codealong));
+            let msg = queue::make_as(crate::acp::by_codealong(text), Some(super::super::QueueAuthor::Codealong));
             let mut h = Hosted {
                 account: acct.into(),
                 id: id.into(),
@@ -13187,7 +13187,7 @@ done
                 ..Default::default()
             },
         );
-        let msg2 = queue::make_as(crate::send::by_codealong("Session 2 resumes while session 1 closes"), Some(super::super::QueueAuthor::Codealong));
+        let msg2 = queue::make_as(crate::acp::by_codealong("Session 2 resumes while session 1 closes"), Some(super::super::QueueAuthor::Codealong));
         let mut h2 = Hosted {
             account: acct2.into(),
             id: "s2".into(),
@@ -13282,7 +13282,7 @@ done
                 log.display(),
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
-            let msg = queue::make_as(crate::send::by_codealong("Prompt that already ran"), Some(super::super::QueueAuthor::Codealong));
+            let msg = queue::make_as(crate::acp::by_codealong("Prompt that already ran"), Some(super::super::QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -13396,7 +13396,7 @@ done
                 prompt_log.display(),
             );
             let ag = fake_adapter(acct, &script);
-            let msg = queue::make_as(crate::send::by_codealong("Deliver once after handover"), Some(super::super::QueueAuthor::Codealong));
+            let msg = queue::make_as(crate::acp::by_codealong("Deliver once after handover"), Some(super::super::QueueAuthor::Codealong));
             let perm = Permission {
                 rpc: json!(55),
                 tool_call: "tc-55".into(),
@@ -13510,7 +13510,7 @@ done
             form: None,
             link: None,
         };
-        let msg = queue::make_as(crate::send::by_codealong("Prompt after handed session takeover"), Some(super::super::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt after handed session takeover"), Some(super::super::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {

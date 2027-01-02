@@ -1340,7 +1340,7 @@ mod tests {
         let prio_review = HeldPrompt {
             id: "acp-q-100-1".into(),
             at: 100,
-            text: crate::send::by_codealong("Selected review"),
+            text: crate::acp::by_codealong("Selected review"),
             author: Some(queue::QueueAuthor::Codealong),
             bot_voice: false,
         };
