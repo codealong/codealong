@@ -548,9 +548,17 @@ fn failed(e: &anyhow::Error, what: &str) -> Failure {
         limit
     } else {
         // What the board says leaves out why, so `server.log` has it.
-        eprintln!("GitHub: couldn't load {what}: {}", msg.trim());
+        eprintln!("GitHub: couldn't load {what}: {}", before_page(&msg));
         Failure::Other(format!("GitHub: couldn't load {what}"))
     }
+}
+
+/// What was said of a failure without the web page it came with, for `server.log`: GitHub's gateway
+/// answers in HTML, which says no more than `gh`'s `HTTP 502` before it.
+fn before_page(said: &str) -> &str {
+    let lower = said.to_ascii_lowercase();
+    let page = ["<html", "<!doctype"].iter().filter_map(|tag| lower.find(tag)).min();
+    said[..page.unwrap_or(said.len())].trim()
 }
 
 /// Which of GitHub's limits a call was turned down for, if it was, as GitHub documents them
@@ -580,7 +588,9 @@ fn limited(said: &str, limits: Limits) -> Option<Failure> {
 /// GitHub's handshake after Go's ten seconds as the others get through in three to seven, and one
 /// that did put up the notice that GitHub didn't answer until the next poll, a minute later (five
 /// times or more on 2026-12-26). One GitHub turned down would be turned down again, and one that took
-/// `gh`'s whole time has waited long enough. One whose answer came back with nothing in it, or
+/// `gh`'s whole time has waited long enough. A 502 or 504 is GitHub giving up on a query that took it
+/// ten seconds, for which it takes points too: the same query at once would only spend more, so it's
+/// the next poll's, a minute later. One whose answer came back with nothing in it, or
 /// stopped partway (`CUT_OFF`), is asked once more too. Only for what changes nothing on GitHub: a
 /// change whose connection was lost, or whose answer was cut off, may have been made.
 fn read<T>(ask: impl Fn() -> Result<T>, said: impl Fn(&T) -> &str) -> Result<T> {
@@ -2152,6 +2162,37 @@ mod tests {
         assert_eq!(diff_to_read(Some("\n".into()), std::slice::from_ref(&file)), its_own);
         assert_eq!(diff_to_read(None, &[file]), its_own);
         assert_eq!(diff_to_read(Some(String::new()), &[]), (String::new(), true), "a PR that changes nothing");
+    }
+
+    /// GitHub gives up on a query after ten seconds with a web page for an answer, which went into
+    /// `server.log` whole, seven lines each time. As `gh` 2.91.0 printed it for a query made too
+    /// slow on purpose (2027-01-02). Asked again at once it would take as long, and cost more.
+    #[test]
+    fn a_query_github_gave_up_on_is_asked_once_and_logged_in_a_line() {
+        let answered = |status: &str, title: &str| procs::Output {
+            ok: false,
+            out: format!("HTTP/2.0 {status}\nContent-Type: text/html\nServer: github.com\r\n\r\n<html>\r\n<head><title>{title}</title></head>\r\n<body>\r\n<center><h1>{title}</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"),
+            err: format!("gh: HTTP {}\n", &status[..3]),
+        };
+        for status in ["502 Bad Gateway", "503 Service Unavailable", "504 Gateway Time-out"] {
+            let n = std::cell::Cell::new(0);
+            let read = read(
+                || {
+                    n.set(n.get() + 1);
+                    Ok(answered(status, status))
+                },
+                said_failing,
+            );
+            assert_eq!(n.get(), 1, "{status}");
+            let why = unanswered(&read.unwrap());
+            assert_eq!(before_page(&why.to_string()), format!("gh gh: HTTP {}", &status[..3]));
+            assert_eq!(failed(&why, "PRs"), Failure::Other("GitHub: couldn't load PRs".into()));
+        }
+        // What a page says still tells a limit, and words that came without one are kept whole.
+        let limited = answered("403 Forbidden", "You have exceeded a secondary rate limit");
+        assert!(matches!(failed(&unanswered(&limited), "PRs"), Failure::SecondaryLimit { .. }));
+        assert_eq!(before_page("gh gh: Bad credentials (HTTP 401) {\"message\":\"a <b>\"}\n"), "gh gh: Bad credentials (HTTP 401) {\"message\":\"a <b>\"}");
+        assert_eq!(before_page("gh gh: HTTP 502 <!DOCTYPE html>\n<html>"), "gh gh: HTTP 502");
     }
 
     /// The pages of a repo's PRs are read so.

@@ -93,6 +93,15 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   lost connection's words; a 502 with no body that isn't JSON is `gh: HTTP 502`. Two polls had ended
   so in a day by then. The poll's reads are asked once more for it too (`github/lib.rs` `CUT_OFF`), but
   not one whose status says it was turned down.
+- A 502 or 504 from GraphQL is a query GitHub gave up on after ten seconds, and it takes points for it
+  beyond the query's own ("Timeouts" in its "Rate limits and query limits for the GraphQL API", read
+  2027-01-02: "Both status codes indicate that your request timed out"). It comes as nginx's page,
+  `<title>502 Bad Gateway</title>`, `Content-Type: text/html`, which `gh` says is `gh: HTTP 502`: a
+  glance at 14 repos three times over in one query, made to be too slow, got exactly that after 10.6 s,
+  as four of the poll's glances had in the days before. A glance at 8 repos with 38 open PRs took 4.4 to
+  5.0 s the same hour, so one at a slow moment of GitHub's gets there. So `read` doesn't ask again, at
+  once or after a pause: the poll a minute later does, and an automatic review tries again by itself.
+  `server.log` has it in a line, without the page (`github/lib.rs` `before_page`).
 - `gh api` on a REST path reads none of an answer but a refusal's: a 200 that's empty or stops partway
   is printed as it came, with exit 0 and nothing on stderr, and the words above are a refusal with no
   body. With `--paginate --slurp` an empty page is a gap in the list (`[[…],]`, or `[]` when it's the
