@@ -249,8 +249,9 @@ fn notes(dir: &Path, board: &Board, cfg: &Config, bot: &str) -> Result<Notes> {
         meta => meta?,
     };
     ensure!(meta.is_file(), "Its notes aren't a file in its own folder: read them on its home machine.");
+    let at = meta.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
     let mut bytes = Vec::new();
-    std::fs::File::open(&path)?.take(NOTES_MAX + 1).read_to_end(&mut bytes)?;
+    crate::os::files::open_no_follow(&path)?.take(NOTES_MAX + 1).read_to_end(&mut bytes)?;
     let clipped = bytes.len() as u64 > NOTES_MAX;
     bytes.truncate(NOTES_MAX as usize);
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
@@ -258,7 +259,7 @@ fn notes(dir: &Path, board: &Board, cfg: &Config, bot: &str) -> Result<Notes> {
         // The cut may have gone through a character.
         text.truncate(text.trim_end_matches(char::REPLACEMENT_CHARACTER).len());
     }
-    Ok(Notes { text, clipped, at: util::mtime_ms(&path) })
+    Ok(Notes { text, clipped, at })
 }
 
 /// A linked bot's notes, from its home machine.

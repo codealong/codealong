@@ -63,6 +63,23 @@ describe('a bot’s notes', () => {
     press(el, 'Show in Finder');
     await settle();
     expect(el.querySelector('[role="alert"]')?.textContent).toBe('notes.md isn’t there any more.');
+    // Trying again would read the notes, which are up, and not show the file.
+    expect(el.textContent).not.toContain('Try again');
+  });
+
+  it('keeps the ways to the file when the notes can’t be read, and reads them again', async () => {
+    let fixed = false;
+    engine.answer('file_text', () => (fixed ? { kind: 'text', text: 'All quiet.', clipped: false } : { kind: 'binary' }));
+    const { el } = await notesOf(ops());
+    expect(el.querySelector('[role="alert"]')?.textContent).toBe('They aren’t text.');
+    press(el, 'Show in Finder');
+    await settle();
+    expect(engine.sent('reveal_file')).toEqual([{ path: PATH }]);
+    fixed = true;
+    press(el, 'Try again');
+    await settle();
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(el.querySelector('.ca-botnotes-doc')?.textContent).toBe('All quiet.');
   });
 
   it('says so of a bot that has written none, with no file to show', async () => {
