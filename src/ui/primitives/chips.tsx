@@ -4,7 +4,7 @@ import type { DOMAttributes, MouseEvent as ReactMouseEvent, ReactNode } from 're
 import { createContext, useContext, useRef } from 'react';
 import { CLICK_WAIT_MS } from '../../bar';
 import { deviceLabel } from '../../devices';
-import { middleTruncate } from '../../format';
+import { middleTruncate, numberText } from '../../format';
 import { HARNESS_WORD, sessionPlace } from '../../harness';
 import { archivedShows, branchLabel } from '../../lanes';
 import { chipShade, chipWord, prPills, reviewMark } from '../../prStatus';
@@ -318,10 +318,10 @@ export function driftWords(g: GitInfo | null): string | null {
   const behind = g?.baseBehind ?? 0;
   if (!g || (ahead === 0 && behind === 0)) return null;
   const base = g.base ?? 'the default branch';
-  const commits = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'commit' : 'commits'}`;
+  const commits = (n: number) => `${numberText(n)} ${n === 1 ? 'commit' : 'commits'}`;
   if (behind === 0) return `${commits(ahead)} ahead of ${base}`;
   if (ahead === 0) return `${commits(behind)} behind ${base}`;
-  return `${commits(ahead)} ahead of ${base}, ${behind.toLocaleString('en-US')} behind`;
+  return `${commits(ahead)} ahead of ${base}, ${numberText(behind)} behind`;
 }
 
 /** Commits ahead of and behind the default branch on the remote: `↑3 ↓42`. Ahead is work the
@@ -333,8 +333,8 @@ export function Drift({ git: g }: { git: GitInfo | null }) {
   const behind = g.baseBehind ?? 0;
   return (
     <span className="ca-drift" title={words}>
-      {ahead > 0 && <span className="ca-drift-ahead">↑{ahead.toLocaleString('en-US')}</span>}
-      {behind > 0 && <span className="ca-drift-behind">↓{behind.toLocaleString('en-US')}</span>}
+      {ahead > 0 && <span className="ca-drift-ahead">↑{numberText(ahead)}</span>}
+      {behind > 0 && <span className="ca-drift-behind">↓{numberText(behind)}</span>}
     </span>
   );
 }

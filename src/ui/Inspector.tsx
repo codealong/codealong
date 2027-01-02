@@ -3,7 +3,7 @@
 
 import { useRef, useState } from 'react';
 import { useEditorIcons, withOtherEditors } from '../editors';
-import { absolute, ago, count, middleTruncate, tildePath } from '../format';
+import { absolute, ago, count, middleTruncate, numberText, tildePath } from '../format';
 import { branchLabel } from '../lanes';
 import { REUSE_WORDS } from '../reusable';
 import type { Board, Lane, Origin, Session, Target, Todo } from '../types';
@@ -313,7 +313,7 @@ export function Inspector({ lane, apps, now, onOpen, onNewSession, todos, onShow
               <>
                 <dt>Base</dt>
                 <dd title={driftWords(g) ?? `Has the same commits as ${g.base}`}>
-                  <span className="ca-code">{g.base}</span> · {g.baseAhead === 0 && g.baseBehind === 0 ? 'same commits' : `${g.baseAhead.toLocaleString('en-US')} ahead, ${g.baseBehind.toLocaleString('en-US')} behind`}
+                  <span className="ca-code">{g.base}</span> · {g.baseAhead === 0 && g.baseBehind === 0 ? 'same commits' : `${numberText(g.baseAhead)} ahead, ${numberText(g.baseBehind)} behind`}
                 </dd>
               </>
             )}
@@ -321,7 +321,7 @@ export function Inspector({ lane, apps, now, onOpen, onNewSession, todos, onShow
               <>
                 <dt>Against base</dt>
                 <dd>
-                  +{g.added.toLocaleString('en-US')} −{(g.removed ?? 0).toLocaleString('en-US')}
+                  +{numberText(g.added)} −{numberText(g.removed ?? 0)}
                 </dd>
               </>
             )}

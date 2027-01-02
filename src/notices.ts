@@ -4,7 +4,7 @@
 // did is a toast where you did it, never one of these.
 import { useSyncExternalStore } from 'react';
 import { emitNotice, onWindowNotice } from './api';
-import { duration } from './format';
+import { dateText, duration } from './format';
 import { errorText } from './report';
 import { BUSY_FRESH_NOTICE } from './serverWait';
 import type { Notice } from './types';
@@ -33,7 +33,7 @@ export function keptDismissals(dismissed: string[], notices: Notice[]): string[]
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return dateText(at, { hour: 'numeric', minute: '2-digit' });
 }
 
 /** A notice in a few words: its title, and until when where that's known and still ahead. */

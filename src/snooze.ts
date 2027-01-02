@@ -15,6 +15,7 @@
 // them, also surface `suggestedSnooze` as the sparkle line above the box (`SnoozeSuggestion.tsx`)
 // or the limit banner button (`SessionHeader.tsx`), wired to the same Auto snooze hotkey.
 
+import { dateText } from './format';
 import { snoozeAhead, snoozedFrom, snoozeReviewsAhead } from './ahead';
 import { showMain, todoOp } from './api';
 import type { MenuAction, MenuGroup } from './contextMenu';
@@ -183,7 +184,7 @@ function compactUntil(at: number, now: number): string {
     return m === 0 ? `${h} ${half}` : `${h}:${String(m).padStart(2, '0')}`;
   }
   if (days === 1) return 'tmrw';
-  return new Date(at).toLocaleDateString('en-US', days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+  return dateText(at, days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
 }
 
 function threeHoursOrMorning(now: number): { until: number; short: string; label: string } {
@@ -370,7 +371,7 @@ export function snoozeChoices(now: number): SnoozeChoice[] {
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '').replace(/\s/g, ' ');
+  return dateText(at, { hour: 'numeric', minute: '2-digit' }).replace(':00', '').replace(/\s/g, ' ');
 }
 
 /** When a snooze ends, as a clock says it: `3:40 PM` today, `tomorrow 9 AM`, `Fri 9 AM` within the
@@ -383,7 +384,7 @@ export function untilWords(at: number, now: number): string {
   const days = Math.round((day(at) - day(now)) / (24 * HOUR));
   if (days <= 0) return clock(at);
   if (days === 1) return `tomorrow ${clock(at)}`;
-  const date = new Date(at).toLocaleDateString('en-US', days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+  const date = dateText(at, days < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
   return `${date}${days < 7 ? '' : ','} ${clock(at)}`;
 }
 

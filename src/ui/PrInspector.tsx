@@ -29,7 +29,7 @@ import type { PrTab } from '../agentReview';
 import { showContextMenu } from '../contextMenu';
 import { openPrFile, openUrl, prCommentAsks, prDetail } from '../api';
 import { useEditorIcons } from '../editors';
-import { absolute, ago, count } from '../format';
+import { absolute, ago, count, numberText } from '../format';
 import { prFileMenu } from '../menus';
 import { fileOnGitHub, firstChanged, parsePatch } from '../prFiles';
 import { asksFor, commentsToAsk, primaryWords, reviewedBefore } from '../prStatus';
@@ -379,7 +379,7 @@ export function PrDetails({ item, unlisted = false, now, onMenu, onShowSession, 
   const unanswered = [error, yours?.error, boxError].some(githubDidntAnswer);
   useEffect(() => onUnanswered?.(unanswered), [onUnanswered, unanswered]);
   const requested = pr.reviewRequested && prIsOpen(pr);
-  const size = `+${pr.additions.toLocaleString('en-US')} −${pr.deletions.toLocaleString('en-US')}`;
+  const size = `+${numberText(pr.additions)} −${numberText(pr.deletions)}`;
 
   // Where it lives: the worktree that holds it on the line of where it comes from, and the sessions
   // on it, wherever they are, under the header.

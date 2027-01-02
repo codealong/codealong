@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { ago, count, duration, middleTruncate, resetsPhrase, tildePath, untilShort, withTimes } from './format';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { absolute, ago, count, dateText, duration, middleTruncate, numberText, resetsPhrase, tildePath, untilShort, withTimes } from './format';
 
 const NOW = 1_790_200_000_000;
 
@@ -43,5 +43,40 @@ describe('format', () => {
     expect(tildePath('/Users/sam/projects/x')).toBe('~/projects/x');
     expect(count(1, 'file')).toBe('1 file');
     expect(count(3, 'file')).toBe('3 files');
+  });
+});
+
+describe('dates and numbers, by formatters kept', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('writes what toLocaleString does', () => {
+    const at = new Date(NOW);
+    const ways: Intl.DateTimeFormatOptions[] = [{ weekday: 'short' }, { month: 'short', day: 'numeric' }, { month: 'short', day: 'numeric', year: undefined }, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' }, { hour: 'numeric', minute: '2-digit' }];
+    for (const as of ways) {
+      expect(dateText(NOW, as)).toBe(at.toLocaleString('en-US', as));
+      expect(dateText(at, as, null)).toBe(at.toLocaleString(undefined, as));
+    }
+    expect(absolute(NOW)).toBe(at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+    for (const n of [0, 12, 1_234, -56_789, 1_234_567]) expect(numberText(n)).toBe(n.toLocaleString('en-US'));
+  });
+
+  it('makes one for each way of writing, however many rows are drawn', () => {
+    const made = vi.spyOn(Intl, 'DateTimeFormat');
+    // A way nothing else here writes, so none is kept from before.
+    for (let i = 0; i < 200; i++) dateText(NOW + i * 60_000, { weekday: 'long', hour: 'numeric', second: 'numeric' });
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes them again once the clock is in another zone', () => {
+    const made = vi.spyOn(Intl, 'DateTimeFormat');
+    const as: Intl.DateTimeFormatOptions = { weekday: 'long', minute: 'numeric', second: 'numeric' };
+    dateText(NOW, as);
+    const offset = new Date().getTimezoneOffset();
+    vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(offset + 60);
+    dateText(NOW, as);
+    dateText(NOW, as);
+    expect(made).toHaveBeenCalledTimes(2);
   });
 });

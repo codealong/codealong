@@ -14,6 +14,7 @@
 // box in the title bar.
 
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
+import { numberText } from '../format';
 import { whoseChoices, whoseLabel, type WhoseId, type WhoseOffer } from '../whose';
 import { Button, Chip, cx, Icon, Seg, Tabs } from './primitives';
 import { useDismiss } from './useDismiss';
@@ -27,7 +28,7 @@ export function ListTitle({ children, count }: { children: ReactNode; count?: nu
   return (
     <h2 className="ca-listtitle">
       <span>{children}</span>
-      {!!count && <small>{typeof count === 'number' ? count.toLocaleString('en-US') : count}</small>}
+      {!!count && <small>{typeof count === 'number' ? numberText(count) : count}</small>}
     </h2>
   );
 }
@@ -64,7 +65,7 @@ export function BarChoices<T extends string>({ label, choices, picked, onPick, t
       {choices.map((c) => (
         <button type="button" key={c.id} aria-pressed={picked.includes(c.id)} title={c.title} onClick={() => onPick(c.id)}>
           {c.label}
-          {!!c.count && <> <span className="ca-tab-count">{c.count.toLocaleString('en-US')}</span></>}
+          {!!c.count && <> <span className="ca-tab-count">{numberText(c.count)}</span></>}
         </button>
       ))}
     </div>

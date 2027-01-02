@@ -3,7 +3,7 @@
 // schedule a session came from, and a new schedule's draft. What's due and what a run does are the
 // engine's (src-tauri/crates/engine/src/schedules/); these only say it.
 
-import { resetsPhrase } from './format';
+import { dateText, resetsPhrase } from './format';
 import { ALL_ROWS, groupRows, groupsOf, placeBy, placeIn, type GroupBy, type Grouped, type Place, type ScheduleGroupBy } from './groups';
 import { homeOf, sessionHomes, type Placed } from './lanes';
 import { ALL_PROJECTS, laneGroups } from './quick';
@@ -73,8 +73,8 @@ export function runDay(at: number, now: number): string {
   const back = Math.round((today.getTime() - day.getTime()) / 86_400_000);
   if (back <= 0) return 'Today';
   if (back === 1) return 'Yesterday';
-  if (back < 7) return day.toLocaleDateString('en-US', { weekday: 'short' });
-  return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (back < 7) return dateText(day, { weekday: 'short' });
+  return dateText(day, { month: 'short', day: 'numeric' });
 }
 
 /** A run's time of day, on the clock a schedule's times are written on (`9:00`, `21:30`: rule.rs

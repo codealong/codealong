@@ -4,6 +4,35 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+/** Each way a date is written, made once: `toLocaleString` with options makes a formatter at each
+ *  call, 100 µs of it in WebKit against 3 for one that's kept, and a list's rows each write one
+ *  for a tooltip whenever they're drawn (2027-01-01). They hold the clock's time zone, so a new
+ *  offset from UTC (a trip, summer time) has them made again. */
+const writers = new Map<string, Intl.DateTimeFormat>();
+let writtenAt: number | null = null;
+
+/** `at` with what `as` names of it, as `new Date(at).toLocaleString('en-US', as)` writes it, or in
+ *  the Mac's own words for a `locale` of null. */
+export function dateText(at: number | Date, as: Intl.DateTimeFormatOptions, locale: 'en-US' | null = 'en-US'): string {
+  const offset = new Date().getTimezoneOffset();
+  if (offset !== writtenAt) {
+    writers.clear();
+    writtenAt = offset;
+  }
+  const key = `${locale} ${JSON.stringify(as)}`;
+  let writer = writers.get(key);
+  if (!writer) {
+    writer = new Intl.DateTimeFormat(locale ?? undefined, as);
+    writers.set(key, writer);
+  }
+  return writer.format(at);
+}
+
+const NUMBERS = new Intl.NumberFormat('en-US');
+
+/** `12,345`, as `n.toLocaleString('en-US')` writes it, by one formatter for all. */
+export const numberText = (n: number): string => NUMBERS.format(n);
+
 /** `now`, `4m`, `2h`, `3d`, `9w`. */
 export function ago(ts: number, now: number): string {
   const d = Math.max(0, now - ts);
@@ -54,7 +83,7 @@ export function untilShort(at: number, now: number): string {
 export function resetsPhrase(at: number, now: number): string {
   if (at <= now) return 'now';
   if (at - now < DAY) return `in ${duration(now, at)}`;
-  return new Date(at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return dateText(at, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
 /** Replaces `{ago:<ms>}` and `{for:<ms>}` tokens with live times. */
@@ -65,7 +94,7 @@ export function withTimes(text: string, now: number): string {
 }
 
 export function absolute(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return dateText(ts, { dateStyle: 'medium', timeStyle: 'short' }, null);
 }
 
 /** Shortens in the middle, keeping both ends, because the end is where branches differ. */
@@ -81,5 +110,5 @@ export function tildePath(p: string): string {
 }
 
 export function count(n: number, word: string): string {
-  return `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+  return `${numberText(n)} ${word}${n === 1 ? '' : 's'}`;
 }

@@ -4,6 +4,7 @@
 // the list keeps your order, and on the day an unassigned todo comes to wait on you in the notch
 // until a session is assigned or it's done (barfeed.rs `todo_lists`, bar.ts `notchRows`).
 
+import { dateText } from './format';
 const DAY = 24 * 3600e3;
 
 /** The day `at` falls on here, as a due date is written. */
@@ -46,13 +47,13 @@ export function dueWords(due: string, now: number): DueSaid | null {
   const days = daysUntil(due, now);
   if (!d || days === null) return null;
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  const date = d.toLocaleDateString('en-US', sameYear ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
-  const short = d.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  const date = dateText(d, sameYear ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+  const short = dateText(d, sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
   if (days < -1) return { text: `${-days} days overdue`, long: `${date}, ${-days} days ago`, tone: 'overdue' };
   if (days === -1) return { text: 'Due yesterday', long: `${date}, yesterday`, tone: 'overdue' };
   if (days === 0) return { text: 'Due today', long: `${date}, today`, tone: 'today' };
   if (days === 1) return { text: 'Due tomorrow', long: `${date}, tomorrow`, tone: 'soon' };
-  if (days < 7) return { text: `Due ${d.toLocaleDateString('en-US', { weekday: 'short' })}`, long: `${date}, in ${days} days`, tone: 'soon' };
+  if (days < 7) return { text: `Due ${dateText(d, { weekday: 'short' })}`, long: `${date}, in ${days} days`, tone: 'soon' };
   return { text: `Due ${short}`, long: `${date}, in ${days} days`, tone: 'later' };
 }
 
@@ -70,7 +71,7 @@ export function dueChoices(now: number): DueChoice[] {
   const days = [...new Set([0, 1, ahead(5), ahead(1)])].sort((a, b) => a - b);
   return days.map((n) => {
     const d = at(n);
-    const name = d.toLocaleDateString('en-US', { weekday: 'long' });
+    const name = dateText(d, { weekday: 'long' });
     return { label: n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n < 7 ? name : `Next ${name}`, due: dayKey(d.getTime()) };
   });
 }
