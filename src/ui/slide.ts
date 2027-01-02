@@ -2,7 +2,7 @@
 // by as far as the end went, rather than jump there. The view itself is at its end at once, which
 // is what it follows by (SessionThread.tsx `follows`), so only what's drawn moves.
 
-import { baseMs, movesHere } from '../motion';
+import { baseMs, moveBy, movesHere, stopped } from '../motion';
 
 /** What of each view is sliding now. */
 const sliding = new WeakMap<Element, Animation[]>();
@@ -16,7 +16,7 @@ export function cutSlide(view: Element): number {
   sliding.delete(view);
   const row = (runs.find((r) => r.playState === 'running')?.effect as KeyframeEffect | undefined)?.target;
   const left = row ? new DOMMatrixReadOnly(getComputedStyle(row).transform).m42 : 0;
-  for (const run of runs) run.cancel();
+  for (const run of runs) stopped(run);
   return left;
 }
 
@@ -44,11 +44,10 @@ export function goToEnd(view: HTMLElement, slides: boolean, rested: () => void):
     return r.height > 0 && r.bottom > top - from && r.top < bottom;
   });
   const timing = { duration: baseMs(view), easing: 'ease-out' };
-  const runs = rows.map((row) => row.animate([{ transform: `translateY(${from}px)` }, { transform: 'none' }], timing));
-  sliding.set(view, runs);
-  if (runs.length === 0) return;
-  runs[runs.length - 1].onfinish = () => {
+  const over = () => {
     if (sliding.get(view) === runs) sliding.delete(view);
     rested();
   };
+  const runs = rows.map((row, i) => moveBy(row, [{ transform: `translateY(${from}px)` }, { transform: 'none' }], timing, i === rows.length - 1 ? over : undefined));
+  sliding.set(view, runs);
 }

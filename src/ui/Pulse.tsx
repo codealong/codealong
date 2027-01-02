@@ -24,7 +24,7 @@ import { loadSentence, loadWorst } from '../machineLoad';
 import { BEHIND_MS, glow, LINE_W, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { errorText } from '../report';
 import { money, seriesColor, stacked, tokenCount } from '../spend';
-import { movesHere } from '../motion';
+import { moveBy, movesHere, stopped } from '../motion';
 import { modelName } from '../start';
 import type { DeviceView, Load, Pulse as PulseNow, PulseCard } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
@@ -166,9 +166,9 @@ function Ember({ beats, runs }: Pick<TraceProps, 'beats' | 'runs'>) {
     const frames = glow(beats, Date.now() - BEHIND_MS);
     if (!frames.length) return;
     // Keep the run linear so each keyframe lands at the call's time.
-    const run = el.animate(frames, { duration: RUN_MS, easing: 'linear' });
+    const run = moveBy(el, frames, { duration: RUN_MS, easing: 'linear' });
     run.currentTime = 720;
-    return () => run.cancel();
+    return () => stopped(run);
   }, [beats, runs]);
   return (
     <span className="ca-ember" aria-hidden="true">
@@ -232,13 +232,12 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
       setFrom(Date.now() - BEHIND_MS);
       return;
     }
-    const slides = strips.map((el) => {
-      const run = el.animate(RUN_FRAMES, { duration: RUN_MS, easing: 'linear', fill: 'forwards' });
+    const slides = strips.map((el, i) => {
+      const run = moveBy(el, RUN_FRAMES, { duration: RUN_MS, easing: 'linear', fill: 'forwards' }, i === 0 ? () => setFrom(Date.now() - BEHIND_MS) : undefined);
       run.currentTime = into;
       return run;
     });
-    slides[0].onfinish = () => setFrom(Date.now() - BEHIND_MS);
-    return () => slides.forEach((run) => run.cancel());
+    return () => slides.forEach(stopped);
   }, [moves, from]);
   // Without a run (nothing on it, reduced motion, the window hidden), the strip stands still with
   // its right end now, and is drawn afresh at each reading.

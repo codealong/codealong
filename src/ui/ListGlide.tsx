@@ -12,7 +12,7 @@
 // the order changed, so a push that moves nothing costs nothing.
 
 import { Component, type ReactNode, type RefObject } from 'react';
-import { baseMs, movesHere } from '../motion';
+import { baseMs, moveBy, movesHere, stopped } from '../motion';
 
 /** A row's place down its scroller's view. */
 export interface RowPlace {
@@ -99,7 +99,7 @@ export class ListGlide extends Component<ListGlideProps> {
     const el = this.props.scroller.current;
     if (!before || !list || !el) return;
     // Where each is going, not where a slide still under way has it.
-    for (const run of this.running) run.cancel();
+    for (const run of this.running) stopped(run);
     this.running = [];
     let after = this.places();
     const view = el.clientHeight;
@@ -116,12 +116,12 @@ export class ListGlide extends Component<ListGlideProps> {
       const now = after.get(row.id || row);
       const move = now && moveOf(before.get(row.id || row), now, view);
       if (!move) continue;
-      this.running.push(row.animate(framesOf(move), timing));
+      this.running.push(moveBy(row, framesOf(move), timing));
     }
   }
 
   componentWillUnmount() {
-    for (const run of this.running) run.cancel();
+    for (const run of this.running) stopped(run);
   }
 
   render() {
