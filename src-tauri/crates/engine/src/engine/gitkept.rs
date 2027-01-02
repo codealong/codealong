@@ -69,7 +69,11 @@ impl Engine {
     pub(super) fn idle_worktrees(&self) -> HashSet<PathBuf> {
         let now = now_ms();
         let busy = |s: &Session| s.live || now - s.last_activity < IDLE_MS;
-        self.published.read().map(|p| p.board.lanes.iter().filter(|l| !l.sessions.iter().any(busy)).map(|l| PathBuf::from(&l.id)).collect()).unwrap_or_default()
+        let Ok(p) = self.published.read() else { return HashSet::new() };
+        // One you archived may be at work still, and one nobody has prompted yet is on no board.
+        let mut elsewhere: HashSet<&str> = p.archived.iter().filter(|(_, s)| busy(s)).map(|(l, _)| l.id.as_str()).collect();
+        elsewhere.extend(p.archived.unlisted_running().iter().filter(|(_, n)| **n > 0).map(|(id, _)| id.as_str()));
+        p.board.lanes.iter().filter(|l| !elsewhere.contains(l.id.as_str()) && !l.sessions.iter().any(busy)).map(|l| PathBuf::from(&l.id)).collect()
     }
 
     fn base_oid_for(&self, path: &Path) -> Option<String> {
@@ -152,6 +156,11 @@ mod tests {
         e.seeds = paths.iter().map(|p| LaneSeed { origin: Origin::Main, head: Some("c1".into()), branch: Some("fix".into()), ..folder_seed(p.clone(), "P", "app", false) }).collect();
         let lanes = paths.iter().map(|p| crate::fixtures::lane(&p.to_string_lossy(), sessions(p))).collect();
         e.published.write().unwrap().board = Arc::new(Board { lanes, ..Board::default() });
+        for p in paths {
+            e.lane_checkout.insert(p.clone(), file.to_path_buf());
+            e.lane_base.insert(p.clone(), Some("origin/main".into()));
+        }
+        e.checkout_refs.set_base_oid(file, "origin/main", "m1".into());
         (e, held)
     }
 
@@ -166,11 +175,11 @@ mod tests {
         let file = dir.join("git-kept.json");
         let kept = |at: i64| -> File {
             let memo: git::Memo = serde_json::from_value(serde_json::json!({
-                "key": { "head": "c1", "base": null, "refs": 7 }, "branch": "fix", "upstream_present": false, "last_commit": null,
-                "base_counts": null, "stat": null, "stat_clean": false, "unpushed": 2, "unpushed_origin": null, "reflog": null,
+                "key": { "head": "c1", "base": "origin/main" }, "branch": "fix", "upstream_present": false, "last_commit": null,
+                "base_counts": null, "stat": null, "stat_clean": false, "unpushed": 2, "unpushed_origin": null,
             }))
             .unwrap();
-            paths.iter().map(|p| (p.clone(), Kept { at, info: GitInfo { dirty: 3, unpushed: Some(2), ..GitInfo::default() }, memo: memo.clone(), base_oid: None })).collect()
+            paths.iter().map(|p| (p.clone(), Kept { at, info: GitInfo { dirty: 3, unpushed: Some(2), ..GitInfo::default() }, memo: memo.clone(), base_oid: Some("m1".into()) })).collect()
         };
         let live = |p: &Path| if p.ends_with("busy") { vec![Session { live: true, ..crate::fixtures::session("claude:claude:a") }] } else { Vec::new() };
 
@@ -188,6 +197,12 @@ mod tests {
         assert_eq!(next.git.get(&paths[0]).map(|g| g.dirty), Some(3), "and shows what was known of it");
         let due = next.drops.next_due().expect("git runs there in its turn").saturating_duration_since(Instant::now());
         assert!(due <= Duration::from_secs(40 * 60), "an hour after it was known good, {due:?} from now");
+
+        // The default branch has moved since: how far each is from it is another answer.
+        let (mut moved, _jobs) = engine(&file, &paths, live);
+        moved.checkout_refs.set_base_oid(&file, "origin/main", "m2".into());
+        moved.queue_git_at_launch();
+        assert_eq!(running(&moved, &paths), [true, true, true]);
 
         // Known good too long ago: git runs.
         crate::store::save(&file, &kept(now_ms() - IDLE_MS)).unwrap();
@@ -211,6 +226,7 @@ mod tests {
         let live = |p: &Path| if p.ends_with("busy") { vec![Session { last_activity: now_ms(), ..crate::fixtures::session("claude:claude:a") }] } else { Vec::new() };
         let (mut e, _jobs) = engine(&file, &paths, live);
         for p in &paths {
+            e.lane_base.insert(p.clone(), None);
             let info = git::status(p, None);
             e.git.insert(p.clone(), info);
         }
@@ -227,13 +243,28 @@ mod tests {
         assert!(!k.memo.is_of("another", Some("fix"), None) && !k.memo.is_of(&git::last_head(&paths[0]).unwrap(), None, None));
     }
 
+    /// A worktree whose session you archived while it works, or that runs one nobody has prompted
+    /// yet, isn't idle.
+    #[test]
+    fn a_worktree_is_not_idle_while_a_session_off_the_board_runs_in_it() {
+        let paths: Vec<PathBuf> = ["/w/idle", "/w/archived", "/w/unprompted"].iter().map(PathBuf::from).collect();
+        let (e, _jobs) = engine(Path::new("/w"), &paths, |_| Vec::new());
+        assert_eq!(e.idle_worktrees().len(), 3);
+        let at_work = Session { archived: true, live: true, ..crate::fixtures::session("claude:claude:a") };
+        let mut board = Board { lanes: vec![crate::fixtures::lane("/w/archived", vec![at_work])], ..Board::default() };
+        let mut archived = crate::archived::ArchivedIndex::extract(&mut board);
+        archived.set_unlisted_running([("/w/unprompted".to_string(), 1)].into());
+        e.published.write().unwrap().archived = Arc::new(archived);
+        assert_eq!(e.idle_worktrees(), [paths[0].clone()].into());
+    }
+
     /// A detached HEAD is written down as one, not as a branch nobody knows.
     #[test]
     fn a_detached_worktree_is_known_for_one_by_the_next_server() {
         let memo = |branch: serde_json::Value| -> git::Memo {
             serde_json::from_value(serde_json::json!({
-                "key": { "head": "c1", "base": "origin/main", "refs": 7 }, "branch": branch, "upstream_present": false, "last_commit": null,
-                "base_counts": [1, 2], "stat": [3, 4], "stat_clean": true, "unpushed": 1, "reflog": null,
+                "key": { "head": "c1", "base": "origin/main" }, "branch": branch, "upstream_present": false, "last_commit": null,
+                "base_counts": [1, 2], "stat": [3, 4], "stat_clean": true, "unpushed": 1,
                 "unpushed_origin": { "Local": { "landed": false, "watch_files": ["src/a.rs"] } },
             }))
             .unwrap()
