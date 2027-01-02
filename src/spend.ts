@@ -95,13 +95,19 @@ export function seriesColor(account: string, order: string[]): string {
 
 /** The accounts a day's bars stack, in config order, and Other for the rest. */
 export function stackOf(day: SpendDay, order: string[]): { account: string; api: number }[] {
+  return stacked(day.api, order).map(({ account, amount }) => ({ account, api: amount }));
+}
+
+/** Amounts by account as one bar stacks them: the accounts with a color of their own in config
+ *  order, then the rest together as Other. */
+export function stacked(by: SpendDay['api'], order: string[]): { account: string; amount: number }[] {
   const shown = order.slice(0, SERIES);
-  const out = shown.map((account) => ({ account, api: day.api[account] ?? 0 }));
-  const other = Object.entries(day.api)
+  const out = shown.map((account) => ({ account, amount: by[account] ?? 0 }));
+  const other = Object.entries(by)
     .filter(([a]) => !shown.includes(a))
-    .reduce((sum, [, v]) => sum + v, 0);
-  if (other > 0) out.push({ account: 'Other', api: other });
-  return out.filter((s) => s.api > 0);
+    .reduce((sum, [, v]) => sum + (v ?? 0), 0);
+  if (other > 0) out.push({ account: 'Other', amount: other });
+  return out.filter((s) => s.amount > 0);
 }
 
 /** `2026-10-12` as the chart's axis says it: Oct 12. */

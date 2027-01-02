@@ -494,6 +494,17 @@ function samplePulse(board) {
 function samplePulseCard(board) {
   var first = null;
   (board.lanes || []).forEach(function (l) { (l.sessions || []).forEach(function (s) { if (!first) first = s; }); });
+  // Written on the accounts that could have: Opus on two, the rest on one each.
+  var on = function (harness, i) {
+    var of = (board.usage || []).filter(function (u) { return u.harness === harness; });
+    return (of[i] || of[0] || (board.usage || [])[0] || { account: 'claude' }).account;
+  };
+  var model = function (key, parts) {
+    var by = {};
+    parts.forEach(function (p) { by[p[0]] = (by[p[0]] || 0) + p[1]; });
+    var accounts = Object.keys(by).map(function (a) { return { key: a, output: by[a] }; }).sort(function (a, b) { return b.output - a.output; });
+    return { key: key, output: accounts.reduce(function (n, a) { return n + a.output; }, 0), accounts: accounts };
+  };
   return {
     plans: (board.usage || []).filter(function (u) { return u.meters.some(function (m) { return m.key === 'session' && m.label === '5h'; }); }).map(function (u, i) {
       var bars = [[1,0,1,2,1,1,0,1,2,1,2,3], [2,3,1,2,1,3,4,3,2,1,1,2], [0,1,0,1,0,0,1,1,0,2,1,1]][i % 3];
@@ -504,7 +515,12 @@ function samplePulseCard(board) {
     // As the engine has it: no less than the last sixty seconds.
     peakPerSecond: Math.max(521.4, samplePulse(board).perSecond),
     busiest: first ? { key: first.key, output: 18400, title: first.title } : null,
-    models: [{ key: 'claude-opus-5-5', output: 812000 }, { key: 'gpt-6.3', output: 203000 }, { key: 'claude-haiku-5-5', output: 68000 }],
+    models: [
+      model('claude-opus-5-5', [[on('claude', 0), 530000], [on('claude', 1), 282000]]),
+      model('gpt-6.3', [[on('codex', 0), 203000]]),
+      model('claude-haiku-5-5', [[on('claude', 1), 68000]]),
+    ],
+    rest: model('', [[on('claude', 0), 30786], [on('codex', 0), 16000]]).accounts,
   };
 }
 
