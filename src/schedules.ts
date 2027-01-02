@@ -84,6 +84,15 @@ export function runClock(at: number): string {
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** How many of its times a line stands for, when several in a row were skipped for the same reason
+ *  (`12 times since 13:05`), with the day the first was on where that's another; null for one run. */
+export function runTimes(r: Pick<ScheduleItem['runs'][number], 'at' | 'times' | 'since'>, now: number): string | null {
+  if (!r.times || r.times < 2 || r.since == null) return null;
+  const day = runDay(r.since, now);
+  const on = day === runDay(r.at, now) ? '' : `${day === 'Yesterday' ? 'yesterday' : day} `;
+  return `${r.times} times since ${on}${runClock(r.since)}`;
+}
+
 /** What a schedule watches for, as its glyph: a clock for times, an eye for a watch, a bolt for
  *  what happens on the board or a script's fire, a gauge for an account's spare usage. */
 export function whenIcon(when: ScheduleWhen): string {

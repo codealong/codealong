@@ -84,6 +84,23 @@ describe('a schedule’s panel lists the sessions its runs started, as a PR’s 
   });
 });
 
+describe('a schedule’s runs', () => {
+  it('times in a row skipped for the same reason are one line, open as the next joins it', () => {
+    const minute = 60_000;
+    const skipped = (times: number) => ({ at: fx.NOW - (12 - times) * 5 * minute, since: fx.NOW - 60 * minute, times, due: fx.NOW, outcome: 'skipped' as const, why: `9:0${times}`, said: 'Its check printed nothing.' });
+    const withRuns = (times: number) => panel({ item: { ...item, runs: [skipped(times), run(latest.key, fx.NOW - 86_400_000)] } }).node;
+    const { el, rerender } = render(withRuns(8));
+    const lines = () => [...el.querySelectorAll('.ca-schedlog-run')];
+    expect(lines()).toHaveLength(2);
+    expect(lines()[0].querySelector('.ca-schedlog-what')?.textContent).toMatch(/^Skipped8 times since \d+:\d\dIts check printed nothing\.$/);
+    click(lines()[0].querySelector('.ca-schedlog-line'));
+    expect(lines()[0].querySelector('.ca-schedlog-detail')?.textContent).toMatch(/the latest of 8 since /);
+    rerender(withRuns(9));
+    expect(lines()).toHaveLength(2);
+    expect(lines()[0].querySelector('.ca-schedlog-detail')?.textContent).toMatch(/the latest of 9 since /);
+  });
+});
+
 describe('a schedule’s panel says what it does as its kind has it', () => {
   it('on spare usage: no times to miss, and the next run waits for the last rather than skipping', () => {
     window.localStorage.clear();

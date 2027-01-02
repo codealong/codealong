@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleMark, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, foldingSectionOf, lookFailed, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, runTimes, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleMark, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, unreadKey, unreadName, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -172,6 +172,17 @@ describe('schedules', () => {
     expect(runDay(at(2026, 11, 4), now)).toBe('Fri');
     expect(runDay(at(2026, 11, 1), now)).toBe('Tue');
     expect(runDay(at(2026, 10, 30), now)).toBe('Nov 30');
+  });
+
+  it('times in a row skipped for the same reason are how many and since when, its day where that’s another', () => {
+    const at = (day: number, hour: number, minute: number) => new Date(2026, 10, day, hour, minute).getTime();
+    const now = at(7, 16, 0);
+    const line = (r: { at: number; times?: number; since?: number }) => runTimes(r, now);
+    expect(line({ at: at(7, 15, 40), times: 12, since: at(7, 13, 5) })).toBe('12 times since 13:05');
+    expect(line({ at: at(7, 15, 40), times: 300, since: at(6, 9, 0) })).toBe('300 times since yesterday 9:00');
+    expect(line({ at: at(7, 15, 40), times: 900, since: at(4, 9, 0) })).toBe('900 times since Wed 9:00');
+    expect(line({ at: at(6, 15, 40), times: 2, since: at(6, 15, 35) })).toBe('2 times since 15:35');
+    expect(line({ at: at(7, 15, 40) })).toBeNull();
   });
 
   it('says a run’s time on the clock its schedule’s times are written on', () => {

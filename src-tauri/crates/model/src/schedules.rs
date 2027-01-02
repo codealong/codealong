@@ -398,6 +398,12 @@ pub struct RunRecord {
     /// The time on its rule it was for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<i64>,
+    /// How many of its times this stands for, when several in a row were skipped for the same reason
+    /// (schedules/mod.rs `fold`), and when the first of them was. The rest is the latest's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
     /// Why it ran, in a few words: "9:00", "2 new lines from its watch", "PR #12 merged".
     pub why: String,
     pub outcome: Outcome,

@@ -7323,6 +7323,11 @@ export type ScheduleRunRecord = { at: number,
  */
 due?: number, 
 /**
+ * How many of its times this stands for, when several in a row were skipped for the same reason
+ * (schedules/mod.rs `fold`), and when the first of them was. The rest is the latest's.
+ */
+times?: number, since?: number, 
+/**
  * Why it ran, in a few words: "9:00", "2 new lines from its watch", "PR #12 merged".
  */
 why: string, outcome: ScheduleOutcome, 

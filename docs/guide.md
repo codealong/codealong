@@ -3115,7 +3115,8 @@ newest first: the day (on that day's first), the time (on the clock its times ar
 it went, and why it ran where that says more than its time (a watch's find, an event, *Run now*),
 else what it said, with *late* for a time
 run late and the machine where another of yours ran it; its session is a click away at the line's
-end. A click on a line opens it to all it said (a command's whole output), why it ran, and the
+end. Times in a row skipped for the same reason are one run there, with one tick and one line:
+*Skipped 12 times since 13:05*. A click on a line opens it to all it said (a command's whole output), why it ran, and the
 minute; *Show N earlier runs* lists the rest. Run now and Edit are at its head (*The head of
 every panel*); its right-click menu has those, Pause or Resume, Copy schedule ID and Delete
 schedule. What it says (when it runs, what it's told, its command, its notes, what an opened run
