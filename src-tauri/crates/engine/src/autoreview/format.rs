@@ -4,11 +4,6 @@ use super::*;
 
 // ---- What the session is told, and what's posted ----
 
-/// A commit as people read it.
-pub(super) fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(7)]
-}
-
 /// The mark a posted review carries, unseen on GitHub: which PR and commit it's of.
 pub fn marker(pr_key_: &str, head: &str) -> String {
     format!("{}{} {head} -->", crate::github::REVIEW_MARK, pr_key(pr_key_))

@@ -54,38 +54,6 @@ pub fn review_file(pr: &PrItem, head: &str, agent: &str, review: &str) -> String
     md
 }
 
-/// What a PR of yours' primary session is sent with its review, kept at `file`
-/// (`review_file`): who wrote it and of which commit, and to weigh it as another agent's.
-pub fn back_message(pr: &PrItem, head: &str, agent: &str, login: &str, file: &str, comments: usize) -> String {
-    let lines = match comments {
-        0 => String::new(),
-        1 => ", with a comment on a line".into(),
-        n => format!(", with {n} comments on lines"),
-    };
-    format!(
-        "{agent} reviewed your pull request #{} “{}” ({}) at {}. Its review is in {file}{lines}. It's that agent's review, not {login}'s word: fix concrete defects that hold up, push back or ask {login} rather than add disproportionate complexity, and say which findings you leave and why. {}",
-        pr.number,
-        pr.title.trim(),
-        pr.url,
-        short(head),
-        crate::nudges::NOT_A_MERGE
-    )
-}
-
-/// What a PR of yours' primary session is sent when automatic review handback pauses at the
-/// session-wide backstop (`check_send_cap`), so the session knows the review is held for its
-/// user rather than waiting for a handback that isn't coming.
-pub fn held_message(pr: &PrItem, head: &str, login: &str, handbacks: usize) -> String {
-    let rounds = if handbacks == 1 { "1 automatic review handback".to_string() } else { format!("{handbacks} automatic review handbacks") };
-    format!(
-        "The review of your pull request #{} “{}” ({}) at {} is held for {login} after {rounds} in this session; don't wait for it.",
-        pr.number,
-        pr.title.trim(),
-        pr.url,
-        short(head),
-    )
-}
-
 /// Why a review of a PR of yours that only left comments (`Verdict: comment`) isn't handed back
 /// automatically while `[reviews.own] send_comments` is off.
 pub(super) const COMMENTS_ONLY: &str = "It only left comments (no changes requested), so it isn't sent.";
@@ -620,6 +588,7 @@ pub(super) fn note(r: &Round, pr: &PrItem, machines: &Machines) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codealong_core::news::reviews::{back_message, held_message, review_ref};
 
     #[test]
     fn should_send_gates_comment_only_reviews_unless_opted_in() {
@@ -1025,10 +994,10 @@ mod tests {
         };
 
         let msg = back_message(&pr, "88fe6ad111111111111111111111111111111111", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1);
-        assert_eq!(crate::autoreview::review_ref(&msg), Some((url.into(), "88fe6ad".into())));
+        assert_eq!(review_ref(&msg), Some((url.into(), "88fe6ad".into())));
         let triaged = crate::nudges::triage::format_triaged_review(&msg, "- finding 1");
-        assert_eq!(crate::autoreview::review_ref(&triaged), Some((url.into(), "88fe6ad".into())));
-        assert_eq!(crate::autoreview::review_ref(&held_message(&pr, "88fe6ad111111", "gwen", 6)), None);
+        assert_eq!(review_ref(&triaged), Some((url.into(), "88fe6ad".into())));
+        assert_eq!(review_ref(&held_message(&pr, "88fe6ad111111", "gwen", 6)), None);
 
         let sent_round = |head: &str, at: i64, by_hand: bool| Round {
             sent: Some(Sent { session: "claude:claude:s1".into(), at, failed: None, by_hand }),

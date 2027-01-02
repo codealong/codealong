@@ -156,18 +156,18 @@ mod project;
 mod questions;
 mod scheduling;
 mod verify;
+use codealong_core::news::reviews::short;
+/// What the session that has a PR is told of its review, and reading it back.
+pub use codealong_core::news::reviews::{back_message, glance, held_message};
 #[cfg(test)]
 use execute::*;
 use format::*;
 use project::*;
-pub(crate) use execute::review_ref;
-pub use execute::{again, begun, glance, is_held_notice, plan, review_now, reviewers_now, run, send_now, submit_now, Begun};
+pub use execute::{again, begun, plan, review_now, reviewers_now, run, send_now, submit_now, Begun};
 pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, numbered, parse_reply, reply_after, skipped, Reading};
 pub use over::OverBoard;
-pub use own::{back_message, nest_own, review_file};
+pub use own::{nest_own, review_file};
 pub use questions::{asks, question_of};
-#[cfg(test)]
-pub use own::held_message;
 pub use project::{apply, asked_again, done_elsewhere, failure_streak_notices, submissions, reviewers, reviews_for, to_come, written, WrittenReview};
 
 pub fn path() -> PathBuf {
@@ -2732,7 +2732,7 @@ mod tests {
         assert_eq!((g.words(), g.pr), ("Codex reviewed it · 3 comments".to_string(), Some(crate::glance::Pr { number: 7, title: hashed.title.clone(), url: None })));
         // A held-review notice (`held_message`) carries the `[Codealong · review · …]` header and
         // reads back its PR and handback count even with quotes and hashes in the title.
-        let held = own::held_message(&mine(7, HEAD), HEAD, "gwen", 6);
+        let held = held_message(&mine(7, HEAD), HEAD, "gwen", 6);
         assert_eq!(held, format!("The review of your pull request #7 “Add teams” ({}) at 1111111 is held for gwen after 6 automatic review handbacks in this session; don't wait for it.", mine(7, HEAD).url));
         let wrapped = crate::glance::by_codealong(&held);
         assert!(wrapped.starts_with("[Codealong · review · not from your user; reply here]\n"), "{wrapped}");
@@ -2740,11 +2740,11 @@ mod tests {
         let hg = glance(&held).unwrap();
         assert_eq!((hg.about, hg.words().as_str()), (crate::glance::About::Review, "review held after 6 handbacks"));
         assert_eq!(hg.pr, Some(crate::glance::Pr { number: 7, title: "Add teams".into(), url: Some(mine(7, HEAD).url) }));
-        let held_one = own::held_message(&hashed, HEAD, "your user", 1);
+        let held_one = held_message(&hashed, HEAD, "your user", 1);
         let hg_one = glance(&held_one).unwrap();
         assert_eq!((hg_one.about, hg_one.words().as_str()), (crate::glance::About::Review, "review held after 1 handback"));
         assert_eq!(hg_one.pr.map(|p| (p.number, p.title, p.url)), Some((7, hashed.title.clone(), Some(hashed.url.clone()))));
-        let hg_odd = glance(&own::held_message(&odd, HEAD, "gwen", 4)).unwrap();
+        let hg_odd = glance(&held_message(&odd, HEAD, "gwen", 4)).unwrap();
         assert_eq!((hg_odd.words(), hg_odd.pr.unwrap().title), ("review held after 4 handbacks".to_string(), odd.title.clone()));
         let files = Reading { md: "[pr-7.md](files/a/pr-7.md)".into(), diff: "[pr-7.diff](files/b/pr-7.diff)".into(), changes: None };
         let first = first_prompt(&mine(7, HEAD), HEAD, None, true, "gwen", &Goes::Back("Claude Code, opus".into()), INSTRUCTIONS, &files);

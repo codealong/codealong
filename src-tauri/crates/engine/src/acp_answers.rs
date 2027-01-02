@@ -54,14 +54,6 @@ impl Above for Answers {
         crate::glance::of_single(text)
     }
 
-    fn is_held_notice(&self, text: &str) -> bool {
-        crate::autoreview::is_held_notice(text)
-    }
-
-    fn review_ref(&self, text: &str) -> Option<(String, String)> {
-        crate::autoreview::review_ref(text)
-    }
-
     fn by_codealong(&self, text: &str) -> String {
         crate::glance::by_codealong(text)
     }

@@ -71,14 +71,6 @@ pub trait Above: Sync {
     /// one message, not a batch of them (glance.rs `of_single`).
     fn glance(&self, text: &str) -> Glance;
 
-    /// Whether a message from Codealong is its notice that a review of your pull request is held
-    /// back (autoreview's `is_held_notice`), which doesn't take a queued review's place.
-    fn is_held_notice(&self, text: &str) -> bool;
-
-    /// The pull request's URL and the short head an own-PR review handed back is of (autoreview's
-    /// `review_ref`); None for a held notice, any other message, or one without them.
-    fn review_ref(&self, text: &str) -> Option<(String, String)>;
-
     /// Text Codealong sends by itself, after the line that says so, which names what the text is
     /// about as its card reads it (glance.rs `by_codealong`).
     fn by_codealong(&self, text: &str) -> String;
