@@ -86,9 +86,13 @@
       check('and nothing of plan usage', !/plan usage|allowance/i.test(text), text);
       var fills = all('.ca-pulse-models .ca-meter-fill').map(function (f) { return Math.round(100 * f.offsetWidth / f.parentElement.offsetWidth); });
       check('each with a bar for its share', fills.length === 4 && Math.abs(fills[0] - 72) <= 2 && fills[0] > fills[1] && fills[1] > fills[2] && fills[2] >= fills[3], fills.join(' '));
+      var parts = all('.ca-pulse-models .ca-meter-fill').map(function (f) { return Array.from(f.children); });
+      var inks = parts.map(function (p) { return p.map(function (i) { return i.style.background; }); });
+      check('in the colors of the accounts that wrote it, as the beats are', inks.every(function (p) { return p.length > 0 && p.every(function (s) { return /^var\(--(chart-\d|line-strong)\)$/.test(s); }); }) && inks[0][0] === 'var(--chart-1)' && inks[0][0] !== inks[1][0], JSON.stringify(inks));
+      check('a part for each of them, filling the bar', inks[0].length === 2 && parts.every(function (p) { var f = p[0].parentElement.getBoundingClientRect(); return p[0].getBoundingClientRect().left === f.left && Math.abs(p[p.length - 1].getBoundingClientRect().right - f.right) < 0.5; }), JSON.stringify(inks));
       mockInvoke({
         pulse_card: function (_, next) {
-          return next().then(function (was) { return Object.assign({}, was, { models: [{ key: LONG, output: 812000 }].concat(was.models.slice(1)) }); });
+          return next().then(function (was) { return Object.assign({}, was, { models: [Object.assign({}, was.models[0], { key: LONG })].concat(was.models.slice(1)) }); });
         },
       });
       return until(function () { return texts('.ca-pulse-modelname')[0] === LONG; }, 8000).catch(function () {});

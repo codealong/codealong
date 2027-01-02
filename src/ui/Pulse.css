@@ -126,6 +126,10 @@
   align-items: center;
 }
 .ca-pulse-models .ca-pulse-heading { grid-column: 1 / -1; }
+/* A part for each account that wrote it, in its color. */
+.ca-pulse-models .ca-meter-fill:not(:empty) { display: flex; overflow: hidden; background: none; }
+.ca-pulse-models .ca-meter-fill i { min-width: 1px; }
+.ca-pulse-models .ca-meter-fill i + i { margin-left: 1px; }
 .ca-pulse-modelname {
   white-space: nowrap;
   overflow: hidden;

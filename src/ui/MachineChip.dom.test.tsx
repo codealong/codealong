@@ -14,7 +14,7 @@ const LOAD: Load = { level: 'busy', perCpu: 1.2, cpus: 10, memoryFree: 75, memor
 /** A call the line still shows, on the page's own clock. */
 const BEATS: Pulse = { beats: [{ at: Date.now() - 9_000, account: 'claude', output: 400 }], perMinute: 7, perSecond: 52, lastAt: fx.NOW - 9_000, asOf: fx.NOW, network: { received: 4_240_000, sent: 310_000 } };
 const SPAN = { calls: 912, sessions: 6, output: 500_000, prompt: 0, cacheRead: 0, api: 0, unpriced: 0 };
-const HOUR: PulseCard = { hour: SPAN, day: SPAN, peakPerSecond: 0, busiest: null, models: [{ key: 'gpt-6.3', output: 500_000 }], plans: [] };
+const HOUR: PulseCard = { hour: SPAN, day: SPAN, peakPerSecond: 0, busiest: null, models: [{ key: 'gpt-6.3', output: 500_000, accounts: [{ key: 'claude', output: 500_000 }] }], rest: [], plans: [] };
 const was = platform();
 const realResizeObserver = globalThis.ResizeObserver;
 let cleanup: (() => void) | null = null;
@@ -152,7 +152,10 @@ describe('the machine a session is on', () => {
     expect(engine.sent('pulse')).toEqual([]);
     const line = card()?.querySelector('.ca-hovercard-head .ca-pulse');
     expect(line?.classList.contains('is-busy')).toBe(true);
-    expect(line?.querySelectorAll('.ca-pulse-beat')).toHaveLength(1);
+    const beats = line?.querySelectorAll<SVGStopElement>('.ca-pulse-beat') ?? [];
+    expect(beats).toHaveLength(1);
+    // The same account wrote the model, so its bar is the beat's color.
+    expect(card()?.querySelector<HTMLElement>('.ca-pulse-models .ca-meter-fill i')?.style.background).toBe(beats[0].style.stopColor);
     for (const said of ['Busy', '75% free', 'Network4.2 MB/s down310 KB/s up', '7 calls/min', '52 tokens/s', '912 calls · 6 sessions · 500K tokens written', 'gpt-6.3']) expect(card()?.textContent).toContain(said);
   });
 
