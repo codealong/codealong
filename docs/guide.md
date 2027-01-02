@@ -9581,7 +9581,7 @@ with each new session: the next session leaves out the account the last one ran 
 member has room to start it, keeping to the last one's side of a boundary (*Boundaries*): another
 account inside the boundary, else the last one again while it has room, and
 outside only once none inside has, which it asks you about first (below). Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
-Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
+Start afresh, Pause its schedules (Resume its schedules once paused) and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
 so, and its times that pass aren't run once they're resumed, but Run now still reaches the bot; an

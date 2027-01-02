@@ -3,7 +3,7 @@ import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asideAhead, doneAhead, labelAhead, loudAhead, quietAhead, raiseAhead, seenAhead, urgentAhead } from './ahead';
 import { readDraft, writeDraft } from './drafts';
-import { forkConversation, getAccounts, moveSession, moveSessionTo, openCall, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
+import { botOp, forkConversation, getAccounts, moveSession, moveSessionTo, openCall, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { awayFileMenu, CARRY_ON_LIMIT, carryOnIn, deletable, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keptImageMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
@@ -22,7 +22,7 @@ import type { Label, Lane, ListeningGlance, PrItem, Session, Todo } from './type
 // What the engine says to Mark as done: done, unless a test says otherwise.
 vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), loudAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), urgentAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
 // No accounts to move to, unless a test says otherwise; what a move gives back, as a test says.
-vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openCall: vi.fn(() => Promise.resolve()), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), botOp: vi.fn(() => Promise.resolve(null)), forkConversation: vi.fn(), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openCall: vi.fn(() => Promise.resolve()), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
 // No accounts to resume in, unless a test says otherwise.
 vi.mock('./startAccounts', async (original) => ({ ...(await original<typeof import('./startAccounts')>()), startAccountsNow: vi.fn(() => []) }));
 
@@ -336,7 +336,7 @@ describe('sessionMenu', () => {
     const editBot = vi.fn();
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
     const items = labels(sessionMenu(lane(), own, { ...base, editBot }));
-    expect(items.slice(0, 3)).toEqual(['Start afresh', 'Edit bot…', '-']);
+    expect(items.slice(0, 4)).toEqual(['Start afresh', 'Pause its schedules', 'Edit bot…', '-']);
     sessionActions(lane(), own, { ...base, editBot }).editBot?.run();
     expect(editBot).toHaveBeenCalledWith('b-sec');
     // An earlier session of the bot's is the bot's too.
@@ -425,10 +425,30 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), own, base).showSession).toBeUndefined();
   });
 
+  it('pauses a bot’s schedules from its current session’s menu, and resumes them once they’re paused', async () => {
+    const info = vi.fn();
+    const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
+    const can = { ...base, report: { ...base.report, info } };
+    const pause = sessionActions(lane(), own, can).pauseBot;
+    expect(pause?.label).toBe('Pause its schedules');
+    pause?.run();
+    expect(vi.mocked(botOp)).toHaveBeenLastCalledWith({ op: 'pause', id: 'b-sec', paused: true });
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringContaining('Security\'s schedules are paused')));
+    const resume = sessionActions(lane(), { ...own, bot: { ...own.bot!, paused: true } }, can).pauseBot;
+    expect(resume?.label).toBe('Resume its schedules');
+    resume?.run();
+    expect(vi.mocked(botOp)).toHaveBeenLastCalledWith({ op: 'pause', id: 'b-sec', paused: false });
+    // Not from an earlier session of its, an archived one, one on another machine, nor one of no bot.
+    expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, can).pauseBot).toBeUndefined();
+    expect(sessionActions(lane(), { ...own, archived: true }, can).pauseBot).toBeUndefined();
+    expect(sessionActions(lane({ device: { short: 'mini', name: 'Mac mini', color: 'blue', online: true, lastSeen: null } }), own, can).pauseBot).toBeUndefined();
+    expect(sessionActions(lane(), session(), can).pauseBot).toBeUndefined();
+  });
+
   it('deletes a bot from its current session’s menu, after Edit bot…, where the window can ask', () => {
     const [archiveBot, editBot, deleteBot] = [vi.fn(), vi.fn(), vi.fn()];
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
-    expect(labels(sessionMenu(lane(), own, { ...base, archiveBot, editBot, deleteBot })).slice(0, 5)).toEqual(['Start afresh', 'Archive bot…', 'Edit bot…', 'Delete bot…', '-']);
+    expect(labels(sessionMenu(lane(), own, { ...base, archiveBot, editBot, deleteBot })).slice(0, 6)).toEqual(['Start afresh', 'Pause its schedules', 'Archive bot…', 'Edit bot…', 'Delete bot…', '-']);
     // One on another of your machines too, where it's done.
     const away = lane({ device: { short: 'mini', name: 'Mac mini', color: 'blue', online: true, lastSeen: null } });
     expect(labels(sessionMenu(away, own, { ...base, archiveBot, editBot, deleteBot }))).toEqual(expect.arrayContaining(['Archive bot…', 'Edit bot…', 'Delete bot…']));

@@ -517,7 +517,7 @@ export function botPlaces(b: Pick<BotItem, 'account' | 'place'>, accounts: reado
 }
 
 /** Does a change to a bot, saying what came of it. */
-function op(o: BotOp, report: Report, done?: string): void {
+function op(o: BotOp, report: Pick<Report, 'info' | 'error'>, done?: string): void {
   void botOp(o).then(
     () => done && report.info(done),
     (e: unknown) => report.error(errorText(e)),
@@ -570,14 +570,32 @@ export function deleteShown(b: Pick<BotItem, 'id' | 'triggers'>, schedules: read
   return [...triggersOf(b, schedules).map((s) => s.id), ...unread.flatMap((u) => (u.bot === b.id && u.id ? [u.id] : []))];
 }
 
+/** Pauses the schedules that wake a bot, or has them wake it again: in its own menu and panel
+ *  (`botActions`), and in its session's menu (`botSessionActions`). */
+function pauseBot(b: { id: string; name: string; paused?: boolean }, report: Pick<Report, 'info' | 'error'>): MenuAction {
+  return b.paused
+    ? { label: 'Resume its schedules', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
+    : { label: 'Pause its schedules', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.`) };
+}
+
+/** What the menu of a bot's session now asks of its bot (menus.ts `sessionActions`), on the machine
+ *  the bot lives on: a new session takes over from its notes, and its schedules are paused. None for
+ *  any other session, an earlier one of a bot's among them. */
+export function botSessionActions(lane: Pick<Lane, 'device'>, s: Pick<Session, 'visitor' | 'archived' | 'bot'>, report: Pick<Report, 'info' | 'error'>): { fresh?: MenuAction; pauseBot?: MenuAction } {
+  const b = s.bot;
+  if (!b?.current || s.archived || s.visitor || lane.device) return {};
+  return {
+    fresh: { label: 'Start afresh', run: () => op({ op: 'fresh', id: b.id }, report, `A new session takes over for ${b.name}, going on from its notes.`) },
+    pauseBot: pauseBot(b, report),
+  };
+}
+
 /** What's done to a bot from its rows' menus and its panel: start its session afresh, pause it or
  *  let it be woken again, change it (`onEdit`, its dialog) and delete it (`onDelete`, which asks). */
 export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void): { fresh: MenuAction; pause: MenuAction; edit?: MenuAction; remove?: MenuAction } {
   return {
     fresh: { label: b.session ? 'Start afresh' : 'Wake now', run: () => op({ op: 'fresh', id: b.id }, report, b.session ? `A new session takes over for ${b.name}, going on from its notes.` : `${b.name} starts a session, from its standing prompt and notes.`) },
-    pause: b.paused
-      ? { label: 'Resume its schedules', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
-      : { label: 'Pause its schedules', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.`) },
+    pause: pauseBot(b, report),
     edit: onEdit && { label: 'Edit bot…', run: onEdit },
     remove: onDelete && { label: 'Delete bot…', run: onDelete },
   };
