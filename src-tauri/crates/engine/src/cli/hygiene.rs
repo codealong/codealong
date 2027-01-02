@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 
-use crate::model::{Board, Session};
+use crate::model::{Board, Harness, Session};
 use crate::procs;
 use crate::server::{self, Request};
 use crate::util::{self, expand, now_ms, tilde, truncate};
@@ -119,6 +119,26 @@ fn fetch_hygiene_board(fallback_board: Option<&Board>) -> Option<Board> {
     fetch_hygiene_board_with(|req| server::ask(req), fallback_board)
 }
 
+/// The archived sessions a harness has of an id, in any of its accounts (one carried on in another
+/// can have it in both), and the archived ones they go on as since they moved
+/// (`Session::moved_to`, which is where the last of several moves went). None where the server
+/// doesn't say.
+fn archived_of(ask: impl Fn(&Request) -> Option<Result<Value, String>>, cfg: &crate::config::Config, harness: Harness, id: &str) -> Vec<Session> {
+    let by_key = |keys: Vec<String>| -> Vec<Session> {
+        // Asked for no keys, it answers with any sessions.
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let query = crate::archived::ArchivedQuery { keys: Some(keys), devices: Some(vec!["local".into()]), ..Default::default() };
+        let Some(Ok(page)) = ask(&Request::call("archived_sessions", serde_json::json!({ "query": query }))) else { return Vec::new() };
+        serde_json::from_value::<crate::archived::ArchivedPage>(page).map(|p| p.items.into_iter().map(|e| e.session).collect()).unwrap_or_default()
+    };
+    let mut found = by_key(crate::harness::accounts_of(cfg, harness).iter().map(|a| Session::key_for(harness, &a.name, id)).collect());
+    let moved = found.iter().filter_map(|s| s.moved_to.clone()).filter(|to| !found.iter().any(|s| s.key == *to)).collect();
+    found.extend(by_key(moved));
+    found
+}
+
 pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()> {
     use crate::hygiene;
     let after_ms = crate::idle::parse_after(&a.after).ok_or_else(|| anyhow!("--after is like 90m, 24h, 3d or 1w, not {}.", a.after))?;
@@ -154,6 +174,8 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             let account = cfg.accounts.iter().find(|a| a.name == s.account)?;
             crate::harness::adapter(s.harness).wakes_at(&crate::harness::Ctx::of(account), s, since, now)
         };
+        let under = |pid: u32| procs::environment(pid).map(|env| crate::harness::started_under(&env)).unwrap_or_default();
+        let archived = |harness: Harness, id: &str| archived_of(server::ask, &cfg, harness, id);
         let Some(board) = fetch_hygiene_board(Some(&c.whole_board()?)) else {
             out.notes.push("Codealong didn't answer with archived sessions' processes, so nothing was judged or ended.".into());
             if json {
@@ -162,7 +184,7 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             print_hygiene(&out);
             return Ok(());
         };
-        let judged = hygiene::judge(&hygiene::Scene { board: &board, procs: &procs, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
+        let judged = hygiene::judge(&hygiene::Scene { board: &board, procs: &procs, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes, under: &under, archived: &archived });
         let mut found = judged.found;
         out.kept = judged.kept;
         for f in &mut found {
@@ -178,7 +200,7 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             let board_again = fetch_hygiene_board(None);
             match (table, board_again) {
                 (Ok(table), Some(board)) => {
-                    let again = hygiene::judge(&hygiene::Scene { board: &board, procs: &table, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
+                    let again = hygiene::judge(&hygiene::Scene { board: &board, procs: &table, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes, under: &under, archived: &archived });
                     let due: Vec<hygiene::Found> = again.found.into_iter().filter(|g| found.iter().any(|f| g.pid == f.pid && g.kind == f.kind)).map(|g| hygiene::Found { memory: found.iter().find(|f| f.pid == g.pid).map_or(0, |f| f.memory), ..g }).collect();
                     let fresh = || fetch_hygiene_board(None);
                     let ended = hygiene::end(&due, &table, &protected, &board, &cfg, &fresh);
@@ -304,6 +326,35 @@ mod tests {
         assert_eq!(fallback.lanes[0].last_activity, 9_000);
         assert!(fallback.session("claude:claude:arch-live").is_some());
         assert!(fallback.session("claude:claude:arch-stopped").is_none());
+    }
+
+    /// A stopped archived session isn't on hygiene's board, so it's asked for by its id.
+    #[test]
+    fn an_archived_session_is_found_by_its_id_in_any_account_and_none_else() {
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/Users/me/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = crate::config::Config { accounts: vec![account("claude"), account("work")], ..Default::default() };
+        let of = |account: &str, id: &str| Session { live: false, archived: true, ..Session::new(Harness::Claude, account, id) };
+        let moved = Session { moved_to: Some("claude:work:s5".into()), ..of("claude", "s4") };
+        let sessions = vec![of("claude", "s1"), of("work", "s1"), of("work", "s2"), moved, of("work", "s5")];
+        let engine = crate::engine::Handle::for_tests_extracted(Board { lanes: vec![crate::fixtures::lane("/r", sessions)], ..Board::default() });
+        let (_, archived) = engine.snapshot();
+        let answer = |req: &Request| {
+            let Request::Call { name, args, .. } = req else { panic!("{req:?}") };
+            assert_eq!(name, "archived_sessions");
+            let query: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+            assert_eq!(query.devices.as_deref(), Some(&["local".to_string()][..]), "no other device is asked");
+            Some(Ok(serde_json::to_value(archived.query(&query)).unwrap()))
+        };
+        let keys = |cfg: &crate::config::Config, id: &str| archived_of(answer, cfg, Harness::Claude, id).into_iter().map(|s| s.key).collect::<Vec<_>>();
+        assert_eq!(keys(&cfg, "s1"), ["claude:claude:s1", "claude:work:s1"]);
+        assert_eq!(keys(&cfg, "s3"), [""; 0]);
+        assert_eq!(keys(&cfg, "s4"), ["claude:claude:s4", "claude:work:s5"], "with the one it moved to");
+        // With no account of the harness left there are no keys to ask for, and the answer is any
+        // sessions: none of those is taken for it.
+        assert_eq!(keys(&crate::config::Config { accounts: vec![], ..Default::default() }, "s3"), [""; 0]);
+        // Nor where the server doesn't answer, or refuses.
+        assert!(archived_of(|_| None, &cfg, Harness::Claude, "s1").is_empty());
+        assert!(archived_of(|_| Some(Err("no".into())), &cfg, Harness::Claude, "s1").is_empty());
     }
 
     #[test]

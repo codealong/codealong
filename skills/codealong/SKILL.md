@@ -535,8 +535,9 @@ and to run a tick (in Claude Code, `/codealong:orchestrate`), read `references/o
 and follow it. Its two commands are for any watcher: `codealong changes --since <cursor>` says
 what changed since the last look (sessions, PRs, todos, worktrees two agents share) with what
 waits on the user now, kept to what an orchestrator keeps watch over when one runs it, and
-`codealong hygiene` lists the processes left over from old sessions, with this Mac's load, memory
-and swap (`--kill` ends them).
+`codealong hygiene` lists the processes left over from old sessions, what an archived one left
+running from its scratch folder among them, with this Mac's load, memory and swap (`--kill` ends
+them).
 
 ## Bots
 

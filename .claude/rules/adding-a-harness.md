@@ -90,8 +90,9 @@ lists, a subject each). Adding one:
      itself);
    - `Processes`: `runs_its_commands`, `session_var` (the variable its commands are
      given the session's ID in), `wakes_at` (a wakeup it scheduled in its own process, which
-     `codealong hygiene` keeps it for), `leftover`, and what it left running in the background
-     (`Session::tasks`, which its reader fills): `task_output` (the last of what one printed; by
+     `codealong hygiene` keeps it for), `leftover`, `in_scratch` (whether a path is in a session's
+     `scratch_owner` folder, deleted since or not, for what it left running there), and what it
+     left running in the background (`Session::tasks`, which its reader fills): `task_output` (the last of what one printed; by
      default the file `BackgroundTask::output` names), and `stop_task`, which by default ends the
      shell running it, found by `shell_script` (what a shell of its runs, by its command line) and
      `session_var`;
