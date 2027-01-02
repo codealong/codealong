@@ -2754,9 +2754,10 @@ Commands:
               --with-schedules to remove them with it. Its session is marked done once
               its turn is over (closed and archived, as Mark as done does), and its
               notes stay in its folder
-  pause       Pause a bot: the schedules that wake it are skipped until it's resumed.
-              Your user and other sessions can still write to it
-  resume      Resume a paused bot
+  pause       Pause a bot: only its user wakes it until it's resumed. The schedules that
+              wake it are skipped, and what its helpers report, other sessions send it
+              and Codealong tells it waits for it to be resumed. A turn it's in goes on
+  resume      Resume a paused bot: its schedules wake it again, and it gets what waited
   fresh       Start a bot's session afresh: a new one takes over now, going on from its
               notes, and the one it had is marked done once the new one has shown. The
               helpers that one started report to the new one
@@ -3368,8 +3369,9 @@ Options:
 ## codealong bot pause
 
 ```
-Pause a bot: the schedules that wake it are skipped until it's resumed. Your user and
-other sessions can still write to it
+Pause a bot: only its user wakes it until it's resumed. The schedules that wake it are
+skipped, and what its helpers report, other sessions send it and Codealong tells it
+waits for it to be resumed. A turn it's in goes on
 
 Usage: codealong bot pause [OPTIONS] <BOT>
 
@@ -3394,7 +3396,7 @@ Options:
 ## codealong bot resume
 
 ```
-Resume a paused bot
+Resume a paused bot: its schedules wake it again, and it gets what waited
 
 Usage: codealong bot resume [OPTIONS] <BOT>
 

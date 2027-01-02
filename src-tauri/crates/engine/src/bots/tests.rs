@@ -497,7 +497,7 @@ fn what_was_sent_to_a_bot_goes_in_one_run_yours_even_while_its_paused() {
     let s = schedule(&bot("b-1", "security"));
     let sent = vec![
         Fired { id: "f1".into(), schedule: "b-1".into(), title: "From you".into(), text: "Hello".into(), by_hand: true, ..Fired::default() },
-        Fired { id: "f2".into(), schedule: "b-1".into(), title: "Weekday sweep: 9:00".into(), text: "Sweep.".into(), codealong: true, ..Fired::default() },
+        Fired { id: "f2".into(), schedule: "b-1".into(), title: "Weekday sweep: 9:00".into(), text: "Sweep.".into(), codealong: true, scheduled: true, ..Fired::default() },
     ];
     let runs = Runs { of: [("b-1".to_string(), Track { armed_at: 1, ..Track::default() })].into(), fired: sent.clone(), ..Runs::default() };
     let file = schedules::File { schedules: vec![s.clone()], ..schedules::File::default() };
@@ -517,6 +517,53 @@ fn what_was_sent_to_a_bot_goes_in_one_run_yours_even_while_its_paused() {
     let (jobs, notes) = runner::plan(&paused, &runs, &board, &HashSet::new(), now, &z);
     assert!(notes.contains(&Note::Dropped { fired: vec!["f2".into()] }), "{notes:?}");
     assert!(matches!(jobs.as_slice(), [Job::Fire { cause, .. }] if cause.found.len() == 1 && cause.why == "From you"));
+}
+
+/// What others send a bot you paused waits, neither sent nor dropped, while what you send it goes
+/// by itself; resumed, it gets all that waited in one run. A schedule's run you asked for with Run
+/// now is yours, whoever made the schedule.
+#[test]
+fn what_others_send_a_paused_bot_waits_until_its_resumed() {
+    let z = Fake::utc();
+    let now = ms(&z, 2026, 12, 4, 9, 0);
+    let dir = support("pause-holds");
+    let paused = Bot { paused: true, ..bot("b-1", "security") };
+    change_in(&dir, |f| {
+        f.bots.push(paused.clone());
+        Ok(())
+    })
+    .unwrap();
+    // A helper's report, another session's message and Codealong's own.
+    let sent = hold_in(&dir, &paused, " The checks failed. ", 5).unwrap();
+    assert!(sent.to_bot && sent.message == "Bot security is paused, so this waits until its user resumes it.", "{sent:?}");
+    send_in(&dir, &paused, "The build is green.", Some("claude:a:x"), None, 6).unwrap();
+    schedules::change_runs_in(&dir, |r| {
+        r.of.insert("b-1".into(), Track { armed_at: 1, ..Track::default() });
+    })
+    .unwrap();
+    let board = Board { github_polled: true, ..Board::default() };
+    let plan = |bot: &Bot| {
+        let file = schedules::File { schedules: vec![schedule(bot)], ..schedules::File::default() };
+        runner::plan(&file, &schedules::load_runs_in(&dir).unwrap(), &board, &HashSet::new(), now, &z)
+    };
+    let (jobs, notes) = plan(&paused);
+    assert!(jobs.is_empty() && !notes.iter().any(|n| matches!(n, Note::Dropped { .. })), "{jobs:?} {notes:?}");
+    // Yours goes, and only yours.
+    send_in(&dir, &paused, "How is it going?", None, None, 7).unwrap();
+    let texts = |jobs: &[Job]| match jobs {
+        [Job::Fire { cause, .. }] => cause.found.iter().map(|f| f.text.clone()).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let (jobs, notes) = plan(&paused);
+    assert_eq!(texts(&jobs), ["How is it going?"]);
+    assert!(!notes.iter().any(|n| matches!(n, Note::Dropped { .. })), "{notes:?}");
+    // Run now on a schedule an agent made.
+    let by_hand = Fired { id: "f-run".into(), schedule: "b-1".into(), text: "Sweep.".into(), by_hand: true, codealong: true, scheduled: true, ..Fired::default() };
+    schedules::change_runs_in(&dir, |r| r.fired.push(by_hand)).unwrap();
+    assert_eq!(texts(&plan(&paused).0), ["How is it going?", "Sweep."]);
+    // Resumed, it gets everything.
+    let (jobs, _) = plan(&Bot { paused: false, ..paused.clone() });
+    assert_eq!(texts(&jobs), ["The checks failed.", "From another session:\n\nThe build is green.", "How is it going?", "Sweep."]);
 }
 
 #[test]

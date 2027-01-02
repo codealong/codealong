@@ -72,8 +72,9 @@ pub struct Bot {
     #[serde(skip_serializing_if = "Heard::is_normal")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub heard: Heard,
-    /// Nothing wakes it: the schedules that would are skipped. You and other sessions can still
-    /// write to it.
+    /// Only you wake it: the schedules that would are skipped, and what anyone else sends it (its
+    /// helpers' reports, another session's message, Codealong's news) waits until it's resumed
+    /// (`holds_others`).
     pub paused: bool,
     /// The archive blocks every wake independently of the saved pause setting.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -278,6 +279,12 @@ pub struct Item {
 }
 
 impl Bot {
+    /// What's sent to it by anyone but you waits: until it's resumed, or restored where it's
+    /// archived, which turns down what you send too.
+    pub fn holds_others(&self) -> bool {
+        self.paused || self.archived_at.is_some()
+    }
+
     /// Its messages go as yours would (`May::wake`, with `May::send`): send.rs resumes a stopped
     /// session for one, and claims the permission class of the session it's for.
     pub fn wakes(&self) -> bool {

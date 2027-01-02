@@ -122,10 +122,11 @@ function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect
   // One that lives on another of your machines: a mark on its face, named to a reader and on its card.
   const device = row.lane.device;
   const machine = device && deviceLabel(device.name);
-  // An idle one, or one with no session, has no mark: only what's going on is said.
+  // An idle one, or one with no session, has no mark but that it's paused: only what's going on is said.
   const quiet = badge === 'idle' || badge === 'stopped';
   const waits = badge === 'needs' || badge === 'unread';
   const badgeWord = s.snoozedUntil != null && badge === 'idle' ? 'snoozed' : BADGE_WORD[badge];
+  const paused = !!s.bot?.paused;
   return (
     <>
       <button
@@ -135,7 +136,7 @@ function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect
         data-drag-of={drag.dragOf}
         data-pin-index={drag.pinIndex}
         className={cx('ca-sidebot', rail ? 'ca-rail-btn' : 'ca-nav', active && (rail ? 'is-on' : 'is-active'), waits && 'is-waiting', drop && 'is-drop', drag.extraClass)}
-        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${shared ? 'shared with the team, ' : ''}${shared?.changed ? 'its shared instructions changed, ' : ''}${badgeWord}`}
+        aria-label={`${name}, ${machine ? `on ${machine}, ` : ''}${shared ? 'shared with the team, ' : ''}${shared?.changed ? 'its shared instructions changed, ' : ''}${paused ? 'paused, ' : ''}${badgeWord}`}
         aria-pressed={active}
         onClick={() => {
           card.close();
@@ -172,6 +173,11 @@ function SideBot({ row, rail, helpers, shared, active, drop, now, drag, onSelect
             <StatusGlyph status={badge} size={rail ? 9 : 10} title="" />
           </span>
         )}
+        {quiet && paused && (
+          <span className="ca-sidebot-badge" aria-hidden="true">
+            <Icon name="player-pause" size={rail ? 9 : 12} />
+          </span>
+        )}
       </button>
       {card.open && card.anchor.current && <BotCard card={card} name={name} machine={machine} shared={shared} session={s} helpers={helpers} badge={badge} now={now} />}
     </>
@@ -187,7 +193,7 @@ export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot
   const until = snoozed && badge !== 'idle' ? `snoozed until ${snoozed}` : '';
   const since = snoozed || badge === 'working' || badge === 'listening' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
   const session = s.bot?.current && s.bot.n > 0 ? `session ${s.bot.n}` : '';
-  return [head, until, since, session].filter(Boolean).join(' · ');
+  return [s.bot?.paused && 'Paused', head, until, since, session].filter(Boolean).join(' · ');
 }
 
 function BotCard({ card, name, machine, shared, session: s, helpers, badge, now }: { card: HoverCardState; name: string; machine?: string; shared?: { of: TeamBot; changed: boolean }; session: Session; helpers: readonly SessionItem[]; badge: BotBadge; now: number }) {

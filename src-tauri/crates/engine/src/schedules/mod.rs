@@ -204,6 +204,19 @@ pub struct Fired {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub codealong: bool,
+    /// For a bot: a run of a schedule that wakes it (bots/run.rs `post_from`), which is skipped
+    /// while the bot is paused, where others' words wait (`waits_out_a_pause`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub scheduled: bool,
+}
+
+impl Fired {
+    /// Whether it waits while its bot is paused (`Bot::paused`): what others sent the bot, not
+    /// what you did, which goes, nor a schedule's run.
+    pub fn waits_out_a_pause(&self) -> bool {
+        self.codealong && !self.scheduled
+    }
 }
 
 /// What happened to a schedule.
@@ -1229,7 +1242,7 @@ pub(crate) fn apply_locked(op: Op, by: Option<&str>, board: Option<&Board>, cfg:
         Op::Fire { id, key, title, text } => {
             let id = runs_now(&load()?, &id)?;
             let key = key.trim().to_string();
-            let asked = Fired { id: fired_id(), schedule: id.clone(), at: now, key: key.clone(), title: title.trim().to_string(), text: text.trim().to_string(), by_hand: false, fresh: false, codealong: false };
+            let asked = Fired { id: fired_id(), schedule: id.clone(), at: now, key: key.clone(), title: title.trim().to_string(), text: text.trim().to_string(), by_hand: false, ..Fired::default() };
             let ran = change_runs(|r| {
                 let ran = !key.is_empty() && (r.of.get(&id).is_some_and(|t| t.seen.contains(&key)) || r.fired.iter().any(|f| f.schedule == id && f.key == key));
                 if !ran {

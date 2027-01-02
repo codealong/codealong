@@ -877,6 +877,25 @@ pub(super) fn to_bot_gone_on(engine: &Handle, from: &From, key: &str, text: &str
     Some(went.map(|_| send::to_bot(format!("{} has gone on in a new session since this one, so it takes this there.", bot.bot.name))))
 }
 
+/// Another session's message for a session of a bot you paused goes to the bot, as `codealong bot
+/// send` sends it, and waits there until you resume it (`Fired::waits_out_a_pause`). None for any
+/// other bot, and for what's yours, typed here or passed on, which goes where it was sent.
+pub(super) fn to_paused_bot(engine: &Handle, sender: &send::Sender, key: &str, text: &str, support: &std::path::Path, cfg: impl FnOnce() -> Result<std::sync::Arc<config::Config>, String>) -> Option<Result<send::Sent, String>> {
+    let by = match sender {
+        send::Sender::Agent(k) | send::Sender::AgentFyi(k) => k.clone(),
+        send::Sender::LinkedHelper { from, .. } => Some(from.clone()),
+        _ => return None,
+    };
+    let (board, archived) = engine.snapshot();
+    let bot = &crate::bots::had_in(&board, &archived, key)?.bot;
+    if !bot.paused || bot.archived_at.is_some() {
+        return None;
+    }
+    let (_, session) = board.session(key).or_else(|| archived.get(key))?;
+    let went = pass_to_bot(&board, &From::Command(by), session, bot, text, support, cfg)?;
+    Some(went.map(|_| send::to_bot(crate::bots::held_words(&bot.name))))
+}
+
 /// Sends `text`, written to `session`, to `bot` instead, as `codealong bot send` sends it: yours
 /// noted in its conversation as yours, an agent's told as that session's. None where it goes to
 /// the session after all (`to_outgrown_bot`).
@@ -1000,7 +1019,7 @@ pub(super) fn send_prompt_as(engine: &Handle, c: &Call, p: params::Send, sender:
             crate::bots::available(current).map_err(words)?;
         }
     }
-    if let Some(went) = to_bot_gone_on(engine, c.from, key, &p.text, &support, cfg) {
+    if let Some(went) = to_paused_bot(engine, &sender, key, &p.text, &support, cfg).or_else(|| to_bot_gone_on(engine, c.from, key, &p.text, &support, cfg)) {
         let sent = went?;
         page_taken_up(engine, c, key, Some(&sent), at);
         return to_value(sent);

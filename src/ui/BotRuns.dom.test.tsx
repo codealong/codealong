@@ -120,16 +120,16 @@ describe('when a bot there is runs, on its card', () => {
 
   it('says a first schedule would be skipped while the bot’s are paused, before it’s saved', async () => {
     const p = await settings([], { paused: true });
-    expect(p.el.querySelector('.ca-botform')?.textContent).not.toContain('Its schedules are paused.');
+    expect(p.el.querySelector('.ca-botform')?.textContent).not.toContain('It’s paused');
     write(p.often()!, 'daily');
-    expect(p.el.querySelector('.ca-botform')?.textContent).toContain('Its schedules are paused.');
+    expect(p.el.querySelector('.ca-botform')?.textContent).toContain('It’s paused');
   });
 
-  it('counts as a change to lose, and says when all its schedules are paused', async () => {
+  it('counts as a change to lose, and says when the bot is paused', async () => {
     const p = await settings([wakes('s-1')], { paused: true });
-    expect(p.el.querySelector('.ca-botform')?.textContent).toContain('Its schedules are paused.');
+    expect(p.el.querySelector('.ca-botform')?.textContent).toContain('It’s paused');
     click(byText(p.el, '.ca-botform button', 'Resume'));
-    expect(p.el.querySelector('.ca-botform')?.textContent).not.toContain('Its schedules are paused.');
+    expect(p.el.querySelector('.ca-botform')?.textContent).not.toContain('It’s paused');
     write(p.often()!, 'daily');
     click(byText(p.el, '.ca-botform button', 'Open in Schedules'));
     expect(p.shown).not.toHaveBeenCalled();

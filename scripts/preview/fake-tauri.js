@@ -770,7 +770,8 @@ function withExperiments(board) {
   // obligations, whose session is the made-up Mac's `claude:claude:api-openapi` (else the most
   // recently active session), working, session 14 of it, with two earlier ones and three helpers
   // (one an earlier session of its started); Release captain, with no session, in another
-  // worktree; and the schedules that wake them. `{ paused: true }` pauses the first, and
+  // worktree; and the schedules that wake them. `{ paused: true }` pauses the first, `{ idle: true }`
+  // has its turn over, and
   // `{ drawn: true }` has its face drawn (`Bot::drawn`), a picture of scripts/preview/emblems/
   // (PREVIEW_EMBLEMS=drawn puts them with the kept images), `{ waiting: true }` has an alert
   // sent to it wait for its session's turn to end (runner.rs `Queued`), `{ started: true }` gives
@@ -805,7 +806,7 @@ function withBots(out, opts) {
   var sec = { id: 'b-sec', slug: 'security', name: 'Security obligations', emoji: '🛡️', n: 14, current: true, paused: !!opts.paused };
   // Its face, as the engine gives it (emblems.rs `Store::of_bot`): its picture once drawn, else its emoji.
   var secFace = opts.drawn ? { emoji: sec.emoji, picture: 'stamp.png', name: sec.name } : { emoji: sec.emoji, name: sec.name };
-  Object.assign(home.session, { title: sec.name, status: opts.waitingHelpers ? 'idle' : 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, lastPromptAt: now - 59e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: secFace, steerable: !!opts.waiting || home.session.steerable });
+  Object.assign(home.session, { title: sec.name, status: opts.waitingHelpers || opts.idle ? 'idle' : 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, lastPromptAt: now - 59e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: secFace, steerable: !!opts.waiting || home.session.steerable });
   if (opts.waitingHelpers) {
     home.session.waitingHelpers = { working: 2, waiting: opts.asks ? 1 : 0, since: now - (opts.asks ? 7 : 4) * min };
     home.session.stoppable = false;

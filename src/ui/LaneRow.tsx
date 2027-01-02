@@ -6,6 +6,7 @@
 // repo and branch), whether new work can start there, Jev's read, its app and its PR, and where it
 // stands against the default branch.
 
+import { PAUSED_MEANS } from '../bots';
 import { REUSE_WORDS } from '../reusable';
 import { DeviceBadge, TeammateBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
@@ -388,6 +389,7 @@ function SessionLines({ s, now, byCpu, stripFor = false, device, where, end, tod
           <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
           <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
           <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
+          <PausedChip bot={s.bot} />
           <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
           <DoneChip s={s} now={now} />
           {(!s.orchestrator || s.bot) && <QuietChip quiet={madeQuiet(s)} />}
@@ -537,6 +539,18 @@ export function DoneChip({ s, now }: { s: Pick<Session, 'done' | 'archived'>; no
  *  that's otherwise the same isn't drawn again when one starts or stops. */
 function Listens({ sessionKey }: { sessionKey: string }) {
   return <ListeningChip listening={useListening(sessionKey)} />;
+}
+
+/** A paused bot's chip, on the row of its session now: only you wake it. Its stand-in's row says so
+ *  in words (bots.ts `noSessionWords`). */
+function PausedChip({ bot }: { bot: Session['bot'] }) {
+  if (!bot?.current || !bot.paused) return null;
+  return (
+    <Chip className="ca-pausedchip" title={`Paused: ${PAUSED_MEANS.charAt(0).toLowerCase()}${PAUSED_MEANS.slice(1)}`}>
+      <Icon name="player-pause" size={12} />
+      Paused
+    </Chip>
+  );
 }
 
 /** Quiet's chip: the session's turns don't wait on you, and its tooltip says what still does. */
@@ -831,6 +845,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} atWork />
               <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
               <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
+              <PausedChip bot={s.bot} />
               <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
               <DoneChip s={s} now={now} />
             </RowEnd>

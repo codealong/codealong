@@ -95,15 +95,38 @@ pub(crate) use codealong_core::sent::{DeliveryUncertain, SessionMoved, WaitsOnIt
 
 /// Sends a session what Codealong has to tell it by itself (`Sender::Codealong`), the way its
 /// harness takes a message from outside. Every one of Codealong's own messages goes this way.
+///
+/// For the session of a bot you paused it waits with the bot (`bots::hold_in`), as it does in
+/// `tell_now` and `tell_waking`.
 pub fn tell(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
+    match held_by_pause(engine, key, text) {
+        Some(held) => held,
+        None => tell_to_carry_on(engine, key, text),
+    }
+}
+
+/// `tell`, whether or not the session's bot is paused: what has a turn that was cut off go on
+/// (reconnect.rs), which pausing a bot doesn't end.
+pub fn tell_to_carry_on(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
     send_here(engine, key, text, Sender::Codealong, false)
+}
+
+/// What comes of holding `text` of Codealong's for a paused bot whose session now is `key`; None
+/// where it's no paused bot's.
+fn held_by_pause(engine: &crate::engine::Handle, key: &str, text: &str) -> Option<Result<Sent>> {
+    let board = engine.board();
+    let bot = crate::bots::keeping(&board, key).filter(|b| b.paused)?;
+    Some(crate::bots::hold_in(&crate::config::support_dir(), bot, text, crate::util::now_ms()))
 }
 
 /// `tell`, into the turn the session is taking at once where its way in takes that, as Send now
 /// does, and as `tell` goes otherwise: a PR's news that waited long enough for the turn of a
 /// session that holds what's sent till its turn ends (`waits_for_its_turn`, nudges.rs).
 pub fn tell_now(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sent> {
-    send_here(engine, key, text, Sender::Codealong, true)
+    match held_by_pause(engine, key, text) {
+        Some(held) => held,
+        None => send_here(engine, key, text, Sender::Codealong, true),
+    }
 }
 
 /// Tells a cut-off session to carry on after a restart (`reconnect.rs` `Why::CutOff`). For a
@@ -164,7 +187,10 @@ pub fn carry_on_hosted(board: &Board, cfg: &Config, key: &str) -> Result<Option<
 /// can't go on without someone at this Mac (a Claude app session goes on in its app), you archived
 /// it or turned its account off: nothing is sent, as nothing was before it could be resumed.
 pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Option<crate::start::Resumed>> {
-    tell_waking_as(engine, key, text, Sender::Codealong)
+    match held_by_pause(engine, key, text) {
+        Some(held) => held.map(|sent| Some(crate::start::Resumed { key: Some(key.to_string()), sent })),
+        None => tell_waking_as(engine, key, text, Sender::Codealong),
+    }
 }
 
 /// Text of Codealong's sending after the line that says whose words it carries (`Sender::OutLoud`).

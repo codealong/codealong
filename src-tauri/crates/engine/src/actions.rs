@@ -1717,6 +1717,37 @@ mod tests {
         assert_eq!(fired().len(), 2);
     }
 
+    /// Another session's message to the session of a bot you paused goes to the bot, where it waits
+    /// until you resume it, even into a turn of its; yours goes where you sent it, as does anyone's
+    /// once the bot is resumed.
+    #[test]
+    fn another_sessions_message_to_a_paused_bots_session_waits_with_the_bot() {
+        use crate::model::{Session, SessionBot, Status};
+        use crate::send::Sender;
+        let dir = crate::fixtures::scratch("bot-paused");
+        let key = "claude:northwind:bot-2";
+        let on = |paused: bool, status: Status| {
+            let bot = crate::bots::Bot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), paused, ..Default::default() };
+            let mark = SessionBot { id: "b-1".into(), slug: "atlas".into(), name: "Atlas".into(), n: 2, current: true, paused, ..Default::default() };
+            let s = Session { status, bot: Some(mark), ..crate::fixtures::session(key) };
+            let item = crate::bots::Item { bot, session: Some(key.into()), kept: Some(key.into()), n: 2, ..Default::default() };
+            Handle::over(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], bots: vec![item], ..Default::default() })
+        };
+        let cfg = || Ok(std::sync::Arc::new(config::Config::default()));
+        let fired = || crate::schedules::load_runs_in(&dir).unwrap().fired.into_iter().map(|f| (f.text.clone(), f.waits_out_a_pause())).collect::<Vec<_>>();
+        for sender in [Sender::Agent(None), Sender::AgentFyi(None), Sender::LinkedHelper { from: "@mini:codex:c:h".into(), parent: key.into(), fyi: false }] {
+            let went = to_paused_bot(&on(true, Status::Working), &sender, key, "The build is green.", &dir, cfg).expect("to the bot").unwrap();
+            assert!(went.to_bot && went.message == "Atlas is paused, so this waits until its user resumes it.", "{went:?}");
+            assert_eq!(fired().last(), Some(&("From another session:\n\nThe build is green.".to_string(), true)));
+        }
+        assert_eq!(fired().len(), 3);
+        for sender in [Sender::You, Sender::Elsewhere, Sender::OutLoud, Sender::Side(None)] {
+            assert!(to_paused_bot(&on(true, Status::Idle), &sender, key, "Hello", &dir, cfg).is_none(), "{sender:?}");
+        }
+        assert!(to_paused_bot(&on(false, Status::Idle), &Sender::Agent(None), key, "Hello", &dir, cfg).is_none(), "resumed");
+        assert_eq!(fired().len(), 3);
+    }
+
     /// What you send a helper from a window or your phone makes it yours; an agent's message
     /// gives it back; another Mac's, which an agent there may have sent, changes nothing.
     #[test]

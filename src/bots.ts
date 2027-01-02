@@ -361,20 +361,30 @@ export function standIn(b: BotItem, lane: Lane, now: number): Session {
   } as Session;
 }
 
+const messagesWait = (n: number) => `${n} ${n === 1 ? 'message waits' : 'messages wait'}`;
+
+/** What pausing a bot does, said wherever one is or can be (model bots.rs `Bot::paused`). */
+export const PAUSED_MEANS = 'Only what you write wakes it. Its schedules are skipped, and what others send it waits until it’s resumed.';
+
+/** What a paused bot's session says under its name. */
+export function pausedWords(b: Pick<BotItem, 'waiting'>): string {
+  return b.waiting > 0 ? `Paused · ${messagesWait(b.waiting)}` : 'Paused';
+}
+
 /** What a bot with no session says on its row: what wakes it next. */
 export function noSessionWords(b: Pick<BotItem, 'archivedAt' | 'paused' | 'nextAt' | 'starting' | 'waiting' | 'triggers'>, now: number): string {
   if (b.archivedAt != null) return 'Archived';
   if (b.starting) return 'Its session is starting';
-  if (b.paused) return 'Its schedules paused: what you write still starts a session';
-  if (b.waiting > 0) return `No session · ${b.waiting} ${b.waiting === 1 ? 'message waits' : 'messages wait'}`;
+  if (b.paused) return b.waiting > 0 ? `Paused · ${messagesWait(b.waiting)}` : 'Paused · writing to it starts a session';
+  if (b.waiting > 0) return `No session · ${messagesWait(b.waiting)}`;
   if (b.nextAt != null) return `No session · wakes ${resetsPhrase(b.nextAt, now)}`;
   return b.triggers.length > 0 ? 'No session · wakes when its schedules say' : 'No session · writing to it starts one';
 }
 
 /** What wakes a bot with no session next, in a sentence, under its panel's empty conversation. */
 export function wakeWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'waiting' | 'triggers'>, now: number): string {
-  if (b.waiting > 0) return `${b.waiting} ${b.waiting === 1 ? 'message waits' : 'messages wait'} for it.`;
-  if (b.paused) return 'Its schedules are paused.';
+  if (b.paused) return b.waiting > 0 ? `${messagesWait(b.waiting)} until it’s resumed.` : 'It’s paused: only what you write wakes it.';
+  if (b.waiting > 0) return `${messagesWait(b.waiting)} for it.`;
   if (b.nextAt != null) return `Its schedules wake it ${resetsPhrase(b.nextAt, now)}.`;
   return b.triggers.length > 0 ? 'Its schedules wake it when they say.' : 'Nothing wakes it yet: a schedule can (Wakes a bot).';
 }
@@ -528,7 +538,7 @@ function op(o: BotOp, report: Pick<Report, 'info' | 'error'>, done?: string): vo
  *  restored only there, so archiving it offers no Undo. */
 export async function setBotArchived(b: BotItem, archived: boolean, report: Report | null): Promise<void> {
   await botOp({ op: 'archive', id: b.id, archived });
-  const message = archived ? `Archived ${b.name}.` : `Restored ${b.name}.${b.paused ? ' Its schedules stay paused.' : ''}`;
+  const message = archived ? `Archived ${b.name}.` : `Restored ${b.name}.${b.paused ? ' It stays paused.' : ''}`;
   if (!report?.undo || b.id.startsWith('@')) return report?.info(message);
   report.undo({
     message,
@@ -570,16 +580,16 @@ export function deleteShown(b: Pick<BotItem, 'id' | 'triggers'>, schedules: read
   return [...triggersOf(b, schedules).map((s) => s.id), ...unread.flatMap((u) => (u.bot === b.id && u.id ? [u.id] : []))];
 }
 
-/** Pauses the schedules that wake a bot, or has them wake it again: in its own menu and panel
+/** Pauses a bot, so that only you wake it (`PAUSED_MEANS`), or resumes it: in its own menu and panel
  *  (`botActions`), and in its session's menu (`botSessionActions`). */
 function pauseBot(b: { id: string; name: string; paused?: boolean }, report: Pick<Report, 'info' | 'error'>): MenuAction {
   return b.paused
-    ? { label: 'Resume its schedules', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
-    : { label: 'Pause its schedules', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.`) };
+    ? { label: 'Resume bot', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name} is resumed: its schedules wake it again, and it gets what waited.`) }
+    : { label: 'Pause bot', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name} is paused: only what you write wakes it. Its schedules are skipped, and what others send it waits.`) };
 }
 
 /** What the menu of a bot's session now asks of its bot (menus.ts `sessionActions`), on the machine
- *  the bot lives on: a new session takes over from its notes, and its schedules are paused. None for
+ *  the bot lives on: a new session takes over from its notes, and it's paused. None for
  *  any other session, an earlier one of a bot's among them. */
 export function botSessionActions(lane: Pick<Lane, 'device'>, s: Pick<Session, 'visitor' | 'archived' | 'bot'>, report: Pick<Report, 'info' | 'error'>): { fresh?: MenuAction; pauseBot?: MenuAction } {
   const b = s.bot;

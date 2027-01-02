@@ -336,7 +336,7 @@ describe('sessionMenu', () => {
     const editBot = vi.fn();
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
     const items = labels(sessionMenu(lane(), own, { ...base, editBot }));
-    expect(items.slice(0, 4)).toEqual(['Start afresh', 'Pause its schedules', 'Edit bot…', '-']);
+    expect(items.slice(0, 4)).toEqual(['Start afresh', 'Pause bot', 'Edit bot…', '-']);
     sessionActions(lane(), own, { ...base, editBot }).editBot?.run();
     expect(editBot).toHaveBeenCalledWith('b-sec');
     // An earlier session of the bot's is the bot's too.
@@ -425,17 +425,17 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), own, base).showSession).toBeUndefined();
   });
 
-  it('pauses a bot’s schedules from its current session’s menu, and resumes them once they’re paused', async () => {
+  it('pauses a bot from its current session’s menu, and resumes it once it’s paused', async () => {
     const info = vi.fn();
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
     const can = { ...base, report: { ...base.report, info } };
     const pause = sessionActions(lane(), own, can).pauseBot;
-    expect(pause?.label).toBe('Pause its schedules');
+    expect(pause?.label).toBe('Pause bot');
     pause?.run();
     expect(vi.mocked(botOp)).toHaveBeenLastCalledWith({ op: 'pause', id: 'b-sec', paused: true });
-    await vi.waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringContaining('Security\'s schedules are paused')));
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringContaining('Security is paused')));
     const resume = sessionActions(lane(), { ...own, bot: { ...own.bot!, paused: true } }, can).pauseBot;
-    expect(resume?.label).toBe('Resume its schedules');
+    expect(resume?.label).toBe('Resume bot');
     resume?.run();
     expect(vi.mocked(botOp)).toHaveBeenLastCalledWith({ op: 'pause', id: 'b-sec', paused: false });
     // Not from an earlier session of its, an archived one, one on another machine, nor one of no bot.
@@ -448,7 +448,7 @@ describe('sessionMenu', () => {
   it('deletes a bot from its current session’s menu, after Edit bot…, where the window can ask', () => {
     const [archiveBot, editBot, deleteBot] = [vi.fn(), vi.fn(), vi.fn()];
     const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
-    expect(labels(sessionMenu(lane(), own, { ...base, archiveBot, editBot, deleteBot })).slice(0, 6)).toEqual(['Start afresh', 'Pause its schedules', 'Archive bot…', 'Edit bot…', 'Delete bot…', '-']);
+    expect(labels(sessionMenu(lane(), own, { ...base, archiveBot, editBot, deleteBot })).slice(0, 6)).toEqual(['Start afresh', 'Pause bot', 'Archive bot…', 'Edit bot…', 'Delete bot…', '-']);
     // One on another of your machines too, where it's done.
     const away = lane({ device: { short: 'mini', name: 'Mac mini', color: 'blue', online: true, lastSeen: null } });
     expect(labels(sessionMenu(away, own, { ...base, archiveBot, editBot, deleteBot }))).toEqual(expect.arrayContaining(['Archive bot…', 'Edit bot…', 'Delete bot…']));

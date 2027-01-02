@@ -610,15 +610,16 @@ fn stands(board: &Board, job: &Job, now: i64) -> bool {
         })
 }
 
-/// Tells the session `key` to carry on after `why`, as `send::tell` tells any session. One its
+/// Tells the session `key` to carry on after `why`, as `send::tell` tells any session, a
+/// paused bot's too. One its
 /// harness's background service retired where it stopped (`Session::retired`) is resumed with the
 /// message out of sight, as a PR's news resumes one (`send::tell_waking`), and where it goes on as
 /// a copy, that takes its place.
 fn tell(engine: &Handle, key: &str, why: Why) -> anyhow::Result<()> {
     if !engine.read(|b| b.session(key).is_some_and(|(_, s)| s.retired)) {
-        return crate::send::tell(engine, key, why.message()).map(|_| ());
+        return crate::send::tell_to_carry_on(engine, key, why.message()).map(|_| ());
     }
-    let resumed = crate::send::tell_waking(engine, key, why.message())?.ok_or_else(|| anyhow::anyhow!("it can't be resumed in the background"))?;
+    let resumed = crate::send::tell_waking_as(engine, key, why.message(), crate::send::Sender::Codealong)?.ok_or_else(|| anyhow::anyhow!("it can't be resumed in the background"))?;
     if let Some(copy) = resumed.key.filter(|k| k != key) {
         crate::actions::hand_over(engine, key, &copy);
     }

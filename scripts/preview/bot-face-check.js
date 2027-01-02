@@ -6,7 +6,7 @@
 // you ask for, as often as you like, the pictures side by side to pick one, which it's saved
 // wearing; a bot with an emoji
 // shows it on the tile, its picker shows the emoji picked for its name with its own first, and
-// Picture there has its face drawn instead; its schedules are paused under Woken by in Its work,
+// Picture there has its face drawn instead; it's paused under Woken by in Its work,
 // which a new bot hasn't; it's made Loud on the scale from Quiet; a new bot gets an emoji picked for its name as it's named, its picker
 // takes another of them without asking again, and one you type stays when the name changes or the
 // answer comes after it.
@@ -138,13 +138,13 @@
         pickedHere = shows();
         tile().click();
         all('[role="tab"]', dialog()).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
-        return until(function () { return buttonOf(dialog(), 'Pause its schedules'); }, 3000, 'Pause its schedules under Woken by');
+        return until(function () { return buttonOf(dialog(), 'Pause bot'); }, 3000, 'Pause bot under Woken by');
       }).then(function (pause) {
         pause.click();
-        return until(function () { return buttonOf(dialog(), 'Resume its schedules'); }, 3000, 'its schedules paused, once saved');
+        return until(function () { return buttonOf(dialog(), 'Resume bot'); }, 3000, 'it paused, once saved');
       }).then(function () {
         var note = (q('.ca-botdlg-work', dialog()) || {}).textContent || '';
-        check('which says what still reaches it', /paused once you save/.test(note) && /What you and other sessions write/.test(note), note.slice(0, 300));
+        check('which says what still reaches it', /paused once you save/.test(note) && /Only what you write wakes it/.test(note), note.slice(0, 300));
         buttonOf(dialog(), 'Save').click();
         return until(function () { return saves().length === 2 && !dialog(); }, 5000, 'the other bot saved');
       });
@@ -158,7 +158,7 @@
       return until(dialog, 5000, 'a new bot’s settings');
     })
     .then(function (dlg) {
-      check('a new bot has no Its work, nor anything to pause', !q('#ca-botdlg-work-tab', dlg) && !buttonOf(dlg, 'Pause its schedules') && !/Paused/.test(dlg.textContent));
+      check('a new bot has no Its work, nor anything to pause', !q('#ca-botdlg-work-tab', dlg) && !buttonOf(dlg, 'Pause bot') && !/Paused/.test(dlg.textContent));
       check('a new bot’s settings say what a bot is', /with a name of its own/.test((q('.ca-dialog-lede', dlg) || {}).textContent || ''));
       type(nameField(), 'Security obligations');
       return until(function () { return shows() === '🛡️'; }, 5000, 'an emoji picked for its name');

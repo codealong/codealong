@@ -808,7 +808,7 @@ impl Route<'_> {
     fn ready(&self) -> bool {
         match self {
             Self::Copy | Self::Nowhere => false,
-            Self::Bot(bot) => bot.bot.archived_at.is_none(),
+            Self::Bot(bot) => !bot.bot.holds_others(),
             Self::Runs | Self::Resumes(_) => true,
         }
     }
@@ -817,7 +817,7 @@ impl Route<'_> {
 /// Where news for `key` goes: `copy` says it's a copy a session went on as (`Reporter::due`'s
 /// pending copies), `resumes` whether a stopped session here may be resumed for news.
 fn route<'a>(board: &'a Board, archived: &crate::archived::ArchivedIndex, key: &str, copy: bool, resumes: impl Fn(&Session) -> bool) -> Route<'a> {
-    if let Some(bot) = crate::bots::had_in(board, archived, key).filter(|b| b.bot.archived_at.is_some()) {
+    if let Some(bot) = crate::bots::had_in(board, archived, key).filter(|b| b.bot.holds_others()) {
         return Route::Bot(bot);
     }
     match board.session(key) {
@@ -904,8 +904,8 @@ fn plan_delivery_with(origins: &Store, board: &Board, archived: &crate::archived
     let (live_or_hosted, mut kept_notes): (bool, Vec<Note>) = match route(board, archived, &target, false, |_| may_resume) {
         Route::Runs => (true, job.notes.clone()),
         Route::Resumes(s) => (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect()),
-        // It may have been archived since the reporter gathered these notes.
-        Route::Bot(bot) if bot.bot.archived_at.is_some() => return DeliveryPlan::Defer(target),
+        // It may have been paused or archived since the reporter gathered these notes.
+        Route::Bot(bot) if bot.bot.holds_others() => return DeliveryPlan::Defer(target),
         Route::Bot(bot) => {
             let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, archived, origins, n)).cloned().collect();
             strip_excerpts(board, &mut notes, |helper, account| {
@@ -2224,21 +2224,26 @@ mod tests {
     /// A bot's session marked done before another took over: what its helpers say is still owed,
     /// and goes to the bot, which starts a session for it.
     #[test]
-    fn a_helpers_report_waits_for_restore_without_waking_an_archived_bot() {
-        let mut r = Reporter::default();
-        let mut b = board(vec![rev(Status::Working, 10, 20)]);
-        b.bots.push(crate::bots::Item {
-            bot: crate::bots::Bot { id: "b-1".into(), archived_at: Some(NOW), ..Default::default() },
-            kept: Some(BOSS.into()), ..Default::default()
-        });
-        assert!(r.due(&starts(&[]), &b, NOW).is_empty());
-        b.lanes = board(vec![rev(Status::Idle, 10, 40)]).lanes;
-        assert!(r.due(&starts(&[]), &b, NOW).is_empty());
-        b.bots[0].bot.archived_at = None;
-        let jobs = r.due(&starts(&[]), &b, NOW + 1);
-        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)]);
-        b.bots[0].bot.archived_at = Some(NOW + 2);
-        assert_eq!(plan_delivery(&Store::default(), &b, None, &jobs[0], NOW + 2), DeliveryPlan::Defer(BOSS.into()));
+    fn a_helpers_report_waits_without_waking_a_bot_thats_archived_or_paused() {
+        let held = [
+            crate::bots::Bot { id: "b-1".into(), archived_at: Some(NOW), ..Default::default() },
+            crate::bots::Bot { id: "b-1".into(), paused: true, ..Default::default() },
+        ];
+        // Its session marked done, or there and able to take it: a paused bot keeps one.
+        for (bot, live) in held.iter().flat_map(|b| [(b, false), (b, true)]) {
+            let sessions = |helper: Session| if live { vec![boss(Status::Idle), helper] } else { vec![helper] };
+            let mut r = Reporter::default();
+            let mut b = board(sessions(rev(Status::Working, 10, 20)));
+            b.bots.push(crate::bots::Item { bot: bot.clone(), session: live.then(|| BOSS.into()), kept: Some(BOSS.into()), ..Default::default() });
+            assert!(r.due(&starts(&[]), &b, NOW).is_empty());
+            b.lanes = board(sessions(rev(Status::Idle, 10, 40))).lanes;
+            assert!(r.due(&starts(&[]), &b, NOW).is_empty(), "{bot:?}, live {live}");
+            b.bots[0].bot = crate::bots::Bot { id: "b-1".into(), ..Default::default() };
+            let jobs = r.due(&starts(&[]), &b, NOW + 1);
+            assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)]);
+            b.bots[0].bot = bot.clone();
+            assert_eq!(plan_delivery(&Store::default(), &b, None, &jobs[0], NOW + 2), DeliveryPlan::Defer(BOSS.into()));
+        }
     }
 
     #[test]
