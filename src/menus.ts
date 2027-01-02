@@ -10,7 +10,7 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { botOp, closeSession, forkConversation, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, openCall, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, showMain, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
+import { closeSession, forkConversation, forkSession, getAccounts, moveSession, moveSessionTo, moveSessionWhenFree, ownSessions, openCall, resumeSession, sessionCancel, sessionWindow, setSessionDoneAfter, showMain, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, loudAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead, urgentAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
@@ -26,7 +26,7 @@ import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './sn
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
-import { BOT_PREFIX, canBecomeBot, isStandIn, underBotMenu } from './bots';
+import { BOT_PREFIX, botSessionActions, canBecomeBot, isStandIn, underBotMenu } from './bots';
 import type { AccountInfo, BotItem, ForkPoint, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
 import { botAddress, botViewOf, showBotConversation, showBotSession } from './botConversation';
 export { chordKeys, chordSigns } from './platform';
@@ -257,8 +257,10 @@ export interface SessionActions {
   look?: MenuAction;
   fresh?: MenuAction;
   turnOff?: MenuAction;
-  /** For a bot's session, now or before: its bot's settings (`SessionCan.editBot`), and deleting
-   *  the bot, for its session now (`SessionCan.deleteBot`). */
+  /** For a bot's session, now or before: its bot's settings (`SessionCan.editBot`), and for its
+   *  session now, pausing the schedules that wake the bot, and archiving and deleting it
+   *  (`SessionCan.deleteBot`). */
+  pauseBot?: MenuAction;
   archiveBot?: MenuAction;
   editBot?: MenuAction;
   deleteBot?: MenuAction;
@@ -603,8 +605,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   // machine's is turned off there, and isn't marked done or archived from here either, which would
   // only have its next look start another.
   const orchestrating = s.visitor || lane.device ? {} : orchestratorActions(s, report);
-  // A bot's session starts afresh as its bot's: a new one takes over from its notes (bots.ts).
-  const botFresh = !s.visitor && !lane.device && s.bot?.current && !s.archived ? { label: 'Start afresh', run: () => void botOp({ op: 'fresh', id: s.bot!.id }).then(() => report.info(`A new session takes over for ${s.bot?.name}, going on from its notes.`), (e: unknown) => report.error(errorText(e))) } : undefined;
+  const ofBot = botSessionActions(lane, s, report);
   const turnOff = orchestrating.turnOff && { ...orchestrating.turnOff, run: () => (can.left?.('done'), orchestrating.turnOff?.run()) };
   const askAside = (ask: (seen: boolean) => Promise<boolean>) => {
     if (aside) return void ask(false).then((asked) => asked && aside.run());
@@ -731,7 +732,8 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     copyId: copyItem('Copy session ID', s.id, 'session ID', report) as MenuAction,
     copyResume: copyItem('Copy resume command', s.resumeCommand, 'resume command', report),
     look: orchestrating.look,
-    fresh: orchestrating.fresh ?? botFresh,
+    fresh: orchestrating.fresh ?? ofBot.fresh,
+    pauseBot: ofBot.pauseBot,
     turnOff: keptByOrchestrator(s) ? undefined : orchestrating.turnOff,
     ...botViews(lane, s, can),
     archiveBot: s.bot?.current && !s.archived && !s.visitor && can.archiveBot ? { label: 'Archive bot…', run: () => can.archiveBot?.(s.bot!.id) } : undefined,
@@ -843,7 +845,7 @@ const SESSION_MENU = [
   // An orchestrator's own (orchestrators.ts), and a bot's: first, since they're what its session is
   // for. For a session an orchestrator keeps going itself, Turn off is in Mark as done's place,
   // with its key.
-  ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
+  ['look', 'showSession', 'earlierSessions', 'fresh', 'pauseBot', 'turnOff', 'archiveBot', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'call', 'write', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'urgent', 'snooze', 'quiet', 'loud', 'own', 'underBot', 'makeBot', 'close', 'done', 'mergeDone', 'doneAfter', 'archive', 'selectFinished'],
