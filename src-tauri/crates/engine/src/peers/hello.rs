@@ -218,12 +218,18 @@ mod tests {
         assert_never_met_through(&a, &b, true, "linked");
         join(&b, &a);
         until("them to meet again", || connected(&a, &key_of(&b)) && connected(&b, &key_of(&a)));
-        // Linked before either build named the ends, they're held to it from their first meeting too.
+        // Linked before either build named the ends, they're held to it from their first meeting too,
+        // which devices.json then has.
         part(&a, &b);
         for d in [&a, &b] {
-            d.peers.0.lock().linked[0].names_ends = false;
+            d.peers.0.change_linked(&mut d.peers.0.lock(), |linked| linked[0].names_ends = false).unwrap();
+            assert!(!load_linked(&d.dir)[0].names_ends);
         }
         assert_never_met_through(&a, &b, false, "linked on older builds");
+        join(&a, &b);
+        until("both to keep what the other's proofs name", || [&a, &b].iter().all(|d| load_linked(&d.dir)[0].names_ends));
+        part(&a, &b);
+        assert_never_met_through(&a, &b, true, "linked on older builds, and met since");
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }
