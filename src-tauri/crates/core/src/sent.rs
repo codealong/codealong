@@ -2,7 +2,7 @@
 //! the names it had): the prompt went where the session lives (`sent`), to its bot (`to_bot`), or
 //! into a window for someone to send from there (`opened`), as `Sent`, which goes back to other
 //! devices too and so is codealong-peer's; and the errors a send ends on that its callers tell
-//! apart (`WaitsOnItsUser`, `DeliveryUncertain`).
+//! apart (`WaitsOnItsUser`, `DeliveryUncertain`, `SessionMoved`).
 
 use codealong_peer_types::api::Sent;
 
@@ -60,3 +60,23 @@ impl std::fmt::Display for DeliveryUncertain {
 }
 
 impl std::error::Error for DeliveryUncertain {}
+
+/// Typed error returned by the engine's send.rs (`ensure_not_moved`) when a session moved to a
+/// newer copy, so `outbox::send_now` (bound strictly to its claimed recipient) treats a
+/// mid-dispatch move as non-delivery rather than forwarding past a permission-escalating move.
+#[derive(Debug, Clone)]
+pub struct SessionMoved {
+    pub from: String,
+    pub to: String,
+    pub message: String,
+    /// Authoritative handover permission-escalation verdict from `origins::MoveLeg`, when recorded.
+    pub escalates: Option<bool>,
+}
+
+impl std::fmt::Display for SessionMoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SessionMoved {}

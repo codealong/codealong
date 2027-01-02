@@ -91,7 +91,7 @@ pub use crate::glance::by_codealong;
 /// What a send comes to, and the errors it ends on that its callers tell apart (codealong-core's
 /// sent.rs).
 pub use codealong_core::sent::{opened, sent, to_bot};
-pub(crate) use codealong_core::sent::{DeliveryUncertain, WaitsOnItsUser};
+pub(crate) use codealong_core::sent::{DeliveryUncertain, SessionMoved, WaitsOnItsUser};
 
 /// Sends a session what Codealong has to tell it by itself (`Sender::Codealong`), the way its
 /// harness takes a message from outside. Every one of Codealong's own messages goes this way.
@@ -1127,26 +1127,6 @@ pub(crate) fn send_approved_wake(engine: &crate::engine::Handle, board: &Board, 
     let routes = agent_routes(session, crate::harness::adapter(session.harness).routes(account, session))?;
     through(&routes, &session.title, |route, untyped, passes| attempt(Some(engine), route, board, session, account, cfg, &msg, untyped, passes))
 }
-
-/// Typed error returned by `ensure_not_moved` when a session moved to a newer copy, so
-/// `outbox::send_now` (bound strictly to its claimed recipient) treats a mid-dispatch move as
-/// non-delivery rather than forwarding past a permission-escalating move.
-#[derive(Debug, Clone)]
-pub(crate) struct SessionMoved {
-    pub(crate) from: String,
-    pub(crate) to: String,
-    pub(crate) message: String,
-    /// Authoritative handover permission-escalation verdict from `origins::MoveLeg`, when recorded.
-    pub(crate) escalates: Option<bool>,
-}
-
-impl std::fmt::Display for SessionMoved {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for SessionMoved {}
 
 /// The command a prompt led by `!` runs (`shell_command`): what follows the `!`, as the box's
 /// bash mode runs it.
