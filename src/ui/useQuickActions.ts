@@ -25,6 +25,7 @@ import type { useStartPicks } from '../useStartChoice';
 import { cantBeIncognito } from './IncognitoBits';
 import { useAppStart } from './startInApp';
 import type { Heard } from './useQuickDictation';
+import type { SuggestedStart } from '../useStartBox';
 
 export interface QuickActionsArgs {
   board: Board | null;
@@ -76,7 +77,7 @@ export interface QuickActionsArgs {
   withShots: (words: string) => string;
   deviceInfo: DeviceView | null;
   opener: string | null;
-  choiceForAgent: (suggestedAgent: string | undefined, overWorktree: boolean, at?: Lane | null) => ChosenStart | null;
+  choiceForAgent: (over: SuggestedStart) => ChosenStart | null;
   noteDone: (did: RouteChoice, via: RouteNote['via']) => void;
 }
 
@@ -89,7 +90,7 @@ interface SuggestionActs {
   lookAt: (t: TeammatePick) => void;
   send: (session: Session) => void;
   sendBot: (bot: BotItem, session?: Session | null) => void;
-  start: (over: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[] }) => void;
+  start: (over: SuggestedStart) => void;
   saveTodo: (lane: Lane) => void;
 }
 
@@ -100,7 +101,7 @@ function doSuggestion(sg: Suggestion, alt: boolean, acts: SuggestionActs) {
   else if (sg.kind === 'bot') alt ? acts.revealBot(sg.bot) : acts.sendBot(sg.bot, sg.session?.session ?? null);
   else if (sg.kind === 'open') (alt ? acts.openSession : acts.showSession)(sg.lane, sg.session);
   else if (sg.kind === 'look') acts.lookAt(sg.teammate);
-  else if (sg.kind === 'start') acts.start({ lane: sg.lane, newWorktree: sg.newWorktree, agent: sg.agent, only: sg.needs?.accounts });
+  else if (sg.kind === 'start') acts.start(sg);
   else acts.saveTodo(sg.lane);
 }
 
@@ -320,7 +321,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
 
   /** Starts a session: in the worktree chosen below, or where a suggestion says; on what's typed,
    *  or on a `prompt` of the panel's own (Switch to Codealong Dev?'s). */
-  const start = (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip = false) => {
+  const start = (over?: SuggestedStart & { prompt?: string }, flip = false) => {
     if (hearingHere) return;
     const { incognito } = picks;
     const cant = cantBeIncognito(picks, deviceInfo, over?.lane);
@@ -330,7 +331,7 @@ export function useQuickActions(args: QuickActionsArgs, opensNow: RefObject<numb
       return;
     }
     const whereLane = over?.lane ?? startLane;
-    const sgChoice = over ? choiceForAgent(over.agent, over.newWorktree, over.lane) : null;
+    const sgChoice = over ? choiceForAgent(over) : null;
     const target = sgChoice ?? { account, placeNow, modelNow, effortNow, makesWorktree: harnessMakesWorktree, autoFor, choice };
     const { account: targetAccount, placeNow: targetPlace, modelNow: targetModel, effortNow: targetEffort, makesWorktree: targetMakesWorktree } = target;
     if (!whereLane || !targetAccount || !targetPlace) return;

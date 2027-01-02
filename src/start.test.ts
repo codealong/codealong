@@ -12,6 +12,7 @@ import {
   autoOptionWords,
   autoPick,
   autoPicksIn,
+  autoPicksThere,
   autoWhy,
   choices,
   defaultEffortForModel,
@@ -187,6 +188,18 @@ describe('Auto', () => {
     expect(chosenIn('Atlas')).toEqual([AUTO, 'claude', 'terminal', null]);
     // Even with a lone account, which isn't the group's.
     expect(initialChoice([ACCOUNTS[0]], null, undefined, groups, true)).toBe(AUTO);
+  });
+
+  it('goes by the group of the project a suggested start is in, where the box would start by another', () => {
+    const first = (account: string): AutoPick => ({ account, reason: 'first', resetsAt: null });
+    const group = (name: string, picks: AutoPick[]): RoutingGroup => ({ name, strategy: 'usage', members: [], picks });
+    const options: StartOptions = { accounts: ACCOUNTS, codexProjects: [], claudeModels: [], groups: [group('work', [first('claude2')]), group('sealed', [])], projectDefaults: { Northwind: 'work', Kestrel: 'sealed' }, autoPicks: [first('claude')] };
+    const there = (to: string, box: Partial<Parameters<typeof autoPicksThere>[1]> = {}) => autoPicksThere(options, { project: 'Atlas', auto: true, picked: false, ...box }, to)?.map((p) => p.account) ?? null;
+    expect([there('Northwind'), there('Atlas'), there('Kestrel')]).toEqual([['claude2'], null, []]);
+    // An account picked by hand goes anywhere. One the box came to by itself, the only one that starts
+    // here, isn't a stand-in for a group that has nobody.
+    expect([there('Northwind', { auto: false, picked: true }), there('Kestrel', { auto: false, picked: true })]).toEqual([null, null]);
+    expect([there('Northwind', { auto: false }), there('Kestrel', { auto: false })]).toEqual([null, []]);
   });
 
   it('carries projects along as their group is renamed or removed', () => {

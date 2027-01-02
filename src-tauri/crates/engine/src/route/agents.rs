@@ -25,25 +25,25 @@ fn start_on(route: &Route, cfg: &Config, board: &Board, project: Option<&str>, n
     let picks = project.and_then(|p| route.project_agents.get(p)).unwrap_or(&route.agents);
     let needs = route.needs.as_ref().filter(|n| !n.accounts.is_empty());
     let reaches = |a: &AccountCfg| needs.is_none_or(|n| n.accounts.contains(&a.name));
-    let group = |name: &str, model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| resolve_group(cfg, Some(board), name, project, &[], model, None, false, now, keep).and_then(Result::ok);
+    let on = |p: GroupPick, by: Option<&str>| StartOn { account: p.account, model: p.model, picked_by: by.map(str::to_string) };
+    let group = |name: &str, model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| resolve_group(cfg, Some(board), name, project, &[], model, None, false, now, keep).and_then(Result::ok).map(|p| on(p, Some(name)));
     // Auto's in the project, from the accounts `keep` takes. Only where the group it goes by there has
     // none of them does it look past the group: one that has some and can't start them now (their
     // sign-ins no longer qualify for its boundary, say) leaves the start to the panel's own choice.
     let autos = crate::config::auto_group(cfg, project);
-    let auto = |model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| group("auto", model, keep).or_else(|| (!group_has(cfg, autos, keep)).then(|| resolve_own(cfg, Some(board), model, now, keep)).flatten());
-    let on = |p: GroupPick| StartOn { account: p.account, model: p.model };
+    let auto = |model: Option<&str>, keep: &dyn Fn(&AccountCfg) -> bool| group("auto", model, keep).or_else(|| (!group_has(cfg, autos, keep)).then(|| resolve_own(cfg, Some(board), model, now, keep)).flatten().map(|p| on(p, None)));
     // The service is what the work can't do without, so one that reaches it, whatever it's on.
-    let any_that_reaches = || needs.and_then(|_| auto(None, &reaches)).map(on);
+    let any_that_reaches = || needs.and_then(|_| auto(None, &reaches));
     let Some(pick) = picks.first() else { return any_that_reaches() };
     if cfg.routing.groups.iter().any(|g| g.name == pick.account) {
         // The same of a group your rule names: work it was to keep on its accounts stays off others.
         let past = || (!group_has(cfg, &pick.account, &reaches)).then(any_that_reaches).flatten();
-        return group(&pick.account, None, &reaches).map(on).or_else(past);
+        return group(&pick.account, None, &reaches).or_else(past);
     }
     let named = cfg.accounts.iter().find(|a| a.name == pick.account);
     let harness = Harness::from_config(named.map_or(&pick.account, |a| &a.harness));
     let of_it = |a: &AccountCfg| Harness::from_config(&a.harness) == harness && reaches(a);
-    auto(pick.model.as_deref(), &of_it).map(on).or_else(any_that_reaches)
+    auto(pick.model.as_deref(), &of_it).or_else(any_that_reaches)
 }
 
 /// Whether the routing group `name` has an account `keep` takes, turned on; false for no group's name.
@@ -87,7 +87,16 @@ mod tests {
     }
 
     fn on(account: &str, model: Option<&str>) -> Option<StartOn> {
-        Some(StartOn { account: account.into(), model: model.map(String::from) })
+        by("auto", account, model)
+    }
+
+    fn by(who: &str, account: &str, model: Option<&str>) -> Option<StartOn> {
+        Some(StartOn { account: account.into(), model: model.map(String::from), picked_by: Some(who.into()) })
+    }
+
+    /// From outside the project's group, which then didn't pick it.
+    fn past(account: &str, model: Option<&str>) -> Option<StartOn> {
+        Some(StartOn { account: account.into(), model: model.map(String::from), picked_by: None })
     }
 
     /// Kestrel's own group is the work account's; the rest go by Auto's rule.
@@ -112,14 +121,14 @@ mod tests {
         assert_eq!(starts.get("").cloned(), on("solo", Some("opus")), "a chat is in no project");
         // An agent the project's group has none of is still the one your rule asked for.
         let codex = Route { agents: picked("codex", None), ..nothing() };
-        assert_eq!(start_on(&codex, &cfg, &board, Some("Kestrel"), NOW), on("codex", None));
+        assert_eq!(start_on(&codex, &cfg, &board, Some("Kestrel"), NOW), past("codex", None));
     }
 
     #[test]
     fn a_projects_own_rules_answer_for_it_and_can_answer_none() {
         let (cfg, board) = setup();
         let route = Route { agents: picked("solo", None), project_agents: [("Atlas".to_string(), picked("fast", None)), ("Kestrel".to_string(), Vec::new())].into(), ..nothing() };
-        assert_eq!(start_on(&route, &cfg, &board, Some("Atlas"), NOW), on("codex", None));
+        assert_eq!(start_on(&route, &cfg, &board, Some("Atlas"), NOW), by("fast", "codex", None));
         assert_eq!(start_on(&route, &cfg, &board, Some("Kestrel"), NOW), None);
         assert_eq!(start_on(&route, &cfg, &board, None, NOW), on("solo", None));
         assert_eq!(start_on(&nothing(), &cfg, &board, None, NOW), None, "nothing picked");
@@ -140,7 +149,7 @@ mod tests {
         assert_eq!(at("Kestrel", Route { needs: needs(&["solo", "work"]), ..nothing() }), on("work", None));
         assert_eq!(at("Kestrel", Route { agents: picked("solo", Some("opus")), needs: needs(&["solo", "work"]), ..nothing() }), on("work", Some("opus")));
         // And past it only for a service none of the group's reach.
-        assert_eq!(at("Kestrel", Route { needs: needs(&["solo"]), ..nothing() }), on("solo", None));
+        assert_eq!(at("Kestrel", Route { needs: needs(&["solo"]), ..nothing() }), past("solo", None));
     }
 
     /// A group that has the agent, on sign-ins its boundary won't take now, was passed over for an
@@ -161,6 +170,6 @@ mod tests {
         let ruled = Route { agents: picked("for-work", None), needs: mail.needs.clone(), ..nothing() };
         assert_eq!([Some("Atlas"), None].map(|p| start_on(&ruled, &cfg, &board, p, NOW)), [None, None]);
         board.sign_ins = signed(true);
-        assert_eq!(start_on(&ruled, &cfg, &board, Some("Atlas"), NOW), on("work", None));
+        assert_eq!(start_on(&ruled, &cfg, &board, Some("Atlas"), NOW), by("for-work", "work", None));
     }
 }

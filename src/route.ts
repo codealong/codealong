@@ -20,7 +20,7 @@ export type Suggestion =
   | { kind: 'send'; key: string; lane: Lane; session: Session; p: number }
   | { kind: 'open'; key: string; lane: Lane; session: Session; p: number }
   | { kind: 'bot'; key: string; bot: BotItem; session: { lane: Lane; session: Session } | null; device: DeviceView | null; p: number }
-  | { kind: 'start'; key: string; lane: Lane; newWorktree: boolean; p: number; agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> }
+  | { kind: 'start'; key: string; lane: Lane; newWorktree: boolean; p: number; agent?: string; pickedBy?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> }
   | { kind: 'todo'; key: string; lane: Lane; p: number }
   /** A teammate's session that may already be doing it: to look at, never to send to. */
   | { kind: 'look'; key: string; teammate: TeammatePick; p: number };
@@ -102,11 +102,12 @@ export function routeDone(sg: Suggestion, alt: boolean): RouteChoice {
 
 /** What a start Jev suggests in `project` (none for a chat) goes on, as an agent menu id, and the
  *  service it needs: the account and model the engine brought Jev's agent down to, or one that
- *  reaches the service (route/agents.rs). No agent where Jev picked none, or nothing can take it:
+ *  reaches the service (route/agents.rs), with who picked it, for the start to say. No agent where
+ *  Jev picked none, or nothing can take it:
  *  it then starts as the box would. Quick.tsx asks it too, for where that agent's place starts. */
-export function startAgentOf(route: Route, project?: string): { agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> } {
+export function startAgentOf(route: Route, project?: string): { agent?: string; pickedBy?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> } {
   const on = route.starts && Object.prototype.hasOwnProperty.call(route.starts, project ?? '') ? route.starts[project ?? ''] : undefined;
-  return { ...(on ? { agent: agentId(on.account, on.model ?? null) } : {}), ...(route.needs ? { needs: { name: route.needs.name, accounts: route.needs.accounts } } : {}) };
+  return { ...(on ? { agent: agentId(on.account, on.model ?? null) } : {}), ...(on?.pickedBy ? { pickedBy: on.pickedBy } : {}), ...(route.needs ? { needs: { name: route.needs.name, accounts: route.needs.accounts } } : {}) };
 }
 
 /** A worktree's repo by the id the engine sums Jev's picks under (route.rs `read`). */

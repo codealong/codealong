@@ -9,7 +9,7 @@ import { useMemo, useRef, useState, type RefObject } from 'react';
 import { shortOf } from './devices';
 import { useLatest } from './latest';
 import { ALL_PROJECTS, CHATS, inProject, pickInProject, repoChoices, repoKey, startLaneIn } from './quick';
-import { agentChipWords, autoGroupIn, autoPick, autoPicksIn, isAuto, isGroup, onModelWords, ownModels, parseAgent, startChoice, type ChosenStart, type StartPlan } from './start';
+import { agentChipWords, autoPick, autoPicksThere, isAuto, isGroup, onModelWords, ownModels, parseAgent, startChoice, type ChosenStart, type StartPlan } from './start';
 import type { Board, DevicesView, Lane, StartOptions } from './types';
 import { REPO } from './ui/pickerOptions';
 import { projectIconMap } from './ui/ProjectSaid';
@@ -46,6 +46,15 @@ export function useStartSettings(opensOn: () => string, from: StartsFrom = {}) {
 }
 
 export type StartSettings = ReturnType<typeof useStartSettings>;
+
+/** A start suggested in the box (route.ts `Suggestion`): where, and the agent it's for, with who picked
+ *  that, where it names one. */
+export interface SuggestedStart {
+  lane: Lane;
+  newWorktree: boolean;
+  agent?: string;
+  pickedBy?: string;
+}
 
 export interface StartBoxArgs {
   settings: StartSettings;
@@ -157,17 +166,16 @@ export function useStartBox({ settings, board, devices, options, shown, now, imp
 
   /** What a suggested start would run on, over what's picked: the agent it names, or where its
    *  worktree's project has a routing group of its own for Auto, that one's. Null for the box's own. */
-  const choiceForAgent = (suggestedAgent: string | undefined, overWorktree: boolean, at: Lane | null = null): ChosenStart | null => {
+  const choiceForAgent = ({ agent: suggestedAgent, pickedBy, newWorktree: overWorktree, lane: at }: SuggestedStart): ChosenStart | null => {
     const over = { agent: picks.agent, effort: picks.effort, place: placeNow, newWorktree: overWorktree };
     if (suggestedAgent) {
       // The engine's word on who takes it, as an account and model: one this box can't start on
       // (it lacks the skill typed) leaves the start to the box's own.
       if (!accounts.some((a) => a.name === parseAgent(suggestedAgent).choice && a.places.length > 0)) return null;
-      return startChoice(accounts, models, efforts, pick, agents, first, { ...over, agent: suggestedAgent }, () => undefined, groups);
+      return startChoice(accounts, models, efforts, pick, agents, first, { ...over, agent: suggestedAgent, pickedBy }, () => undefined, groups);
     }
-    const there = at && isAuto(choice) ? autoGroupIn(optionsForStart, at.project) : null;
-    if (there === null || there === autoGroupIn(optionsForStart, lane?.project)) return null;
-    return startChoice(accounts, models, efforts, autoPick(accounts, autoPicksIn(optionsForStart, at?.project)), agents, first, { ...over, place: picks.place }, () => undefined, groups);
+    const there = at && autoPicksThere(optionsForStart, { project: lane?.project, auto: isAuto(choice), picked: !!picks.agent }, at.project);
+    return there && startChoice(accounts, models, efforts, autoPick(accounts, there), agents, first, { ...over, place: picks.place }, () => undefined, groups);
   };
 
   /* ---- Changing it ---- */

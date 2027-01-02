@@ -16,6 +16,7 @@ import { todoAgent, todoProjects } from '../todos';
 import type { Board, BotItem, DeviceView, Lane, PrItem, ProjectSummary, RouteChoice, RouteNote, Session } from '../types';
 import { useDoneHelpers } from './DoneHelpers';
 import { usePrLinks } from './PrLink';
+import type { SuggestedStart } from '../useStartBox';
 
 export interface QuickMenusArgs {
   board: Board | null;
@@ -39,7 +40,7 @@ export interface QuickMenusArgs {
   openLink: (url: string) => void;
   revealPr: (pr: PrItem, tab?: PrTab | null) => void;
   startsTree: (sg: Suggestion & { kind: 'start' }) => boolean;
-  start: (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }, flip?: boolean) => void;
+  start: (over?: SuggestedStart & { prompt?: string }, flip?: boolean) => void;
   send: (session: Session) => void;
   sendBot: (bot: BotItem, session?: Session | null, overrideText?: string) => void;
   saveTodo: (where: Lane) => void;
@@ -74,7 +75,7 @@ function suggestRowMenuSpec(r: SuggestRow, noted: NotedFn, args: Pick<QuickMenus
   if (sg.kind === 'look') return null;
   const tree = sg.kind === 'start' && args.startsTree(sg);
   const todoLane = sg.kind === 'start' ? todoLaneFor(sg.lane, args.allLanes) : sg.lane;
-  const startSpec = { lane: sg.lane, newWorktree: sg.kind === 'start' && sg.newWorktree, agent: sg.kind === 'start' ? sg.agent : undefined, only: sg.kind === 'start' ? sg.needs?.accounts : undefined };
+  const startSpec = { lane: sg.lane, newWorktree: sg.kind === 'start' && sg.newWorktree, ...(sg.kind === 'start' && { agent: sg.agent, pickedBy: sg.pickedBy }) };
   return [
     { label: `Start a session in ${sg.lane.callsign}`, run: noted({ kind: 'start', target: sg.lane.id, newWorktree: tree }, 'suggested', () => args.start(startSpec)) },
     { label: `Save as a todo in ${todoLane.project}`, run: noted({ kind: 'todo', target: todoLane.id }, 'suggested', () => args.saveTodo(todoLane)) },
