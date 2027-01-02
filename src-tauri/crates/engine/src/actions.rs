@@ -1347,6 +1347,12 @@ fn orchestrator_may(engine: &Handle, from: &From, name: &str) -> Result<(), Stri
     }
 }
 
+/// Whether the `codealong` command may ask for `name` with these params, and the words it's refused
+/// in: what a call that isn't one of Codealong's own windows' is held to (calls/who.rs `windows_own`).
+pub(crate) fn command_may(name: &str, params: &Value) -> Result<(), String> {
+    asked(&From::Command(None), name, params).map(|_| ())
+}
+
 /// The request `name`, when `from` may ask for it on this device with these params.
 fn asked(from: &From, name: &str, params: &Value) -> Result<&'static Request, String> {
     let req = find(name).ok_or_else(|| format!("Codealong doesn't know how to {name}."))?;
@@ -1398,7 +1404,7 @@ fn cfg() -> Result<std::sync::Arc<config::Config>, String> {
     config::current().map_err(words)
 }
 
-fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
+pub(crate) fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 

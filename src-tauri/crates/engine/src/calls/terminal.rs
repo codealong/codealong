@@ -1,11 +1,14 @@
 //! Embedded and remote terminal call handlers (`calls.rs`): listing a session's terminals,
 //! opening shells or commands, watching frames, typing/pasting, resizing, theming, copying and
-//! closing.
+//! closing. All but the list are Codealong's own windows' to ask, of a terminal here as of another
+//! Mac's (`windows_own`): the command is refused the same.
+
+use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{remote_terminals, terminals, views};
+use crate::{api, remote_terminals, terminals, views};
 
-use super::Ctx;
+use super::{windows_own, Ctx};
 
 pub(super) fn list(c: &Ctx, key: String) -> Result<Vec<terminals::Glance>, String> {
     if remote_terminals::is_theirs(&key) {
@@ -15,6 +18,7 @@ pub(super) fn list(c: &Ctx, key: String) -> Result<Vec<terminals::Glance>, Strin
 }
 
 pub(super) fn open(c: &Ctx, key: String, folder: String, command: Option<String>, size: Option<terminals::Size>, theme: Option<terminals::Theme>) -> Result<terminals::Glance, String> {
+    windows_own(c, api::TERMINAL_OPEN, &Value::Null)?;
     if remote_terminals::is_theirs(&key) {
         if command.is_some() {
             return Err("Run it on the machine the session runs on.".into());
@@ -35,6 +39,7 @@ pub(super) fn open(c: &Ctx, key: String, folder: String, command: Option<String>
 }
 
 pub(super) fn watch(c: &Ctx, id: String, on: bool, window_label: Option<String>) -> Result<(), String> {
+    windows_own(c, api::TERMINAL_WATCH, &Value::Null)?;
     let window = window_label.as_deref().unwrap_or("main");
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::watch(&c.engine, &c.peers, &id, window, on);
@@ -43,6 +48,7 @@ pub(super) fn watch(c: &Ctx, id: String, on: bool, window_label: Option<String>)
 }
 
 pub(super) fn input(c: &Ctx, id: String, inputs: Vec<terminals::Input>) -> Result<(), String> {
+    windows_own(c, api::TERMINAL_INPUT, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::input(&c.engine, &c.peers, &id, inputs);
     }
@@ -50,6 +56,7 @@ pub(super) fn input(c: &Ctx, id: String, inputs: Vec<terminals::Input>) -> Resul
 }
 
 pub(super) fn paste(c: &Ctx, id: String, text: String, force: bool) -> Result<bool, String> {
+    windows_own(c, api::TERMINAL_INPUT, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::paste(&c.engine, &c.peers, &id, text, force);
     }
@@ -57,13 +64,15 @@ pub(super) fn paste(c: &Ctx, id: String, text: String, force: bool) -> Result<bo
 }
 
 pub(super) fn resize(c: &Ctx, id: String, size: terminals::Size) -> Result<(), String> {
+    windows_own(c, api::TERMINAL_RESIZE, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::resize(&c.engine, &c.peers, &id, size);
     }
     terminals::resize(&id, size)
 }
 
-pub(super) fn theme(id: String, theme: terminals::Theme) -> Result<(), String> {
+pub(super) fn theme(c: &Ctx, id: String, theme: terminals::Theme) -> Result<(), String> {
+    windows_own(c, api::TERMINAL_WATCH, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return Ok(());
     }
@@ -71,6 +80,7 @@ pub(super) fn theme(id: String, theme: terminals::Theme) -> Result<(), String> {
 }
 
 pub(super) fn copy(c: &Ctx, id: String) -> Result<Option<String>, String> {
+    windows_own(c, api::TERMINAL_READ, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::read(&c.engine, &c.peers, &id, false);
     }
@@ -78,6 +88,7 @@ pub(super) fn copy(c: &Ctx, id: String) -> Result<Option<String>, String> {
 }
 
 pub(super) fn text(c: &Ctx, id: String) -> Result<String, String> {
+    windows_own(c, api::TERMINAL_READ, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::read(&c.engine, &c.peers, &id, true).map(Option::unwrap_or_default);
     }
@@ -85,6 +96,7 @@ pub(super) fn text(c: &Ctx, id: String) -> Result<String, String> {
 }
 
 pub(super) fn close(c: &Ctx, id: String) -> Result<(), String> {
+    windows_own(c, api::TERMINAL_CLOSE, &Value::Null)?;
     if remote_terminals::is_theirs(&id) {
         return remote_terminals::close(&c.engine, &c.peers, &id);
     }

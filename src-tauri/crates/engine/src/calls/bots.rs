@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::util::words;
 use crate::{actions, api, config, peers, util};
 
-use super::who::{app_only, ensure_user_caller, team_caller, user_only};
+use super::who::{app_only, ensure_user_caller, team_caller, user_only, windows_own};
 use super::{newest_there, Ctx};
 
 /// Whether this call may make a bot of `session`: your user's alone, and not of one kept for a
@@ -109,8 +109,27 @@ pub(super) fn attach_bot_session_in(
     Ok(Some(at))
 }
 
+/// The request another device makes the change `op` with (actions/bots.rs), for the ones the command
+/// is refused: writing to a bot and answering it as you, and what it has commands of its own for.
+fn asked_as(op: &crate::bots::Op) -> Option<&'static str> {
+    use crate::bots::Op;
+    match op {
+        Op::Send { .. } => Some(api::BOT_SEND),
+        // What it's sent first goes as yours too.
+        Op::Make { first, .. } if !first.trim().is_empty() => Some(api::BOT_SEND),
+        Op::Answer { .. } => Some(api::BOT_ANSWER),
+        Op::DismissAsk { .. } => Some(api::BOT_DISMISS),
+        Op::Pause { .. } => Some(api::BOT_PAUSE),
+        Op::Fresh { .. } => Some(api::BOT_FRESH),
+        _ => None,
+    }
+}
+
 /// Applies a change to the bots (`calls::bot_op`).
 pub(super) fn bot_op(c: &Ctx, mut op: crate::bots::Op, face: Option<crate::emblems::DrawnFace>) -> Result<crate::bots::OpResult, String> {
+    if let Some(asked) = asked_as(&op) {
+        windows_own(c, asked, &serde_json::Value::Null)?;
+    }
     if let crate::bots::Op::Adopt { session, .. } = &op {
         may_adopt(c, session)?;
     }

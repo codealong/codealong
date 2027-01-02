@@ -600,12 +600,19 @@ fn take_with(
 /// before the app runs one itself take a minute.
 const UP_WAIT: Duration = Duration::from_secs(90);
 
+/// How long a command only a window makes is sent again to a server that doesn't have this app as a
+/// view (`server::NOT_CONNECTED`): the app hears within moments that its connection went, and is
+/// connected again in under a second.
+const SEEN_WAIT: Duration = Duration::from_secs(10);
+
 /// A window's command, answered by the server (calls.rs). One asked while the app isn't connected
 /// to its own server (it's starting, being replaced, or another build's that this app replaces)
-/// waits until it is, as the windows ask theirs as they open; one that reached a server is never
-/// sent again.
+/// waits until it is, as the windows ask theirs as they open. One that reached a server is never
+/// sent again, but for one the server turned away undone: as another build's, or, for what only a
+/// window does, before it had this app as a view.
 pub fn call(name: &str, args: Value) -> Result<Value, String> {
     let until = std::time::Instant::now() + UP_WAIT;
+    let mut unseen = None;
     let req = Request::Call { name: name.to_string(), args, engine: Some(serve::ENGINE.to_string()), exe: serve::this_binary().map(|p| p.to_string_lossy().into_owned()) };
     loop {
         let left = until.saturating_duration_since(std::time::Instant::now());
@@ -619,10 +626,16 @@ pub fn call(name: &str, args: Value) -> Result<Value, String> {
             continue;
         };
         match server::ask_on(stream, &req, CALL_WAIT) {
-            Some(Err(e)) if e == server::FOREIGN_CALL => std::thread::sleep(Duration::from_millis(200)),
+            Some(Err(e)) if turned_away(&e, &mut unseen) => std::thread::sleep(Duration::from_millis(200)),
             answer => return finish(answer),
         }
     }
+}
+
+/// Whether the server's answer `e` says it ran nothing and the command is to be sent again: it's
+/// another build's, or doesn't have this app as a view yet, which it said first at `unseen`.
+fn turned_away(e: &str, unseen: &mut Option<std::time::Instant>) -> bool {
+    e == server::FOREIGN_CALL || e == server::NOT_CONNECTED && unseen.get_or_insert_with(std::time::Instant::now).elapsed() < SEEN_WAIT
 }
 
 /// What a call that reached the server came to. One whose connection went before an answer may
@@ -697,6 +710,19 @@ mod tests {
         assert!(wait_connected(Duration::from_secs(5)));
         connecting.join().unwrap();
         set_connected(false);
+    }
+
+    /// A command the server turned away unrun is sent again: another build's server, or one that
+    /// doesn't have this app as a view yet, for as long as connecting again takes. Any other
+    /// answer, a refusal among them, is the command's.
+    #[test]
+    fn a_call_the_server_didnt_run_is_sent_again() {
+        let mut unseen = None;
+        assert!(turned_away(server::FOREIGN_CALL, &mut unseen) && unseen.is_none());
+        assert!(!turned_away("Codealong doesn't list that session.", &mut unseen) && unseen.is_none());
+        assert!(turned_away(server::NOT_CONNECTED, &mut unseen) && turned_away(server::NOT_CONNECTED, &mut unseen));
+        unseen = unseen.and_then(|at| at.checked_sub(SEEN_WAIT));
+        assert!(unseen.is_none() || !turned_away(server::NOT_CONNECTED, &mut unseen), "it goes on for no longer than that");
     }
 
     /// The app's own files' problems go beside the server's notices, but not twice for one file.

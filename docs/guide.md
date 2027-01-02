@@ -5545,7 +5545,8 @@ say) isn't Codealong's until you let it too.
 terminal over ssh, as it is (its scrollback, its screen, the program's modes), and what you type
 there goes to its program; the terminal takes that terminal's size while it's attached, and
 Ctrl+\ lets go, leaving it running in Codealong. It takes a terminal's id or a session's key
-(the terminal the session runs in); `codealong terminal attach` alone lists them.
+(the terminal the session runs in); `codealong terminal attach` alone lists them. It's for your own
+terminal: run by an agent's session, it's turned down.
 
 ### Commands in your terminal
 

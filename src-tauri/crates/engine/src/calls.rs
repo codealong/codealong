@@ -30,7 +30,8 @@ mod terminal;
 mod who;
 pub use crate::actions::Caller;
 pub use crate::agentmove::MovedAnswer;
-use who::{app_only, app_only_asked, by_app, caller_session, team_caller, theirs, user_only, yours_to_call};
+pub(crate) use who::may_attach;
+use who::{app_only, app_only_asked, ask_as_window, ask_device_as_window, by_app, caller_session, team_caller, theirs, user_only, windows_own, yours_to_call};
 
 /// What a call runs with: the server's engine, your other devices, the automatic reviewer, and
 /// who invoked the call.
@@ -227,7 +228,7 @@ calls! {
     /// The same reports for one linked computer. The window matches subscriptions across the
     /// usage feeds and asks each computer under its own account name.
     fn device_report(c, device: String, days: u32, account: Option<String>, analytics: bool) -> Result<analytics::DeviceReport, String> {
-        user_only(c, "Read linked computers in the Analytics window.")?;
+        app_only(c, "Read linked computers in the Analytics window.")?;
         actions::typed(actions::ask_device(&c.peers, api::LEDGER_REPORT, &device, actions::params::LedgerReport { days, account, analytics })?)
     }
 
@@ -258,13 +259,13 @@ calls! {
 
     /// Another machine's heartbeat, for its card (src/ui/MachineChip.tsx), as `pulse` reads this one's.
     fn device_pulse(c, device: String) -> Result<pulse::Pulse, String> {
-        user_only(c, "See another machine's heartbeat on its card in Codealong.")?;
+        app_only(c, "See another machine's heartbeat on its card in Codealong.")?;
         actions::typed(actions::ask_device(&c.peers, api::MACHINE_PULSE, &device, serde_json::json!({}))?)
     }
 
     /// What the same card says of that machine's last hour and day, as `pulse_card` says of this one's.
     fn device_pulse_card(c, device: String) -> Result<pulse::Card, String> {
-        user_only(c, "See another machine's heartbeat on its card in Codealong.")?;
+        app_only(c, "See another machine's heartbeat on its card in Codealong.")?;
         actions::typed(actions::ask_device(&c.peers, api::MACHINE_PULSE_CARD, &device, serde_json::json!({}))?)
     }
 
@@ -338,7 +339,7 @@ calls! {
     /// Deletes a session for good (`actions::delete`), with any chosen helpers (`delete_helpers`)
     /// and unfinished ones to make your own (`keep_helpers`). Returns what happened, as `session_done` does.
     fn session_delete(c, key: String, stop: bool, delete_helpers: Option<Vec<String>>, keep_helpers: Option<Vec<String>>) -> Result<DoneOutcome, String> {
-        user_only(c, "Deleting a session is its user's to do, in Codealong's windows: it can't be undone.")?;
+        app_only(c, "Deleting a session is its user's to do, in Codealong's windows: it can't be undone.")?;
         actions::typed(actions::run(&c.engine, &c.peers, actions::DELETE, &key, actions::params::Delete { stop, delete_helpers: delete_helpers.unwrap_or_default(), keep_helpers: keep_helpers.unwrap_or_default() })?)
     }
 
@@ -392,6 +393,7 @@ calls! {
     /// Says the work of sessions is urgent, or clears it with `urgent` false, each on the device
     /// it's on.
     fn urgent_sessions(c, keys: Vec<String>, urgent: bool) -> Result<Option<i64>, String> {
+        windows_own(c, api::SESSION_URGENT, &Value::Null)?;
         actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_URGENT, keys, actions::params::Urgent { keys: Vec::new(), urgent }).map(|v| v.and_then(shown_at))
     }
 
@@ -503,7 +505,7 @@ calls! {
     /// been shown that (`seen`, the stamp of what a dry run said it would lose), or with `dry_run`
     /// says what it would lose and what would run (cleanup.rs `discard`), on the device it's on.
     fn delete_worktree(c, lane_id: String, dry_run: bool, seen: String) -> Result<api::Removal, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::WORKTREE_REMOVE, &lane_id, api::params::Remove { dry_run, discard: true, seen, ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::WORKTREE_REMOVE, &lane_id, api::params::Remove { dry_run, discard: true, seen, ..Default::default() })?)
     }
 
     fn set_pinned_worktrees(c, ids: Vec<String>) -> Result<(), String> {
@@ -602,10 +604,7 @@ calls! {
     /// session's.
     fn session_answer(c, key: String, id: String, answer: harness::Answer, answers: Option<Value>, message: Option<String>) -> Result<AnswerResult, String> {
         let params = actions::params::Answer { id, answer: Some(answer), answers, message, ..Default::default() };
-        if !by_app(c) {
-            actions::deny_only(&serde_json::to_value(&params).map_err(words)?)?;
-        }
-        let got = actions::run(&c.engine, &c.peers, api::SESSION_ANSWER, &key, params)?;
+        let got = ask_as_window(c, api::SESSION_ANSWER, &key, params)?;
         if let Ok(moved) = serde_json::from_value::<MovedAnswer>(got.clone()) {
             return Ok(AnswerResult::Moved(moved));
         }
@@ -692,14 +691,16 @@ calls! {
     /// Arms or disarms marking a session done once its current turn finishes without follow-up
     /// work (`api::SESSION_DONE_AFTER`, agentdone.rs).
     fn set_session_done_after(c, key: String, armed: bool) -> Result<String, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE_AFTER, &key, actions::params::DoneAfter { armed, ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SESSION_DONE_AFTER, &key, actions::params::DoneAfter { armed, ..Default::default() })?)
     }
 
     /// Sends a prompt to a session that's already going, where it runs (send.rs); `now` sends it
     /// into the turn it's taking at once (Send now). `done_after` arms marking it done once the
     /// turn started by this prompt finishes without follow-up work. Only Codealong's windows call
-    /// this, so what it sends is what you typed.
+    /// this (`app_only`), so what it sends is what you typed; the command's message says which
+    /// session it's from, as `codealong session send`.
     fn send_to_session(c, key: String, text: String, now: Option<bool>, done_after: Option<bool>) -> Result<api::Sent, String> {
+        app_only(c, "Writing to a session as yourself is for Codealong's windows: use `codealong session send` from a terminal or session.")?;
         if let Some(id) = c.peers.bot_for_session(&key) {
             return actions::linked::remote_send(&c.asker(), id, text, now.unwrap_or(false));
         }
@@ -710,7 +711,7 @@ calls! {
     /// `prompt` when there's one, answering how it went as a send does. `done_after` arms marking
     /// it done once the turn started by this prompt finishes without follow-up work.
     fn resume_session(c, key: String, resume: start::ResumeIn, prompt: Option<String>, done_after: Option<bool>) -> Result<api::Sent, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), done_after: done_after.unwrap_or(false), ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), done_after: done_after.unwrap_or(false), ..Default::default() })?)
     }
 
     /// Moves a session to another place (`start::switch_place`): releasing Codealong or closing
@@ -718,7 +719,7 @@ calls! {
     /// free with `later` (placemove.rs), or with `stop`, now, its turn stopped first.
     fn switch_session_place(c, key: String, place: start::Place, later: Option<bool>, stop: Option<bool>) -> Result<api::Sent, String> {
         let p = actions::params::Place { place, later: later.unwrap_or(false), stop: stop.unwrap_or(false) };
-        actions::typed(actions::run(&c.engine, &c.peers, actions::SWITCH_PLACE, &key, p)?)
+        actions::typed(ask_as_window(c, actions::SWITCH_PLACE, &key, p)?)
     }
 
     /// Switches a running session to another of its account's models, for that session alone.
@@ -733,7 +734,7 @@ calls! {
 
     /// Switches a session Codealong runs to another of the modes its agent offers.
     fn switch_session_mode(c, key: String, mode: String) -> Result<api::ModeSwitched, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_MODE, &key, actions::params::Mode { mode, ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SESSION_MODE, &key, actions::params::Mode { mode, ..Default::default() })?)
     }
 
     /// Turns Codealong's automatic acceptance of tool-call permission requests on or off for a
@@ -1336,22 +1337,22 @@ calls! {
     /// Starts signing one of another device's accounts in, there, for you here: what to do in
     /// your browser comes back (signinrun.rs).
     fn device_sign_in(c, device: String, account: String) -> Result<api::SignInRun, String> {
-        actions::typed(actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN, Some(&device), actions::params::AccountSignIn { account })?)
+        actions::typed(ask_device_as_window(c, api::ACCOUNT_SIGN_IN, &device, actions::params::AccountSignIn { account })?)
     }
 
     /// Hands a sign-in running on another device the code its page gave you.
     fn device_sign_in_code(c, device: String, id: String, code: String) -> Result<api::SignInRun, String> {
-        actions::typed(actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN_CODE, Some(&device), actions::params::SignInStep { id, code })?)
+        actions::typed(ask_device_as_window(c, api::ACCOUNT_SIGN_IN_CODE, &device, actions::params::SignInStep { id, code })?)
     }
 
     /// Where a sign-in running on another device stands.
     fn device_sign_in_state(c, device: String, id: String) -> Result<api::SignInRun, String> {
-        actions::typed(actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN_STATE, Some(&device), actions::params::SignInStep { id, code: String::new() })?)
+        actions::typed(ask_device_as_window(c, api::ACCOUNT_SIGN_IN_STATE, &device, actions::params::SignInStep { id, code: String::new() })?)
     }
 
     /// Stops a sign-in running on another device.
     fn device_sign_in_cancel(c, device: String, id: String) -> Result<(), String> {
-        actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN_CANCEL, Some(&device), actions::params::SignInStep { id, code: String::new() }).map(|_| ())
+        ask_device_as_window(c, api::ACCOUNT_SIGN_IN_CANCEL, &device, actions::params::SignInStep { id, code: String::new() }).map(|_| ())
     }
 
     /// Where each account on another device can start a session, asked of that device.
@@ -1391,9 +1392,8 @@ calls! {
         prompt: Option<String>,
         keep: Option<bool>,
     ) -> Result<start::Started, String> {
-        let got = actions::run(
-            &c.engine,
-            &c.peers,
+        let got = ask_as_window(
+            c,
             actions::MOVE,
             &key,
             actions::params::Move {
@@ -1413,7 +1413,7 @@ calls! {
     /// runner unless `fresh`) or a new tab of your terminal in `folder`, and has the session told
     /// what it printed once it ends (actions.rs `run_command`).
     fn run_command(c, key: String, folder: String, text: String, block: bool, fresh: Option<bool>) -> Result<String, String> {
-        let said = actions::run(&c.engine, &c.peers, api::SESSION_RUN, &key, actions::params::RunCommand { text, folder, block, fresh: fresh.unwrap_or(false), ..Default::default() })?;
+        let said = ask_as_window(c, api::SESSION_RUN, &key, actions::params::RunCommand { text, folder, block, fresh: fresh.unwrap_or(false), ..Default::default() })?;
         Ok(said.as_str().unwrap_or_default().to_string())
     }
 
@@ -1442,22 +1442,22 @@ calls! {
     /// the question in it; the answer comes as `side` events. With `now`, steers into or
     /// interrupts the active turn instead of queueing behind it.
     fn side_ask(c, key: String, text: String, from: Option<String>, seen: Option<bool>, now: Option<bool>) -> Result<api::Side, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_ASK, &key, actions::params::Side { text, from, seen: seen.unwrap_or(false), now: now.unwrap_or(false), ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SIDE_ASK, &key, actions::params::Side { text, from, seen: seen.unwrap_or(false), now: now.unwrap_or(false), ..Default::default() })?)
     }
 
     /// Stops a session's running side conversation turn, returning any drained queued questions.
     fn side_stop(c, key: String, from: Option<String>) -> Result<Vec<String>, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_STOP, &key, actions::params::SideStop { from, ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SIDE_STOP, &key, actions::params::SideStop { from, ..Default::default() })?)
     }
 
     /// Removes one queued question (`id`) from a session's side conversation, returning its text.
     fn side_unqueue(c, key: String, id: String) -> Result<String, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_UNQUEUE, &key, actions::params::SideTurnAct { id, ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SIDE_UNQUEUE, &key, actions::params::SideTurnAct { id, ..Default::default() })?)
     }
 
     /// Sends one queued question (`id`) immediately in a session's running side conversation.
     fn side_steer(c, key: String, id: String) -> Result<api::Side, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_STEER, &key, actions::params::SideTurnAct { id, ..Default::default() })?)
+        actions::typed(ask_as_window(c, api::SIDE_STEER, &key, actions::params::SideTurnAct { id, ..Default::default() })?)
     }
 
     /// A session's side conversation, for a window that starts showing the session.
@@ -1472,7 +1472,7 @@ calls! {
 
     /// Forgets one of a session's kept side conversations, on its device.
     fn side_forget(c, key: String, id: String) -> Result<(), String> {
-        actions::run(&c.engine, &c.peers, api::SIDE_FORGET, &key, actions::params::SideForget { id, ..Default::default() }).map(|_| ())
+        ask_as_window(c, api::SIDE_FORGET, &key, actions::params::SideForget { id, ..Default::default() }).map(|_| ())
     }
 
     /// The terminals of Codealong's own under a session: this Mac's as the board lists them, or
@@ -1515,7 +1515,7 @@ calls! {
 
     /// A window's colors, for a terminal it shows. Another Mac's terminal keeps its own windows'.
     fn terminal_theme(c, id: String, theme: terminals::Theme) -> Result<(), String> {
-        terminal::theme(id, theme)
+        terminal::theme(c, id, theme)
     }
 
     /// The text selected in a terminal.
@@ -1535,7 +1535,7 @@ calls! {
 
     /// Closes a session's side conversation (side.rs `close`); what was said is kept to read.
     fn side_close(c, key: String) -> Result<(), String> {
-        actions::run(&c.engine, &c.peers, api::SIDE_CLOSE, &key, serde_json::json!({})).map(|_| ())
+        ask_as_window(c, api::SIDE_CLOSE, &key, serde_json::json!({})).map(|_| ())
     }
 
     /// Asks about a PR (`key`) in a conversation of its own on `account` (side.rs `ask_pr`).
@@ -1618,7 +1618,7 @@ calls! {
     /// Has a session listen (listen.rs) to what `ask` names, or with `on` false ends its
     /// listening: the listening as it is now.
     fn listen(c, key: String, on: bool, ask: Option<crate::listen::Ask>) -> Result<crate::listen::Listening, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN, &key, actions::params::Listen { on, ask: ask.unwrap_or_default(), ..Default::default() })?)
+        actions::typed(ask_as_window(c, actions::LISTEN, &key, actions::params::Listen { on, ask: ask.unwrap_or_default(), ..Default::default() })?)
     }
 
     /// Where a session's listening stands (listen.rs `tail`): the listening, what its session
@@ -1645,7 +1645,7 @@ calls! {
     /// Takes the meeting on offer (meetings.rs), by its id, with a session that listens as
     /// `role`, or with `take` false passes on it. It answers once the session is hearing.
     fn meeting(c, id: String, take: bool, role: Option<crate::listen::Role>) -> Result<Option<crate::listen::Listening>, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, actions::MEETING, "", actions::params::Meeting { id, take, role: role.unwrap_or_default() })?)
+        actions::typed(ask_as_window(c, actions::MEETING, "", actions::params::Meeting { id, take, role: role.unwrap_or_default() })?)
     }
 
     /// Listen now (meetings.rs `now`): Codealong hears a meeting from this moment, with a session
@@ -1653,7 +1653,7 @@ calls! {
     /// your calendar it is, when it's one; `ask` what to hear and make of it. It answers once the
     /// session has the listening.
     fn listen_now(c, meeting: Option<String>, lane: Option<String>, ask: Option<crate::listen::Ask>) -> Result<crate::listen::Listening, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN_NOW, "", actions::params::ListenNow { meeting, lane: lane.unwrap_or_default(), ask: ask.unwrap_or_default() })?)
+        actions::typed(ask_as_window(c, actions::LISTEN_NOW, "", actions::params::ListenNow { meeting, lane: lane.unwrap_or_default(), ask: ask.unwrap_or_default() })?)
     }
 
     /// Who a call to `with`, a session's key or a bot's stand-in, here or on another of your Macs,
@@ -1710,7 +1710,7 @@ calls! {
     /// Has macOS ask whether Codealong may read your calendar, when it hasn't yet, and says where
     /// the calendar stands (meetings.rs `Status`). It waits on your answer.
     fn calendar_access(c) -> Result<crate::meetings::Status, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, actions::CALENDAR, "", Value::Null)?)
+        actions::typed(ask_as_window(c, actions::CALENDAR, "", Value::Null)?)
     }
 
     /// The session to talk to as your orchestrator (board.rs `orchestrator`): its key and title,
@@ -1750,7 +1750,7 @@ calls! {
     /// A linked bot's settings, read from its home machine after applying an optional edit there
     /// (bots/home.rs `edit_bot` says what may change from here).
     fn bot_settings(c, bot: String, save: Option<crate::bots::Bot>) -> Result<crate::bots::Bot, String> {
-        user_only(c, "Change a linked bot in its Bot settings.")?;
+        app_only(c, "Change a linked bot in its Bot settings.")?;
         crate::bots::home::remote_settings(&c.peers, &bot, save).map_err(words)
     }
 
@@ -2331,7 +2331,6 @@ require_commercial = false
             // An agent's session.
             ctx(model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() }, Caller::Pid(std::process::id())),
             ctx(model::Board::default(), Caller::Agent("claude:claude:agent".into())),
-            ctx(model::Board::default(), Caller::Unverified),
         ];
         for c in &others {
             for (answer, answers) in &lets_through {
@@ -2340,6 +2339,11 @@ require_commercial = false
             assert_eq!(ask(c, "deny", Value::Null, Some("Do it this way")), not_saying, "{:?}", c.caller);
             assert_eq!(ask(c, "deny", Value::Null, None), looked_for, "{:?}", c.caller);
         }
+        let unverified = ctx(model::Board::default(), Caller::Unverified);
+        for (answer, answers) in &lets_through {
+            assert_eq!(ask(&unverified, answer, answers.clone(), None), "Couldn't verify caller process.");
+        }
+        assert_eq!(ask(&unverified, "deny", Value::Null, None), looked_for);
 
         // Codealong's own window: an app connected to the server as its view, which the server saw
         // is this build's app (views.rs `seen_as_app`), here this test's runner, whose process is
