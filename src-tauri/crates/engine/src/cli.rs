@@ -216,7 +216,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: OrchestratorCmd,
     },
-    /// Sessions on the board: every agent, live or not, with its status and where it works. Lists by default. `find` searches. Use --devices to include your other machines. Use `sessions team` for teammates’ shared activity.
+    /// Sessions on the board: every agent, live or not, with its status and where it works. Lists by default. `find` searches. Use --devices to include your other machines. `cpu` is how many cores a session and everything it runs use, over the last minute, left out where that's next to none: with this machine strained, the highest say whose work it is. Use `sessions team` for teammates’ shared activity.
     Sessions(SessionsArgs),
     /// One session: in full (`show`: status, excerpt, folder, branch, PR, how to resume it, and where its own records are), its conversation (`transcript`), replies suggested for its user to send with a click (`suggest`), in the Codealong app (`open`), a message to it where it runs (`send`), what it waits on its user for (`pending`) and denying it (`answer`), stopping its turn (`stop`), naming it (`rename`) and forking it into the background (`fork`). A session on another of your machines is named by its key as `sessions --devices` lists it (`@<short>:…`) or by its id, and what's asked of it is asked of that machine, as Codealong's windows ask it; a message to it, or marking it done, isn't the command's to do there.
     Session {

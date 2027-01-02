@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountDefaultChange, AccountDefaultSaved, AccountInfo, AccountPlan, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountDefaultChange, AccountDefaultSaved, AccountInfo, AccountPlan, AgentsStatus, Analytics, ArchiveOverview, ArchiveRunSummary, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, CpuUse, DeviceReport, ExperimentReport, FolderLook, FoundAccount, JevReport, PrivacyLevel, Pulse, PulseCard, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -468,6 +468,13 @@ export async function pulse(): Promise<Pulse> {
 export async function pulseCard(): Promise<PulseCard> {
   if (!inTauri) throw new Error('The heartbeat needs the app.');
   return serverCall('pulse_card');
+}
+
+/** What uses this machine's CPU over the last minute, session by session (cpu.rs): null until the
+ *  server has looked twice. */
+export async function cpuUse(): Promise<CpuUse | null> {
+  if (!inTauri) throw new Error('The CPU reading needs the app.');
+  return serverCall('cpu_use');
 }
 
 /** `pulse` of the linked machine `device` is the short id of, asked of it. */

@@ -59,6 +59,8 @@ const STANDING: Partial<Record<TestedCommand, Answer>> = {
   'plugin:window|is_fullscreen': () => false,
   // The main window's heartbeat asks for its beats as it shows (Pulse.tsx): a flat line.
   pulse: () => ({ beats: [], perMinute: 0, perSecond: 0, lastAt: null, asOf: 0 }),
+  // Whatever shows a session asks what uses the CPU (cpu.ts): not known yet.
+  cpu_use: () => null,
 };
 // Tauri's callbacks, by the id `transformCallback` gave each, and who listens to which event.
 const callbacks = new Map<number, (data: unknown) => void>();

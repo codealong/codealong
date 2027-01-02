@@ -187,6 +187,8 @@ All **Real**.
 - `--snapshot --remove-worktree <worktree folder> [--dry-run]`: removes a worktree only where
   nothing in it would be lost, as Clean up worktree does; `--dry-run` says whether it can go and
   what would run. Anything else after the folder is a usage error, not a removal.
+- `--snapshot --cpu [seconds]`: what each session and the rest of the machine uses of the CPU
+  (cpu.rs), from two looks at the processes that many seconds apart (ten by default, 55 at most).
 - `--snapshot --sweep`: the `worktrees` Mark as done left to remove later (`done-worktrees.json`)
   and every account's finished background `jobs`, and what the server's sweeps would do with each
   now: `goes`, `until` a time, `stays` while something holds, or `forget` (a worktree alone), with

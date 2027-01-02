@@ -3,7 +3,7 @@
 // color in the Analytics window, and lies flat while nothing asks a model anything (pulse.ts draws
 // it; pulse.rs reads it from the token ledger). It ends in a small glow showing this machine's current
 // load. A click opens the Analytics window. Resting on it or tabbing to it shows one card with
-// the machine's readings, how fast it beats and writes, the last hour's tokens by model, the last
+// the machine's readings, what uses its CPU (CpuBits.tsx), how fast it beats and writes, the last hour's tokens by model, the last
 // hour and day, the busiest session (a click on it shows it), and for fun what that writing comes
 // to in typists, novels and War and Peace.
 //
@@ -27,6 +27,7 @@ import { money, seriesColor, stacked, tokenCount } from '../spend';
 import { moveBy, movesHere, stopped } from '../motion';
 import { modelName } from '../start';
 import type { DeviceView, Load, Pulse as PulseNow, PulseCard } from '../types';
+import { CpuUsers } from './CpuBits';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { LoadTag, OtherMachines, PulseLoad } from './LoadTag';
 import { cx, Icon } from './primitives';
@@ -306,13 +307,18 @@ interface SectionsProps {
   load?: Load | null;
   /** The accounts in the order the Analytics window colors them. */
   order: string[];
+  /** On this machine's card, which says what uses its CPU: puts the card away, as a click on one of
+   *  its sessions shows it. Another machine's doesn't say. */
+  onShowSession?: () => void;
 }
 
-/** A machine's readings, how fast its calls come and write, and the last hour's tokens by model. */
-export function PulseSections({ now: p, card: c, error, load, order }: SectionsProps) {
+/** A machine's readings, what uses its CPU, how fast its calls come and write, and the last hour's
+ *  tokens by model. */
+export function PulseSections({ now: p, card: c, error, load, order, onShowSession }: SectionsProps) {
   return (
     <>
       {load && <PulseLoad load={load} network={p?.network} />}
+      {onShowSession && <CpuUsers onShow={onShowSession} />}
       <div className={cx('ca-pulse-model', load && 'ca-hovercard-sec')}>
         <div className="ca-pulse-heading">
           <Icon name="activity-heartbeat" size={16} />Model usage
@@ -355,7 +361,7 @@ function PulseCardView({ card, order, now: p, error, load, machines }: CardProps
   const tolstoy = c ? warAndPeace(c.day.output) : null;
   return (
     <HoverCard card={card} label={load ? 'Heartbeat and machine load' : 'Heartbeat'} className="ca-pulsecard">
-      <PulseSections now={p} card={c} error={error ?? cardError} load={load} order={order} />
+      <PulseSections now={p} card={c} error={error ?? cardError} load={load} order={order} onShowSession={card.close} />
       <details className="ca-pulse-more">
         <summary>More details</summary>
         {load && <OtherMachines load={load} others={machines} />}

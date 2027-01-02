@@ -23,6 +23,7 @@ import type { SaidLine } from '../quick';
 import type { AgentSeen, BotItem, GitInfo, Label, Lane, Pr, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
 import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, SideGlyph, WorktreeChip } from './primitives';
 import type { DragProps } from './useRowDrag';
+import { CpuColumn, RowCpu } from './CpuBits';
 import { DoneAfterChip, FlagChip, InsightChips, LooksFinished } from './InsightBits';
 import { PeerChatterChip } from './PeerTalkBits';
 import { HelpersCard, type HelperActions } from './HelpersCard';
@@ -318,6 +319,8 @@ function SessionText({ s, now, flag = true, stripFor = false }: { s: Session; no
 interface SessionLinesProps {
   s: Session;
   now: number;
+  /** The list is sorted by CPU, which its last column says. */
+  byCpu: boolean;
   /** Strip the leading `{for:...}` from detail when the row's age column shows turn duration. */
   stripFor?: boolean;
   /** The device it's on, when that's another: before its chips, so it never folds away with them. */
@@ -365,7 +368,7 @@ interface SessionLinesProps {
  * the top, snooze, quiet, its agent's seen, todo, labels and Jev's read, then its account), with `end` at the second line's end. A search
  * that found it by what was said puts the line that has the words between them.
  */
-function SessionLines({ s, now, stripFor = false, device, where, end, todos, onShowTodo, onFilterLabel, onOpen, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, said, movedTo, startedBy, onShowBot, onShowMoved }: SessionLinesProps) {
+function SessionLines({ s, now, byCpu, stripFor = false, device, where, end, todos, onShowTodo, onFilterLabel, onOpen, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, said, movedTo, startedBy, onShowBot, onShowMoved }: SessionLinesProps) {
   return (
     <>
       <div className="ca-agentrow-line1">
@@ -396,6 +399,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           <SessionLabelChips labels={s.labels} onFilter={onFilterLabel} />
           <InsightChips session={s} />
           <PeerChatterChip session={s} />
+          {!byCpu && <RowCpu sessionKey={s.key} className="ca-chip" />}
           <HarnessChip session={s} withStatus={false} onOpen={onOpen} inRow />
         </span>
         {end && <span className="ca-lane-right">{end}</span>}
@@ -409,8 +413,9 @@ interface AgentRowProps {
   session: Session;
   domId: string;
   now: number;
-  /** What its age says: when it was last active, or when it started (Sessions sorted by start). */
-  age?: 'active' | 'started';
+  /** What its last column says: when it was last active, or what sorts Sessions: when it started, or
+   *  what it uses of the CPU. */
+  age?: 'active' | 'started' | 'cpu';
   /** On one line: what it's about, then its worktree and PR. */
   slim?: boolean;
   selected: boolean;
@@ -747,6 +752,7 @@ export function SuggestedChip({ suggestions: g }: { suggestions: Suggestions | u
  */
 function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, prs, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, tree, inWorktree = false, inRepo = false, said, movedTo, startedBy, onShowBot, onShowMoved }: AgentRowProps) {
   const started = age === 'started';
+  const byCpu = age === 'cpu';
   const oneLine = slim || nested;
   // Where it works, said where neither its session's row nor its heading says it: under a repo's
   // heading, main checkouts and disposable worktrees don't repeat the repo, while non-main
@@ -813,6 +819,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               prActs={{ onMenu: onPrMenu, onShow: onPrShow, onOpen: onPrOpen }}
               place={inWorktree || inRepo ? 'none' : where ? 'said' : 'room'}
               onFilterLabel={onFilterLabel}
+              byCpu={byCpu}
             >
               {!nested && <IncognitoChip session={s} brief />}
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />
@@ -835,6 +842,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
           <SessionLines
             s={s}
             now={now}
+            byCpu={byCpu}
             stripFor={runSince != null}
             device={device}
             where={where && <PlaceChip session={s} lane={lane} />}
@@ -872,14 +880,14 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
       <div
         className="ca-seg ca-seg-age"
         title={
-          started
+          byCpu ? undefined : started
             ? `Started ${absolute(startedOf(s))}, which sets its place in the list. Last active ${agoPhrase(s.lastActivity, now)}.`
             : runSince != null
               ? `Working for ${duration(runSince, now)}. Last active ${agoPhrase(s.lastActivity, now)}.`
               : `Last active ${absolute(s.lastActivity)}. You last sent it a prompt ${agoPhrase(s.lastPromptAt, now)}, which sets its place in the list.`
         }
       >
-        {started ? ago(startedOf(s), now) : runSince != null ? elapsedShort(runSince, now) : ago(s.lastActivity, now)}
+        {byCpu ? <CpuColumn sessionKey={s.key} /> : started ? ago(startedOf(s), now) : runSince != null ? elapsedShort(runSince, now) : ago(s.lastActivity, now)}
       </div>
     </Row>
   );

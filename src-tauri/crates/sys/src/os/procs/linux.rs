@@ -22,9 +22,12 @@ struct Stat {
     tpgid: i32,
     /// When it started, in clock ticks since boot.
     start_ticks: u64,
+    /// The CPU it has used, and its children that were waited for have, in clock ticks.
+    own_ticks: u64,
+    ended_ticks: u64,
 }
 
-/// `pid (name) state ppid pgrp session tty_nr tpgid … starttime …`. The name is in parentheses
+/// `pid (name) state ppid pgrp session tty_nr tpgid … utime stime cutime cstime … starttime …`. The name is in parentheses
 /// and may hold spaces, parentheses, or non-UTF-8 bytes, so the fields after it are parsed from
 /// raw bytes after the last `)`.
 fn parse_stat_bytes(bytes: &[u8]) -> Option<Stat> {
@@ -37,6 +40,7 @@ fn parse_stat_bytes(bytes: &[u8]) -> Option<Stat> {
     let rest = std::str::from_utf8(bytes.get(close + 1..)?).ok()?;
     // The fields from the third (state) on.
     let f: Vec<&str> = rest.split_whitespace().collect();
+    let ticks = |at: usize| f.get(at).and_then(|t| t.parse::<u64>().ok());
     Some(Stat {
         name,
         zombie: *f.first()? == "Z",
@@ -45,11 +49,27 @@ fn parse_stat_bytes(bytes: &[u8]) -> Option<Stat> {
         tty_nr: f.get(4)?.parse::<i64>().ok()? as u32,
         tpgid: f.get(5)?.parse().ok()?,
         start_ticks: f.get(19)?.parse().ok()?,
+        own_ticks: ticks(11)? + ticks(12)?,
+        ended_ticks: ticks(13)? + ticks(14)?,
     })
 }
 
 /// Linux has `ps`, which procs.rs runs for the whole table and parses.
 pub fn table() -> Option<Vec<super::Row>> {
+    None
+}
+
+/// The CPU a process has used and its ended children have (`super::CpuUsed`). None once it's gone.
+pub fn cpu_used(pid: u32) -> Option<super::CpuUsed> {
+    let s = stat(pid)?;
+    // SAFETY: sysconf only reads a setting.
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok().filter(|&hz| hz > 0)?;
+    let ns = |ticks: u64| ticks.saturating_mul(1_000_000_000 / hz);
+    Some(super::CpuUsed { own_ns: ns(s.own_ticks), ended_ns: ns(s.ended_ticks), started: s.start_ticks })
+}
+
+/// Linux holds no process answerable for another; the ones above it say whose it is.
+pub fn responsible(_pid: u32) -> Option<u32> {
     None
 }
 
@@ -518,8 +538,8 @@ mod tests {
 
     #[test]
     fn reads_a_stat_line_whatever_the_name_holds() {
-        let line = b"4102 (tmux: server) S 1 4102 4102 0 -1 4194624 2310 0 0 0 31 18 0 0 20 0 1 0 8817 9416704 891 18446744073709551615 1 1 0 0 0 0 0 4096 1 0 0 0 17 3 0 0 0 0 0";
-        assert_eq!(parse_stat_bytes(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, pgrp: 4102, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
+        let line = b"4102 (tmux: server) S 1 4102 4102 0 -1 4194624 2310 0 0 0 31 18 7 2 20 0 1 0 8817 9416704 891 18446744073709551615 1 1 0 0 0 0 0 4096 1 0 0 0 17 3 0 0 0 0 0";
+        assert_eq!(parse_stat_bytes(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, pgrp: 4102, tty_nr: 0, tpgid: -1, start_ticks: 8817, own_ticks: 49, ended_ticks: 9 }));
         let shell = b"4110 (we (ird) name) S 4102 4110 4110 34819 4290 4194304 917 0 0 0 1 0 0 0 20 0 1 0 8840 8650752 1280 18446744073709551615";
         let s = parse_stat_bytes(shell).unwrap();
         assert_eq!((s.name.as_str(), s.ppid, s.tty_nr, s.tpgid, s.start_ticks), ("we (ird) name", 4102, 34819, 4290, 8840));

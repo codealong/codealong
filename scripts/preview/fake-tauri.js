@@ -524,6 +524,25 @@ function samplePulseCard(board) {
   };
 }
 
+/** What uses the CPU (cpu.rs `CpuUse`): the board's sessions at work use the most, each less than
+ *  the one before, and the rest of a busy ten-core machine is Codealong's, an app's and the system's. */
+function sampleCpu(board) {
+  var seen = {};
+  var live = [];
+  (board.lanes || []).forEach(function (l) {
+    if (l.device || l.teammate) return;
+    (l.sessions || []).forEach(function (s) { if (s.live && !seen[s.key]) { seen[s.key] = true; live.push(s); } });
+  });
+  live.sort(function (a, b) { return (b.status === 'working') - (a.status === 'working') || (a.key < b.key ? -1 : 1); });
+  var used = [2.14, 1.31, 0.62, 0.38, 0.22, 0.14, 0.04];
+  var sessions = live.slice(0, used.length).map(function (s, i) {
+    var n = used[i];
+    var part = function (name, share) { return { name: name, cores: Math.round(n * share * 100) / 100 }; };
+    return { key: s.key, cores: n, title: s.title, emblem: s.emblem || undefined, programs: [part('vitest', 0.6), part(null, 0.25), part('Claude Code', 0.15)] };
+  });
+  return { cpus: 10, asOf: Math.floor(Date.now() / 10e3) * 10e3, sessions: sessions, codealong: 0.52, apps: [{ name: 'Docker', cores: 1.12 }], other: 1.93 };
+}
+
 // What Tauri calls the window: those that float have labels of their own, which the windows with the
 // board tell themselves from them by (api/core.ts `showsBoard`).
 function labelHere() {
@@ -1330,6 +1349,9 @@ window.__TAURI_INTERNALS__ = {
       return Promise.all([fetch('./board.json').then(function (r) { return r.json(); }), optionalJson('./tokens-fixture.json')]).then(function (all) {
         return all[1] || sampleReport(all[0], (args || {}).days || 30, (args || {}).account || null);
       });
+    }
+    if (cmd === 'cpu_use') {
+      return fetch('./board.json').then(function (r) { return r.json(); }).then(sampleCpu);
     }
     if (cmd === 'pulse' || cmd === 'pulse_card') {
       return fetch('./board.json').then(function (r) { return r.json(); }).then(function (board) {

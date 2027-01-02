@@ -70,6 +70,19 @@ pub struct Row {
     pub command: String,
 }
 
+/// The CPU a process has used (`cpu_used`), the kernel's time for it included, in nanoseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CpuUsed {
+    /// Its own.
+    pub own_ns: u64,
+    /// Its children's that have ended, each with what its own had used as it ended: a child's time
+    /// comes here as it's waited for, so a command that came and went between two looks is still
+    /// counted. Windows keeps none (0).
+    pub ended_ns: u64,
+    /// When it started, in the OS's own unit: with its pid, which process it is.
+    pub started: u64,
+}
+
 /// A descriptor passed on through `exec_keeping`: POSIX's number for an open file. Windows has
 /// handles instead, and never passes one on this way.
 #[cfg(unix)]
@@ -690,6 +703,29 @@ mod proc_tree_tests {
 
     /// A worker working on exiting is kept until it has gone, however long that takes, and never
     /// counts toward an unverifiable tree; one that can't be read is, once it has stayed so.
+    /// A command that came and went is counted in what waited for it (Windows keeps no such count).
+    #[test]
+    fn cpu_used_counts_a_child_that_ended() {
+        let me = std::process::id();
+        let before = cpu_used(me).expect("this process is there");
+        let since = std::time::Instant::now();
+        loop {
+            let mut busy = spawn(std::process::Command::new(if crate::os::is_windows() { "cmd" } else { "/bin/sh" }).args(if crate::os::is_windows() { ["/c", "ver"] } else { ["-c", "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done"] }).stdout(std::process::Stdio::null())).unwrap();
+            busy.wait().unwrap();
+            let now = cpu_used(me).unwrap();
+            assert_eq!(now.started, before.started, "the same process");
+            assert!(now.own_ns >= before.own_ns);
+            if crate::os::is_windows() {
+                assert_eq!(now.ended_ns, 0);
+                return;
+            }
+            if now.ended_ns > before.ended_ns {
+                return;
+            }
+            assert!(since.elapsed() < std::time::Duration::from_secs(120), "never counted");
+        }
+    }
+
     #[test]
     fn an_exiting_worker_is_kept_until_gone_and_never_unverified() {
         for ticks in [0, 1, UNKNOWN_CONFIRM_TICKS - 1, UNKNOWN_CONFIRM_TICKS + 5] {

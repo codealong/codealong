@@ -17,7 +17,7 @@ use serde_json::Value;
 pub use crate::actions::Pulled;
 use crate::sharing::network::files as shared_files;
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, cpu, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, pulse, resets, route, routelog, runcode, schedules, search, send, session_target, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, transcript_archive, views, zoom_scale as zoom};
 
 mod archive_checks;
 use archive_checks::check_archive_add_folder;
@@ -259,6 +259,15 @@ calls! {
             b.title = board.session(&b.key).map(|(_, s)| s.title.clone());
         }
         Ok(card)
+    }
+
+    /// What uses this machine's CPU over the last minute (cpu.rs): each session, and what isn't any
+    /// session's. None until the server has looked twice. An agent is told how much the sessions it
+    /// may know of use, and not what they run.
+    fn cpu_use(c) -> Result<Option<cpu::CpuUse>, String> {
+        let asker = caller_session(c)?;
+        let (board, archived) = c.engine.snapshot();
+        Ok(cpu::now().map(|u| u.told(&board, &archived, asker.as_deref())))
     }
 
     /// Another machine's heartbeat, for its card (src/ui/MachineChip.tsx), as `pulse` reads this one's.

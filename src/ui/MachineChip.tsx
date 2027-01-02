@@ -118,7 +118,7 @@ export function MachineCard({ card, focus = false, name, device: d, load = d?.lo
       {!up && <p className="ca-hovercard-meta">Codealong keeps looking for it, and connects by itself.</p>}
       {/* Screen Sharing is macOS's own app. */}
       {d && platform() === 'mac' && <Screen device={d} focus={focus} onShown={card.close} />}
-      {up && <PulseSections {...pulse} load={load} order={order} />}
+      {up && <PulseSections {...pulse} load={load} order={order} onShowSession={d ? undefined : card.close} />}
     </HoverCard>
   );
 }

@@ -1,7 +1,8 @@
 // The end of a one-line row: a session's (LaneRow.tsx `AgentRow`), and the pieces a PR's, a todo's
 // and a schedule's are made of (`EndWords`, `ProjectTile`, `LabelDots`; rowEnds.ts has their words).
 // Only what would change which row you open next, since the panel beside the list has the rest. In
-// order, what its heading and glyph don't say (insights.ts `rowWords`), who works for it
+// order, what its heading and glyph don't say (insights.ts `rowWords`), what it uses of the CPU
+// while that's a lot (CpuBits.tsx), who works for it
 // (`children`), its labels as dots, and then two columns that line up down the list: its project's
 // picture, which goes where every row would show the same one, and its PRs (SessionPrs.tsx).
 // Something wrong is a pill, and everything else is grey words or an icon. Short of room the words
@@ -14,6 +15,7 @@ import type { EndWord } from '../rowEnds';
 import { branchLabel } from '../lanes';
 import type { Label, Lane, Session } from '../types';
 import { ProjectIcon, ProjectShown, useProjectAvatar } from './ProjectSaid';
+import { RowCpu } from './CpuBits';
 import { ProviderFlagChip } from './InsightBits';
 import { cx, Icon } from './primitives';
 import { HoverCard, useHoverCard } from './HoverCard';
@@ -109,16 +111,19 @@ interface RowEndProps {
    *  where the heading over it all does. */
   place: 'said' | 'room' | 'none';
   onFilterLabel?: (label: Label) => void;
+  /** The list is sorted by CPU, which its last column says. */
+  byCpu?: boolean;
   children: ReactNode;
 }
 
-export function RowEnd({ s, lane, now, prs, prActs, place, onFilterLabel, children }: RowEndProps) {
+export function RowEnd({ s, lane, now, prs, prActs, place, onFilterLabel, byCpu = false, children }: RowEndProps) {
   const says = useSaysProject();
   const keys = useMemo(() => [s.key], [s.key]);
   return (
     <span className="ca-rowend">
       {/* From the right, so that short of room who works for it goes first, then the words. */}
       <span className="ca-rowend-words">
+        {!byCpu && <RowCpu sessionKey={s.key} className="ca-rowend-word ca-rowcpu" />}
         {rowWords(s, now).reverse().map((w) => <Word key={w.label} w={w} />)}
         <ProviderFlagChip session={s} />
         <span className="ca-rowend-who">{children}</span>

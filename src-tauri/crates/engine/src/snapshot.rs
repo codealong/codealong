@@ -71,6 +71,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--unqueue", takes: "<session key> <queued message id>", run: unqueue },
     Mode { flag: "--remove-worktree", takes: "<worktree folder> [--dry-run]", run: remove_worktree },
     Mode { flag: "--sweep", takes: "", run: sweeping },
+    Mode { flag: "--cpu", takes: "[seconds]", run: using_the_cpu },
     Mode { flag: "--retention", takes: "[days]", run: retaining },
     Mode { flag: "--send", takes: "<session key> <text> [--now]", run: send_text },
     Mode { flag: "--tell", takes: "<session key> <text>", run: tell },
@@ -287,6 +288,19 @@ fn sweeping(_: &Args, _: &[String]) -> Done {
     let worktrees = crate::worktree_sweep::plan_now(&board, &cfg).map_err(failed)?;
     let jobs = crate::job_sweep::plan_now(&board, &cfg).map_err(failed)?;
     Ok(pretty(&serde_json::json!({ "worktrees": worktrees, "jobs": jobs })))
+}
+
+/// `codealong --snapshot --cpu [seconds]`: what each session and the rest of the machine uses of the
+/// CPU (cpu.rs), from two looks at the processes that many seconds apart (ten by default, a minute at
+/// most).
+fn using_the_cpu(_: &Args, rest: &[String]) -> Done {
+    let apart = rest.first().and_then(|s| s.parse::<u64>().ok()).unwrap_or(10).clamp(1, 55);
+    let (board, archived) = engine::Handle::over(engine::snapshot(false, false)).snapshot();
+    let look = || crate::cpu::on_listed(&crate::procs::list(std::time::Duration::from_secs(20)), &board, &archived);
+    look();
+    std::thread::sleep(std::time::Duration::from_secs(apart));
+    look();
+    Ok(pretty(&crate::cpu::now().map(|u| u.told(&board, &archived, None))))
 }
 
 /// `codealong --snapshot --retention [days]`: each account's conversations that would be deleted

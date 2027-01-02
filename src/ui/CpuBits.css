@@ -1,0 +1,65 @@
+/* What uses the CPU (CpuBits.tsx): a name, a bar and a figure a row, as the heartbeat card's tokens
+   by model are (Pulse.css), but that the names take the room, a session's title being longer than
+   a model's. */
+.ca-hovercard .ca-cpu {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 24px;
+  gap: 6px var(--space-3);
+  align-items: center;
+}
+.ca-cpu > .ca-pulse-heading {
+  grid-column: 1 / -1;
+}
+.ca-cpu-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ca-cpu-name,
+.ca-cpu-session > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-cpu-session:hover > span:last-child {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+}
+.ca-cpu-cores {
+  font: var(--type-heading-sm);
+  text-align: right;
+}
+.ca-cpu > hr {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+/* What isn't a session's, quieter than what is. */
+.ca-cpu-name.is-quiet,
+.ca-cpu-cores.is-quiet {
+  color: var(--ink-2);
+}
+.ca-cpu .is-quiet .ca-meter-fill {
+  background: var(--ink-3);
+}
+/* What one session runs. */
+.ca-hovercard.ca-cpucard {
+  width: 300px;
+  padding: var(--space-3) var(--space-4);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+.ca-rowcpu,
+.ca-sessinsp-cpu {
+  font-variant-numeric: tabular-nums;
+}

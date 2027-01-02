@@ -188,6 +188,26 @@ impl crate::harness::Processes for ClaudeCode {
         true
     }
 
+    /// claude-agent-acp starts one for each session it holds, as `claude --output-format
+    /// stream-json … --session-id=<id>`, or `--resume=<id>` for one it picks up (2.1.352). The
+    /// program's path may have a space in it, so what comes before the options is read whole.
+    fn session_named(&self, command: &str) -> Option<String> {
+        let (program, _) = command.split_once(" --")?;
+        if crate::util::program_name(program) != "claude" {
+            return None;
+        }
+        let mut words = command[program.len()..].split_whitespace().take_while(|w| *w != "--");
+        let (mut id, mut copied) = (None, false);
+        while let Some(w) = words.next() {
+            match w.split_once('=').map_or((w, None), |(option, value)| (option, Some(value))) {
+                ("--session-id" | "--resume", value) => id = value.or_else(|| words.next()).map(String::from),
+                ("--fork-session", _) => copied = true,
+                _ => {}
+            }
+        }
+        id.filter(|_| !copied)
+    }
+
     /// Set in its Bash tool's shells and kept by what they start: an eval's driver an agent
     /// started on its own (`start_new_session`) and left to launchd still had it, and so did
     /// each `claude -p` its judge ran (2.1.296).
@@ -215,6 +235,18 @@ impl crate::harness::Processes for ClaudeCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosted_sessions_process_names_it() {
+        let named = |command: &str| crate::harness::session_named(command).map(|(h, id)| (h, id));
+        let is = |id: &str| Some((crate::model::Harness::Claude, id.to_string()));
+        assert_eq!(named("/Users/me/Library/Application Support/Codealong/acp/claude --output-format stream-json --session-id=670886e2-c0a8 --model opus"), is("670886e2-c0a8"));
+        assert_eq!(named("claude --verbose --resume 5d5b3d6a-bfab -- --session-id=other"), is("5d5b3d6a-bfab"));
+        // A copy's command line names the session it was copied from, and a search only mentions one.
+        assert_eq!(named("claude -p --resume 5d5b3d6a-bfab --fork-session"), None);
+        assert_eq!(named("grep -E --color claude --session-id=670886e2-c0a8"), None);
+        assert_eq!(named("claude"), None);
+    }
 
     #[test]
     fn a_command_tree_is_the_shells_under_a_session_and_what_they_run() {

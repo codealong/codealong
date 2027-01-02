@@ -98,11 +98,12 @@ export interface SessionItem {
 }
 
 /** How the sessions that aren't pinned are ordered. */
-export type SessionSort = 'status' | 'started';
+export type SessionSort = 'status' | 'started' | 'cpu';
 
 export const SESSION_SORTS: { id: SessionSort; label: string; icon: string; title: string }[] = [
   { id: 'status', label: 'Status', icon: 'sort-descending-shapes', title: 'Sort by status: what needs you first, then your turns, working agents, idle ones and snoozed ones' },
   { id: 'started', label: 'Started', icon: 'sort-descending-numbers', title: 'Sort by start: the newest session first' },
+  { id: 'cpu', label: 'CPU', icon: 'cpu', title: 'Sort by CPU: the session using the most over the last minute first' },
 ];
 
 /** Where a session another session's agent started is listed: on its own, or under that session
@@ -248,7 +249,8 @@ function heldInPlace<R extends { key: string; session: Session }>(rows: R[], hel
  * Snoozed last, as what you put away until later (asked 2026-12-23). By status, each of the bar's
  * is the longest first (a row under Working keeping its place while it stays there with `held`),
  * Idle the one you last sent a prompt first, and Snoozed the soonest back first. By start, each is
- * the newest first. With `flat` (no groups, or the list grouped by place, `groupSessions`), they're
+ * the newest first. By CPU (`cores`, by session), each is the one that uses the most first, with what's
+ * listed under it, and those that use as much as each other are as they are by status. With `flat` (no groups, or the list grouped by place, `groupSessions`), they're
  * one section under no heading (`ALL_ROWS`): by status in the headings' order, by start the newest
  * first.
  *
@@ -263,7 +265,7 @@ function heldInPlace<R extends { key: string; session: Session }>(rows: R[], hel
  * With `latestFirst` (`[queue] newest_first`), Needs you and Your turn by status are the latest
  * first, as the queue then goes through them; Working and the rows under a session stay as they are.
  */
-export function sessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace = 'apart', held?: WorkingHeld, flat = false, latestFirst = false): SessionSection[] {
+export function sessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace = 'apart', held?: WorkingHeld, flat = false, latestFirst = false, cores?: ReadonlyMap<string, number>): SessionSection[] {
   const { top, under } = families(rows, place === 'under');
   const byWait = (a: SessionItem, b: SessionItem) => byGroupTime(a, b, latestFirst);
   // What a session's place goes by: itself, the helper under it the queue goes to first, or
@@ -279,16 +281,20 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, place: S
   };
   const withHelpers = (s: SessionSection): SessionSection => ({ ...s, rows: s.rows.flatMap((r) => [r, ...(under.get(r.session.key) ?? [])]) });
   const ranked = top.map((r) => ({ ...r, session: lead(r), row: r }));
+  // By CPU, the one that uses the most with the rows under it: a helper's build is why its session is
+  // up there.
+  const used = (r: SessionItem) => [r, ...(under.get(r.session.key) ?? [])].reduce((sum, x) => sum + (cores?.get(x.session.key) ?? 0), 0);
   // A heading's rows: by start the newest first, by when each started itself; else as `byStatus`
   // has them, by its place's session (`lead`).
-  const inOrder = (rs: typeof ranked, byStatus: (rs: typeof ranked) => typeof ranked) => (sort === 'started' ? newestFirst(rs, (r) => startedOf(r.row.session), (r) => r.key) : byStatus(rs)).map((r) => r.row);
+  const inOrder = (rs: typeof ranked, byStatus: (rs: typeof ranked) => typeof ranked) => (sort === 'started' ? newestFirst(rs, (r) => startedOf(r.row.session), (r) => r.key) : sort === 'cpu' ? byStatus(rs).sort((a, b) => used(b.row) - used(a.row)) : byStatus(rs)).map((r) => r.row);
   const headed = (queue: boolean) => (rs: typeof ranked) => (queue ? rs.sort(byWait) : held ? heldInPlace(rs, held) : rs.sort((a, b) => byGroupTime(a, b)));
   const attention = ATTENTION.map(({ bay, statuses, queue }) => ({ id: bay, label: BAY_WORD[bay], bay, rows: inOrder(ranked.filter(inGroup(statuses)), headed(queue)) }));
   const snoozed = { id: 'snoozed', label: 'Snoozed', rows: inOrder(ranked.filter((r) => snoozedApart(r.session)), (rs) => rs.sort(bySnooze)) };
   const idle: SessionSection = { id: 'idle', label: BAY_WORD.idle, bay: 'idle', rows: inOrder(ranked.filter((r) => !snoozedApart(r.session) && !ATTENTION.some((g) => g.statuses.includes(listedStatus(r.session)))), (rs) => rs.sort((a, b) => bySession(a.session, b.session))) };
   const sections = [...attention, idle, snoozed].filter((s) => s.rows.length > 0);
   if (!flat) return sections.map(withHelpers);
-  const all = sort === 'started' ? newestFirst(top, (r) => startedOf(r.session), (r) => r.key) : sections.flatMap((s) => s.rows);
+  const listed = sections.flatMap((s) => s.rows);
+  const all = sort === 'started' ? newestFirst(top, (r) => startedOf(r.session), (r) => r.key) : sort === 'cpu' ? listed.sort((a, b) => used(b) - used(a)) : listed;
   return all.length > 0 ? [withHelpers({ id: ALL_ROWS, label: '', rows: all })] : [];
 }
 
@@ -386,14 +392,14 @@ export function familiesOf(rows: readonly SessionItem[]): { head: SessionItem; k
 /** `sessionSections` for the list, each row under Working holding its place from one listing to
  *  the next while it stays there (`WorkingHeld`). Run twice on the same rows, it lists them the same
  *  way, as the times it keeps are the ones it went by. */
-export function useSessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace, flat: boolean, latestFirst = false): SessionSection[] {
+export function useSessionSections(rows: SessionItem[], sort: SessionSort, place: StartedPlace, flat: boolean, latestFirst = false, cores?: ReadonlyMap<string, number>): SessionSection[] {
   const working = useRef<ReadonlyMap<string, number>>(new Map());
   return useMemo(() => {
     const next = new Map<string, number>();
-    const sections = sessionSections(rows, sort, place, { was: working.current, next }, flat, latestFirst);
+    const sections = sessionSections(rows, sort, place, { was: working.current, next }, flat, latestFirst, cores);
     working.current = next;
     return sections;
-  }, [rows, sort, place, flat, latestFirst]);
+  }, [rows, sort, place, flat, latestFirst, cores]);
 }
 
 /** The sessions in `sort`'s order, as their headings list them: the order the keyboard goes in. */
@@ -701,7 +707,7 @@ export function SessionsView(props: SessionsViewProps) {
       session={r.session}
       domId={domId(r)}
       now={now}
-      age={sort === 'started' ? 'started' : 'active'}
+      age={sort === 'status' ? 'active' : sort}
       slim={lines === 'one'}
       selected={(r.key === selectedKey && selectedStarting == null) || picked.has(r.key)}
       onSelect={(how) => onSelect(r, how)}

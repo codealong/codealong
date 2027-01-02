@@ -96,6 +96,10 @@ pub(super) struct SessionRow {
     /// A run nobody is at (`claude -p`, `codex exec`): what ran it reads its replies.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     headless: bool,
+    /// How many cores it and everything it runs use, over the last minute (`codealong sessions`
+    /// alone; cpu.rs). Left out for one that uses next to none, and for another machine's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu: Option<f64>,
     /// Where a search found the words in what was said, when it did: a line of the message.
     #[serde(skip_serializing_if = "Option::is_none")]
     said: Option<String>,
@@ -139,6 +143,7 @@ pub(super) fn session_row(s: &Session, lane: &Lane, todos: &[Todo]) -> SessionRo
         urgent: s.urgent.clone(),
         helper: s.helper.clone(),
         headless: s.headless,
+        cpu: None,
         said: None,
     }
 }
@@ -155,10 +160,17 @@ pub(super) fn sessions(c: &mut Client, f: &SessionFilter, query: &[String], json
     };
     let table: Vec<Vec<String>> = rows
         .iter()
-        .map(|r| vec![status(r), r.account.clone(), ago(now - r.last_activity), r.worktree_short(), truncate(&r.title, 50), truncate(r.said.as_deref().or(r.excerpt.as_deref()).unwrap_or(""), 60), r.key.clone()])
+        .map(|r| vec![status(r), r.account.clone(), ago(now - r.last_activity), r.cpu.map(|n| format!("{n:.1}")).unwrap_or_default(), r.worktree_short(), truncate(&r.title, 50), truncate(r.said.as_deref().or(r.excerpt.as_deref()).unwrap_or(""), 60), r.key.clone()])
         .collect();
-    print!("{}", table_text(&["STATUS", "ACCOUNT", "AGO", "WORKTREE", "TITLE", "EXCERPT", "KEY"], table));
+    print!("{}", table_text(&["STATUS", "ACCOUNT", "AGO", "CORES", "WORKTREE", "TITLE", "EXCERPT", "KEY"], table));
     Ok(())
+}
+
+/// How many cores each session uses, by its key, to a tenth: nothing where the server can't say, as
+/// one from before it could, or with none to ask.
+fn cores_used(c: &Client) -> HashMap<String, f64> {
+    let asked = if c.from_app { call_typed::<Option<crate::cpu::CpuUse>>("cpu_use", json!({})).ok().flatten() } else { None };
+    asked.map(|u| u.sessions.into_iter().map(|s| (s.key, (s.cores * 10.0).round() / 10.0)).filter(|(_, cores)| *cores > 0.0).collect()).unwrap_or_default()
 }
 
 fn sessions_rows(c: &mut Client, f: &SessionFilter, query: &[String]) -> Result<(Vec<SessionRow>, i64)> {
@@ -171,6 +183,7 @@ fn sessions_rows(c: &mut Client, f: &SessionFilter, query: &[String]) -> Result<
     let mut wanted = Wanted { status, worktree, since, words, said, me, now: now_ms() };
     // The board first, so your other Macs' and archived sessions come veiled as this Mac's do.
     c.board()?;
+    let cores = cores_used(c);
     let elsewhere = if f.devices { c.elsewhere().to_vec() } else { Vec::new() };
     // Fetch archived sessions before reading `c.veiled` so any boundary-group archived sessions
     // are veiled and their transcript hits stripped from `wanted.said`.
@@ -201,7 +214,7 @@ fn sessions_rows(c: &mut Client, f: &SessionFilter, query: &[String]) -> Result<
         .collect();
     wanted.sort(&mut found);
     found.truncate(f.limit);
-    let rows: Vec<SessionRow> = found.into_iter().map(|(s, lane)| SessionRow { said: wanted.said.get(&s.key).cloned(), ..session_row(s, lane, &board.todos) }).collect();
+    let rows: Vec<SessionRow> = found.into_iter().map(|(s, lane)| SessionRow { said: wanted.said.get(&s.key).cloned(), cpu: cores.get(&s.key).copied(), ..session_row(s, lane, &board.todos) }).collect();
     Ok((rows, wanted.now))
 }
 
