@@ -4,8 +4,8 @@
 // place; and how what Codealong tells a listening session reads back, so its conversation is
 // drawn as the meeting it heard with what its agent made of it in between (ui/Listening.tsx).
 //
-// What's told starts in words listen.rs writes (`HEARD`, `news`, `brief`), which are matched
-// here: the two change together, and the tests on both sides hold the same lines.
+// What's told starts in words listen/telling.rs writes (`HEARD`, `news`, `brief`), which are
+// matched here: the two change together, and the tests on both sides hold the same lines.
 
 import { useSyncExternalStore } from 'react';
 import { homeOf } from './lanes';
@@ -467,7 +467,7 @@ export type Told =
 const HEARD = /^Heard, lines? (\d+)(?: to (\d+))? of (.+?)(?::\n|, too much to put here: read it there\.)/;
 const ENDED = /(Your user ended the listening\.|The listening has ended: .+?\.) (?:Nothing more was said\. )?Finish up as you were asked to\.$/;
 const BEGAN = 'Your user asked you to listen in on a meeting through Codealong.';
-/** How a talk's brief begins (listen.rs `TALK_BEGINS`). */
+/** How a talk's brief begins (listen/telling.rs `TALK_BEGINS`). */
 const TALK_BEGAN = 'Your user is talking with you out loud through Codealong.';
 
 /** Why a listening ended, from the sentence that says it. */

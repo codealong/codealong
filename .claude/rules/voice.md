@@ -4,6 +4,7 @@ paths:
   - "src-tauri/crates/engine/src/ear.rs"
   - "src-tauri/crates/engine/src/farear.rs"
   - "src-tauri/crates/engine/src/listen.rs"
+  - "src-tauri/crates/engine/src/listen/**"
   - "src-tauri/crates/engine/src/echo.rs"
   - "src-tauri/crates/engine/src/meetings.rs"
   - "src-tauri/src/dictation.rs"
