@@ -140,6 +140,7 @@ mod reusable;
 mod reviewdone;
 mod route;
 mod routelog;
+pub mod rule;
 mod runcode;
 pub mod schedules;
 mod search;

@@ -35,7 +35,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::schedules::rule::{self, Zone};
+use crate::rule::{self, Zone};
 use crate::util::parse_rfc3339_ms;
 use super::ClaudeCode;
 use crate::harness::Adapter as _;
@@ -284,7 +284,7 @@ impl crate::harness::Schedules for ClaudeCode {
             upcoming(&s.key, &self.records(account, s), since, now).into_iter().map(move |w| {
                 let id = w.job.clone().unwrap_or_else(|| "loop".into());
                 let when_words = match (&w.cron, w.recurring) {
-                    (Some(cron), true) => crate::schedules::rule::parse(&format!("cron {cron}")).map(|r| crate::schedules::rule::words(&r)).unwrap_or_else(|_| format!("cron {cron}")),
+                    (Some(cron), true) => crate::rule::parse(&format!("cron {cron}")).map(|r| crate::rule::words(&r)).unwrap_or_else(|_| format!("cron {cron}")),
                     (Some(_), false) => "Once".to_string(),
                     (None, _) => "Its loop's next tick".to_string(),
                 };
@@ -321,7 +321,7 @@ impl crate::harness::Schedules for ClaudeCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schedules::rule::tests::{ms, Fake};
+    use crate::rule::tests::{ms, Fake};
     use serde_json::json;
 
     fn stamp(t: i64) -> String {

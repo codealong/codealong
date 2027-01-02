@@ -11,7 +11,7 @@ use super::desk::{Act, Intent, Item, Kind, Request, What};
 use crate::autosnooze;
 use crate::jev;
 use crate::snoozewhen;
-use crate::schedules::rule::Zone;
+use crate::rule::Zone;
 
 /// How sure the model has to be of what to do, and of what can't be taken back.
 const SURE: f64 = 0.5;
@@ -364,7 +364,7 @@ mod tests {
 
     use super::super::desk::{Desk, Pr};
     use super::*;
-    use crate::schedules::rule::Local;
+    use crate::rule::Local;
 
     const NOW: i64 = 1_798_400_000_000;
 
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn until_monday_is_the_coming_one() {
-        use crate::schedules::rule::tests::{ms, Fake};
+        use crate::rule::tests::{ms, Fake};
         let zone = Fake { offset_hours: -7, summer: None };
         // Sunday, 2026-11-01, 3 PM there; and the Thursday before.
         for now in [ms(&zone, 2026, 11, 1, 15, 0), ms(&zone, 2026, 10, 29, 15, 0)] {

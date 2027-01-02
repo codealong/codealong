@@ -37,7 +37,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::idle::span;
+use crate::util::span;
 use crate::model::{Board, Session, Surface};
 use crate::procs::PsLine;
 

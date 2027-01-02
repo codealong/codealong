@@ -24,7 +24,7 @@ use crate::bysession::{File, Kept, Stamped};
 use crate::config::support_dir;
 use crate::insights::{BACKGROUND, ENDINGS, LANDING};
 use crate::model::{Session, SessionInsight};
-use crate::schedules::rule::Zone;
+use crate::rule::Zone;
 use crate::util::DAY_MS;
 
 /// What the file holds, for the error when it doesn't read as that.
@@ -233,7 +233,7 @@ mod tests {
     /// session's Mac says whether that has passed.
     #[test]
     fn a_tags_time_counts_from_its_reply() {
-        use crate::schedules::rule::tests::{ms, Fake};
+        use crate::rule::tests::{ms, Fake};
         let zone = Fake { offset_hours: -8, summer: None };
         // Written at 11 PM; read the next afternoon.
         let (replied, now) = (ms(&zone, 2026, 11, 10, 23, 0), ms(&zone, 2026, 11, 11, 14, 10));

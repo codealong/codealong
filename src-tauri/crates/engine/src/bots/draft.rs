@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{AccountCfg, BoundaryCfg, Config};
 use crate::model::Board;
-use crate::schedules::rule;
+use crate::rule;
 use crate::side::RunsOn;
 
 /// How long a run may take: the slowest tried took a quarter of a minute.

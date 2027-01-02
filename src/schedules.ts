@@ -176,7 +176,7 @@ export function doesWords(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'thread'>, se
 
 /** Whether a schedule runs once and is then finished: one told to stop after its first run
  *  (`once`), or one at a `once <date>` time, told by its first word as the engine reads a time
- *  (schedules/rule.rs `parse`). */
+ *  (rule.rs `parse`). */
 export function runsOnce(s: Pick<Schedule, 'once' | 'when'>): boolean {
   return !!s.once || (s.when.kind === 'time' && /^[\s,]*once(?=[\s,]|$)/i.test(s.when.rule));
 }

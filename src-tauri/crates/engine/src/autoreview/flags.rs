@@ -259,7 +259,7 @@ pub(super) fn words(sessions: &SessionsCfg, t: Option<&Tracked>, now: i64) -> Op
     let latest = flags.iter().map(|f| f.at).max()?;
     let first = providers_out(sessions, t).into_iter().filter_map(|p| flags.iter().find(|f| f.provider == p)).map(|f| {
         let who = if f.provider.is_empty() { "Its reviewer's provider" } else { &f.provider };
-        format!("{who} flagged the conversation of its reviewer ({})", crate::snoozewhen::words_at(f.at, now, &crate::schedules::rule::Local))
+        format!("{who} flagged the conversation of its reviewer ({})", crate::snoozewhen::words_at(f.at, now, &crate::rule::Local))
     });
     let said = first.collect::<Vec<_>>().join(", and ");
     if paused(sessions, t) {
