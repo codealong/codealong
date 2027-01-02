@@ -1,11 +1,12 @@
 // A PDF in the file preview: pages rendered onto crisp high-DPI canvases with a selectable text
 // layer and safe link overlays, lazily drawn only near what's in view so large documents stay
 // fast and light. Controls along the foot match ImageView's page counter and CanvasView's zoom
-// (usePdfZoom.ts).
+// (usePdfZoom.ts). ⌘F finds words in all its pages (usePdfFind.ts).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { filePdf, openUrl } from '../../api';
 import { count } from '../../format';
+import { useLatest } from '../../latest';
 import {
   isPdfCancelled,
   openPdfDocument,
@@ -23,8 +24,10 @@ import { keysIn } from '../../platform';
 import { errorText } from '../../report';
 import type { FileEntry } from '../../types';
 import { Button } from '../primitives';
+import { WindowFind } from '../WindowFind';
 import type { FileActs } from './FilePreview';
-import { factsOf, Foot, Note, type StageProps } from './FileStage';
+import { factsOf, FindButton, Foot, Note, type StageProps } from './FileStage';
+import { usePdfFind } from './usePdfFind';
 import { pageBox, pageRects, usePdfZoom } from './usePdfZoom';
 
 type PdfStageProps = StageProps & { path: string | null };
@@ -218,11 +221,15 @@ interface PdfPageProps {
   cssScale: number;
   drawScale: number;
   keepOnceNear: boolean;
+  /** The find found words on it: its text is laid out wherever it is. */
+  found: boolean;
   stage: RefObject<HTMLDivElement | null>;
   onDest: (dest: unknown) => void;
+  onText: (page: number, laid: boolean) => void;
 }
 
-function PdfPage({ opened, pageNumber, defaultSize, cssScale, drawScale, keepOnceNear, stage, onDest }: PdfPageProps) {
+/** One page. Kept as it is while only others change: a long PDF has hundreds. */
+const PdfPage = memo(function PdfPage({ opened, pageNumber, defaultSize, cssScale, drawScale, keepOnceNear, found, stage, onDest, onText }: PdfPageProps) {
   const box = useRef<HTMLDivElement>(null);
   const drawn = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -230,27 +237,39 @@ function PdfPage({ opened, pageNumber, defaultSize, cssScale, drawScale, keepOnc
   const [size, setSize] = useState<PageSize>(defaultSize);
   const [links, setLinks] = useState<PdfLink[]>([]);
   const near = usePageNear(box, stage, pageNumber, keepOnceNear);
+  const sized = useCallback((natural: PageSize) => {
+    setSize((was) => (Math.abs(was.width - natural.width) < 0.5 && Math.abs(was.height - natural.height) < 0.5 ? was : { width: natural.width, height: natural.height }));
+  }, []);
+
+  // Pages are taken for the first one's size until they're read. One above the view that turns out
+  // another leaves what's in view where it is.
+  const tall = useRef(size.height);
+  useLayoutEffect(() => {
+    const was = tall.current * cssScale;
+    const grew = size.height * cssScale - was;
+    tall.current = size.height;
+    const el = stage.current;
+    if (grew && el && box.current && box.current.offsetTop + was <= el.scrollTop) el.scrollTop += grew;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a zoom places the view itself (useStageZoom.ts)
+  }, [size.height]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const textEl = textRef.current;
     if (!near) {
       if (canvas) release(canvas);
       drawn.current = false;
-      textEl?.replaceChildren();
       setLinks([]);
       return;
     }
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<unknown> } | null = null;
-    let textLayer: { cancel: () => void; render: () => Promise<unknown> } | null = null;
 
     opened.doc
       .getPage(pageNumber)
       .then(async (page) => {
         if (cancelled || !canvasRef.current) return;
         const natural = page.getViewport({ scale: 1 });
-        setSize((was) => (Math.abs(was.width - natural.width) < 0.5 && Math.abs(was.height - natural.height) < 0.5 ? was : { width: natural.width, height: natural.height }));
+        sized(natural);
 
         const viewport = page.getViewport({ scale: drawScale });
         const dpr = renderPixelRatio(viewport.width, viewport.height, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
@@ -276,19 +295,6 @@ function PdfPage({ opened, pageNumber, defaultSize, cssScale, drawScale, keepOnc
           if (onto !== target) release(onto);
         }
 
-        if (textRef.current) {
-          textRef.current.replaceChildren();
-          textLayer = new opened.TextLayer({
-            textContentSource: page.streamTextContent(),
-            container: textRef.current,
-            viewport,
-          });
-          await textLayer.render().catch((err: unknown) => {
-            if (!isPdfCancelled(err)) throw err;
-          });
-        }
-        if (cancelled) return;
-
         const annotations = await annotationsTask;
         if (!cancelled) setLinks(linksOf(annotations, natural));
       })
@@ -301,9 +307,36 @@ function PdfPage({ opened, pageNumber, defaultSize, cssScale, drawScale, keepOnc
     return () => {
       cancelled = true;
       renderTask?.cancel();
-      textLayer?.cancel();
     };
-  }, [opened, pageNumber, drawScale, near]);
+  }, [opened, pageNumber, drawScale, near, sized]);
+
+  // Its text, laid out once whatever the zoom: PDF.js places it in percents of the page, at a size
+  // that follows `--total-scale-factor`. What's selected and the match a find is on last as it zooms.
+  const texts = near || found;
+  const scaleNow = useLatest(drawScale);
+  useEffect(() => {
+    const container = textRef.current;
+    if (!texts || !container) return;
+    let cancelled = false;
+    let layer: { cancel: () => void; render: () => Promise<unknown> } | null = null;
+    opened.doc
+      .getPage(pageNumber)
+      .then(async (page) => {
+        if (cancelled) return;
+        sized(page.getViewport({ scale: 1 }));
+        layer = new opened.TextLayer({ textContentSource: page.streamTextContent(), container, viewport: page.getViewport({ scale: scaleNow.current }) });
+        await layer.render();
+      })
+      // One whose text can't be read has none to select or find; the page still shows.
+      .catch(() => {})
+      .then(() => !cancelled && onText(pageNumber, true));
+    return () => {
+      cancelled = true;
+      layer?.cancel();
+      container.replaceChildren();
+      onText(pageNumber, false);
+    };
+  }, [opened, pageNumber, texts, sized, scaleNow, onText]);
 
   const cssWidth = Math.max(1, Math.floor(size.width * cssScale));
   const cssHeight = Math.max(1, Math.floor(size.height * cssScale));
@@ -345,16 +378,16 @@ function PdfPage({ opened, pageNumber, defaultSize, cssScale, drawScale, keepOnc
       )}
     </div>
   );
-}
+});
 
 /** Shows the loaded PDF: scrollable stack of pages, page counter, and zoom controls. */
-function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file: StageProps['file']; opened: OpenedPdf; defaultSize: PageSize }) {
-  const stage = useRef<HTMLDivElement>(null);
+function LoadedPdfView({ name, file, opened, defaultSize, stage }: { name: string; file: StageProps['file']; opened: OpenedPdf; defaultSize: PageSize; stage: RefObject<HTMLDivElement | null> }) {
   const [page, setPage] = useState(1);
   const stageWidth = useStageWidth(stage, true);
   const pageCount = opened.doc.numPages;
   const pages = useMemo(() => Array.from({ length: pageCount }, (_, i) => i + 1), [pageCount]);
   const { zoom, setZoom, times, scale, drawScale } = usePdfZoom(stage, defaultSize.width, stageWidth);
+  const find = usePdfFind(opened.doc, stage, page);
 
   const syncPage = useCallback(() => {
     const el = stage.current;
@@ -363,7 +396,7 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
     const targetY = box.top + box.height * 0.3;
     const atEnd = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
     setPage(visiblePage(pageRects(el), targetY, atEnd));
-  }, [pageCount]);
+  }, [pageCount, stage]);
 
   const goTo = useCallback(
     (next: number) => {
@@ -371,7 +404,7 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
       setPage(clamped);
       pageBox(stage.current, clamped)?.scrollIntoView?.({ block: 'start' });
     },
-    [pageCount],
+    [pageCount, stage],
   );
 
   const onDest = useCallback(
@@ -386,10 +419,10 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
   const keepOnceNear = pageCount <= KEEP_ALL_PAGES;
   return (
     <>
-      <div ref={stage} className="ca-fileview-stage is-pdf" tabIndex={-1} onScroll={syncPage}>
+      <div ref={stage} className="ca-fileview-stage is-pdf" tabIndex={-1} data-find-skip onScroll={syncPage}>
         <div className="ca-pdf-pages">
           {pages.map((n) => (
-            <PdfPage key={n} opened={opened} pageNumber={n} defaultSize={defaultSize} cssScale={scale} drawScale={drawScale} keepOnceNear={keepOnceNear} stage={stage} onDest={onDest} />
+            <PdfPage key={n} opened={opened} pageNumber={n} defaultSize={defaultSize} cssScale={scale} drawScale={drawScale} keepOnceNear={keepOnceNear} found={find.pages.has(n)} stage={stage} onDest={onDest} onText={find.onText} />
           ))}
         </div>
       </div>
@@ -407,6 +440,9 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
           )
         }
       >
+        <FindButton />
+        {/* Apart from the zoom's two magnifiers. */}
+        <span className="ca-fileview-rule" aria-hidden="true" />
         <span className="ca-fileview-zoom">
           <Button variant="ghost" size="sm" icon="zoom-out" aria-label="Zoom out" title={keysIn('Zoom out (⌘-scroll or pinch)')} disabled={times <= ZOOM_STEPS[0] + 0.001} onClick={() => setZoom(stepZoom(times, -1))} />
           <button type="button" className="ca-quiet ca-fileview-zoompct" title={zoom === 'fit' ? 'Fitted to width; click for 100%' : 'Fit to width'} onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}>
@@ -422,6 +458,7 @@ function LoadedPdfView({ name, file, opened, defaultSize }: { name: string; file
 export function PdfView({ path, name, file, asked, from, acts }: PdfStageProps) {
   const tooLarge = path === null || (file.entry !== null && file.entry.size > PDF_MAX_BYTES);
   const loaded = usePdf(tooLarge ? null : path, asked || from.away);
+  const stage = useRef<HTMLDivElement>(null);
 
   if (tooLarge) {
     return (
@@ -459,5 +496,9 @@ export function PdfView({ path, name, file, asked, from, acts }: PdfStageProps) 
       </PdfNote>
     );
   }
-  return <LoadedPdfView key={path} name={name} file={file} opened={loaded.opened} defaultSize={loaded.defaultSize} />;
+  return (
+    <WindowFind key={path} within={stage}>
+      <LoadedPdfView name={name} file={file} opened={loaded.opened} defaultSize={loaded.defaultSize} stage={stage} />
+    </WindowFind>
+  );
 }

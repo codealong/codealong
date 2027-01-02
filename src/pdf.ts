@@ -9,6 +9,7 @@
 
 import type { PageViewport } from 'pdfjs-dist/types/src/display/page_viewport';
 import type { PDFDocumentProxy, PDFPageProxy, TextLayer } from 'pdfjs-dist';
+import { countIn, MOST } from './windowFind';
 
 /** The most of a PDF the preview reads into a window at once (matches `PDF_MAX` in
  *  src-tauri/src/sentfiles.rs): past it, opening it in a PDF app is quicker and keeps the window
@@ -116,6 +117,31 @@ export function visiblePage(rects: { page: number; top: number; bottom: number }
     }
   }
   return best;
+}
+
+/** Every page of `count`, from `page` on and round to the one before it: a find reads a PDF from
+ *  where you are in it. */
+export function pagesFrom(page: number, count: number): number[] {
+  return Array.from({ length: count }, (_, i) => ((page - 1 + i) % count) + 1);
+}
+
+/** A page's words as its text layer reads them, with a break where each line of it ends. */
+export function wordsOf(content: { items: readonly object[] }): string {
+  return content.items.map((item) => ('str' in item ? `${item.str as string}${'hasEOL' in item && item.hasEOL ? '\n' : ''}` : '')).join('');
+}
+
+/** The pages that say it, of those in `words` (each page's, as far as they've been read), from
+ *  `page` on and round: no more of them than hold the matches a find marks (`MOST`). */
+export function pagesFound(pattern: RegExp, words: ReadonlyMap<number, string>, page: number, count: number): number[] {
+  const found: number[] = [];
+  let hits = 0;
+  for (const n of pagesFrom(page, count)) {
+    if (hits > MOST) break;
+    const here = countIn(pattern, words.get(n) ?? '');
+    if (here > 0) found.push(n);
+    hits += here;
+  }
+  return found;
 }
 
 export type PdfJsModule = typeof import('pdfjs-dist');

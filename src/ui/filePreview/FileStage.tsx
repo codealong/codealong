@@ -7,8 +7,10 @@ import { type ReactNode } from 'react';
 import type { FilesFrom } from '../../api';
 import { cantShow, comingWords, fileView, sizeWords, typeWord } from '../../filePreview';
 import { agoPhrase } from '../../format';
+import { keysIn } from '../../platform';
 import type { FileAt, FileEntry, FolderTree } from '../../types';
 import { Button, cx, Icon } from '../primitives';
+import { useWindowFinder } from '../WindowFind';
 import type { FilesDevice, PreviewAsk } from './filesHere';
 import type { FileActs } from './FilePreview';
 import { HtmlView, ImageView, MediaView, TextView } from './FileViews';
@@ -55,6 +57,12 @@ export function Foot({ facts, middle, children }: { facts: ReactNode; middle?: R
       <div className="ca-fileview-ways">{children}</div>
     </footer>
   );
+}
+
+/** Opens the file's find, as ⌘F does. */
+export function FindButton() {
+  const finder = useWindowFinder();
+  return <Button variant="ghost" size="sm" icon="search" aria-label="Find in the file" title={keysIn('Find in the file (⌘F)')} onClick={finder?.open} />;
 }
 
 export const factsOf = (name: string, entry: FileEntry | null, ...more: (string | null | undefined)[]) => [...more, typeWord(name), entry && sizeWords(entry.size)].filter(Boolean).join(' · ');

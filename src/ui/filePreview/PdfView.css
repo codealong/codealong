@@ -77,6 +77,12 @@
 .ca-pdf-text br::selection {
   background: transparent;
 }
+/* The match a find is on: its words are the page's own, drawn under this text, so they show
+   through it where other files' are drawn in ink (WindowFind.css). */
+.ca-pdf-text ::highlight(ca-find-in) {
+  background: color-mix(in srgb, var(--attn-solid) 50%, transparent);
+  color: transparent;
+}
 .ca-pdf-links {
   position: absolute;
   inset: 0;

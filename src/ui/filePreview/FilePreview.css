@@ -412,6 +412,7 @@
   white-space: nowrap;
 }
 .ca-fileview-main {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -567,6 +568,8 @@
 .ca-fileview-stage.is-pdf {
   background: var(--surface-sunken);
   outline: none;
+  /* A page that turns out another size is made up for by PdfView.tsx, in every browser alike. */
+  overflow-anchor: none;
 }
 .ca-fileview-zoom {
   display: inline-flex;
