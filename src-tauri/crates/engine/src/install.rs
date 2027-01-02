@@ -386,8 +386,10 @@ pub fn in_a_bundle(exe: &Path) -> bool {
 /// forward. relaunch.sh opens the app this way too. The exit code to leave with once it's handed
 /// over; None opens the app here: as macOS opened it cleanly, as the copy before it restarts it
 /// for an update (Tauri's restart runs this binary), as the copy it was handed to, or as a binary
-/// outside a bundle (cargo run, tauri dev), which has no app to open.
-pub fn open_as_the_dock_does() -> Option<i32> {
+/// outside a bundle (cargo run, tauri dev), which has no app to open. Linux and Windows have no
+/// bundle: there a copy started from a session's shell opens on its own (`open_on_its_own`), but
+/// for one of `cargo run` or `tauri dev` (`dev`), which wait for it.
+pub fn open_as_the_dock_does(dev: bool) -> Option<i32> {
     // The copy it's handed to opens here whatever else it finds, so however the rest misreads a
     // launch, the app is never handed on from copy to copy. Taken out of the environment, so
     // nothing the app starts inherits it.
@@ -396,6 +398,9 @@ pub fn open_as_the_dock_does() -> Option<i32> {
         return None;
     }
     let exe = this_binary().ok()?;
+    if !crate::os::is_macos() {
+        return if dev { None } else { open_on_its_own(&exe) };
+    }
     if !in_a_bundle(&exe) {
         return None;
     }
@@ -432,6 +437,44 @@ pub fn open_as_the_dock_does() -> Option<i32> {
             Some(1)
         }
     }
+}
+
+/// `open_as_the_dock_does` on Linux and Windows, where a program is what starts an app: this copy
+/// starts the app again as a process of its own (os/background.rs `open_apart`), without what the
+/// shell it's in gave it, and leaves. The server tells whose a call is by the processes above the
+/// caller and the environment it started with (caller.rs `caller_session_for_pid`), so the app's
+/// windows are then yours and not that session's, and what the app starts is nobody's either. One
+/// opened from the desktop, or in a terminal that isn't a session's, opens where it is, and so does
+/// one that couldn't be started again.
+fn open_on_its_own(exe: &Path) -> Option<i32> {
+    let (exe, env) = on_its_own(&std::env::vars_os().collect::<Vec<_>>(), exe)?;
+    match crate::os::background::open_apart(&exe, &[], &env) {
+        Ok(()) => Some(0),
+        Err(e) => {
+            eprintln!("Couldn't start {} on its own, so it opens in this shell: {e}", exe.display());
+            None
+        }
+    }
+}
+
+type Vars = Vec<(std::ffi::OsString, std::ffi::OsString)>;
+
+/// What a copy at `exe` with the environment `vars` is started again as, and with: None when
+/// nothing of a session's is in it. The rest is kept, since the display and the session bus come
+/// from nowhere else on Linux. An AppImage is run by its own path, as its files are in a mount that
+/// goes when this copy does; `APPIMAGE` can be another app's whose terminal this is, so it counts
+/// only when this copy runs from its mount (`APPDIR`).
+fn on_its_own(vars: &[(std::ffi::OsString, std::ffi::OsString)], exe: &Path) -> Option<(PathBuf, Vars)> {
+    let named: std::collections::HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+    if !inherited_session_env(&named) {
+        return None;
+    }
+    let of_a_session = |name: &str| crate::util::is_session_env(name) || crate::harness::all().any(|a| a.session_var() == Some(name));
+    let mut env: Vars = vars.iter().filter(|(name, _)| !of_a_session(&name.to_string_lossy())).cloned().collect();
+    env.push((HANDED_OVER.into(), "1".into()));
+    let mounted = named.get("APPDIR").is_some_and(|dir| !dir.is_empty() && exe.starts_with(dir));
+    let image = named.get("APPIMAGE").filter(|image| mounted && !image.is_empty());
+    Some((image.map_or_else(|| exe.to_path_buf(), PathBuf::from), env))
 }
 
 /// Set for the copy `open_as_the_dock_does` hands the app to.
@@ -1045,6 +1088,32 @@ mod tests {
         assert_eq!(std::fs::read_link(bin.join("codealong")).unwrap(), dev);
         assert!(!in_a_bundle(Path::new("/Users/me/codealong-target/release/codealong")));
         assert!(in_a_bundle(Path::new("/Applications/Codealong.app/Contents/MacOS/codealong")));
+    }
+
+    /// On Linux and Windows the app started from a session's shell starts again without what names
+    /// the session, whichever harness's it is, and with everything else; any other start is left
+    /// as it is.
+    #[test]
+    fn an_app_started_from_a_sessions_shell_starts_again_without_what_names_it() {
+        let vars = |pairs: &[(&str, &str)]| -> Vars { pairs.iter().map(|(k, v)| (k.into(), v.into())).collect() };
+        let names = |env: &Vars| -> Vec<String> { env.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect() };
+        let desktop = [("HOME", "/home/me"), ("DISPLAY", ":0"), ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"), ("CODEALONG_DEVICE_KEY", "ab12")];
+        let exe = Path::new("/usr/bin/codealong");
+        assert_eq!(on_its_own(&vars(&desktop), exe), None, "opened from the desktop, or your own terminal");
+
+        let harnesses = crate::harness::all().filter_map(|a| a.session_var());
+        for var in harnesses.chain([crate::start::SESSION_VAR, "CLAUDECODE", "TMUX"]) {
+            let (run, env) = on_its_own(&vars(&[&desktop[..], &[(var, "1")]].concat()), exe).unwrap_or_else(|| panic!("{var} is a session's"));
+            assert_eq!(run, exe);
+            assert_eq!(names(&env), ["HOME", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "CODEALONG_DEVICE_KEY", HANDED_OVER], "{var}");
+            let env: std::collections::HashMap<String, String> = env.into_iter().map(|(k, v)| (k.into_string().unwrap(), v.into_string().unwrap())).collect();
+            assert!(!inherited_session_env(&env) && crate::harness::started_under(&env).is_empty(), "{var}");
+        }
+
+        // An AppImage by its own path, and not by that of the app whose terminal it's started in.
+        let image = [("CLAUDECODE", "1"), ("APPIMAGE", "/home/me/Codealong.AppImage"), ("APPDIR", "/tmp/.mount_Codeal")];
+        assert_eq!(on_its_own(&vars(&image), Path::new("/tmp/.mount_Codeal/usr/bin/codealong")).unwrap().0, Path::new("/home/me/Codealong.AppImage"));
+        assert_eq!(on_its_own(&vars(&image), exe).unwrap().0, exe);
     }
 
     #[test]

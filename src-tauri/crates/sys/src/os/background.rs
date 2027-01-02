@@ -3,7 +3,8 @@
 //! terminal or an agent's shell, which may be in a sandbox the server mustn't inherit. On macOS
 //! it's a launchd job in your login session, given the environment the Dock gives an app; on Linux
 //! a process in a session of its own (`setsid`), which a closing terminal doesn't take with it, and
-//! on Windows one detached from the starter's console, process group and job.
+//! on Windows one detached from the starter's console, process group and job. The app is opened that
+//! way too there, when it's started from a session's shell (`open_apart`).
 //! Stopping it is asking it to quit over its socket (server.rs); on macOS the job is then taken
 //! out of launchd too (`unload`), so nothing starts it again.
 
@@ -128,6 +129,16 @@ fn start_detached(job: &Job) -> Result<()> {
     Ok(())
 }
 
+/// Starts the app at `exe`, with `args`, as a process of its own (`detach`): in your home folder, with
+/// `env` for its whole environment and nowhere for what it prints, as a desktop opens one. Whoever
+/// started it is then free to leave, and its terminal or the pipe its output went to, to close.
+pub fn open_apart(exe: &Path, args: &[&str], env: &[(std::ffi::OsString, std::ffi::OsString)]) -> std::io::Result<()> {
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args).env_clear().envs(env.iter().map(|(k, v)| (k, v))).current_dir(crate::util::home());
+    detach(cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())).map(|_| ())
+}
+
 /// Starts it in a session of its own.
 #[cfg(unix)]
 fn detach(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
@@ -184,6 +195,27 @@ mod tests {
         // A crash brings it back; a quit it was asked for doesn't.
         assert_eq!(d["KeepAlive"].as_dictionary().unwrap()["SuccessfulExit"].as_boolean(), Some(false));
         assert_eq!(d["AbandonProcessGroup"].as_boolean(), Some(true));
+    }
+
+    /// An app opened apart has the environment it's given and nothing of its starter's, and runs in
+    /// the home folder, so it keeps no worktree it was started from.
+    #[cfg(unix)]
+    #[test]
+    fn an_app_opened_apart_has_only_the_environment_its_given() {
+        let out = std::env::temp_dir().join(format!("codealong-apart-{}", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let env = vec![("OUT".into(), out.clone().into_os_string()), ("PATH".into(), "/usr/bin:/bin".into()), ("DISPLAY".into(), ":1".into())];
+        let sh = procs::posix_tool("sh");
+        open_apart(Path::new(&sh), &["-c", "{ pwd -P; env; } > \"$OUT.part\" && mv \"$OUT.part\" \"$OUT\""], &env).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while !out.is_file() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let said = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(said.lines().next().map(PathBuf::from), dunce::canonicalize(crate::util::home()).ok(), "{said}");
+        assert!(said.contains("DISPLAY=:1\n"), "{said}");
+        assert!(!said.contains("\nCARGO") && !said.contains("\nHOME="), "{said}");
     }
 
     #[test]

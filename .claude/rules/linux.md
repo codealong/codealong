@@ -75,6 +75,8 @@ What Linux, its desktops and the harnesses there turned out to need, found in th
   keeps those for Restart to update. An AppImage runs from a mount (`/tmp/.mount_…`) at another
   path each launch, which goes when the app that mounted it quits; the server it starts runs from
   there, so it may not be found as that app's own (`serve::ours` compares binaries) or outlive it.
+  One started from an agent's shell starts again by `$APPIMAGE` (`install.rs` `on_its_own`): also
+  only tested on made-up paths.
 
 - 2026-11-02: the bar in the menu bar there (`menubar.rs`): the tray icon and its menu on a
   desktop that shows them, and `gdbus`'s IsStatusNotifierHostRegistered answer with and without a

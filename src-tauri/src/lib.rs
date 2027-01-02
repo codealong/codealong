@@ -460,7 +460,7 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let plainly = server::opened_plainly(&args);
     if plainly {
-        if let Some(code) = install::open_as_the_dock_does() {
+        if let Some(code) = install::open_as_the_dock_does(tauri::is_dev()) {
             std::process::exit(code);
         }
     }
