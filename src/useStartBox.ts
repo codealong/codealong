@@ -9,7 +9,7 @@ import { useMemo, useRef, useState, type RefObject } from 'react';
 import { shortOf } from './devices';
 import { useLatest } from './latest';
 import { ALL_PROJECTS, CHATS, inProject, pickInProject, repoChoices, repoKey, startLaneIn } from './quick';
-import { agentChipWords, autoPick, autoPicksThere, isAuto, isGroup, onModelWords, ownModels, parseAgent, startChoice, type ChosenStart, type StartPlan } from './start';
+import { agentChipWords, AUTO, autoPick, autoPicksThere, isAuto, isGroup, onModelWords, ownModels, startChoice, type ChosenStart, type StartPlan } from './start';
 import type { Board, DevicesView, Lane, StartOptions } from './types';
 import { REPO } from './ui/pickerOptions';
 import { projectIconMap } from './ui/ProjectSaid';
@@ -166,16 +166,14 @@ export function useStartBox({ settings, board, devices, options, shown, now, imp
 
   /** What a suggested start would run on, over what's picked: the agent it names, or where its
    *  worktree's project has a routing group of its own for Auto, that one's. Null for the box's own. */
-  const choiceForAgent = ({ agent: suggestedAgent, pickedBy, newWorktree: overWorktree, lane: at }: SuggestedStart): ChosenStart | null => {
-    const over = { agent: picks.agent, effort: picks.effort, place: placeNow, newWorktree: overWorktree };
-    if (suggestedAgent) {
-      // The engine's word on who takes it, as an account and model: one this box can't start on
-      // (it lacks the skill typed) leaves the start to the box's own.
-      if (!accounts.some((a) => a.name === parseAgent(suggestedAgent).choice && a.places.length > 0)) return null;
-      return startChoice(accounts, models, efforts, pick, agents, first, { ...over, agent: suggestedAgent, pickedBy }, () => undefined, groups);
-    }
+  const choiceForAgent = ({ agent, pickedBy, newWorktree: overWorktree, lane: at }: SuggestedStart): ChosenStart | null => {
+    const over = { effort: picks.effort, place: placeNow, newWorktree: overWorktree };
+    const named = agent && startChoice(accounts, models, efforts, pick, agents, first, { ...over, agent, pickedBy }, () => undefined, groups);
+    // One this box can't start on (its account lacks the skill typed, or lists no such model) leaves the
+    // start to Auto there, rather than to the account the box is on, which that project may keep off.
+    if (named && named.agentNow === agent && named.placeNow) return named;
     const there = at && autoPicksThere(optionsForStart, { project: lane?.project, auto: isAuto(choice), picked: !!picks.agent }, at.project);
-    return there && startChoice(accounts, models, efforts, autoPick(accounts, there), agents, first, { ...over, place: picks.place }, () => undefined, groups);
+    return there && startChoice(accounts, models, efforts, autoPick(accounts, there), agents, AUTO, { ...over, agent: null, place: picks.place }, () => undefined, groups);
   };
 
   /* ---- Changing it ---- */

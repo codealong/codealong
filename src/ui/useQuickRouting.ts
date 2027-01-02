@@ -152,7 +152,7 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   const leftOut = (sg: Suggestion) => {
     if (sg.kind !== 'start') return false;
     const c = choiceForAgent(sg);
-    if (c && !c.account) return true;
+    if (!(c ? c.account : account)) return true;
     return !!boxStart && sameStart({ laneId: sg.lane.id, newWorktree: startsTree(sg), account: c ? c.account : account, model: c ? c.modelNow : modelNow, effort: c ? c.effortNow : effortNow, place: c ? c.placeNow : placeNow }, boxStart);
   };
   const suggested = jevSuggested.filter((r) => !leftOut(r.s));

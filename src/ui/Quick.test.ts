@@ -9,7 +9,7 @@ import { QUICK_PLACEHOLDER, SEND_TO_PLACEHOLDER } from '../quick';
 import { blankSchedule } from '../schedules';
 import * as fx from '../testing/fixtures';
 import { withAttachments } from '../todos';
-import { DEVICES_OFF, type AutoPick, type Board, type DevicesView, type Skill, type StartOptions } from '../types';
+import { DEVICES_OFF, type AutoPick, type Board, type DevicesView, type Route, type Skill, type StartOptions } from '../types';
 import { Quick } from './Quick';
 
 // The quick panel's keyboard, as a key pressed on its page comes to it: the whole page (Quick.tsx)
@@ -1525,7 +1525,7 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     ]);
   });
 
-  it('leaves out a start suggested in a project whose group has nobody who can start now', async () => {
+  it('keeps a suggested start to what its project’s group can start, and leaves out one nobody there can', async () => {
     setPlatform(platform);
     const APP_WT = '/r/northwind/app-wt';
     const SITE_WT = '/r/atlas/site-wt';
@@ -1544,20 +1544,22 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
       todos: [],
       prs: [],
     });
-    const options: StartOptions = {
-      accounts: [
-        fx.startAccount({ name: 'personal', places: [{ place: 'terminal', label: 'Terminal' }], chosen: 'terminal' }),
-        fx.startAccount({ name: 'work', places: [{ place: 'claude-app', label: 'Claude app', isolatesIn: [APP, SITE] }], chosen: 'claude-app' }),
-      ],
+    const terminal = [{ place: 'terminal' as const, label: 'Terminal' }];
+    const personal = fx.startAccount({ name: 'personal', places: terminal, chosen: 'terminal' });
+    const work = fx.startAccount({ name: 'work', places: terminal, chosen: 'terminal', models: [] });
+    /** Northwind goes by the personal account's group, and Atlas by the work account's, with who can start. */
+    const options = (over: Partial<StartOptions> = {}, atlas: AutoPick[] = []): StartOptions => ({
+      accounts: [personal, work],
       groups: [
         { name: 'personal-group', strategy: 'usage', members: [{ account: 'personal' }], picks: [first('personal')] },
-        { name: 'work-group', strategy: 'usage', members: [{ account: 'work' }], picks: [] },
+        { name: 'work-group', strategy: 'usage', members: [{ account: 'work' }], picks: atlas },
       ],
       projectDefaults: { Northwind: 'personal-group', Atlas: 'work-group' },
       autoPicks: [first('personal'), first('work')],
       codexProjects: [],
       claudeModels: [],
-    };
+      ...over,
+    });
     const routeAnswer = {
       action: 'start',
       actions: [['start', 0.95]],
@@ -1579,18 +1581,33 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
       ms: 5,
       inputTokens: 1,
     };
-    const openRouted = async () => {
-      await panel({ open: { project: 'All projects' }, board: twoRepoBoard, options });
-      engine.answer('route_quick', routeAnswer);
+    const suggested = async (o: StartOptions, starts: NonNullable<Route['starts']> = {}) => {
+      await panel({ open: { project: 'All projects' }, board: twoRepoBoard, options: o });
+      engine.answer('route_quick', { ...routeAnswer, starts });
       await write(PROMPT);
       await pause(500);
       await settle();
-      told = engine.calls.length;
+      return rows().filter((r) => r?.startsWith('start:'));
     };
-    // The box is on Auto in Northwind; Atlas's Auto goes by a group that can't start, so a start there
-    // had a row that did nothing (the review of #1450).
-    await openRouted();
-    expect(rows().filter((r) => r?.startsWith('start:'))).toEqual([]);
+    // The box is on Auto in Northwind, which its Start is for. Atlas's group has nobody who can start, so
+    // a start there would have a row that did nothing.
+    expect(await suggested(options())).toEqual([]);
+    // Nor does the one account that starts here, which the box came to by itself, stand in for it.
+    expect(await suggested(options({ accounts: [personal, { ...work, places: [] }] }))).toEqual([]);
+    // And where the box's own project goes by that group too, nothing there has anyone to start it.
+    expect(await suggested(options({ projectDefaults: { Northwind: 'work-group', Atlas: 'work-group' } }))).toEqual([]);
+
+    // With someone, it's that group's, which the start says: for an agent the box can't start on too
+    // (the account lists no models here), rather than the box's own account under the other's name.
+    const named: NonNullable<Route['starts']> = { Atlas: { account: 'work', model: 'opus', pickedBy: 'office' } };
+    for (const starts of [{}, named]) {
+      const [row] = await suggested(options({}, [first('work')]), starts);
+      expect(row).toBeDefined();
+      for (let i = 0; i <= rows().indexOf(row); i++) await key('Down');
+      expect(selected()).toBe(row);
+      await key('Enter');
+      expect(engine.sent('start_from_quick').at(-1)).toMatchObject({ spec: { account: 'work', model: null, pickedBy: 'auto' } });
+    }
   });
 
   it('set to listen, starts listening with ⏎ or ⌘⏎, makes a new line with ⇧⏎ and has no list to move through', async () => {
