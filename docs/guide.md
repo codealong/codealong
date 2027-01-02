@@ -8935,7 +8935,11 @@ message with any other file isn't sent to it, and you're told. Devices
 find each other on your tailnet when Tailscale runs, and reach linked devices
 anywhere through iroh; they talk directly, encrypted end to end, with no server of Codealong's in
 between. You link a device once: on your tailnet, both show the same six digits and you say yes on
-the other one; elsewhere, with a link code made on one device and entered on the other. A device
+the other one; elsewhere, with a link code made on one device and entered on the other. As two
+devices connect on your tailnet, each proves it holds its device key for that one connection. A
+linked Mac that has done so goes on having to: put back on a Codealong of 0.69.0 or earlier, whose
+proofs don't name the connection, it's reached through iroh alone until you unlink it and link it
+again (devices.log says so). A device
 is reached while Codealong runs there, its windows open or closed (closing the main window only
 hides it); once it quits, or the Mac sleeps, it shows as it was when last seen. Each connection to
 a linked device that closes is written to `~/Library/Logs/Codealong/devices.log` (on Linux,

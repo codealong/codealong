@@ -54,6 +54,24 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
   `CODEALONG_DEVICE_KEY=<hex>` gives a second copy of the app a device key of its own
   (`crates/engine/src/devicekey.rs`).
 
+## How two devices prove their keys
+
+`peer/src/proto.rs` (`proof_ends`, `proof_message`) has what's signed, `peers/hello.rs` the order.
+
+- Over TCP (`Wire::ends`) a proof names the connection's two ends, address and port, the signer's
+  first. Both machines see the same two on a tailnet, since Tailscale changes neither. A program on
+  the same Mac has the Mac's address, never the same two ends. Were something between two machines
+  to change an address, they'd meet only through iroh, and devices.log would say the proof failed.
+- `Linked::tailnet` is no part of it: it's wherever the device last connected from, for its screen.
+- iroh's `Wire` has no ends, since iroh proves both keys. The proofs there are the ones every build
+  signs, which is all the iPhone app ever gives or takes.
+- A build that names the ends says so in its hello's nonce (`hello_nonce`), never only in `knows`:
+  the other side signs the nonce, so both act on the same one or the proof fails. Anything else a
+  proof comes to depend on has to be settled the same way.
+- A build from before (0.69.0 and earlier) is given and asked for the older proof, unless its link
+  says it has named the ends (`Linked::names_ends`, kept in devices.json and gone with the link).
+- `peers/hello.rs`'s tests have an older build written out by hand, over loopback.
+
 ## A Mac's screen
 
 `src/screens.rs` opens another Mac's screen in Screen Sharing 7.1 (macOS 27.2, read from its code

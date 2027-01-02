@@ -3,13 +3,15 @@
 //! stream through iroh (net.rs).
 //!
 //! A connection opens with each side's `hello` (its device key, its name and a fresh nonce),
-//! then each side's `proof`: its signature over the other side's nonce and both keys. So each
-//! side knows the other holds the key it claims whatever carried the connection, and the rest of
-//! the app deals in device keys only. After that, linked devices send their feeds (peerfeed.rs) and
-//! ask each other things (`req` and `res`); a device that isn't linked can only ask to link.
+//! then each side's `proof`: its signature over the other side's nonce, both keys and, over TCP, the
+//! connection's two ends (`proof_ends`). So each side knows the other holds the key it claims
+//! whatever carried the connection, and the rest of the app deals in device keys only. After that,
+//! linked devices send their feeds (peerfeed.rs) and ask each other things (`req` and `res`); a
+//! device that isn't linked can only ask to link.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead};
+use std::net::{IpAddr, SocketAddr};
 
 use anyhow::{anyhow, bail, Result};
 use data_encoding::HEXLOWER;
@@ -19,6 +21,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::feed::FeedMsg;
+use crate::wire::Ends;
 
 pub const VERSION: u32 = 1;
 
@@ -35,7 +38,7 @@ pub enum Msg {
         key: String,
         name: String,
         app: String,
-        /// 32 random bytes, as hex, for the other side to sign.
+        /// 32 fresh bytes, as hex, for the other side to sign (`hello_nonce`).
         nonce: String,
         /// What kind of device it is (`MAC`, `PHONE`, `TABLET`); devices from before kinds send
         /// none, and they're Macs.
@@ -46,7 +49,8 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         knows: Vec<String>,
     },
-    /// The sender's signature over the receiver's nonce and both keys (`proof_message`).
+    /// The sender's signature over the receiver's nonce, both keys and the connection's ends
+    /// (`proof_message`).
     Proof { sig: String },
     /// Whether the sender has the receiver on its list of linked devices: sent once the proofs
     /// check out, and again whenever that changes.
@@ -405,30 +409,80 @@ pub fn short(key: &PublicKey) -> String {
     key.fmt_short().to_string()
 }
 
-/// What a proof signs: a label, the nonce the verifier made, then the signer's key and the
-/// verifier's. A signature made for one connection or one pair of devices is worth nothing on
-/// another.
-fn proof_message(nonce: &[u8], signer: &PublicKey, verifier: &PublicKey) -> Vec<u8> {
-    let mut m = b"codealong-peer-proof-v1".to_vec();
+/// What the nonce of a hello starts with in a build whose proofs name the connection's ends. It's
+/// here and not a word in `knows` because the nonce is what the other side signs: both sides have the
+/// same one, or the proof doesn't check out.
+const NAMES_ENDS: [u8; 8] = *b"ca-ends1";
+
+/// The nonce a hello carries: the mark above, then 24 fresh bytes.
+pub fn hello_nonce() -> String {
+    let fresh = SecretKey::generate().to_bytes();
+    HEXLOWER.encode(&[&NAMES_ENDS[..], &fresh[NAMES_ENDS.len()..]].concat())
+}
+
+/// Whether the device whose hello had this nonce names the connection's ends in its proofs.
+pub fn names_ends(nonce: &str) -> bool {
+    decode_nonce(nonce).is_ok_and(|n| n.starts_with(&NAMES_ENDS))
+}
+
+/// The ends both proofs of a connection name, from the nonce in the other side's hello: a TCP
+/// connection's own. None through iroh, which has proved both keys by then, and with a build from
+/// before proofs named them (0.69.0 and earlier), which signs the nonce and the keys alone. `does`
+/// says the other device has named them before (the engine keeps that with its link): then only a
+/// proof that does is asked of it or given to it.
+pub fn proof_ends(ends: Option<Ends>, their_nonce: &str, does: bool) -> Result<Option<Ends>> {
+    if ends.is_none() || names_ends(their_nonce) {
+        return Ok(ends);
+    }
+    if does {
+        bail!("It connected as an older Codealong does, and it has been on a newer one. Update Codealong there, or unlink it here and link it again.");
+    }
+    Ok(None)
+}
+
+/// What a proof signs: a label, the nonce the verifier made, the signer's key and the verifier's,
+/// then the signer's end of the connection and the verifier's. A signature made for one
+/// connection or one pair of devices is worth nothing on another.
+fn proof_message(nonce: &[u8], signer: &PublicKey, verifier: &PublicKey, ends: Option<(SocketAddr, SocketAddr)>) -> Vec<u8> {
+    let mut m = if ends.is_some() { b"codealong-peer-proof-v2" } else { b"codealong-peer-proof-v1" }.to_vec();
     m.extend_from_slice(nonce);
     m.extend_from_slice(signer.as_bytes());
     m.extend_from_slice(verifier.as_bytes());
+    if let Some((signers, verifiers)) = ends {
+        m.extend_from_slice(&end_bytes(signers));
+        m.extend_from_slice(&end_bytes(verifiers));
+    }
     m
 }
 
-/// Signs the other side's nonce.
-pub fn prove(mine: &SecretKey, their_nonce: &str, theirs: &PublicKey) -> Result<String> {
+/// An address and its port, as the same 18 bytes however a system writes it: an IPv4 address is
+/// also an IPv6 one on a socket that takes both.
+fn end_bytes(end: SocketAddr) -> [u8; 18] {
+    let ip = match end.ip().to_canonical() {
+        IpAddr::V4(ip) => ip.to_ipv6_mapped(),
+        IpAddr::V6(ip) => ip,
+    };
+    let mut b = [0; 18];
+    b[..16].copy_from_slice(&ip.octets());
+    b[16..].copy_from_slice(&end.port().to_be_bytes());
+    b
+}
+
+/// Signs the other side's nonce, with the connection's ends as `proof_ends` has them.
+pub fn prove(mine: &SecretKey, their_nonce: &str, theirs: &PublicKey, ends: Option<Ends>) -> Result<String> {
     let nonce = decode_nonce(their_nonce)?;
-    let sig = mine.sign(&proof_message(&nonce, &mine.public(), theirs));
+    let sig = mine.sign(&proof_message(&nonce, &mine.public(), theirs, ends.map(|e| (e.here, e.there))));
     Ok(HEXLOWER.encode(&sig.to_bytes()))
 }
 
-/// Checks the other side's proof: its signature over the nonce this side sent.
-pub fn check_proof(theirs: &PublicKey, sig: &str, my_nonce: &str, mine: &PublicKey) -> Result<()> {
+/// Checks the other side's proof: its signature over the nonce this side sent and the connection's
+/// ends, as `proof_ends` has them.
+pub fn check_proof(theirs: &PublicKey, sig: &str, my_nonce: &str, mine: &PublicKey, ends: Option<Ends>) -> Result<()> {
     let nonce = decode_nonce(my_nonce)?;
     let bytes = HEXLOWER.decode(sig.trim().as_bytes()).map_err(|_| anyhow!("The proof isn't hex."))?;
     let bytes: [u8; 64] = bytes.try_into().map_err(|_| anyhow!("The proof is the wrong length."))?;
-    theirs.verify(&proof_message(&nonce, theirs, mine), &Signature::from_bytes(&bytes)).map_err(|_| anyhow!("The other device couldn't prove it holds its key."))
+    let signed = proof_message(&nonce, theirs, mine, ends.map(|e| (e.there, e.here)));
+    theirs.verify(&signed, &Signature::from_bytes(&bytes)).map_err(|_| anyhow!("The other device couldn't prove it holds its key on this connection."))
 }
 
 fn decode_nonce(s: &str) -> Result<Vec<u8>> {
@@ -492,18 +546,53 @@ mod tests {
         assert!(watches(Some(PHONE)) && watches(Some(TABLET)) && !watches(Some(MAC)) && !watches(None) && !watches(Some("linux")));
     }
 
+    /// The two sides' view of one connection, from their ports on a tailnet.
+    fn ends(a: &str, b: &str) -> (Option<Ends>, Option<Ends>) {
+        let (a, b): (SocketAddr, SocketAddr) = (a.parse().unwrap(), b.parse().unwrap());
+        (Some(Ends { here: a, there: b }), Some(Ends { here: b, there: a }))
+    }
+
     #[test]
-    fn proofs_hold_only_for_their_own_pair_and_nonce() {
+    fn proofs_hold_only_for_their_own_pair_nonce_and_connection() {
         let (a, b, c) = (SecretKey::generate(), SecretKey::generate(), SecretKey::generate());
-        let nonce_b = nonce();
-        // A proves itself to B by signing B's nonce.
-        let sig = prove(&a, &nonce_b, &b.public()).unwrap();
-        check_proof(&a.public(), &sig, &nonce_b, &b.public()).unwrap();
-        // Replayed to C, or checked against another nonce or key, it fails.
-        assert!(check_proof(&a.public(), &sig, &nonce_b, &c.public()).is_err());
-        assert!(check_proof(&a.public(), &sig, &nonce(), &b.public()).is_err());
-        assert!(check_proof(&c.public(), &sig, &nonce_b, &b.public()).is_err());
-        assert!(check_proof(&a.public(), "zz", &nonce_b, &b.public()).is_err());
+        let nonce_b = hello_nonce();
+        let (at_a, at_b) = ends("100.64.0.1:50100", "100.64.0.2:7433");
+        // A proves itself to B by signing B's nonce and the connection's ends.
+        let sig = prove(&a, &nonce_b, &b.public(), at_a).unwrap();
+        check_proof(&a.public(), &sig, &nonce_b, &b.public(), at_b).unwrap();
+        // Checked against another verifier, nonce or key, it fails.
+        assert!(check_proof(&a.public(), &sig, &nonce_b, &c.public(), at_b).is_err());
+        assert!(check_proof(&a.public(), &sig, &hello_nonce(), &b.public(), at_b).is_err());
+        assert!(check_proof(&c.public(), &sig, &nonce_b, &b.public(), at_b).is_err());
+        assert!(check_proof(&a.public(), "zz", &nonce_b, &b.public(), at_b).is_err());
+        // And on any other connection: from another machine, from another port of the same one, to
+        // another of B's ports, or with its ends the other way round.
+        for (from, to) in [("100.64.0.3:50100", "100.64.0.2:7433"), ("100.64.0.1:50101", "100.64.0.2:7433"), ("100.64.0.1:50100", "100.64.0.2:7434"), ("100.64.0.2:7433", "100.64.0.1:50100")] {
+            assert!(check_proof(&a.public(), &sig, &nonce_b, &b.public(), ends(from, to).1).is_err(), "{from} to {to}");
+        }
+        assert!(check_proof(&a.public(), &sig, &nonce_b, &b.public(), None).is_err());
+        // One without the ends isn't taken for one with them.
+        let without = prove(&a, &nonce_b, &b.public(), None).unwrap();
+        check_proof(&a.public(), &without, &nonce_b, &b.public(), None).unwrap();
+        assert!(check_proof(&a.public(), &without, &nonce_b, &b.public(), at_b).is_err());
+        // The same end, as a socket that takes IPv6 too writes an IPv4 address.
+        check_proof(&a.public(), &sig, &nonce_b, &b.public(), ends("[::ffff:100.64.0.1]:50100", "100.64.0.2:7433").1).unwrap();
+    }
+
+    #[test]
+    fn a_proof_names_the_ends_unless_iroh_or_an_older_build_is_on_the_other_side() {
+        let (on, _) = ends("100.64.0.1:50100", "100.64.0.2:7433");
+        let (newer, older) = (hello_nonce(), nonce());
+        assert!(names_ends(&newer) && !names_ends(&older) && !names_ends("zz"));
+        assert_ne!(newer, hello_nonce());
+        assert_eq!(decode_nonce(&newer).unwrap().len(), 32, "a build from before reads it as any nonce");
+        assert_eq!(proof_ends(on, &newer, false).unwrap(), on);
+        assert_eq!(proof_ends(on, &newer, true).unwrap(), on);
+        assert_eq!(proof_ends(on, &older, false).unwrap(), None);
+        assert!(proof_ends(on, &older, true).is_err(), "it has named them before");
+        for (nonce, does) in [(&newer, false), (&newer, true), (&older, false), (&older, true)] {
+            assert_eq!(proof_ends(None, nonce, does).unwrap(), None, "iroh proved both keys");
+        }
     }
 
     #[test]
