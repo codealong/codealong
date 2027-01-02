@@ -3,32 +3,45 @@
 // too. They're read here into what ui/Markdown.tsx draws as its own elements, never put on the
 // page as HTML. Any other tag, one with attributes, and a list that doesn't read as one are left as
 // written, since what looks like a tag is as often a word (`Array<B>`, `<task-notification>`) and
-// nothing an agent says may go missing. So is all of a code span, and all of a prompt of yours,
-// which shows as you typed it.
+// nothing an agent says may go missing. So is all of a code span, a tag written not to be one
+// (`\<br>`), what a Codex directive holds, and all of a prompt of yours, which shows as you typed it.
 //
 // Of 81,000 replies of one Mac's Claude Code sessions in 30 days, 18 had a tag outside code: a
 // `<br>` in 16 (five in a table's cells, most of the others alone on the last line), and a list in
 // a cell in one (2027-01-01).
 
+import { ATTRS } from './directives';
+
 /** A line break in a block's text, as Markdown.tsx `inline` draws one: Unicode's own line
  *  separator, since a newline there is a prompt's, which the page breaks at as it's typed. */
 export const BREAK = '\u{2028}';
 
-/** A code span, or a `<br>` outside one. */
-const BR = /`[^`]+`|<br\s*\/?>/gi;
+/** What's whole as it's written, with no tag read in it: a code span, which ends at as many
+ *  backticks as it starts with, or at one where Markdown.tsx `inline` ends it; an escaped `<`; and a
+ *  directive among the words (directives.ts), whose prompt is sent as it's written. None starts with
+ *  a `<`, as a tag does. */
+const WHOLE = String.raw`(?<!\`)(\`+)(?!\`)[^]*?(?<!\`)\1(?!\`)|\`[^\`]+\`|\\<|:codex-[\w-]+(?:\[[^\]]*\])?${ATTRS}`;
+/** A `<br>`, or what's whole. */
+const BR = new RegExp(String.raw`${WHOLE}|<br\s*/?>`, 'gi');
 const ONLY_BR = /^\s*(?:<br\s*\/?>\s*)+$/i;
-/** A code span, or a list's tag outside one: whether it closes, and which it is. */
-const LIST_TAG = /`[^`]+`|<(\/?)(ul|ol|li)\s*>/gi;
-/** A code span, or any of the tags read here outside one. */
-export const READ_TAG = /`[^`]+`|<\/?(?:br|ul|ol|li)\s*\/?>/gi;
+/** A list's tag (whether it closes, and which it is), or what's whole. */
+const LIST_TAG = new RegExp(String.raw`${WHOLE}|<(?<closes>/?)(?<tag>ul|ol|li)\s*>`, 'gi');
+/** Any of the tags read here, or what's whole. */
+const READ_TAG = new RegExp(String.raw`${WHOLE}|</?(?:br|ul|ol|li)\s*/?>`, 'gi');
 /** How many lists one in another are read in a cell. One further in leaves the cell as written. */
 const DEEP = 8;
-/** A tag at the end of a cell that's still being written. */
-const UNFINISHED_TAG = /<\/?[a-z]*$/i;
+/** One of those tags at the end of a cell that's still being written. */
+const UNFINISHED_TAG = /<\/?(?:u|ul|o|ol|l|li|br)?\s*\/?$/i;
+
+/** Text with each tag in it as `as` has it, and what's whole as it is. */
+const swapped = (text: string, tags: RegExp, as: string): string => text.replace(tags, (m) => (m.startsWith('<') ? as : m));
 
 /** A reply's words with each `<br>` in them a line break, but for one at either end, which parts
  *  them from nothing. */
-export const withBreaks = (text: string): string => text.replace(BR, (m) => (m.startsWith('`') ? m : BREAK)).trim();
+export const withBreaks = (text: string): string => swapped(text, BR, BREAK).trim();
+
+/** Words for a line, with a space for each tag that would be read. */
+export const withoutTags = (text: string): string => swapped(text, READ_TAG, ' ');
 
 /** A line of nothing but `<br>`, which is a gap between paragraphs as a blank line is. */
 export const isBreakLine = (line: string): boolean => ONLY_BR.test(line);
@@ -80,9 +93,10 @@ function listsIn(cell: string): CellBlock[] | null {
   let from = 0;
   let found = false;
   for (const m of cell.matchAll(LIST_TAG)) {
-    if (m[2] == null) continue;
+    const { closes, tag: name } = m.groups!;
+    if (name == null) continue;
     found = true;
-    if (!say(cell.slice(from, m.index)) || !tag(m[1] === '/', m[2].toLowerCase())) return null;
+    if (!say(cell.slice(from, m.index)) || !tag(closes === '/', name.toLowerCase())) return null;
     from = m.index + m[0].length;
   }
   if (!found) return null;

@@ -3,7 +3,7 @@
 // they fold into a single "Ready to merge". The PRs view also flags the rows that are your move.
 
 import { absolute, count } from './format';
-import { READ_TAG } from './markdownHtml';
+import { withoutTags } from './markdownHtml';
 import type { AutoReview, Checks, LastReview, Merge, NudgeAbout, PrAsked, PrComment, PrDeploy, PrimaryBy, PrItem, PrState, PrStopped, StaleApproval, TeamAsk, Turn } from './types';
 
 /** A pill's color: green for approved and passing, amber for what needs you, red for failing. */
@@ -714,9 +714,7 @@ export function commentText(body: string): string {
 
 /** A comment's text for a list: Markdown's marks dropped, on one line, cut short. */
 export function commentPreview(body: string, max = 280): string {
-  const text = commentText(body)
-    .replace(/```[\s\S]*?```/g, ' [code] ')
-    .replace(READ_TAG, (m) => (m.startsWith('`') ? m : ' '))
+  const text = withoutTags(commentText(body).replace(/```[\s\S]*?```/g, ' [code] '))
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/[*_`>#]+/g, '')
