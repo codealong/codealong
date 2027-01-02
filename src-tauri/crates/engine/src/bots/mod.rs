@@ -38,6 +38,7 @@ pub mod tools;
 pub mod voice;
 pub mod switch;
 pub(crate) mod run;
+pub(crate) mod runs;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;

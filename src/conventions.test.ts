@@ -1600,21 +1600,27 @@ describe('the engine', { timeout: 300_000 }, () => {
     // adapters come in through a slot (harness/slot.rs), which adapters.rs fills. A module that
     // comes to name nothing above goes in the list; one never leaves it.
     const floor = new Set([
-      'accountpoll', 'acp', 'archived', 'artifacts', 'autosnooze', 'build_info', 'chatter', 'chrome',
-      'chrometabs', 'cliversion', 'clones', 'cycle', 'detect', 'devicekey', 'ear', 'echo', 'git', 'github',
-      'harness', 'held', 'improve_model', 'incognito', 'insights', 'install', 'jev', 'load', 'mcp', 'model',
-      'open_http', 'origins', 'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'repos',
-      'resets', 'reusable', 'routelog', 'rule', 'search', 'sentfile', 'session_env', 'setup', 'shared',
-      'shown', 'side', 'signin', 'signinrun', 'skills', 'snoozewhen', 'starts', 'state', 'stops', 'tailnet',
-      'teamfile', 'todos', 'traffic', 'training', 'usage', 'windowfeed', 'worktree',
+      'accountpoll', 'acp', 'analytics', 'archived', 'artifacts', 'autosnooze', 'barfeed', 'began', 'board',
+      'boards', 'build_info', 'bysession', 'chatter', 'chrome', 'chrometabs', 'cleanup', 'cliversion',
+      'clones', 'cycle', 'decisions', 'deploys', 'detect', 'devicekey', 'dismissed', 'ear', 'echo', 'emblems',
+      'ghpoll', 'git', 'github', 'harness', 'held', 'hygiene', 'improve_model', 'incognito', 'insights',
+      'install', 'jev', 'ledger', 'load', 'mcp', 'model', 'open_http', 'orgavatars', 'origins', 'prasks',
+      'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'pulse', 'repos', 'resets', 'reusable',
+      'routelog', 'rule', 'runcode', 'search', 'sentfile', 'session_env', 'setup', 'shared', 'shown', 'side',
+      'signin', 'signinrun', 'skills', 'snoozewhen', 'sounds', 'stance', 'starting', 'starts', 'state',
+      'stops', 'suggestions', 'tailnet', 'teamfile', 'terminal', 'todojev', 'todos', 'traffic', 'training',
+      'turns', 'usage', 'views', 'windowfeed', 'worktree',
     ]);
     const gone = [...floor].filter((m) => !engineModule(m));
     expect(gone, 'These engine modules are gone: take them out of the floor’s list.').toEqual([]);
-    const allowed: Record<string, number> = {};
+    const allowed: Record<string, number> = {
+      // Whether a session's model spends a limit, which start/auto.rs picks an account by.
+      'board -> start': 2,
+    };
     expect(drift(namesAbove((m) => floor.has(m), (m) => floor.has(m)), allowed, 'A module of the engine’s floor names only what’s below it: put a type beside the trait that gives it (src-tauri/crates/engine/src/harness/), take a helper down to where its kind is, or hand in what it has to call, rather than naming an engine module above.')).toEqual([]);
     // Nor round among themselves: one that the interface named, and that asks it for a harness, as
     // most here do, would be a loop again with nothing above it named. These few are left.
-    const loops = ['incognito origins'];
+    const loops = ['began stance turns', 'decisions ledger', 'incognito origins', 'runcode terminal'];
     expect(loopsAmong(floor, engineNames()), 'Modules of the floor that name each other round: take what one wants of the other down to where its kind is. A loop that’s gone comes out of the list.').toEqual(loops);
   });
 

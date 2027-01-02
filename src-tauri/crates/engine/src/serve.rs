@@ -411,14 +411,14 @@ pub fn start() -> Result<Ctx, String> {
         // from, while the command ran.
         let goes_to = move |key: &str| {
             let (board, archived) = sessions.snapshot();
-            terminal::goes_to(&origins::current(), &board, &archived, key, util::now_ms())
+            crate::bots::runs::goes_to(&origins::current(), &board, &archived, key, util::now_ms())
         };
         let tellable = move |key: &str| config::current().is_ok_and(|cfg| send::takes_unattended(&asked.board(), &cfg, key));
         // A bot's session takes nothing while its bot moves (bots/home.rs `report_hold`), and a
         // non-hosted session waiting at a prompt refuses sends until you answer (`report_hold_for`).
         let hold = move |key: &str, waited: Option<&str>| {
             let (kept_by, waits_prompt) = bots.read(|b| (crate::bots::id_of_stand_in(key).or_else(|| crate::bots::keeping(b, key).map(|bot| bot.id.as_str())).map(String::from), terminal::session_waits_on_prompt(b, key)));
-            terminal::report_hold_for(&config::support_dir(), kept_by, waits_prompt, waited)
+            crate::bots::runs::report_hold_for(&config::support_dir(), kept_by, waits_prompt, waited)
         };
         terminal::report_ended(move || board.read(|b| !b.loading), goes_to, tellable, hold, move |run, to, text| {
             let command = util::one_line(&run.run.command, 60);
@@ -946,7 +946,7 @@ fn run_lock(dir: &std::path::Path) -> Result<std::fs::File, String> {
 
 /// Sends a session what a command you ran for it printed, as yours (terminal.rs `report_ended`):
 /// not to one that takes a message only pasted into its app (send.rs `pasted_only`). To a bot that
-/// keeps no session now, by its stand-in key (terminal.rs `goes_to`), as what you write to it goes.
+/// keeps no session now, by its stand-in key (bots/runs.rs `goes_to`), as what you write to it goes.
 fn tell_run(engine: &Handle, peers: &peers::Peers, key: &str, text: String) -> Result<(), String> {
     if let Some(bot) = bots::id_of_stand_in(key) {
         return tell_bot_run(&config::support_dir(), &engine.board(), bot, &text);
