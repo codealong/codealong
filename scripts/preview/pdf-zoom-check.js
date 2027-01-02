@@ -14,7 +14,16 @@
   row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
   (await until(() => q('[data-shows-session="' + session + '"] .ca-fileschip'), 15000, 'the header’s files')).click();
   (await until(() => all('.ca-fileview-pick').find((r) => /^brief\.pdf/.test(r.textContent)), 10000, 'the PDF in the list')).click();
-  await until(() => all('.ca-pdf-page').length === 2 && all('.ca-pdf-text').every((t) => t.querySelector('span')) && all('.ca-pdf-link').length === 2, 20000, 'the pages');
+  // Whether a page has anything drawn on it: some of it isn't the paper.
+  const inked = (page) => {
+    const c = q('.ca-pdf-canvas', page);
+    if (!c.width) return false;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 600)).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] === 255 && d[i] < 160) return true;
+    return false;
+  };
+  // A page's words can be laid out before it's drawn.
+  await until(() => all('.ca-pdf-page').length === 2 && all('.ca-pdf-page').every(inked) && all('.ca-pdf-text').every((t) => t.querySelector('span')) && all('.ca-pdf-link').length === 2, 20000, 'the pages');
   const stage = q('.ca-fileview-stage.is-pdf');
   const [first, second] = all('.ca-pdf-page');
   const rect = (el) => el.getBoundingClientRect();
@@ -27,14 +36,6 @@
   };
   // Ctrl and the wheel is a pinch too, four times as quick.
   const step = linux ? 10 : 40;
-  // Whether a page has anything drawn on it: some of it isn't the paper.
-  const inked = (page) => {
-    const c = q('.ca-pdf-canvas', page);
-    if (!c.width) return false;
-    const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 600)).data;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] === 255 && d[i] < 160) return true;
-    return false;
-  };
   const drawnFor = (page) => q('.ca-pdf-canvas', page).width / rect(page).width;
 
   const fitted = rect(first).width;

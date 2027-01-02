@@ -85,11 +85,18 @@
   await counted('3 of 3', '⇧⏎ to the last page’s');
   await until(() => inStage(at().getBoundingClientRect()), 3000, 'the last page’s, scrolled to');
   await until(() => over('.ca-pdf-text', 'kestrel').every(Boolean), 3000, 'the PDF’s marks');
-  // Zoomed, its words are where they were on it, and the match you're on is the same one.
+  // Zoomed, the marks are where the words went, and the match you're on is the same one.
+  type('studio');
+  await counted('3 of 3', 'the nearest, back up the PDF');
+  press({ key: 'Enter' });
+  await counted('1 of 3', '⏎ round to the first');
   const word = at().startContainer;
+  const drawn = () => all('.ca-pdf-canvas')[0].width;
+  const was = drawn();
   q('.ca-fileview-zoom [aria-label="Zoom in"]').click();
-  await wait(600);
-  check('a zoom keeps the match you’re on', at() && at().startContainer === word && count() === '3 of 3', count());
+  await until(() => drawn() > was, 8000, 'the PDF drawn bigger');
+  check('a zoom keeps the match you’re on', at() && at().startContainer === word && count() === '1 of 3', count());
+  await marked('the PDF, zoomed', '.ca-pdf-text', 'studio');
   type('wool rug, and the drawing');
   await counted('1 of 1', 'words from one line into the next');
 
