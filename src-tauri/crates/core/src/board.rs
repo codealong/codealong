@@ -295,6 +295,12 @@ pub fn would_end_work(s: &Session) -> bool {
     s.background.is_some() || !s.agents.is_empty()
 }
 
+/// The project of the worktree a start goes in (`lane_at`), for the group Auto starts from there
+/// (`config::auto_group`).
+pub fn project_at<'a>(board: &'a Board, lane_id: &str) -> Option<&'a str> {
+    lane_at(board, Path::new(lane_id)).map(|l| l.project.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

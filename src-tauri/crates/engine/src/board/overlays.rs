@@ -642,14 +642,14 @@ pub fn room_back(s: &Session, account: &[&Session], usage: Option<&Usage>, now: 
         o.limit.is_none()
             && o.status != Status::Working
             && o.last_activity > limit.at
-            && (per_model.is_none() || (o.model.is_some() && crate::start::spends(o.model.as_deref(), per_model, meters)))
+            && (per_model.is_none() || (o.model.is_some() && codealong_core::spending::spends(o.model.as_deref(), per_model, meters)))
     };
     if account.iter().any(through) {
         return true;
     }
     let Some(u) = usage.filter(|u| u.as_of.is_some_and(|t| t > limit.at) && !u.needs_sign_in) else { return false };
     let read = limit.meter.as_deref().is_some_and(|k| u.meters.iter().any(|m| m.key == k));
-    (read && !crate::start::near_limit(u, limit.model.as_deref(), None)) || (limit.spend_capped && u.extra_usable == Some(true))
+    (read && !codealong_core::spending::near_limit(u, limit.model.as_deref(), None)) || (limit.spend_capped && u.extra_usable == Some(true))
 }
 
 /// The sessions of `snoozed`, snoozed until their accounts have room and not back yet, whose room
