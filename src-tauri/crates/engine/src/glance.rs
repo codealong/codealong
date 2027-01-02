@@ -221,6 +221,11 @@ mod tests {
         let resumed = format!("{}\n\n{news}", crate::send::RESUMED_TO_TELL);
         assert_eq!(of(&resumed), of(news));
         assert_eq!(of(&resumed).about, About::Pr);
+        // So is a batch of messages, which acp reads (acp/queue.rs `glance`).
+        let batch = crate::acp::format_batch(&[news, "On your PR #2 “Cut it” (https://github.com/o/r/pull/2):\n- ana commented."]);
+        let batch = from_codealong(&batch).unwrap();
+        assert_eq!(Some(of(batch)), crate::acp::glance_batched(batch));
+        assert_eq!(of(&format!("{}\n\n{batch}", crate::send::RESUMED_TO_TELL)), of(batch));
     }
 
     /// Codealong's own message starts with one bracketed line naming what it's about, as its card

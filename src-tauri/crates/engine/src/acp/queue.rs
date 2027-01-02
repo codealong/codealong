@@ -1896,7 +1896,7 @@ mod tests {
         let starting = make_as("Claimed during model setup".into(), Some(QueueAuthor::User));
         h.starting_prompt = Some(StartingPrompt::new(starting.clone(), None));
         let user = enqueue(&mut h, "How much work remains?".into(), Some(QueueAuthor::User));
-        enqueue(&mut h, crate::send::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, crate::acp::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
         enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into(), Some(QueueAuthor::Agent));
         let user2 = enqueue(&mut h, "Also check tests.".into(), Some(QueueAuthor::User));
 
@@ -2026,7 +2026,13 @@ mod tests {
     fn review_msg(repo: &str, num: u64, sha: &str, extra: &str) -> String {
         let base = crate::autoreview::back_message(&sample_pr(repo, num), sha, "Codex, gpt-6.2-astra", "gwen", &format!("[review-{num}-{sha}.md](files/ab/review-{num}-{sha}.md)"), 2);
         let body = if extra.is_empty() { base } else { format!("{base}\n\n{extra}") };
-        crate::send::by_codealong(&body)
+        crate::acp::by_codealong(&body)
+    }
+
+    /// What a message of Codealong's comes to on its card, as glance.rs `of` has it: a batch as acp
+    /// reads one, and any other as the engine reads it.
+    fn card(text: &str) -> crate::glance::Glance {
+        glance(text).unwrap_or_else(|| crate::acp::slot::above().glance(text))
     }
 
     fn agent_msg(body: &str) -> String {
@@ -2102,13 +2108,13 @@ mod tests {
         let r1 = enqueue(&mut h, review_msg("codealong/codealong", 305, "aaaaaaa", ""), Some(QueueAuthor::Codealong));
         let r_other_pr = enqueue(&mut h, review_msg("codealong/codealong", 306, "bbbbbbb", ""), Some(QueueAuthor::Codealong));
         let r_other_repo = enqueue(&mut h, review_msg("other/repo", 305, "ccccccc", ""), Some(QueueAuthor::Codealong));
-        let nudge_same_pr = enqueue(&mut h, crate::send::by_codealong("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented."), Some(QueueAuthor::Codealong));
+        let nudge_same_pr = enqueue(&mut h, crate::acp::by_codealong("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented."), Some(QueueAuthor::Codealong));
 
         // A PR nudge whose comment quotes a real `autoreview::back_message` must NOT supersede r1.
         let quoted_back = crate::autoreview::back_message(&sample_pr("codealong/codealong", 305), "9999999", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/ab/r.md)", 1);
         let nudge_quoting_review = enqueue(
             &mut h,
-            crate::send::by_codealong(&format!("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented: “{quoted_back}”")),
+            crate::acp::by_codealong(&format!("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented: “{quoted_back}”")),
             Some(QueueAuthor::Codealong),
         );
         assert_eq!(h.queue.len(), 5);
@@ -2133,7 +2139,7 @@ mod tests {
         assert_eq!(h.queue[1].id, r1_v2.id);
 
         // A held-review notice for the same PR must NOT replace an earlier queued review.
-        let held = crate::send::by_codealong(&crate::autoreview::held_message(&sample_pr("codealong/codealong", 305), "eeeeeee", "gwen", 6));
+        let held = crate::acp::by_codealong(&crate::autoreview::held_message(&sample_pr("codealong/codealong", 305), "eeeeeee", "gwen", 6));
         let held_entry = enqueue(&mut h, held, Some(QueueAuthor::Codealong));
         assert_eq!(h.queue.len(), 7);
         assert_eq!(h.queue[1].id, r1_v2.id, "queued review must survive a later held-review notice");
@@ -2150,7 +2156,7 @@ mod tests {
         let (a, b) = ("codex:codex:helper-a", "codex:codex:helper-b");
         let note = |helper: &str, news: News| Note { helper: helper.into(), title: "Check staging".into(), news };
         let asks = || News::OnUser(Some("Asks you · Which color?".into()));
-        let news = |notes: &[Note]| crate::send::by_codealong(&words(notes));
+        let news = |notes: &[Note]| crate::acp::by_codealong(&words(notes));
         let mut h = Hosted::default();
         let a1 = enqueue(&mut h, news(&[note(a, asks())]), Some(QueueAuthor::Codealong));
         let b1 = enqueue(&mut h, news(&[note(b, News::Ended)]), Some(QueueAuthor::Codealong));
@@ -2182,7 +2188,7 @@ mod tests {
     fn news_that_takes_older_news_place_keeps_when_that_was_queued() {
         use crate::helpers::{words, News, Note};
         let note = |news: News| Note { helper: "codex:codex:helper-a".into(), title: "Check staging".into(), news };
-        let queued = |news: News, at: i64| HeldPrompt { at, ..make_as(crate::send::by_codealong(&words(&[note(news)])), Some(QueueAuthor::Codealong)) };
+        let queued = |news: News, at: i64| HeldPrompt { at, ..make_as(crate::acp::by_codealong(&words(&[note(news)])), Some(QueueAuthor::Codealong)) };
         let asks = || News::OnUser(Some("Asks you · Which color?".into()));
 
         let mut queue = Vec::new();
@@ -2204,8 +2210,8 @@ mod tests {
 
     #[test]
     fn url_less_legacy_reviews_for_same_number_are_not_deduplicated() {
-        let legacy_a = crate::send::by_codealong("Codex reviewed your pull request #7 “Repo A fix” at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [r-a.md](files/a/r-a.md).");
-        let legacy_b = crate::send::by_codealong("Codex reviewed your pull request #7 “Repo B fix” at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [r-b.md](files/b/r-b.md).");
+        let legacy_a = crate::acp::by_codealong("Codex reviewed your pull request #7 “Repo A fix” at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [r-a.md](files/a/r-a.md).");
+        let legacy_b = crate::acp::by_codealong("Codex reviewed your pull request #7 “Repo B fix” at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [r-b.md](files/b/r-b.md).");
         let mut q = vec![make(legacy_a), make(legacy_b)];
         normalize(&mut q);
         assert_eq!(q.len(), 2);
@@ -2220,10 +2226,10 @@ mod tests {
         assert_eq!(take_next(&mut h), Some(only));
         assert!(h.queue.is_empty());
 
-        let m1 = crate::send::by_codealong("PR #1 merged.");
-        let m2 = crate::send::by_codealong("PR #2 merged.");
+        let m1 = crate::acp::by_codealong("PR #1 merged.");
+        let m2 = crate::acp::by_codealong("PR #2 merged.");
         let ag = agent_msg("Helper finished.");
-        let m3 = crate::send::by_codealong("PR #3 merged.");
+        let m3 = crate::acp::by_codealong("PR #3 merged.");
         enqueue(&mut h, m1, Some(QueueAuthor::Codealong));
         enqueue(&mut h, m2, Some(QueueAuthor::Codealong));
         enqueue(&mut h, ag.clone(), Some(QueueAuthor::Agent));
@@ -2240,7 +2246,7 @@ mod tests {
     fn take_next_respects_item_and_byte_caps() {
         let mut h = Hosted::default();
         for i in 1..=(MAX_BATCH_ITEMS + 3) {
-            enqueue(&mut h, crate::send::by_codealong(&format!("Update #{i}")), Some(QueueAuthor::Codealong));
+            enqueue(&mut h, crate::acp::by_codealong(&format!("Update #{i}")), Some(QueueAuthor::Codealong));
         }
         let first = take_next(&mut h).unwrap();
         assert!(first.contains(&format!("### Message {MAX_BATCH_ITEMS} of {MAX_BATCH_ITEMS}")));
@@ -2251,9 +2257,9 @@ mod tests {
         assert!(h.queue.is_empty());
 
         // Byte cap: first oversized message is still taken alone; next two fit together.
-        let huge = crate::send::by_codealong(&"x".repeat(MAX_BATCH_BYTES + 10));
-        let small1 = crate::send::by_codealong("small 1");
-        let small2 = crate::send::by_codealong("small 2");
+        let huge = crate::acp::by_codealong(&"x".repeat(MAX_BATCH_BYTES + 10));
+        let small1 = crate::acp::by_codealong("small 1");
+        let small2 = crate::acp::by_codealong("small 2");
         enqueue(&mut h, huge.clone(), Some(QueueAuthor::Codealong));
         enqueue(&mut h, small1, Some(QueueAuthor::Codealong));
         enqueue(&mut h, small2, Some(QueueAuthor::Codealong));
@@ -2286,7 +2292,7 @@ mod tests {
         enqueue(&mut h, review_msg("codealong/codealong", 307, "3333333", ""), Some(QueueAuthor::Codealong));
         let batch = take_next(&mut h).unwrap();
         let body = crate::send::from_codealong(&batch).unwrap();
-        let g = crate::glance::of(body);
+        let g = card(body);
         assert_eq!(g.about, crate::glance::About::Review);
         assert_eq!(g.words(), "3 reviews: #305, #306, #307");
 
@@ -2294,17 +2300,17 @@ mod tests {
         enqueue(&mut h, review_msg("acme/api", 7, "1111111", ""), Some(QueueAuthor::Codealong));
         enqueue(&mut h, review_msg("acme/web", 7, "2222222", ""), Some(QueueAuthor::Codealong));
         let cross = take_next(&mut h).unwrap();
-        let cg = crate::glance::of(crate::send::from_codealong(&cross).unwrap());
+        let cg = card(crate::send::from_codealong(&cross).unwrap());
         assert_eq!(cg.about, crate::glance::About::Review);
         assert_eq!(cg.words(), "2 reviews: acme/api#7, acme/web#7");
 
         // A schedule at the end of a mixed batch must not hijack the whole batch's glance card,
         // and helper session links in a batch remain structured `Part::session` references.
         enqueue(&mut h, review_msg("codealong/codealong", 309, "4444444", ""), Some(QueueAuthor::Codealong));
-        enqueue(&mut h, crate::send::by_codealong("Your helper “Review diff” (codex:codex:h1) ended its turn. Run `codealong session wait codex:codex:h1` to read it."), Some(QueueAuthor::Codealong));
-        enqueue(&mut h, crate::send::by_codealong("Check queue.\n\nThis comes from the schedule “Morning”: daily."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, crate::acp::by_codealong("Your helper “Review diff” (codex:codex:h1) ended its turn. Run `codealong session wait codex:codex:h1` to read it."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, crate::acp::by_codealong("Check queue.\n\nThis comes from the schedule “Morning”: daily."), Some(QueueAuthor::Codealong));
         let mixed = take_next(&mut h).unwrap();
-        let mg = crate::glance::of(crate::send::from_codealong(&mixed).unwrap());
+        let mg = card(crate::send::from_codealong(&mixed).unwrap());
         assert_eq!(mg.about, crate::glance::About::Other);
         assert_eq!(mg.parts.len(), 3);
         assert_eq!(mg.parts[0].pr.as_ref().map(|p| p.number), Some(309));
@@ -2335,16 +2341,16 @@ mod tests {
         assert_eq!(v041_words(&g), "Review #305 · Review #306 · Review #307");
         assert_eq!(v041_words(&cg), "Review acme/api#7 · Review acme/web#7");
         assert_eq!(v041_words(&mg), "#309 Codex, gpt-6.2-astra reviewed it · 2 comments · “Review diff” finished · Morning · daily");
-        let single_sched = crate::glance::of("Check.\n\nThis comes from the schedule “Ops alerts”: run because its watch printed something new.");
+        let single_sched = card("Check.\n\nThis comes from the schedule “Ops alerts”: run because its watch printed something new.");
         assert_eq!(v041_words(&single_sched), "Ops alerts · new output");
-        let bare_sched = crate::glance::of("Check.\n\nThis comes from the schedule “Ops alerts”.");
+        let bare_sched = card("Check.\n\nThis comes from the schedule “Ops alerts”.");
         assert_eq!(v041_words(&bare_sched), "Ops alerts");
 
         // Out-of-range counts (including usize::MAX) must reject before allocating and fall back.
         for bad in [1usize, MAX_BATCH_ITEMS + 1, usize::MAX] {
             let malformed = format!("{bad}{BATCH_LEAD_SUFFIX}\n\n### Message 1 of {bad}\n\n  Hello");
             assert!(glance(&malformed).is_none(), "expected None for count {bad}");
-            assert_eq!(crate::glance::of(&malformed).about, crate::glance::About::Other);
+            assert_eq!(card(&malformed).about, crate::glance::About::Other);
         }
     }
 
@@ -2546,7 +2552,7 @@ done
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
-        let q_msg = make_as(crate::send::by_codealong("Queued prompt after close"), Some(QueueAuthor::Codealong));
+        let q_msg = make_as(crate::acp::by_codealong("Queued prompt after close"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -2627,7 +2633,7 @@ done
         let acp_cmd = format!("sh '{}'", repl_script.display());
         let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &acp_cmd);
 
-        let auto_q = make_as(crate::send::by_codealong("Automated prompt survives closed stdin"), Some(QueueAuthor::Codealong));
+        let auto_q = make_as(crate::acp::by_codealong("Automated prompt survives closed stdin"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -2707,7 +2713,7 @@ done
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
-        let q_msg = make_as(crate::send::by_codealong("Queued work deferred behind close"), Some(QueueAuthor::Codealong));
+        let q_msg = make_as(crate::acp::by_codealong("Queued work deferred behind close"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -2910,7 +2916,7 @@ done
         std::fs::write(&repl_script, repl_body).unwrap();
         let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh {}", repl_script.display()));
 
-        let auto_q = make_as(crate::send::by_codealong("Automated prompt survives stdout EOF during lookup"), Some(QueueAuthor::Codealong));
+        let auto_q = make_as(crate::acp::by_codealong("Automated prompt survives stdout EOF during lookup"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3094,7 +3100,7 @@ done
             );
             let ag = super::super::tests::stand_in(label, &script, &dir);
             *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
-            let msg = make_as(crate::send::by_codealong("Prompt gated by cleanup"), Some(QueueAuthor::Codealong));
+            let msg = make_as(crate::acp::by_codealong("Prompt gated by cleanup"), Some(QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -3186,7 +3192,7 @@ done
         std::fs::write(&repl_script, repl_body).unwrap();
         let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh {}", repl_script.display()));
 
-        let auto_q = make_as(crate::send::by_codealong("Automated prompt waiting for acp::init"), Some(QueueAuthor::Codealong));
+        let auto_q = make_as(crate::acp::by_codealong("Automated prompt waiting for acp::init"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3246,7 +3252,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let msg = make_as(crate::send::by_codealong("Loaded prompt waiting for init"), Some(QueueAuthor::Codealong));
+        let msg = make_as(crate::acp::by_codealong("Loaded prompt waiting for init"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3301,7 +3307,7 @@ done
                 log.display(),
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
-            let msg = make_as(crate::send::by_codealong("Live ready after TURN_SYNC"), Some(QueueAuthor::Codealong));
+            let msg = make_as(crate::acp::by_codealong("Live ready after TURN_SYNC"), Some(QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -3348,7 +3354,7 @@ done
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
             *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {} } });
-            let msg = make_as(crate::send::by_codealong("Single lookup owner"), Some(QueueAuthor::Codealong));
+            let msg = make_as(crate::acp::by_codealong("Single lookup owner"), Some(QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -3424,7 +3430,7 @@ done
         );
         let repl_ag = super::super::tests::stand_in(acct, &script, &dir);
         *repl_ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {} } });
-        let msg = make_as(crate::send::by_codealong("Prompt directly on replacement"), Some(QueueAuthor::Codealong));
+        let msg = make_as(crate::acp::by_codealong("Prompt directly on replacement"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3501,7 +3507,7 @@ done
         .unwrap();
         let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh '{}'", repl_script.display()));
 
-        let auto_q = make_as(crate::send::by_codealong("Automated prompt survives cleanup+EOF"), Some(QueueAuthor::Codealong));
+        let auto_q = make_as(crate::acp::by_codealong("Automated prompt survives cleanup+EOF"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3599,7 +3605,7 @@ done
         .unwrap();
         let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh '{}'", repl_script.display()));
 
-        let auto_q = make_as(crate::send::by_codealong("Prompt survives writable adapter exit after park"), Some(QueueAuthor::Codealong));
+        let auto_q = make_as(crate::acp::by_codealong("Prompt survives writable adapter exit after park"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3664,7 +3670,7 @@ done
             log.display(),
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
-        let msg = make_as(crate::send::by_codealong("Prompt waits for permission + idle"), Some(QueueAuthor::Codealong));
+        let msg = make_as(crate::acp::by_codealong("Prompt waits for permission + idle"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3740,10 +3746,10 @@ done
         let key = super::super::key_of(Harness::Antigravity, acct, "s1");
 
         let review_1 = make_as(
-            crate::send::by_codealong("Codex reviewed your pull request #77 “Fix dispatch” (https://github.com/codealong/codealong/pull/77) at aaaaaaa, as gwen has another agent review the pull requests their sessions open. Its review is in [r1.md](files/a/r1.md)."),
+            crate::acp::by_codealong("Codex reviewed your pull request #77 “Fix dispatch” (https://github.com/codealong/codealong/pull/77) at aaaaaaa, as gwen has another agent review the pull requests their sessions open. Its review is in [r1.md](files/a/r1.md)."),
             Some(QueueAuthor::Codealong),
         );
-        let review_2_text = crate::send::by_codealong("Codex reviewed your pull request #77 “Fix dispatch” (https://github.com/codealong/codealong/pull/77) at bbbbbbb, as gwen has another agent review the pull requests their sessions open. Its review is in [r2.md](files/b/r2.md).");
+        let review_2_text = crate::acp::by_codealong("Codex reviewed your pull request #77 “Fix dispatch” (https://github.com/codealong/codealong/pull/77) at bbbbbbb, as gwen has another agent review the pull requests their sessions open. Its review is in [r2.md](files/b/r2.md).");
         let r1_id = review_1.id.clone();
 
         state().sessions.insert(
@@ -3813,7 +3819,7 @@ done
         let ag = super::super::tests::stand_in(acct, &script, &dir);
 
         let msg1 = make_as("User prompt to unqueue".into(), Some(QueueAuthor::User));
-        let msg2 = make_as(crate::send::by_codealong("Sibling prompt staying idle"), Some(QueueAuthor::Codealong));
+        let msg2 = make_as(crate::acp::by_codealong("Sibling prompt staying idle"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key1.clone(),
             Hosted {
@@ -3880,7 +3886,7 @@ done
         // Part B (PR #505 review #13): Keep a real parked prompt on s1 behind permission rpc 62
         // while s2 STILL has `dispatch_idle = true` + a queued prompt. Withdrawing s1's permission
         // must actually deliver s1's prompt via `schedule_idle_recheck(&key1)` without waking s2!
-        let msg1b = make_as(crate::send::by_codealong("Parked prompt on s1"), Some(QueueAuthor::Codealong));
+        let msg1b = make_as(crate::acp::by_codealong("Parked prompt on s1"), Some(QueueAuthor::Codealong));
         super::super::set(&key1, |h| {
             h.permissions.push(super::super::Permission {
                 rpc: serde_json::json!(62),
@@ -3955,7 +3961,7 @@ done
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {} } });
 
-        let msg = make_as(crate::send::by_codealong("Held prompt reparked on resume permission"), Some(QueueAuthor::Codealong));
+        let msg = make_as(crate::acp::by_codealong("Held prompt reparked on resume permission"), Some(QueueAuthor::Codealong));
         let orig_id = msg.id.clone();
         state().sessions.insert(
             key.clone(),
@@ -4030,15 +4036,15 @@ done
         let key = super::super::key_of(Harness::Antigravity, acct, "s1");
 
         let prompt_a = make_as(
-            crate::send::by_codealong("Codex reviewed your pull request #88 “PR A” (https://github.com/codealong/codealong/pull/88) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [a.md](files/a/a.md)."),
+            crate::acp::by_codealong("Codex reviewed your pull request #88 “PR A” (https://github.com/codealong/codealong/pull/88) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [a.md](files/a/a.md)."),
             Some(QueueAuthor::Codealong),
         );
         let a_id = prompt_a.id.clone();
         let review_b1 = make_as(
-            crate::send::by_codealong("Codex reviewed your pull request #89 “PR B” (https://github.com/codealong/codealong/pull/89) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [b1.md](files/b/b1.md)."),
+            crate::acp::by_codealong("Codex reviewed your pull request #89 “PR B” (https://github.com/codealong/codealong/pull/89) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [b1.md](files/b/b1.md)."),
             Some(QueueAuthor::Codealong),
         );
-        let review_b2_text = crate::send::by_codealong("Codex reviewed your pull request #89 “PR B” (https://github.com/codealong/codealong/pull/89) at 3333333, as gwen has another agent review the pull requests their sessions open. Its review is in [b2.md](files/b/b2.md).");
+        let review_b2_text = crate::acp::by_codealong("Codex reviewed your pull request #89 “PR B” (https://github.com/codealong/codealong/pull/89) at 3333333, as gwen has another agent review the pull requests their sessions open. Its review is in [b2.md](files/b/b2.md).");
 
         let rec = Arc::new(std::sync::Mutex::new(super::super::steer::HandoffRecovery {
             queued: Some((prompt_a, Vec::new(), Vec::new())),
@@ -4079,7 +4085,7 @@ done
         }
 
         // Now supersede PR #88 review in `h.steer_recovery` -> bound switch MUST promote to `pending_model`!
-        let review_a2_text = crate::send::by_codealong("Codex reviewed your pull request #88 “PR A” (https://github.com/codealong/codealong/pull/88) at 4444444, as gwen has another agent review the pull requests their sessions open. Its review is in [a2.md](files/a/a2.md).");
+        let review_a2_text = crate::acp::by_codealong("Codex reviewed your pull request #88 “PR A” (https://github.com/codealong/codealong/pull/88) at 4444444, as gwen has another agent review the pull requests their sessions open. Its review is in [a2.md](files/a/a2.md).");
         let _ = enqueue_running(&sync, &key, review_a2_text, Some(QueueAuthor::Codealong), None).unwrap();
         {
             let h = &state().sessions[&key];
@@ -4229,7 +4235,7 @@ done
         assert!(!turn.try_send(true));
         assert!(turn.is_parked());
 
-        let msg = make_as(crate::send::by_codealong("Prompt recovered after early withdrawal"), Some(QueueAuthor::Codealong));
+        let msg = make_as(crate::acp::by_codealong("Prompt recovered after early withdrawal"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -4293,11 +4299,11 @@ done
             let key = super::super::key_of(Harness::Antigravity, acct, "s1");
 
             let review_a = make_as(
-                crate::send::by_codealong("Codex reviewed your pull request #99 “PR” (https://github.com/codealong/codealong/pull/99) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [a.md](files/a/a.md)."),
+                crate::acp::by_codealong("Codex reviewed your pull request #99 “PR” (https://github.com/codealong/codealong/pull/99) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [a.md](files/a/a.md)."),
                 Some(QueueAuthor::Codealong),
             );
             let review_b = make_as(
-                crate::send::by_codealong("Codex reviewed your pull request #99 “PR” (https://github.com/codealong/codealong/pull/99) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [b.md](files/b/b.md)."),
+                crate::acp::by_codealong("Codex reviewed your pull request #99 “PR” (https://github.com/codealong/codealong/pull/99) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [b.md](files/b/b.md)."),
                 Some(QueueAuthor::Codealong),
             );
             let a_id = review_a.id.clone();
@@ -4369,7 +4375,7 @@ done
                 log.display(),
             );
             let ag = super::super::tests::stand_in(acct, &script, &dir);
-            let msg_a = make_as(crate::send::by_codealong("Held prompt A runs before sonnet"), Some(QueueAuthor::Codealong));
+            let msg_a = make_as(crate::acp::by_codealong("Held prompt A runs before sonnet"), Some(QueueAuthor::Codealong));
             let a_id = msg_a.id.clone();
             let turn = Claim::default();
             turn.set_blocked(true);
@@ -4523,12 +4529,12 @@ done
         let ag = super::super::tests::stand_in(acct, &script, &dir);
 
         let review_a_old = make_as(
-            crate::send::by_codealong("Codex reviewed your pull request #123 “PR” (https://github.com/codealong/codealong/pull/123) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [old.md](files/a/old.md)."),
+            crate::acp::by_codealong("Codex reviewed your pull request #123 “PR” (https://github.com/codealong/codealong/pull/123) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [old.md](files/a/old.md)."),
             Some(QueueAuthor::Codealong),
         );
-        let sibling_b = make_as(crate::send::by_codealong("Sibling notice B must survive repark"), Some(QueueAuthor::Codealong));
+        let sibling_b = make_as(crate::acp::by_codealong("Sibling notice B must survive repark"), Some(QueueAuthor::Codealong));
         let review_a_new = make_as(
-            crate::send::by_codealong("Codex reviewed your pull request #123 “PR” (https://github.com/codealong/codealong/pull/123) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [new.md](files/a/new.md)."),
+            crate::acp::by_codealong("Codex reviewed your pull request #123 “PR” (https://github.com/codealong/codealong/pull/123) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [new.md](files/a/new.md)."),
             Some(QueueAuthor::Codealong),
         );
 
@@ -4592,21 +4598,21 @@ done
     fn review_pr_head_extracts_codealong_own_reviews_and_ignores_user_edited_held_and_batches() {
         let pr = sample_pr("northwind/atlas", 639);
         let back = crate::autoreview::back_message(&pr, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1);
-        let entry = make_as(crate::send::by_codealong(&back), Some(QueueAuthor::Codealong));
+        let entry = make_as(crate::acp::by_codealong(&back), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&entry), Some((pr.url.clone(), "88fe6ad".into())));
 
         // Resumed-to-tell wrapper still resolves to the underlying PR review.
-        let resumed = make_as(crate::send::by_codealong(&format!("{}\n\n{back}", crate::send::RESUMED_TO_TELL)), Some(QueueAuthor::Codealong));
+        let resumed = make_as(crate::acp::by_codealong(&format!("{}\n\n{back}", crate::send::RESUMED_TO_TELL)), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&resumed), Some((pr.url.clone(), "88fe6ad".into())));
 
         // User-edited copy retaining the Codealong byline must NOT be auto-evicted.
-        let edited = make_as(crate::send::by_codealong(&back), Some(QueueAuthor::User));
+        let edited = make_as(crate::acp::by_codealong(&back), Some(QueueAuthor::User));
         assert_eq!(review_pr_head(&edited), None);
 
         // Agent message, held notice, and coalesced batch return None.
-        let agent = make_as(crate::send::by_codealong(&back), Some(QueueAuthor::Agent));
+        let agent = make_as(crate::acp::by_codealong(&back), Some(QueueAuthor::Agent));
         assert_eq!(review_pr_head(&agent), None);
-        let held = make_as(crate::send::by_codealong(&crate::autoreview::held_message(&pr, "88fe6ad", "gwen", 6)), Some(QueueAuthor::Codealong));
+        let held = make_as(crate::acp::by_codealong(&crate::autoreview::held_message(&pr, "88fe6ad", "gwen", 6)), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&held), None);
         let batch = make_as(format_batch(&[&back, "Another notice."]), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&batch), None);
@@ -4627,10 +4633,10 @@ done
         let steer_body = crate::autoreview::back_message(&pr_steer, "deadbee1111111", "Codex, gpt-6.2-astra", "gwen", "[r641.md](files/a/r641.md)", 1);
 
         let user_msg = make_as("Please check this next.".into(), Some(QueueAuthor::User));
-        let stale_q = make_as(crate::send::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
-        let fresh_q = make_as(crate::send::by_codealong(&fresh_body), Some(QueueAuthor::Codealong));
-        let stale_prio = make_as(crate::send::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
-        let steer_msg = make_as(crate::send::by_codealong(&steer_body), Some(QueueAuthor::Codealong));
+        let stale_q = make_as(crate::acp::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
+        let fresh_q = make_as(crate::acp::by_codealong(&fresh_body), Some(QueueAuthor::Codealong));
+        let stale_prio = make_as(crate::acp::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
+        let steer_msg = make_as(crate::acp::by_codealong(&steer_body), Some(QueueAuthor::Codealong));
 
         {
             let mut h = Hosted {
@@ -4712,7 +4718,7 @@ done"#,
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         let pr = sample_pr("northwind/atlas", 638);
-        let review_text = crate::send::by_codealong(&crate::autoreview::back_message(&pr, "15ba3e6", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1));
+        let review_text = crate::acp::by_codealong(&crate::autoreview::back_message(&pr, "15ba3e6", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1));
         let queued = make_as(review_text, Some(QueueAuthor::Codealong));
 
         {

@@ -327,7 +327,7 @@ mod tests {
     fn a_stop_tells_each_agent_once_of_what_it_sent_and_leaves_the_rest_as_they_were() {
         let mut h = hosted("unread-stop");
         let user = enqueue(&mut h, "Also check the tests.".into(), Some(QueueAuthor::User));
-        enqueue(&mut h, crate::send::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, crate::acp::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
         enqueue(&mut h, from_agent("claude:work:helper", "May I merge the northwind fix?"), Some(QueueAuthor::Agent));
         enqueue(&mut h, from_agent("claude:work:helper", "Also: the deploy is ready."), Some(QueueAuthor::Agent));
         enqueue(&mut h, from_agent("codex:work:other", "Done with the kestrel docs."), Some(QueueAuthor::Agent));
@@ -380,7 +380,7 @@ mod tests {
         let mut h = hosted("unread-legacy");
         h.queue.push(HeldPrompt { id: "acp-q-1".into(), at: 1, text: from_agent("claude:work:old", "From an older build."), author: None, bot_voice: false });
         h.queue.push(HeldPrompt { id: "acp-q-2".into(), at: 2, text: "Typed by the user.".into(), author: None, bot_voice: false });
-        h.queue.push(HeldPrompt { id: "acp-q-3".into(), at: 3, text: crate::send::by_codealong("PR merged."), author: None, bot_voice: false });
+        h.queue.push(HeldPrompt { id: "acp-q-3".into(), at: 3, text: crate::acp::by_codealong("PR merged."), author: None, bot_voice: false });
         return_all(&mut h, Ended::Stopped);
         assert_eq!(h.returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["acp-q-2"]);
         assert_eq!(take_for("unread-legacy").iter().map(|d| d.from.as_str()).collect::<Vec<_>>(), vec!["claude:work:old"]);
@@ -442,7 +442,7 @@ mod tests {
         let told = words(&[d("a", 0, Ended::Stopped), d("a", 1, Ended::Stopped), d("b", 2, Ended::Failed), restarted, d("e", 4, Ended::Refused)], named, everyone, 60_000);
         assert!(told[0].1.contains("Your message to “Atlas c” (codex:work:c), sent just now, wasn't taken in: its turn ended as Codealong restarted, before it took it in."), "{}", told[0].1);
         assert!(told[0].1.contains("Your message to “Atlas e” (claude:work:e), sent just now, wasn't taken in: the turn it was taking refused it."), "{}", told[0].1);
-        let g = crate::glance::of_single(&told[0].1);
+        let g = crate::acp::slot::above().glance(&told[0].1);
         let parts = g.parts.iter().map(|p| (p.session.as_ref().map(|s| (s.key.as_str(), s.title.as_str())), p.line.as_str())).collect::<Vec<_>>();
         assert_eq!(
             parts,

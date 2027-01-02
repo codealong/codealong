@@ -1861,7 +1861,7 @@ mod tests {
         let rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
         remember_in(&hosted_path, rem).unwrap();
 
-        let auto_msg = queue::make_as(crate::send::by_codealong("Prompt between switches A and B"), Some(QueueAuthor::Codealong));
+        let auto_msg = queue::make_as(crate::acp::by_codealong("Prompt between switches A and B"), Some(QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -1968,7 +1968,7 @@ done
             let hosted_path = dir.join("hosted.json");
             let key = key_of(Harness::Antigravity, acct, "s1");
             remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
-            let auto_msg = queue::make_as(crate::send::by_codealong("Prompt after succeeded inherited switch"), Some(QueueAuthor::Codealong));
+            let auto_msg = queue::make_as(crate::acp::by_codealong("Prompt after succeeded inherited switch"), Some(QueueAuthor::Codealong));
             let carried = HandedRecoveredQueue {
                 key: key.clone(),
                 account: acct.into(),
@@ -2044,7 +2044,7 @@ done
             let hosted_path = dir.join("hosted.json");
             let key = key_of(Harness::Antigravity, acct, "s1");
             remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
-            let auto_msg = queue::make_as(crate::send::by_codealong("Prompt after failed inherited switch"), Some(QueueAuthor::Codealong));
+            let auto_msg = queue::make_as(crate::acp::by_codealong("Prompt after failed inherited switch"), Some(QueueAuthor::Codealong));
             let carried = HandedRecoveredQueue {
                 key: key.clone(),
                 account: acct.into(),
@@ -2763,7 +2763,7 @@ done
         assert_eq!(handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_first.clone())), 1);
         wait_until("switch-only resume parked", 5, || saw_resume.exists());
 
-        let auto_text = crate::send::by_codealong("Automated prompt promoted from switch worker");
+        let auto_text = crate::acp::by_codealong("Automated prompt promoted from switch worker");
         assert!(send_as(&a_cfg, &key, &auto_text, None, Some(QueueAuthor::Codealong)).unwrap().queued.is_some());
 
         std::fs::write(&resume_gate, "go").unwrap();
@@ -2920,7 +2920,7 @@ done
             opts_opus.replace('"', r#"\""#),
         );
         let ag1 = stand_in(acct, &script1, &dir);
-        let auto_q = queue::make_as(crate::send::by_codealong("Prompt waiting on switch worker"), Some(QueueAuthor::Codealong));
+        let auto_q = queue::make_as(crate::acp::by_codealong("Prompt waiting on switch worker"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3017,7 +3017,7 @@ done
             opts_opus.replace('"', r#"\""#),
         );
         let ag1 = stand_in(acct, &script1, &dir);
-        let auto_q = queue::make_as(crate::send::by_codealong("Follow-up after autonomous switch err"), Some(QueueAuthor::Codealong));
+        let auto_q = queue::make_as(crate::acp::by_codealong("Follow-up after autonomous switch err"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3141,7 +3141,7 @@ done
             gate_t = titan_gate.display(),
         );
         let ag1 = stand_in(acct, &script1, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up expects opus fallback"), Some(QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up expects opus fallback"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3809,9 +3809,9 @@ done
             log.display(),
         );
         let ag = stand_in(acct, &script, &dir);
-        let msg_a = queue::make_as(crate::send::by_codealong("Codealong A on opus"), Some(QueueAuthor::Codealong));
-        let msg_b = queue::make_as(crate::send::by_codealong("Codealong B on sonnet"), Some(QueueAuthor::Codealong));
-        let msg_c = queue::make_as(crate::send::by_codealong("Codealong C on sonnet"), Some(QueueAuthor::Codealong));
+        let msg_a = queue::make_as(crate::acp::by_codealong("Codealong A on opus"), Some(QueueAuthor::Codealong));
+        let msg_b = queue::make_as(crate::acp::by_codealong("Codealong B on sonnet"), Some(QueueAuthor::Codealong));
+        let msg_c = queue::make_as(crate::acp::by_codealong("Codealong C on sonnet"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3849,7 +3849,7 @@ done
         let key = key_of(Harness::Antigravity, acct, "s1");
         remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
 
-        let msg_p = queue::make_as(crate::send::by_codealong("Recovered prompt P"), Some(QueueAuthor::Codealong));
+        let msg_p = queue::make_as(crate::acp::by_codealong("Recovered prompt P"), Some(QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -4547,7 +4547,7 @@ done
                 ..cold
             },
         );
-        let msg = queue::make_as(crate::send::by_codealong("Prompt needing opus"), Some(QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt needing opus"), Some(QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -4943,7 +4943,7 @@ done
                 ..cold
             },
         );
-        let msg = queue::make_as(crate::send::by_codealong("Prompt after replacement resume"), Some(QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt after replacement resume"), Some(QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -5243,7 +5243,7 @@ done
 
         let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
         state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
-        let msg = queue::make_as(crate::send::by_codealong("Queued prompt waiting after account repair"), Some(QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Queued prompt waiting after account repair"), Some(QueueAuthor::Codealong));
         let carried = HandedRecoveredQueue {
             key: key.clone(),
             account: acct.into(),
@@ -5320,7 +5320,7 @@ done
             log.display(),
         );
         let ag = stand_in(acct, &script, &dir);
-        let msg = queue::make_as(crate::send::by_codealong("Prompt waits for autonomous idle after switch+perm"), Some(queue::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt waits for autonomous idle after switch+perm"), Some(queue::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -5419,7 +5419,7 @@ done
             log.display(),
         );
         let ag = stand_in(acct, &script, &dir);
-        let msg = queue::make_as(crate::send::by_codealong("Prompt runs on haiku after explicit switch"), Some(queue::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt runs on haiku after explicit switch"), Some(queue::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -5492,7 +5492,7 @@ done
             log.display(),
         );
         let ag = stand_in(acct, &script, &dir);
-        let msg = queue::make_as(crate::send::by_codealong("Prompt runs on haiku+high without stale opus"), Some(queue::QueueAuthor::Codealong));
+        let msg = queue::make_as(crate::acp::by_codealong("Prompt runs on haiku+high without stale opus"), Some(queue::QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -5744,7 +5744,7 @@ done
             assert!(send(&a_cfg, &key, "Turn 1", None).unwrap().queued.is_none());
             wait_until("Turn 1 in flight", 5, || saw_prompt1.exists());
             assert_eq!(switch(&a_cfg, &key, Switch::Model("opus"), None).unwrap(), Switched::Queued);
-            let next_prompt = queue::make_as(crate::send::by_codealong("Queued Turn 2"), Some(QueueAuthor::Codealong));
+            let next_prompt = queue::make_as(crate::acp::by_codealong("Queued Turn 2"), Some(QueueAuthor::Codealong));
             set(&key, |h| {
                 h.queue.push(next_prompt);
                 if !answer_during_switch {
@@ -7057,7 +7057,7 @@ done
             let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
             state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
 
-            let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after opus+high"), Some(QueueAuthor::Codealong));
+            let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up after opus+high"), Some(QueueAuthor::Codealong));
             let carried = HandedRecoveredQueue {
                 key: key.clone(),
                 account: acct.into(),
@@ -7194,7 +7194,7 @@ done
             opts_e = opts_opus_high.replace('"', r#"\""#),
         );
         let ag1 = stand_in(acct, &script1, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after mid-batch handover"), Some(QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up after mid-batch handover"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -7361,7 +7361,7 @@ done
             opts_e = opts_opus_high.replace('"', r#"\""#),
         );
         let ag1 = stand_in(acct, &script1, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after fallback model handover"), Some(QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up after fallback model handover"), Some(QueueAuthor::Codealong));
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -7454,7 +7454,7 @@ done
             opts_opus_low.replace('"', r#"\""#),
         );
         let ag1 = stand_in(acct, &script1, &dir);
-        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up must stay opus-low"), Some(QueueAuthor::Codealong));
+        let follow_up = queue::make_as(crate::acp::by_codealong("Follow-up must stay opus-low"), Some(QueueAuthor::Codealong));
         let turn = Claim::default();
         state().sessions.insert(
             key.clone(),
@@ -8418,7 +8418,7 @@ done
 
             // Simulate `send_begin_under_lock` claiming the switches onto `inherited_switch` with a
             // held starting prompt, then reparking behind an out-of-turn permission.
-            let held_msg = queue::make_as(crate::send::by_codealong("Reparked prompt"), Some(QueueAuthor::Codealong));
+            let held_msg = queue::make_as(crate::acp::by_codealong("Reparked prompt"), Some(QueueAuthor::Codealong));
             let perm = Permission {
                 rpc: json!(77),
                 tool_call: "tc-77".into(),
@@ -8506,7 +8506,7 @@ done
             );
             let ag = stand_in(&acct, &script, &dir);
             *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
-            let msg = queue::make_as(crate::send::by_codealong("Post-handover prompt"), Some(QueueAuthor::Codealong));
+            let msg = queue::make_as(crate::acp::by_codealong("Post-handover prompt"), Some(QueueAuthor::Codealong));
             state().sessions.insert(
                 key.clone(),
                 Hosted {
