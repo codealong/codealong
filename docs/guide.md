@@ -7647,9 +7647,11 @@ is shown.
 
 *Tokens by model* lists the three models that wrote the most in the last hour, on all your
 accounts together: the tokens each wrote, and its share of the hour's total as a bar and a
-percentage. *Other* is what the rest wrote. Rest the pointer on a name for the model's full ID, or
-on a count for the exact number. How much of each plan you've used is on the chips along the
-bottom.
+percentage. *Other* is what the rest wrote. A bar is in the heartbeat's colors, the accounts' own:
+a model that several accounts ran has a part for each, in the accounts' order. Rest the pointer on
+a bar for what each account wrote, on a name for the model's full ID, or on a count for the exact
+number. Another machine's bars are plain until its Codealong is new enough to say which accounts
+wrote what. How much of each plan you've used is on the chips along the bottom.
 
 Open *More details* for your other machines, the busiest minute, the share of prompts read from
 cache, API prices for the last hour and day, the busiest session in the last ten minutes

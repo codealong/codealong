@@ -53,7 +53,12 @@ const CARD: PulseCard = {
   day: { calls: 31_200, sessions: 74, output: 9_820_000, prompt: 5e9, cacheRead: 4.9e9, api: 612.5, unpriced: 0 },
   peakPerSecond: 521.4,
   busiest: { key: 'claude:claude:a', output: 18_400, title: 'Fix the parser' },
-  models: [{ key: 'claude-opus-5-5', output: 812_000 }, { key: 'gpt-6.3', output: 203_000 }, { key: 'claude-haiku-5-5-20260901', output: 8_000 }],
+  models: [
+    { key: 'claude-opus-5-5', output: 812_000, accounts: [{ key: 'work', output: 609_000 }, { key: 'claude', output: 203_000 }] },
+    { key: 'gpt-6.3', output: 203_000, accounts: [{ key: 'codex', output: 203_000 }] },
+    { key: 'claude-haiku-5-5-20260901', output: 8_000, accounts: [{ key: 'claude', output: 8_000 }] },
+  ],
+  rest: [{ key: 'work', output: 106_786 }],
 };
 
 const calm: Load = { level: 'calm', perCpu: 0.4, cpus: 10, memoryFree: 60, memoryShort: false };
@@ -199,13 +204,31 @@ describe('the heartbeat', () => {
     expect(shown.textContent).not.toMatch(/plan usage|allowance/i);
   });
 
+  it('draws each model’s bar in the heartbeat’s colors, a part for each account that wrote it, in the accounts’ order', async () => {
+    const { shown } = await modelRows(CARD);
+    const beats = Array.from(document.querySelectorAll<SVGStopElement>('.ca-pulse-beat'), (b) => b.style.stopColor);
+    const bars = Array.from(shown.querySelectorAll('.ca-pulse-models .ca-meter-fill'), (fill) => Array.from(fill.querySelectorAll('i'), (i) => [i.style.background, Number(i.style.flexGrow)]));
+    expect(beats).toEqual(['var(--chart-1)', 'var(--chart-2)']);
+    // Codex isn't among the accounts with a color here: its beats and its bar are both Other's.
+    expect(bars).toEqual([[[beats[0], 203_000], [beats[1], 609_000]], [['var(--line-strong)', 203_000]], [[beats[0], 8_000]], [[beats[1], 106_786]]]);
+    expect(shown.querySelector('.ca-pulse-models .ca-meter-track')?.getAttribute('title')).toBe('work 609K · claude 203K');
+  });
+
+  it('keeps a plain bar for a machine that doesn’t say which accounts wrote a model', async () => {
+    const { shown, rows } = await modelRows({ ...CARD, models: [{ key: 'gpt-6.3', output: 203_000, accounts: [] }], rest: [] });
+    expect(rows.map(([name]) => name)).toEqual(['gpt-6.3', 'Other']);
+    const fills = Array.from(shown.querySelectorAll<HTMLElement>('.ca-pulse-models .ca-meter-fill'));
+    expect(fills.map((f) => f.childNodes.length)).toEqual([0, 0]);
+    expect(fills[0].parentElement?.hasAttribute('title')).toBe(false);
+  });
+
   it('has no Other when the models named wrote everything, and says so of a call with no model', async () => {
-    const { rows } = await modelRows({ ...CARD, hour: { ...CARD.hour, output: 1_000 }, models: [{ key: 'gpt-6.3', output: 750 }, { key: '', output: 250 }] });
+    const { rows } = await modelRows({ ...CARD, hour: { ...CARD.hour, output: 1_000 }, models: [{ key: 'gpt-6.3', output: 750, accounts: [] }, { key: '', output: 250, accounts: [] }], rest: [] });
     expect(rows).toEqual([['gpt-6.3', '750', '75%'], ['Unknown model', '250', '25%']]);
   });
 
   it('leaves the models out of an hour in which nothing was written', async () => {
-    const { shown } = await modelRows({ ...CARD, hour: { ...CARD.hour, calls: 0, sessions: 0, output: 0 }, models: [] });
+    const { shown } = await modelRows({ ...CARD, hour: { ...CARD.hour, calls: 0, sessions: 0, output: 0 }, models: [], rest: [] });
     expect(shown.textContent).toContain('0 tokens written');
     expect(shown.querySelector('.ca-pulse-models')).toBeNull();
   });

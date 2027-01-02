@@ -23,10 +23,10 @@ import { agoPhrase, count } from '../format';
 import { loadSentence, loadWorst } from '../machineLoad';
 import { BEHIND_MS, glow, LINE_W, waveform, moving, novelEvery, percent, place, rate, RUN_FRAMES, RUN_MS, STRIP_W, TRACE_H, typists, warAndPeace, type Placed, type Placing } from '../pulse';
 import { errorText } from '../report';
-import { money, seriesColor, tokenCount } from '../spend';
+import { money, seriesColor, stacked, tokenCount } from '../spend';
 import { movesHere } from '../motion';
 import { modelName } from '../start';
-import type { DeviceView, Load, Pulse as PulseNow, PulseCard, PulseShare } from '../types';
+import type { DeviceView, Load, Pulse as PulseNow, PulseCard } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { LoadTag, OtherMachines, PulseLoad } from './LoadTag';
 import { cx, Icon } from './primitives';
@@ -132,7 +132,7 @@ export function Pulse({ order, onOpen, load, machines }: Props) {
       >
         <Line beats={read.placed} order={order} runs={shown} lit={!!level} />
       </button>
-      {card.open && <PulseCardView card={card} now={read} error={error} load={load} machines={machines} />}
+      {card.open && <PulseCardView card={card} order={order} now={read} error={error} load={load} machines={machines} />}
     </>
   );
 }
@@ -267,21 +267,28 @@ const Trace = memo(function Trace({ beats, order, runs }: TraceProps) {
 }, (a, b) => a.beats === b.beats && a.runs === b.runs && a.order.join('\n') === b.order.join('\n'));
 
 /** What each of the hour's busiest models wrote, and the rest of the hour's tokens as one row, so
- *  the rows come to the hour's total above them. */
-function ModelTokens({ models, total }: { models: PulseShare[]; total: number }) {
+ *  the rows come to the hour's total above them. Each bar is in the heartbeat's colors: those of
+ *  the accounts that wrote it, or plain for a machine that doesn't say which did. */
+function ModelTokens({ card: { models, rest: others, hour: { output: total } }, order }: { card: PulseCard; order: string[] }) {
   const rest = total - models.reduce((sum, m) => sum + m.output, 0);
-  const rows = models.map(({ key, output }) => ({ key, output, name: key ? modelName(key, []) : 'Unknown model' }));
-  if (rest > 0) rows.push({ key: 'The hour’s other models', output: rest, name: 'Other' });
+  const rows = models.map((m) => ({ ...m, name: m.key ? modelName(m.key, []) : 'Unknown model' }));
+  if (rest > 0) rows.push({ key: 'The hour’s other models', output: rest, accounts: others, name: 'Other' });
   return (
     <div className="ca-pulse-models ca-hovercard-sec">
       <div className="ca-pulse-heading">
         Tokens by model
         <span className="ca-hovercard-meta">Written in the last hour</span>
       </div>
-      {rows.map(({ key, name, output }) => (
+      {rows.map(({ key, name, output, accounts }) => (
         <Fragment key={key}>
           <span className="ca-pulse-modelname" title={key || undefined}>{name}</span>
-          <span className="ca-meter-track" aria-hidden="true"><span className="ca-meter-fill" style={{ width: `${(100 * output) / total}%` }} /></span>
+          <span className="ca-meter-track" aria-hidden="true" title={accounts.map((a) => `${a.key} ${tokenCount(a.output)}`).join(' · ') || undefined}>
+            <span className="ca-meter-fill" style={{ width: `${(100 * output) / total}%` }}>
+              {stacked(Object.fromEntries(accounts.map((a) => [a.key, a.output])), order).map(({ account, amount }) => (
+                <i key={account} style={{ flexGrow: amount, background: seriesColor(account, order) }} />
+              ))}
+            </span>
+          </span>
           <span className="ca-pulse-tokens" title={`${output.toLocaleString('en-US')} tokens`}>{tokenCount(output)}</span>
           <span className="ca-pulse-share">{percent(output, total)}</span>
         </Fragment>
@@ -298,10 +305,12 @@ interface SectionsProps {
   /** Why there's no newer reading. */
   error: string | null;
   load?: Load | null;
+  /** The accounts in the order the Analytics window colors them. */
+  order: string[];
 }
 
 /** A machine's readings, how fast its calls come and write, and the last hour's tokens by model. */
-export function PulseSections({ now: p, card: c, error, load }: SectionsProps) {
+export function PulseSections({ now: p, card: c, error, load, order }: SectionsProps) {
   return (
     <>
       {load && <PulseLoad load={load} network={p?.network} />}
@@ -325,19 +334,20 @@ export function PulseSections({ now: p, card: c, error, load }: SectionsProps) {
           </div>
         ) : !error && <p className="ca-hovercard-meta">Reading…</p>}
       </div>
-      {!!c?.models.length && <ModelTokens models={c.models} total={c.hour.output} />}
+      {!!c?.models.length && <ModelTokens card={c} order={order} />}
     </>
   );
 }
 
 interface CardProps extends MachineProps {
   card: HoverCardState;
+  order: string[];
   now: PulseNow;
   error: string | null;
 }
 
 /** The card over the heartbeat, reading the last hour and day while it's up. */
-function PulseCardView({ card, now: p, error, load, machines }: CardProps) {
+function PulseCardView({ card, order, now: p, error, load, machines }: CardProps) {
   const { value: c, error: cardError } = useAsked(pulseCard, CARD_MS, true);
   const at = Date.now();
   const busiest = c?.busiest;
@@ -346,7 +356,7 @@ function PulseCardView({ card, now: p, error, load, machines }: CardProps) {
   const tolstoy = c ? warAndPeace(c.day.output) : null;
   return (
     <HoverCard card={card} label={load ? 'Heartbeat and machine load' : 'Heartbeat'} className="ca-pulsecard">
-      <PulseSections now={p} card={c} error={error ?? cardError} load={load} />
+      <PulseSections now={p} card={c} error={error ?? cardError} load={load} order={order} />
       <details className="ca-pulse-more">
         <summary>More details</summary>
         {load && <OtherMachines load={load} others={machines} />}

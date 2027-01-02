@@ -6367,11 +6367,26 @@ busiest: PulseBusiest | null,
 /**
  * The models that wrote the most in the last hour, the most first.
  */
-models: Array<PulseShare>, 
+models: Array<PulseModel>, 
+/**
+ * What the hour's other models wrote, by account, the most first. None from a machine whose
+ * Codealong is from before it said.
+ */
+rest: Array<PulseShare>, 
 /**
  * Consumption of the five-hour limits in the last hour.
  */
 plans: Array<PulsePlan>, };
+
+export type PulseModel = { 
+/**
+ * The model's name, empty for calls recorded without one.
+ */
+key: string, output: number, 
+/**
+ * The most first. None from a machine whose Codealong is from before it said.
+ */
+accounts: Array<PulseShare>, };
 
 export type PulseNetwork = { received: number, sent: number, };
 
@@ -6387,7 +6402,7 @@ bars: Array<number | null>, hour: number | null, };
 
 export type PulseShare = { 
 /**
- * A session's key, or a model's name.
+ * A session's key, or an account's name.
  */
 key: string, output: number, };
 

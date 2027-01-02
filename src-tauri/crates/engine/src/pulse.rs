@@ -131,15 +131,29 @@ pub struct Span {
     pub unpriced: u64,
 }
 
-/// A share of what was written: a session's or a model's.
+/// A share of what was written: a session's or an account's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "PulseShare"))]
 #[serde(rename_all = "camelCase")]
 pub struct Share {
-    /// A session's key, or a model's name.
+    /// A session's key, or an account's name.
     pub key: String,
     pub output: u64,
+}
+
+/// What a model wrote, and how much of it on each account, whose colors its bar is drawn in.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PulseModel"))]
+#[serde(rename_all = "camelCase")]
+pub struct ModelShare {
+    /// The model's name, empty for calls recorded without one.
+    pub key: String,
+    pub output: u64,
+    /// The most first. None from a machine whose Codealong is from before it said.
+    #[serde(default)]
+    pub accounts: Vec<Share>,
 }
 
 /// The session that's written the most lately.
@@ -171,7 +185,11 @@ pub struct Card {
     /// The session that wrote the most in the last ten minutes, a subagent's calls its session's.
     pub busiest: Option<Busiest>,
     /// The models that wrote the most in the last hour, the most first.
-    pub models: Vec<Share>,
+    pub models: Vec<ModelShare>,
+    /// What the hour's other models wrote, by account, the most first. None from a machine whose
+    /// Codealong is from before it said.
+    #[serde(default)]
+    pub rest: Vec<Share>,
     /// Consumption of the five-hour limits in the last hour.
     pub plans: Vec<plans::Plan>,
 }
@@ -221,15 +239,45 @@ pub fn card_in(db: &Connection, prices: &BTreeMap<String, Price>, now: i64) -> R
         .query_map([now - HOUR_MS], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?.max(0))))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let busiest = shares(db, "SELECT s.key, sum(c.output) FROM calls c JOIN sessions s ON s.id = c.session WHERE c.at >= ?1 GROUP BY s.key ORDER BY 2 DESC LIMIT ?2", now - NOW_MS, 1)?.into_iter().next();
-    let models = shares(db, "SELECT model, sum(output) FROM calls WHERE at >= ?1 GROUP BY model ORDER BY 2 DESC LIMIT ?2", now - HOUR_MS, MODELS)?;
+    let (models, rest) = by_model(written_by(db, now - HOUR_MS)?);
     Ok(Card {
         plans: Vec::new(),
         hour: span(db, prices, now - HOUR_MS)?,
         day: span(db, prices, now - crate::util::DAY_MS)?,
         peak_per_second: busiest_minute(&hour) as f64 / 60.0,
         busiest: busiest.filter(|b| b.output > 0).map(|b| Busiest { key: b.key, output: b.output, title: None }),
-        models: models.into_iter().filter(|m| m.output > 0).collect(),
+        models,
+        rest,
     })
+}
+
+/// What each model wrote on each account since `from`, where it wrote anything.
+fn written_by(db: &Connection, from: i64) -> Result<Vec<(String, Share)>> {
+    let mut stmt = db.prepare_cached("SELECT c.model, s.account, sum(c.output) FROM calls c JOIN sessions s ON s.id = c.session WHERE c.at >= ?1 GROUP BY c.model, s.account HAVING sum(c.output) > 0")?;
+    let rows = stmt.query_map([from], |r| Ok((r.get(0)?, Share { key: r.get(1)?, output: r.get::<_, i64>(2)?.max(0) as u64 })))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// The `MODELS` that wrote the most, each with its accounts, and the accounts of all the others
+/// together: the most first in each, and by name where two wrote as much.
+fn by_model(written: Vec<(String, Share)>) -> (Vec<ModelShare>, Vec<Share>) {
+    let mut models: BTreeMap<String, Vec<Share>> = BTreeMap::new();
+    for (model, share) in written {
+        models.entry(model).or_default().push(share);
+    }
+    let mut models: Vec<ModelShare> = models.into_iter().map(|(key, accounts)| ModelShare { key, output: accounts.iter().map(|a| a.output).sum(), accounts: most_first(accounts) }).collect();
+    models.sort_by_key(|m| std::cmp::Reverse(m.output));
+    let others = models.split_off(MODELS.min(models.len()));
+    let mut rest: BTreeMap<String, u64> = BTreeMap::new();
+    for share in others.into_iter().flat_map(|m| m.accounts) {
+        *rest.entry(share.key).or_default() += share.output;
+    }
+    (models, most_first(rest.into_iter().map(|(key, output)| Share { key, output }).collect()))
+}
+
+fn most_first(mut shares: Vec<Share>) -> Vec<Share> {
+    shares.sort_by(|a, b| b.output.cmp(&a.output).then_with(|| a.key.cmp(&b.key)));
+    shares
 }
 
 /// The most written in any sixty seconds among `calls` (when each was made and what it wrote,
@@ -345,11 +393,39 @@ mod tests {
         assert!((c.peak_per_second - 12_000.0 / 60.0).abs() < 1e-9, "{}", c.peak_per_second);
         // Ten minutes back, only b was busy.
         assert_eq!(c.busiest, Some(Busiest { key: "claude:work:b".into(), output: 3_000, title: None }));
-        assert_eq!(c.models, [Share { key: "claude-opus-5-5".into(), output: 12_000 }, Share { key: "gpt-6.3".into(), output: 3_000 }]);
+        let on = |key: &str, output| Share { key: key.into(), output };
+        assert_eq!(c.models, [ModelShare { key: "claude-opus-5-5".into(), output: 12_000, accounts: vec![on("claude", 12_000)] }, ModelShare { key: "gpt-6.3".into(), output: 3_000, accounts: vec![on("work", 3_000)] }]);
+        assert_eq!(c.rest, []);
         // Priced as the Analytics window prices them: Opus 5.5's two calls at its list prices.
         assert!(c.hour.api > 0.0 && c.day.api > c.hour.api, "{} {}", c.hour.api, c.day.api);
         // Another machine is sent the numbers and models, not which session was busy.
         let sent = c.clone().for_device();
         assert_eq!((&sent.hour, &sent.models, sent.busiest), (&c.hour, &c.models, None));
+    }
+
+    #[test]
+    fn each_model_says_which_accounts_wrote_it_and_so_do_the_rest_together() {
+        let db = crate::ledger::in_memory();
+        let calls = [("claude", "opus", 5_000), ("work", "opus", 7_000), ("work", "opus", 2_000), ("codex", "sol", 6_000), ("work", "haiku", 900), ("claude", "flash", 300), ("codex", "mini", 200), ("claude", "nano", 250), ("work", "silent", 0)];
+        for (n, (account, model, output)) in calls.into_iter().enumerate() {
+            call(&db, n as i64, account, &format!("claude:{account}:a"), MINUTE_MS, output);
+            db.execute("UPDATE calls SET model = ?1 WHERE id = ?2", params![model, n as i64]).unwrap();
+        }
+        let c = card_in(&db, &BTreeMap::new(), NOW).unwrap();
+        let said = |shares: &[Share]| shares.iter().map(|s| format!("{} {}", s.key, s.output)).collect::<Vec<_>>().join(", ");
+        assert_eq!(c.models.iter().map(|m| (m.key.as_str(), m.output, said(&m.accounts))).collect::<Vec<_>>(), [("opus", 14_000, "work 9000, claude 5000".into()), ("sol", 6_000, "codex 6000".into()), ("haiku", 900, "work 900".into())]);
+        assert_eq!(said(&c.rest), "claude 550, codex 200");
+        // The rows come to the hour's total.
+        assert_eq!(c.models.iter().map(|m| m.output).sum::<u64>() + c.rest.iter().map(|s| s.output).sum::<u64>(), c.hour.output);
+    }
+
+    /// A linked machine of an earlier build says what each model wrote, not on which accounts.
+    #[test]
+    fn a_card_from_before_models_said_their_accounts_still_reads() {
+        let mut sent = serde_json::to_value(Card { models: vec![ModelShare { key: "gpt-6.3".into(), output: 3_000, accounts: Vec::new() }], ..Card::default() }).unwrap();
+        sent.as_object_mut().unwrap().remove("rest");
+        sent["models"][0].as_object_mut().unwrap().remove("accounts");
+        let card: Card = serde_json::from_value(sent).unwrap();
+        assert_eq!((card.models[0].output, card.models[0].accounts.len(), card.rest.len()), (3_000, 0, 0));
     }
 }
