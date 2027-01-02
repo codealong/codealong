@@ -45,15 +45,15 @@ pub(crate) fn read_mode_at(path: &Path) -> DefaultModeInfo {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return DefaultModeInfo { current: Some("ask-for-approval".into()), options, source: Some(path.to_path_buf()), secondary: None };
+            return DefaultModeInfo { current: Some("ask-for-approval".into()), options, source: Some(path.to_path_buf()), ..Default::default() };
         }
-        Err(_) => return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), secondary: None },
+        Err(_) => return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), ..Default::default() },
     };
     if text.trim().is_empty() {
-        return DefaultModeInfo { current: Some("ask-for-approval".into()), options, source: Some(path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: Some("ask-for-approval".into()), options, source: Some(path.to_path_buf()), ..Default::default() };
     }
     let Ok(cfg) = toml::from_str::<toml::Table>(&text) else {
-        return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), ..Default::default() };
     };
     let profile = cfg.get("profile").and_then(toml::Value::as_str).and_then(|p| cfg.get("profiles")?.get(p)?.as_table());
     let str_of = |key: &str| {
@@ -65,17 +65,24 @@ pub(crate) fn read_mode_at(path: &Path) -> DefaultModeInfo {
     let sandbox = str_of("sandbox_mode");
     let approval = str_of("approval_policy");
     let reviewer = str_of("approvals_reviewer");
-    // Only report a preset when all three fields match one of Codex's `/permissions` presets; a
-    // custom combination (e.g. `danger-full-access` + `approval_policy = "untrusted"`) stays
-    // `None` so we never falsely report skipping approvals or let Undo drop the approval policy.
+    // Match Codex's `/permissions` presets (including single-key `sandbox_mode = "danger-full-access"`
+    // with no `approval_policy`). Custom combinations (such as `danger-full-access` + `untrusted` or
+    // `on-request`) keep `current: None` so Undo never drops the approval policy, while still
+    // setting `skips: true` to match `Codex::starts_skipping_permissions` and keep the warning bolt.
     let current = match (sandbox, approval, reviewer) {
-        (Some("danger-full-access"), Some("never"), None | Some("user")) => Some("full-access"),
+        (Some("danger-full-access"), Some("never") | None, None | Some("user")) => Some("full-access"),
         (Some("read-only"), Some("on-request") | None, None | Some("user")) => Some("read-only"),
         (Some("workspace-write") | None, Some("on-request") | None, Some("guardian_subagent" | "auto_review")) => Some("approve-for-me"),
         (Some("workspace-write") | None, Some("on-request") | None, None | Some("user")) => Some("ask-for-approval"),
         _ => None,
     };
-    DefaultModeInfo { current: current.map(str::to_string), options, source: Some(path.to_path_buf()), secondary: None }
+    DefaultModeInfo {
+        current: current.map(str::to_string),
+        skips: sandbox == Some("danger-full-access"),
+        options,
+        source: Some(path.to_path_buf()),
+        secondary: None,
+    }
 }
 
 pub(super) fn set_mode(account: &AccountCfg, mode: &str) -> Result<PathBuf> {
@@ -218,10 +225,25 @@ mod tests {
         set_model_at(&cfg, Some("gpt-6.3-mini")).unwrap();
         assert_eq!(super::super::models::default_model(&dir).as_deref(), Some("gpt-6.3-mini"));
 
+        // Single-key `sandbox_mode = "danger-full-access"` (without explicit approval_policy)
+        // still reads as Full Access with the skipping-permissions warning.
+        std::fs::write(&cfg, "sandbox_mode = \"danger-full-access\"\n").unwrap();
+        let single_full = read_mode_at(&cfg);
+        assert_eq!(single_full.current.as_deref(), Some("full-access"));
+        assert!(single_full.skips);
+
         // Custom non-preset combinations (e.g. danger-full-access while still requiring approval)
-        // stay unset (`None`) so they aren't mislabeled as Full Access or clobbered by Undo.
+        // stay unset (`None`) so Undo never drops approval_policy, while keeping `skips: true`
+        // for the warning bolt to match `Codex::starts_skipping_permissions`.
         std::fs::write(&cfg, "sandbox_mode = \"danger-full-access\"\napproval_policy = \"untrusted\"\n").unwrap();
-        assert_eq!(read_mode_at(&cfg).current, None);
+        let custom_untrusted = read_mode_at(&cfg);
+        assert_eq!(custom_untrusted.current, None);
+        assert!(custom_untrusted.skips);
+
+        std::fs::write(&cfg, "sandbox_mode = \"danger-full-access\"\napproval_policy = \"on-request\"\n").unwrap();
+        let custom_on_req = read_mode_at(&cfg);
+        assert_eq!(custom_on_req.current, None);
+        assert!(custom_on_req.skips);
 
         // Invalid TOML is never overwritten.
         std::fs::write(&cfg, "not = [valid").unwrap();

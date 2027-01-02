@@ -54,15 +54,15 @@ pub(crate) fn read_mode_at(path: &Path) -> DefaultModeInfo {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return DefaultModeInfo { current: Some("request-review".into()), options, source: Some(path.to_path_buf()), secondary: None };
+            return DefaultModeInfo { current: Some("request-review".into()), options, source: Some(path.to_path_buf()), ..Default::default() };
         }
-        Err(_) => return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), secondary: None },
+        Err(_) => return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), ..Default::default() },
     };
     if text.trim().is_empty() {
-        return DefaultModeInfo { current: Some("request-review".into()), options, source: Some(path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: Some("request-review".into()), options, source: Some(path.to_path_buf()), ..Default::default() };
     }
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), ..Default::default() };
     };
     let agent = v.get("agentMode").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty() && *m != "default");
     let perm = v.get("toolPermission").and_then(Value::as_str).map(str::trim);
@@ -73,7 +73,7 @@ pub(crate) fn read_mode_at(path: &Path) -> DefaultModeInfo {
             _ => "request-review",
         },
     };
-    DefaultModeInfo { current: Some(current.into()), options, source: Some(path.to_path_buf()), secondary: None }
+    DefaultModeInfo { current: Some(current.into()), options, source: Some(path.to_path_buf()), ..Default::default() }
 }
 
 pub(super) fn set_mode(account: &AccountCfg, mode: &str) -> Result<PathBuf> {

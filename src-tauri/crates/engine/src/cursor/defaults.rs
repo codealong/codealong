@@ -51,21 +51,21 @@ pub(crate) fn read_cli_mode_at(path: &Path) -> DefaultModeInfo {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return DefaultModeInfo { current: Some("allowlist".into()), options, source: Some(path.to_path_buf()), secondary: None };
+            return DefaultModeInfo { current: Some("allowlist".into()), options, source: Some(path.to_path_buf()), ..Default::default() };
         }
-        Err(_) => return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), secondary: None },
+        Err(_) => return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), ..Default::default() },
     };
     if text.trim().is_empty() {
-        return DefaultModeInfo { current: Some("allowlist".into()), options, source: Some(path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: Some("allowlist".into()), options, source: Some(path.to_path_buf()), ..Default::default() };
     }
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: None, options, source: Some(path.to_path_buf()), ..Default::default() };
     };
     let current = match v.get("approvalMode").and_then(Value::as_str).map(str::trim) {
         Some(m @ ("ask-every-time" | "allowlist" | "auto-review" | "unrestricted")) => m,
         _ => "allowlist",
     };
-    DefaultModeInfo { current: Some(current.into()), options, source: Some(path.to_path_buf()), secondary: None }
+    DefaultModeInfo { current: Some(current.into()), options, source: Some(path.to_path_buf()), ..Default::default() }
 }
 
 fn read_app_secondary(dir: &Path) -> Option<SecondaryMode> {
