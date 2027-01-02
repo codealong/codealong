@@ -91,7 +91,10 @@ impl Engine {
         for path in self.git_targets_by_activity() {
             let known = kept.remove(&path).filter(|k| {
                 let Some((Some(head), branch)) = places.get(&path) else { return false };
-                idle.contains(&path) && (0..IDLE_MS).contains(&(now - k.at)) && k.memo.is_of(head, branch.as_deref(), self.base_for(&path).as_deref()) && k.base_oid == self.base_oid_for(&path)
+                let (base, base_oid) = (self.base_for(&path), self.base_oid_for(&path));
+                // A default branch whose commit isn't known may have moved.
+                let base_stayed = k.base_oid == base_oid && (base.is_none() || base_oid.is_some());
+                idle.contains(&path) && (0..IDLE_MS).contains(&(now - k.at)) && k.memo.is_of(head, branch.as_deref(), base.as_deref()) && base_stayed
             });
             match known {
                 Some(k) => {
@@ -136,8 +139,9 @@ impl Engine {
             return;
         }
         self.git_kept.written = Some((now, fresh.clone()));
-        // One that fails is a launch that runs git everywhere, as before there was a file.
-        throttle::background("codealong-git-kept", move || crate::store::save(&file, &fresh), |_| {});
+        // Readable only by you: it names branches and commits. One that fails is a launch that runs
+        // git everywhere, as before there was a file.
+        throttle::background("codealong-git-kept", move || crate::store::write_private(&file, serde_json::to_vec(&fresh)?), |_| {});
     }
 }
 
@@ -203,6 +207,14 @@ mod tests {
         moved.checkout_refs.set_base_oid(&file, "origin/main", "m2".into());
         moved.queue_git_at_launch();
         assert_eq!(running(&moved, &paths), [true, true, true]);
+
+        // Nor does either server know where it was.
+        let unknown: File = kept(now_ms()).into_iter().map(|(p, k)| (p, Kept { base_oid: None, ..k })).collect();
+        crate::store::save(&file, &unknown).unwrap();
+        let (mut blind, _jobs) = engine(&file, &paths, live);
+        blind.checkout_refs.clear_base(&file);
+        blind.queue_git_at_launch();
+        assert_eq!(running(&blind, &paths), [true, true, true]);
 
         // Known good too long ago: git runs.
         crate::store::save(&file, &kept(now_ms() - IDLE_MS)).unwrap();
