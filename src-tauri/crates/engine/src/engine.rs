@@ -134,7 +134,7 @@ pub enum BotAttachOp {
 pub enum Msg {
     Fs(Vec<PathBuf>),
     /// The watcher dropped events under these folders, the ones it watches: what changed there
-    /// isn't known (`Engine::on_dropped`).
+    /// isn't known (`GitRuns::on_dropped`).
     Dropped(Vec<PathBuf>),
     /// Git's word on a worktree, or none when its run fell over: the run is over either way.
     GitDone(PathBuf, Option<GitInfo>),
@@ -965,7 +965,7 @@ impl Engine {
         self.load_reviews();
         self.loading = false;
         self.publish_for("first board");
-        self.queue_git_at_launch();
+        self.git.queue_git_at_launch(&self.seeds, &self.published);
         self.github.poll(&self.seeds, true, Now::real());
         self.fetch_usage();
         self.read_target_sessions();
@@ -1049,7 +1049,7 @@ impl Engine {
         }
         if sync {
             self.load_repos();
-            self.queue_git_all();
+            self.git.queue_git_all(&self.seeds, &self.published);
             self.github.poll(&self.seeds, true, Now::real());
             self.watch();
         } else {
@@ -1576,7 +1576,7 @@ impl Engine {
                     let mut batch = std::mem::take(&mut pending);
                     first_event = None;
                     let t = Instant::now();
-                    batch.extend(self.on_dropped(std::mem::take(&mut dropped)));
+                    batch.extend(self.git.on_dropped(&self.seeds, &self.published, std::mem::take(&mut dropped)));
                     if !batch.is_empty() {
                         let n = batch.len();
                         let at = perf::batch_at(&batch);
@@ -1593,10 +1593,10 @@ impl Engine {
                 self.rescan_repos();
             }
             for path in self.git.queue.due(Instant::now()) {
-                self.send_git(path);
+                self.git.send_git(path);
             }
             for path in self.git.drops.due(Instant::now()) {
-                self.queue_git(path);
+                self.git.queue_git(path);
             }
             // What the watcher brought goes out before the readers look about: at a high load
             // their glance and tick take a while, and a session's new line would wait for them.
@@ -1766,7 +1766,7 @@ impl Engine {
     fn tick(&mut self) {
         let t = Instant::now();
         self.tick_readers();
-        self.keep_git();
+        self.git.keep_git(&self.published);
         // What processes came or went is looked at once they're listed (`on_processes`).
         self.list_processes();
         self.poll_readers();

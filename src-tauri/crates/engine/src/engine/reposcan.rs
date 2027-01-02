@@ -462,7 +462,7 @@ impl Engine {
         let reftables = self.git.checkout_refs.on_repos(&self.git.checkouts, &self.seeds, &self.git.lane_checkout, &self.git.default_branch);
         if !self.passing {
             for root in reftables {
-                self.request_checkout_git(root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
+                self.git.request_checkout_git(&self.seeds, root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
             }
         }
         if let Some(w) = &self.servers {
@@ -488,14 +488,6 @@ impl Engine {
     pub(super) fn server_roots(&self) -> Vec<PathBuf> {
         let h = home();
         self.seeds.iter().filter(|s| !s.elsewhere && s.path != h).map(|s| s.path.clone()).collect()
-    }
-
-    pub(super) fn git_targets(&self) -> Vec<PathBuf> {
-        self.seeds.iter().filter(|s| !s.elsewhere && s.origin != Origin::Folder && !self.git.held_worktrees.contains(&s.path)).map(|s| s.path.clone()).collect()
-    }
-
-    pub(super) fn base_for(&self, path: &Path) -> Option<String> {
-        self.git.lane_base.get(path).cloned().flatten()
     }
 
     /// Starts a background repo scan off the engine's thread; its result lands as `Msg::Repos`.
@@ -550,7 +542,7 @@ impl Engine {
         let mut recreated = false;
         if let (Some(after), Some(scan)) = (apply, scan) {
             let t = Instant::now();
-            let before: HashSet<PathBuf> = self.git_targets().into_iter().collect();
+            let before: HashSet<PathBuf> = self.git.git_targets(&self.seeds).into_iter().collect();
             self.apply_repos(*scan);
             if self.trouble(Trouble::Repos).is_some() {
                 self.set_trouble(Trouble::Repos, None);
@@ -558,11 +550,11 @@ impl Engine {
             let touched = self.reposcan.take_touched_gitdirs();
             recreated = touched.iter().any(|admin| !self.git.gitdir_to_lane.contains_key(admin) && admin.exists());
             if after.git_all {
-                self.queue_git_all();
+                self.git.queue_git_all(&self.seeds, &self.published);
             } else {
-                let added: Vec<PathBuf> = self.git_targets().into_iter().filter(|p| !before.contains(p)).collect();
+                let added: Vec<PathBuf> = self.git.git_targets(&self.seeds).into_iter().filter(|p| !before.contains(p)).collect();
                 for p in added {
-                    self.queue_git(p);
+                    self.git.queue_git(p);
                 }
             }
             if after.github_poll {
@@ -837,7 +829,7 @@ mod tests {
         for name in ["stuck", "late", "plain"] {
             assert_eq!(branch(&first, &path(name)), Some(Some(name.to_string())), "{name} is on the board as git worktree list gives it");
         }
-        let targets = engine.git_targets();
+        let targets = engine.git.git_targets(&engine.seeds);
         assert!(targets.contains(&main) && targets.contains(&path("plain")));
         assert!(!targets.contains(&path("stuck")) && !targets.contains(&path("late")), "no git where the files are held");
         assert!(engine.ignores.contains_key(&path("plain")) && !engine.ignores.contains_key(&path("late")));
