@@ -93,6 +93,20 @@ fn a_session_is_known_by_its_command_line_and_by_its_commands_environment() {
     assert_eq!((u.codealong, u.other), (1.0, 2.0), "the adapter every session shares is Codealong's");
 }
 
+/// A parent's pid that has gone to a session's process since doesn't make its old children the
+/// session's.
+#[test]
+fn one_started_before_what_is_above_it_is_not_its() {
+    let sessions = [running("a", Some(20))];
+    let at = |nth: i64, n: u64| {
+        let mut l = look(nth, 50, &[(20, 1, 0, 0, "claude"), (21, 20, n, 0, "rustc")]);
+        l.procs.get_mut(&20).unwrap().used.started = 999;
+        l
+    };
+    let u = after(vec![at(1, 0), at(2, 10)], &sessions).unwrap();
+    assert_eq!((by_session(&u), u.other), (vec![], 5.0));
+}
+
 #[test]
 fn a_process_several_sessions_share_is_none_of_theirs() {
     let sessions = [running("a", Some(20)), running("b", Some(20))];
