@@ -116,7 +116,7 @@ fn agent_review(c: &mut Client, key: &str, store: &autoreview::Store) -> Result<
 /// Whether a boundary group keeps what any of the sessions `keys` said from the session running
 /// this command. One that's listed goes by `Client::veils`, with what you let this session read.
 /// A review outlasts the session that wrote it, which isn't kept once its worktree is gone
-/// (board.rs `ReviewFallback`): one listed nowhere goes by the account its key names, and where
+/// (autoreview/over.rs `ReviewFallback`): one listed nowhere goes by the account its key names, and where
 /// nothing says whose words they are they're kept, as the server has it (actions.rs
 /// `boundary_keeper`).
 fn kept_from_reader(c: &mut Client, keys: &[String]) -> Result<bool> {

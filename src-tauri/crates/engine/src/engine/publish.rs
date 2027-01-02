@@ -193,7 +193,7 @@ impl Engine {
             previews: &self.previews,
             reusable: &self.reusable,
             review_snoozes: &self.seen.review_snoozes,
-            auto_reviews: (&self.reviews, &self.cfg.reviews, &repo_settings),
+            auto_reviews: &crate::autoreview::OverBoard::new(&self.reviews, &self.cfg.reviews, &repo_settings),
             machines: &machines,
             session_settings: &self.cfg.sessions,
             at_merged: &at_merged,

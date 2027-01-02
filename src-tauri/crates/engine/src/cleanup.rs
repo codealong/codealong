@@ -1612,7 +1612,7 @@ mod tests {
                 reusable: &std::collections::HashMap::new(),
                 review_snoozes: &[],
                 session_settings: &Default::default(),
-                auto_reviews: (&Default::default(), &Default::default(), &Default::default()),
+                auto_reviews: &crate::autoreview::OverBoard::new(&Default::default(), &Default::default(), &Default::default()),
                 machines: &Default::default(),
                 at_merged: &std::collections::HashSet::new(),
                 working_elsewhere: &std::collections::BTreeSet::new(),
