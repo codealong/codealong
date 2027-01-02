@@ -266,6 +266,12 @@ pub const UNKNOWN_REQUEST: &str = "That isn't a request the app knows";
 /// What a server answers a call from an app of another build, which it didn't run.
 pub const FOREIGN_CALL: &str = "That app is another build's than this server's.";
 
+/// What a server answers the app for a call only a window makes (calls/who.rs `app_only`) that
+/// comes while the app isn't connected to it as a view: the server started again, or let the view go
+/// for falling behind, and the app connects again within moments. Nothing was done, so the app
+/// sends it again then (view.rs `call`).
+pub const NOT_CONNECTED: &str = "Codealong's windows aren't connected to its server yet. Try again in a moment.";
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Reply {
     pub ok: bool,
@@ -1260,6 +1266,10 @@ where
             }
         }
         Ok(Request::TerminalAttach { terminal, cols, rows }) => {
+            // By the process at the other end, before anything of the terminal is looked for.
+            if let Err(why) = crate::calls::may_attach(&called_by(ctx, None, crate::os::sock::peer_pid(out))) {
+                return Dispatch::Reply(Reply::err(why));
+            }
             let extra = std::mem::take(buffered);
             match handoff_with("socket-attach", out, spawn, move |mut dedicated| {
                 attach_terminal(&terminal, cols, rows, extra, &mut dedicated);
@@ -1343,15 +1353,21 @@ fn dispatch_call(ctx: &Ctx, name: &str, args: Value, engine: Option<&str>, exe: 
             return Reply::err(FOREIGN_CALL);
         }
     }
-    let mut caller_ctx = ctx.clone();
-    caller_ctx.caller = match peer_pid {
-        Some(pid) => crate::calls::Caller::Pid(pid),
-        None => crate::calls::Caller::Unverified,
-    };
-    match crate::calls::call(&caller_ctx, name, args) {
+    match crate::calls::call(&called_by(ctx, engine, peer_pid), name, args) {
         Some(answer) => answered(answer),
         None => Reply::err(format!("{UNKNOWN_REQUEST}: no call {name}")),
     }
+}
+
+/// `ctx` for what the process `peer_pid` asks, None when the OS doesn't say which it is. `engine` is
+/// what this build's app says with each of its calls.
+fn called_by(ctx: &Ctx, engine: Option<&str>, peer_pid: Option<u32>) -> Ctx {
+    let caller = match peer_pid {
+        Some(pid) if engine.is_some() && !crate::views::list().iter().any(|v| v.pid == pid) => crate::calls::Caller::Connecting(pid),
+        Some(pid) => crate::calls::Caller::Pid(pid),
+        None => crate::calls::Caller::Unverified,
+    };
+    Ctx { caller, ..ctx.clone() }
 }
 
 /// Says once, in the server's log, what it held as it first ran out of open files, read from the
@@ -3218,6 +3234,65 @@ mod tests {
             let unverified = dispatch_call(&plain, "bot_archive", arch_args, None, None, None);
             assert!(!unverified.ok && unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
         }
+    }
+
+    /// `codealong terminal attach` shows a terminal in your own, by the process that asks: one in an
+    /// agent's session is turned down before a terminal is looked for, and any other goes on to it.
+    #[test]
+    fn a_terminal_is_attached_to_from_its_users_own_process() {
+        let agent = crate::model::Session { live: true, pid: Some(std::process::id()), ..crate::fixtures::session("claude:claude:agent") };
+        let with_agent = crate::model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![agent])], ..Default::default() };
+        let (wake_tx, _wake_rx) = crate::os::sock::waker().unwrap();
+        let (done_tx, _done_rx) = std::sync::mpsc::channel();
+        let board_asks = BoardAsks { active: Default::default(), limit: MAX_BOARD_ASKS, wait: Duration::from_secs(5), done_tx, wake: std::sync::Arc::new(wake_tx) };
+        let attach = |board: crate::model::Board| {
+            let ctx = Ctx { engine: Handle::over(board), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::User };
+            let (mut server_end, client) = UnixStream::pair().unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let req = Request::TerminalAttach { terminal: "t-gone".into(), cols: 80, rows: 24 };
+            match dispatch_request(&ctx, Ok(req), &mut server_end, &mut Vec::new(), &board_asks) {
+                Dispatch::Reply(r) => (false, r),
+                _ => {
+                    let mut line = String::new();
+                    BufReader::new(client).read_line(&mut line).unwrap();
+                    (true, serde_json::from_str::<Reply>(&line).unwrap())
+                }
+            }
+        };
+        let (looked, by_agent) = attach(with_agent);
+        assert!(!looked && !by_agent.ok && by_agent.error.as_deref().unwrap_or("").contains("in their own terminal"), "{by_agent:?}");
+        let (looked, by_you) = attach(Default::default());
+        assert!(looked && !by_you.ok && !by_you.error.as_deref().unwrap_or("").contains("in their own terminal"), "{by_you:?}");
+    }
+
+    /// The app's own call for what only a window does, in the moment the server doesn't have it as
+    /// a view (the server started again, or let it go for falling behind), isn't done, and is
+    /// answered in words the app sends it again on (view.rs `turned_away`); once its view is
+    /// connected, it goes on. Nothing else is told so, and what anyone may ask is done either way.
+    #[test]
+    fn the_apps_call_before_its_view_is_connected_is_one_to_send_again() {
+        let _t = crate::views::test_turn();
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::for_tests(), reviews: Default::default(), caller: crate::calls::Caller::User };
+        let app = crate::procs::parent_pid(std::process::id()).expect("the test's runner");
+        let exe = crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned());
+        let args = serde_json::json!({ "key": "claude:claude:gone", "text": "hi" });
+        let sent = |engine: Option<&str>| dispatch_call(&ctx, "send_to_session", args.clone(), engine, exe.as_deref(), Some(app)).error.expect("no such session");
+        assert_eq!(sent(Some(crate::serve::ENGINE)), NOT_CONNECTED);
+        let refused = sent(None);
+        assert!(refused.contains("for Codealong's windows"), "{refused}");
+        let devices = dispatch_call(&ctx, "devices", serde_json::json!({}), Some(crate::serve::ENGINE), exe.as_deref(), Some(app));
+        assert!(devices.ok, "{devices:?}");
+
+        let (server, client) = UnixStream::pair().unwrap();
+        std::thread::spawn(move || crate::views::serve(server, crate::views::Info { pid: app, since: 1, window: true, ..Default::default() }, Vec::new));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !crate::views::is_window(app) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let got = sent(Some(crate::serve::ENGINE));
+        assert!(got != NOT_CONNECTED && got != refused, "{got}");
+        drop(client);
+        crate::views::test_gone(app);
     }
 
     /// A process that subscribes as a view naming another process (here this test, naming its
