@@ -6,9 +6,9 @@
 // it goes on before a new one takes over from its notes, what it keeps watch over as an
 // orchestrator does (useBotWatch.ts), and what it may do. An existing bot's page has Team beside
 // that, whether its project's team can ask it, and Its work: what wakes it, with Pause its schedules (what you and other
-// sessions write still reaches it), its notes, its sessions and what came of what was sent to it
+// sessions write still reaches it), its sessions and what came of what was sent to it
 // (BotFace.tsx `BotWork`), where its session's panel had a face of its own, each schedule a click
-// from Schedules. The engine checks what's saved (bots/mod.rs `check`) and says why it can't be.
+// from Schedules. Notes has all it keeps between its sessions (BotNotes.tsx). The engine checks what's saved (bots/mod.rs `check`) and says why it can't be.
 // The schedules that wake it are made in Schedules (Wakes a bot). A bot on another of your
 // machines gets this page too, with that machine's accounts, worktrees and schedules, saved
 // there (LinkedBot.tsx). One your team shares starts with what everyone's copy is told, and has
@@ -38,6 +38,7 @@ import { AllSettings, BotAsks, BotCard, CardRow, UsesRow } from './BotCard';
 import { BotNew, useNewBot, type NewBot } from './BotNew';
 import { BotRuns, useBotRuns } from './BotRuns';
 import { FaceButton, useBotFace } from './BotFacePicker';
+import { BotNotes } from './BotNotes';
 import { BotMemory, BotTeam, Part, People, SharedInstructions, StopSharing } from './BotTeam';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
@@ -343,6 +344,7 @@ export function BotDialog({ page, bot, from, adding, onMade, board, devices, now
               setDraft={setDraft}
               onStop={() => setAsking('stop')}
               work={() => bot && (linked?.work(pause(bot)) ?? <BotWork bot={bot} schedules={board.schedules} now={now} onShowSchedule={onShowSchedule && showSchedule} pause={pause(bot)} />)}
+              notes={() => bot && <BotNotes bot={(linked ? devices?.bots : board.bots)?.find((b) => b.id === bot.id) ?? bot} machine={linked?.machine} now={now} />}
               settings={<SettingsTab bot={bot} shared={shared} linked={linked} board={board} draft={draft} setDraft={setDraft} choices={choices} now={now} runs={runs} watching={!!watch.value} handle={!adding && handle} rest={settings} onItsWork={() => setTab('work')} onShowSchedule={onShowSchedule && showSchedule} />}
             />
           </>
@@ -413,16 +415,18 @@ interface BotPartProps {
   setDraft: (b: Bot) => void;
   onStop: () => void;
   work: () => ReactNode;
+  notes: () => ReactNode;
   settings: ReactNode;
 }
 
 /** What the page's tab shows: a bot being added has only what its team shares of it, to read. */
-function BotPart({ tab, bot, team, adding, linked, unsaved, now, project, other, draft, setDraft, onStop, work, settings }: BotPartProps) {
+function BotPart({ tab, bot, team, adding, linked, unsaved, now, project, other, draft, setDraft, onStop, work, notes, settings }: BotPartProps) {
   const to = useBotTeams().find((t) => t.project === project);
   if (tab === 'memory' && team) return <BotMemory team={team} now={now} readOnly={adding} />;
   if (tab === 'team' && adding && team) return <div className="ca-teambot"><Part title="Who has a copy"><People team={team} now={now} /></Part></div>;
   if (tab === 'team' && bot) return <BotTeam bot={bot} project={project} to={linked ? undefined : to} team={team} unsaved={unsaved} now={now} onStop={onStop} asks={<TeamAsks draft={draft} setDraft={setDraft} project={project} />} drafts={<AgentsAsk draft={draft} setDraft={setDraft} project={project} other={other} linked={linked} />} />;
   if (tab === 'work' && bot) return <div className="ca-botface ca-botdlg-work">{work()}</div>;
+  if (tab === 'notes' && bot) return notes();
   if (!adding && !bot?.shared) return settings;
   return (
     <>
@@ -803,7 +807,8 @@ function DialogTop({ bot, team, tab, onTab }: { bot: BotItem | null; team?: Team
         onPick={onTab}
         tabs={[
           { id: 'settings', label: 'Settings', title: 'Who it is, where it works and what it may do' },
-          ...(bot ? [{ id: 'work' as const, label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its notes, its sessions and what came of what was sent to it' }] : []),
+          ...(bot ? [{ id: 'work' as const, label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its sessions and what came of what was sent to it' }] : []),
+          ...(bot ? [{ id: 'notes' as const, label: 'Notes', title: 'What it keeps from one session to the next' }] : []),
           { id: 'team', label: 'Team', title: team ? 'Who has a copy' : 'Whether its project’s team can ask it, and sharing it with them' },
           ...(team ? [{ id: 'memory' as const, label: 'Team memory', count: team.memory.length || null, title: 'What every copy knows' }] : []),
         ]}

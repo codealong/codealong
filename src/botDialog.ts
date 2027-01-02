@@ -28,7 +28,7 @@ export interface BotOfTeam {
 }
 
 /** The page's tabs (BotDialog.tsx). */
-export type BotTab = 'settings' | 'work' | 'team' | 'memory';
+export type BotTab = 'settings' | 'work' | 'notes' | 'team' | 'memory';
 
 /** What's open: `new` for a new bot, one made of a session of yours or added from the team, a bot
  *  to change, one to delete, a session being put under a bot, or nothing. */

@@ -2,7 +2,8 @@
 // with its helpers at work on its chip, which lists them under it, and a bot with no session as a
 // stand-in, which is no session; the
 // stand-in's panel is a session's with nothing said yet (its name, and its face, which
-// opens its settings, whose Its work has what wakes it, its notes and its earlier sessions; an
+// opens its settings, whose Its work has what wakes it and its earlier sessions, and whose Notes has
+// all of its notes as a document, with the way to the file in the Finder and your editor; an
 // empty conversation saying what starts one), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
 // asking nothing of a session; a bot's session is headed by its face, which says whose it is, with no
 // lines over its title and no switch from its conversation, and opens the bot's settings, where Its
@@ -18,6 +19,13 @@
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   var botOps = function () { return sent('bot_op').map(function (a) { return a.op; }); };
+  // What a bot's notes name from its own folder is there.
+  mockInvoke({
+    file_look: function (a) {
+      var dir = a.roots[0] || '';
+      return a.files.map(function (f) { return /\/bots\/b-rel$/.test(dir) && f.path === 'state/obligations.json' ? { path: dir + '/' + f.path, name: 'obligations.json', shown: dir + '/' + f.path, kind: 'file', size: 812, changed: Date.now() } : null; });
+    },
+  });
   say('bots check: waiting for Sessions');
   until(function () { return rowOf('bot:b-rel'); }, 20000, 'the bot with no session’s row')
     .then(function (stand) {
@@ -52,14 +60,41 @@
       face.click();
       return until(function () { return q('.ca-botdlg'); }, 5000, 'its settings, from its face').then(function (dlg) {
         all('[role="tab"]', dlg).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
-        return until(function () { return all('.ca-botdlg-work .ca-botface-notes')[0]; }, 5000, 'its work, with its notes');
+        return until(function () { return q('.ca-botdlg-work'); }, 5000, 'its work');
       });
     })
-    .then(function (notes) {
-      var work = q('.ca-botdlg-work');
+    .then(function (work) {
       check('its work lists the schedules that wake it', /Monday release prep/.test(work.textContent));
       check('and its earlier sessions', /Session 6/.test(work.textContent) && /marked done/.test(work.textContent));
-      check('and the start of its notes', /Staging API keys/.test(notes.textContent), notes.textContent);
+      q('#ca-botdlg-notes-tab').click();
+      return until(function () { return q('.ca-botnotes-doc h2, .ca-botnotes-doc table'); }, 5000, 'its notes');
+    })
+    .then(function () {
+      var notes = q('.ca-botnotes');
+      check('its notes are drawn as a document, all of them', /Staging API keys/.test(notes.textContent) && !!q('table', notes) && !/\*\*|\| ---/.test(notes.textContent), notes.textContent.slice(0, 400));
+      check('with when it wrote them', /^Written \d+d ago/.test(q('.ca-botnotes-head', notes).textContent), q('.ca-botnotes-head', notes).textContent);
+      check('and nothing of it wider than the page', notes.scrollWidth <= notes.clientWidth, notes.scrollWidth + ' > ' + notes.clientWidth);
+      var press = function (label) { all('button', notes).filter(function (b) { return b.textContent.trim() === label; })[0].click(); };
+      press('Show in Finder');
+      press('Open');
+      var file = /\/bots\/b-rel\/notes\.md$/;
+      check('Show in Finder shows the file', sent('reveal_file').some(function (a) { return file.test(a.path); }), JSON.stringify(sent('reveal_file')));
+      check('and Open opens it in your editor', sent('edit_file').some(function (a) { return file.test(a.path); }), JSON.stringify(sent('edit_file')));
+      // One written without its start is found from the bot's own folder.
+      return until(function () { return all('.ca-ic-path', notes).filter(function (c) { return c.textContent === 'state/obligations.json'; })[0]; }, 5000, 'a file its notes name');
+    })
+    .then(function (named) {
+      check('a file they name is looked for from the bot’s own folder', sent('file_look').some(function (a) { return /\/bots\/b-rel$/.test(a.roots[0]); }), JSON.stringify(sent('file_look').slice(-1)));
+      named.click();
+      return until(function () { return q('.ca-fileview'); }, 5000, 'its preview');
+    })
+    .then(function (preview) {
+      check('and opens in the file preview, over the settings', /obligations\.json/.test(preview.textContent) && !!q('.ca-botdlg') && !q('.ca-botdlg').contains(preview));
+      q('[aria-label="Close"]', preview).click();
+      return until(function () { return !q('.ca-fileview'); }, 3000, 'the preview closed');
+    })
+    .then(function () {
+      check('and closing that leaves its notes up', !!q('.ca-botnotes-doc'));
       all('button', q('.ca-botdlg')).filter(function (b) { return b.textContent.trim() === 'Cancel'; })[0].click();
       return until(function () { return !q('.ca-botdlg'); }, 3000, 'its settings closed').then(function () {
         var panel = q('.ca-botinsp');

@@ -1156,7 +1156,34 @@ function botRecord(now) {
 }
 
 // A bot's notes (`read_markdown` of its notes.md), as `window.__BOTS__` has them.
-var BOT_NOTES = '## Open\n- Staging API keys: rotate by Friday (a helper is on it)\n- Image library advisory GHSA-4x9q: fix released upstream\n\n## Done this week\n- Monthly alert counts posted';
+var BOT_NOTES = [
+  '# Security obligations',
+  '',
+  'What’s due is in `state/obligations.json`; the steps for each are in `runbooks/`.',
+  '',
+  '## Open',
+  '',
+  '- **Staging API keys**: rotate by Friday (a helper is on it)',
+  '- **Image library advisory** GHSA-4x9q: fix released upstream, waits on the base image',
+  '  - Checked with `gh api repos/northwind/api/dependabot/alerts`',
+  '- Branch protection: two repos let an admin skip review. Ask before changing either.',
+  '',
+  '## Done this week',
+  '',
+  '- Monthly alert counts posted',
+  '- Access review: nobody left over from the last one',
+  '',
+  '## How they like it',
+  '',
+  '1. One message a day, the ones that need an answer first.',
+  '2. Never close an alert as “won’t fix” without asking.',
+  '',
+  '| Duty | Every | Last done |',
+  '| --- | --- | --- |',
+  '| Access review | quarter | 12 Dec |',
+  '| Key rotation | 90 days | 3 Oct |',
+  '| Alert counts | month | 1 Jan |',
+].join('\n');
 
 // An orchestrator's conversation (`session_page`): Codealong's message for each run, what it ran,
 // and its reply.

@@ -257,7 +257,8 @@ doesn't find, so a batch with others in it still goes. The windows say which it 
 a verified user's terminal ask the local server to initiate a move. The agent request path
 cannot issue this message. Linked schedule edits go through the same gate and must still
 match a wake's id, bot, revision and shell checks. Linked settings (`Action::Settings`) go
-only to a machine advertising `proto::BOT_SETTINGS`; an older one is told to update, never
+only to a machine advertising `proto::BOT_SETTINGS`, and a read of its notes (`Action::Notes`)
+only to one advertising `proto::BOT_NOTES`; an older one is told to update, never
 sent a variant it can't parse. `edit_bot` keeps the bot's id, slug, authorship and drawn
 picture, refuses a stale `updated_at` and a folder the home's board lacks, and the save runs
 through `Op::Save` under the journal lock.

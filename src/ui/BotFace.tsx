@@ -1,12 +1,12 @@
 // A bot as the windows show it (bots.ts): its work, in its settings (`BotWork`: the schedules that
-// wake it, the dashboards it keeps, its notes, its sessions, the one it keeps going and those before
+// wake it, the dashboards it keeps, its sessions, the one it keeps going and those before
 // it, each with why it was taken over from, and what came of what was sent to it lately); its face
 // ahead of its name over its session, which opens them (`BotMark`), and a chip in its header for each
 // dashboard it keeps (`KeptChips`); and its panel while it has no session, a session's panel with
 // nothing said yet, whose box starts its session (`BotPanel`).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
-import { editFile, fileText, revealFile, showMain } from '../api';
+import { showMain } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { awayHint, awayOf, type Away } from '../away';
 import { closeBotDialog } from '../botDialog';
@@ -43,26 +43,6 @@ import { ArchivedBotPanel } from './BotArchive';
 import { BotConversation, BotStatus } from './BotConversation';
 import { SessionFilesHost } from './filePreview/SessionFiles';
 import { PrChipCard } from './PrLink';
-
-/** The first lines of a bot's notes, read again when it writes them. */
-function useNotes(path: string, at: number | undefined): string | null {
-  const [text, setText] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    fileText(path, false).then(
-      (r) => live && setText(r.kind === 'text' ? r.text : null),
-      // Notes not written yet, or a folder macOS hasn't let Codealong read: the path says where.
-      () => live && setText(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [path, at]);
-  return text;
-}
-
-/** How many of the notes' lines show before Open. */
-const NOTES_LINES = 12;
 
 export interface BotWorkProps {
   bot: BotItem;
@@ -103,15 +83,13 @@ function showKept(d: DashKept): void {
 }
 
 /** What a bot does, past how it's set up: the schedules that wake it (a click shows one), and
- *  with `pause` the way to pause them all; the dashboards it keeps (a click shows one); the start
- *  of its notes; its sessions, now and before; and what came of what was sent to it lately: its
- *  settings, under Its work (BotDialog.tsx). */
+ *  with `pause` the way to pause them all; the dashboards it keeps (a click shows one); its
+ *  sessions, now and before; and what came of what was sent to it lately: its settings, under Its
+ *  work (BotDialog.tsx). Its notes have a tab of their own beside it (BotNotes.tsx). */
 export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkProps) {
-  const notes = useNotes(bot.notes, bot.notesAt);
   // The ones that go on running first, then the finished (a one-off that ran, spent times).
   const triggers = triggersOf(bot, schedules).sort((a, b) => Number(a.finished != null) - Number(b.finished != null));
   const kept = bot.dashboards ?? [];
-  const shown = notes?.split('\n').slice(0, NOTES_LINES).join('\n').trimEnd();
   return (
     <>
       <section className="ca-insp-sec">
@@ -139,19 +117,6 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
           ))}
         </section>
       )}
-      <section className="ca-insp-sec">
-        <Head label="Notes" action="Open" onAction={() => void editFile(bot.notes, null)} />
-        <p className="ca-schedinsp-line" title={bot.notes}>
-          {tildePath(bot.notes)}
-          {bot.notesAt != null ? ` · written ${agoPhrase(bot.notesAt, now)}` : ' · none yet'}
-        </p>
-        {shown ? <pre className="ca-schedinsp-code ca-botface-notes">{shown}</pre> : null}
-        {bot.notesAt != null && (
-          <button type="button" className="ca-linkbtn ca-botface-reveal" onClick={() => void revealFile(bot.notes)}>
-            Show in Finder
-          </button>
-        )}
-      </section>
       <section className="ca-insp-sec">
         <Head label="Sessions" />
         <p className="ca-schedinsp-line">{bot.session ? `Session ${bot.n}${bot.since ? `, since ${agoPhrase(bot.since, now)}` : ''}` : bot.starting ? 'A session is starting for it.' : 'None now: what’s sent to it next starts one.'}</p>

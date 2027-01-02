@@ -9,7 +9,7 @@ use crate::{actions, config::{self, Config}, engine::Handle, model::Board, peerf
 use anyhow::{anyhow, bail, ensure, Result};
 use codealong_peer::api;
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::{Arc, Mutex}, time::SystemTime};
+use std::{io::{ErrorKind, Read}, path::PathBuf, sync::{Arc, Mutex}, time::SystemTime};
 use std::{collections::{BTreeMap, BTreeSet, HashSet}, path::Path, sync::atomic::{AtomicBool, Ordering}};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -59,6 +59,22 @@ pub struct Plan {
     pub(super) wake_folders: BTreeMap<String, String>,
 }
 
+/// A bot's notes as its home has them, for a linked window to read.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotNotes"))]
+pub struct Notes {
+    /// The first `NOTES_MAX` bytes of longer ones, `clipped`.
+    pub text: String,
+    pub clipped: bool,
+    /// When they were last written; none when there are none yet.
+    pub at: Option<i64>,
+}
+
+/// The most of a bot's notes a linked window is sent: as much of a file as one is shown at home
+/// (the app's sentfiles.rs `TEXT_MAX`).
+const NOTES_MAX: u64 = 2 << 20;
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Request {
     device: String,
@@ -83,6 +99,8 @@ enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         heard: Option<super::Heard>,
     },
+    /// The bot's notes, to read (`Notes`). Asked only of a machine that says `proto::BOT_NOTES`.
+    Notes { bot: String },
     /// Archives the bot, which only its home restores: no other machine is told of an archived one.
     /// Asked, as `Remove` is, only of a machine that says `proto::BOT_PUT_AWAY`.
     Archive { bot: String },
@@ -102,6 +120,9 @@ pub(crate) fn knows(params: &serde_json::Value) -> (&'static str, &'static str) 
             return (codealong_peer::proto::BOT_TAKES, "to save what this bot takes in the quick panel.");
         }
         return (codealong_peer::proto::BOT_SETTINGS, "to change this bot from here.");
+    }
+    if params["action"].get("Notes").is_some() {
+        return (codealong_peer::proto::BOT_NOTES, "to read its bots' notes from here.");
     }
     if ["Archive", "Remove"].iter().any(|a| params["action"].get(a).is_some()) {
         return (codealong_peer::proto::BOT_PUT_AWAY, "to archive or delete its bots from here.");
@@ -143,6 +164,7 @@ pub(crate) fn answer(engine: &Handle, request: Request) -> Result<serde_json::Va
             Ok(serde_json::to_value(wakes)?)
         }
         Action::Settings { bot, save, takes, heard } => Ok(serde_json::to_value(settings(&dir, &board, &cfg, &bot, save, Kept { takes, heard }, util::now_ms())?)?),
+        Action::Notes { bot } => Ok(serde_json::to_value(notes(&dir, &board, &cfg, &bot)?)?),
         Action::Archive { bot } => put_away(&dir, &board, &cfg, &bot, None, util::now_ms()).map(|_| serde_json::Value::Null),
         Action::Remove { bot, shown } => put_away(&dir, &board, &cfg, &bot, Some(shown), util::now_ms()).map(|_| serde_json::Value::Null),
     }
@@ -214,6 +236,35 @@ fn settings(dir: &Path, board: &Board, cfg: &Config, bot: &str, save: Option<sup
         super::OpResult::Bot(saved) => Ok(saved),
         _ => bail!("Couldn't save the bot."),
     }
+}
+
+/// A bot's notes for a linked window (`Action::Notes`), kept here as the rest of its data is once
+/// it has worked inside a boundary. A link in their place isn't followed, as a move doesn't.
+fn notes(dir: &Path, board: &Board, cfg: &Config, bot: &str) -> Result<Notes> {
+    let item = board.bots.iter().find(|b| b.bot.id == bot).ok_or_else(|| anyhow!("The bot is no longer here."))?;
+    transfer::visible(dir, item, cfg)?;
+    let path = super::folder_in(dir, bot).join("notes.md");
+    let meta = match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Notes::default()),
+        meta => meta?,
+    };
+    ensure!(meta.is_file(), "Its notes aren't a file in its own folder: read them on its home machine.");
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?.take(NOTES_MAX + 1).read_to_end(&mut bytes)?;
+    let clipped = bytes.len() as u64 > NOTES_MAX;
+    bytes.truncate(NOTES_MAX as usize);
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if clipped {
+        // The cut may have gone through a character.
+        text.truncate(text.trim_end_matches(char::REPLACEMENT_CHARACTER).len());
+    }
+    Ok(Notes { text, clipped, at: util::mtime_ms(&path) })
+}
+
+/// A linked bot's notes, from its home machine.
+pub(crate) fn remote_notes(peers: &Peers, bot: &str) -> Result<Notes> {
+    let (device, id) = split_remote(bot).ok_or_else(|| anyhow!("Select a linked bot."))?;
+    ask(peers, device, Action::Notes { bot: id.into() })
 }
 
 // A linked window may change how a bot works: its name and emoji, standing prompt, agent, where
@@ -1420,6 +1471,41 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_window_reads_a_bots_notes_but_never_past_a_link_or_out_of_a_boundary() {
+        let cfg = bots::tests::atlas();
+        let dir = scratch("linked-notes");
+        let (board, _) = example(&dir, &cfg);
+        let path = dir.join("bots/b-1/notes.md");
+        let read = notes(&dir, &board, &cfg, "b-1").unwrap();
+        assert_eq!((read.text.as_str(), read.clipped, read.at), ("day one", false, util::mtime_ms(&path)));
+        assert!(read.at.is_some());
+        assert!(notes(&dir, &board, &cfg, "b-9").is_err());
+
+        // Longer than a window lays out: what fits, cut between two characters.
+        std::fs::write(&path, format!("a{}", "é".repeat(NOTES_MAX as usize / 2))).unwrap();
+        let long = notes(&dir, &board, &cfg, "b-1").unwrap();
+        assert!(long.clipped && long.text.ends_with('é'));
+        assert_eq!(long.text.len() as u64, NOTES_MAX - 1);
+
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(notes(&dir, &board, &cfg, "b-1").unwrap(), Notes::default(), "a bot that has written none yet");
+        #[cfg(unix)]
+        {
+            let elsewhere = dir.join("elsewhere.md");
+            std::fs::write(&elsewhere, "not its own").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+            assert!(notes(&dir, &board, &cfg, "b-1").unwrap_err().to_string().contains("read them on its home machine"));
+            std::fs::remove_file(&path).unwrap();
+        }
+
+        // Its account put inside a boundary since: what it wrote there stays there.
+        std::fs::write(&path, "day two").unwrap();
+        let walled = Config { boundaries: vec![config::BoundaryCfg { name: "Private".into(), accounts: vec!["atlas".into()], ..Default::default() }], ..cfg.clone() };
+        let refused = notes(&dir, &board, &walled, "b-1").unwrap_err().to_string();
+        assert!(refused.contains("inside a boundary"), "{refused}");
+    }
+
+    #[test]
     fn only_a_machine_that_knows_linked_settings_is_asked_for_them() {
         let ask = |action| serde_json::to_value(Request { device: String::new(), action }).unwrap();
         let settings = ask(Action::Settings { bot: "b-1".into(), save: None, takes: None, heard: Some(crate::bots::Heard::Normal) });
@@ -1449,6 +1535,7 @@ mod tests {
         for action in [Action::Archive { bot: "b-1".into() }, Action::Remove { bot: "b-1".into(), shown: Vec::new() }] {
             assert_eq!(knows(&ask(action)).0, codealong_peer::proto::BOT_PUT_AWAY);
         }
+        assert_eq!(knows(&ask(Action::Notes { bot: "b-1".into() })), (codealong_peer::proto::BOT_NOTES, "to read its bots' notes from here."));
     }
 
     #[test]

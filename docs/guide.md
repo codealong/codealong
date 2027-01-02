@@ -8952,8 +8952,9 @@ a chat of its own) and runs, how long a session goes on, Quiet, what it may do, 
 run, and whether its schedules are paused; Save sends the change home, where its own checks run.
 Its `bot:` name, its drawn picture and moving it stay on the home machine. **Archive bot…** and
 **Delete bot…** in its menu, and Delete bot… in its settings, are done at home too, with remote
-control on there; an archived one is seen and restored only there. Reopen Bot settings if it was changed since you opened it. A home machine on an older Codealong says to
-update it there, and still lists the schedules.
+control on there; an archived one is seen and restored only there. **Notes** has its notes as they
+are at home, to read: the file is there, so there's nothing to open here. Reopen Bot settings if it was changed since you opened it. A home machine on an older Codealong says to
+update it there (under Notes, when that's all it's too old for), and still lists the schedules.
 
 **Editing schedules from another machine.** Under a linked bot’s **Its work**, search the
 schedules that wake it. With remote control on at home, open a schedule to change its timing,
@@ -9561,9 +9562,12 @@ them there, each a click from Schedules; a follow-up that runs once is listed un
 **Resume**. **Team** beside them has whether its project's team can ask it. Its work has the schedules that wake it, the finished
 ones last, each a click from its panel in Schedules (once what you changed in the settings is saved
 or cancelled), with Pause its schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
-shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
-(Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
-what was sent to it lately. A bot's session's panel is a session's, headed by the bot's face
+shows one in Dashboards, *Dashboards*; `bot show` lists them too), its sessions with why each
+earlier one was taken over from, and what came of what was sent to it lately. **Notes** has all of
+its notes as a document, kept up as the bot writes them, with when it last did: **Show in Finder**
+shows the file in the bot's folder, beside whatever else it keeps there, and **Open** opens it in
+your editor. A path in them opens in the file preview, one from the bot's folder
+(`runbooks/release.md`) too. A bot's session's panel is a session's, headed by the bot's face
 on a round tile, larger than a session's emblem, with how it stands at its corner, and the bot's
 status under its name (an earlier session of the bot's says it's one). Its face's tooltip has its
 handle (`bot:<slug>`), which of the bot's sessions it is, and for an orchestrator's what it keeps
