@@ -72,7 +72,7 @@ pub struct Schedule {
     /// one of its own, and its session is listed first in their Sessions (orchestrate.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orchestrates: Option<Orchestrates>,
-    /// An agent's session added a shell command of its, changed one, or moved them to another folder,
+    /// An agent's session added a shell command of its, changed one, or has them run somewhere else,
     /// and you haven't allowed it: nothing runs it meanwhile, its looks and Run now among it, on any
     /// of your machines. None for one you allowed or made yourself, and for one from before
     /// schedules asked. Worked out as it's saved, by who saves it, never taken from what's sent

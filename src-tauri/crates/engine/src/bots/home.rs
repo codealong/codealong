@@ -512,6 +512,14 @@ fn keeps_settings(bot: &super::Bot, knows: impl Fn(&str) -> bool, device: &str) 
     Ok(())
 }
 
+/// Whether a machine (`device`, which says `proto::SCHEDULES_ASK` or not: `holds`) keeps back the
+/// shell commands of a bot's schedules you haven't allowed: one from before would pass the mark
+/// over and run them, as it would of a schedule your machines share (`schedules::for_peer`).
+fn keeps_asks(wakes: &[schedules::Schedule], holds: bool, device: &str) -> Result<()> {
+    ensure!(holds || wakes.iter().all(|s| s.command_ask.is_none()), "Update Codealong on {device} to move this bot: that version would run shell commands of its schedules that you haven't allowed.");
+    Ok(())
+}
+
 pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<Plan> {
     let dir = config::support_dir();
     let board = engine.board();
@@ -525,6 +533,7 @@ pub(crate) fn request(engine: &Handle, peers: &Peers, choice: Choice) -> Result<
     keeps_settings(&item.bot, |what| peers.knows(&d.short, what) == Some(true), &d.name)?;
     let cfg = config::current()?;
     let offer = Offer::source(&dir, &board, item, &cfg)?;
+    keeps_asks(&offer.wakes, peers.knows(&d.short, codealong_peer::proto::SCHEDULES_ASK) == Some(true), &d.name)?;
     let mut plan: Plan = ask(peers, &d.short, Action::Check(offer.clone(), choice.clone()))?;
     // The user confirmed this exact account, checkout and set of schedules. If anything
     // changed while the dialog was open, show the new plan first. The CLI can act directly.
@@ -727,6 +736,8 @@ fn freeze(dir: &Path, engine: &Handle, cfg: &Config, view: &crate::peers::Device
             let current = latest.iter().find(|s| s.id == wake.id).ok_or_else(|| anyhow!("A schedule changed. Preview the move again."))?;
             wake.updated_at = current.updated_at;
             wake.finished_at = current.finished_at;
+            // Answered while the bot finished its turn, it isn't asked about again there.
+            wake.command_ask = current.command_ask.clone();
         }
         super::voice::before_move(engine, dir, &board, item)?;
         let helpers = helper_keys(&board, view, item, &out.device, j.helpers.get(&id));
@@ -748,7 +759,8 @@ fn freeze(dir: &Path, engine: &Handle, cfg: &Config, view: &crate::peers::Device
 fn send(dir: &Path, engine: &Handle, peers: &Peers, out: Outgoing) -> Result<()> {
     let view = peers.view();
     let capable = peers.knows(&out.device, codealong_peer::proto::BOT_HOME) == Some(true)
-        && keeps_settings(&out.offer.bot, |what| peers.knows(&out.device, what) == Some(true), &out.device).is_ok();
+        && keeps_settings(&out.offer.bot, |what| peers.knows(&out.device, what) == Some(true), &out.device).is_ok()
+        && keeps_asks(&out.offer.wakes, peers.knows(&out.device, codealong_peer::proto::SCHEDULES_ASK) == Some(true), &out.device).is_ok();
     if !out.frozen && !freeze(dir, engine, config::current()?.as_ref(), &view, capable, &out)? { return Ok(()) }
     ensure!(view.me.short == out.from, "This transfer belongs to another machine.");
     let request = |action| -> Result<Receipt> {
@@ -1388,6 +1400,23 @@ mod tests {
         draining(&c, &bundle);
         assert!(put_away(&c, &board, &cfg, "b-1", None, 60).is_err());
         assert_eq!(bots::load_in(&c).unwrap().bots[0].archived_at, None);
+    }
+
+    /// A bot goes only where its schedules' commands still wait for you, one you said no to among
+    /// them, which nothing but its mark keeps off.
+    #[test]
+    fn a_bot_whose_schedules_wait_for_you_moves_only_where_they_go_on_waiting() {
+        let wake = |denied_at: Option<Option<i64>>| schedules::Schedule {
+            only_if: "test -f ready".into(),
+            command_ask: denied_at.map(|denied_at| schedules::CommandAsk { id: "schedule-ask-1".into(), session: "claude:claude:a".into(), at: 1, denied_at }),
+            ..Default::default()
+        };
+        for asks in [wake(Some(None)), wake(Some(Some(2)))] {
+            let wakes = [wake(None), asks];
+            assert!(keeps_asks(&wakes, true, "Studio").is_ok());
+            assert_eq!(keeps_asks(&wakes, false, "Studio").unwrap_err().to_string(), "Update Codealong on Studio to move this bot: that version would run shell commands of its schedules that you haven't allowed.");
+        }
+        assert!(keeps_asks(&[wake(None)], false, "Studio").is_ok(), "one you allowed moves as before");
     }
 
     #[test]

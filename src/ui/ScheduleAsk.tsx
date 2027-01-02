@@ -36,7 +36,7 @@ export function ScheduleAskLine({ ask }: { ask: PendingSchedule }) {
 }
 
 /** Where its commands run, and as whom: on the card's foot and in the panel. */
-const ranAs = (ask: PendingSchedule): string => `In ${ask.cwd}, as you, outside any sandbox. Its runs don’t ask again.`;
+const ranAs = (ask: PendingSchedule): string => `In ${[ask.cwd, ask.machines].filter(Boolean).join(' ')}, as you, outside any sandbox. Its runs don’t ask again.`;
 
 /** The card's own words (SessionApproval.tsx `approvalCopy`), with the device that runs it where
  *  that's another of yours. */

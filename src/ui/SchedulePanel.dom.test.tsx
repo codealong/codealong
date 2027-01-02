@@ -134,6 +134,11 @@ describe('a schedule’s panel asks you about the shell commands an agent gave i
     expect(onAnswer.mock.calls).toEqual([[false], [true]]);
   });
 
+  it('says it runs on your other machines too, where it does', () => {
+    const { el } = render(panel({ item: { ...waits, asks: { ...waits.asks!, machines: 'on each of your machines' } } }).node);
+    expect(askOf(el)!.textContent).toContain('In ~/w/atlas on each of your machines, as you, outside any sandbox');
+  });
+
   it('can still allow one you didn’t', () => {
     const { el } = render(panel({ item: { ...waits, commandAsk: { ...commandAsk, deniedAt: fx.NOW } } }).node);
     const ask = askOf(el)!;

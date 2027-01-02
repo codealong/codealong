@@ -5,14 +5,15 @@
 //! the exact commands, when they run and where.
 //!
 //! Asking. Who saves a schedule decides (`on_save`): an agent's session that adds one with a shell
-//! command, changes one's, or moves one to another folder has it marked as waiting for you
+//! command, changes one's, or has one run somewhere else has it marked as waiting for you
 //! (`Schedule::command_ask`), in schedules.json with the rest of it. Your own saves, in a window or
-//! from your own terminal, mark nothing. The mark is worked out from who asks and what was saved before, never taken from what's
-//! sent, so a save can't say it was allowed. What's compared is each command's text and what it's
-//! for (`Use`), and the folder they run in: a rename, another time or another prompt leaves it
-//! alone. A schedule has one ask, for all its commands, and other commands, or another folder, are
-//! another ask (`CommandAsk::id`), so an answer to a card that shows the old ones finds nothing to
-//! allow. One from before this has no mark, and runs as it did.
+//! from your own terminal, mark nothing. The mark is worked out from who asks and what was saved
+//! before, never taken from what's sent, so a save can't say it was allowed. What's compared is each
+//! command's text and what it's for (`Use`), and where they run, the folder and whether on your other
+//! machines: a rename, another time, prompt or bot to wake leaves it alone. A schedule has one ask,
+//! for all its commands, and other commands, or another place, are another ask (`CommandAsk::id`),
+//! so an answer to a card that shows the old ones finds nothing to allow. One from before this has
+//! no mark, and runs as it did.
 //!
 //! Waiting. The agent goes on with its turn: the schedule is saved, and the command says it waits
 //! (cli/schedule.rs). Nothing of it runs meanwhile, neither its looks nor Run now nor a script's
@@ -45,7 +46,7 @@ use crate::model::{Board, Notice, Session, SCHEDULE_ASKS};
 use crate::origins::MoveIndex;
 use crate::util::{code, now_ms, one_line, tilde};
 
-use super::{change_in, new_id, rule, rule::Zone, runner, shell, timed_at, when_words, CatchUp, CommandAsk, File, Item, Runs, Schedule, To, WatchMode, When};
+use super::{change_in, new_id, rule, rule::Zone, runner, shell, timed_at, when_words, CatchUp, CommandAsk, File, Item, Runs, RunsOn, Schedule, To, WatchMode, When};
 
 /// How every ask's id starts (`CommandAsk::id`), so actions/prompts.rs sends its answer here.
 const PREFIX: &str = "schedule-ask-";
@@ -89,15 +90,16 @@ fn its_commands(s: &Schedule) -> &'static str {
 }
 
 /// The ask a schedule saved as `now` where it was `was` has, by who saves it (`by`, an agent's
-/// session; none for you). An agent's new command asks, and so does one it has run in another folder,
-/// where the same words can be another script. What had been asked, or turned down, stands while any
+/// session; none for you). An agent's new command asks, and so does one it has run somewhere else,
+/// where the same words can be another script: in another folder, or on your other machines too. What
+/// had been asked, or turned down, stands while any
 /// of those commands is left, whoever saves it, as only an answer allows one. An error for a command
 /// you couldn't read whole on a card (`terminal::refused`).
 pub(super) fn on_save(was: Option<&Schedule>, now: &Schedule, by: Option<&str>, at: i64) -> Result<Option<CommandAsk>> {
     let (had, has) = (was.map(commands).unwrap_or_default(), commands(now));
     let asked = was.and_then(|w| w.command_ask.clone()).filter(|_| has.iter().any(|c| had.contains(c)));
     let Some(by) = by else { return Ok(asked) };
-    let moved = was.is_some_and(|w| folder(w) != folder(now));
+    let moved = was.is_some_and(|w| folder(w) != folder(now) || (now.runs_on.shared() && !w.runs_on.shared()));
     if has.is_empty() || !moved && has.iter().all(|c| had.contains(c)) {
         return Ok(asked);
     }
@@ -302,7 +304,17 @@ fn label(s: &Schedule, cwd: &str) -> String {
         0 | 1 => String::new(),
         n => format!(" and {} more", n - 1),
     };
-    format!("{SCHEDULE_ASKS}{first}{more} · {}, in {cwd}", when(s))
+    let machines = machines(s).map(|m| format!(" {m}")).unwrap_or_default();
+    format!("{SCHEDULE_ASKS}{first}{more} · {}, in {cwd}{machines}", when(s))
+}
+
+/// Which machines run its commands, where that's more than the one it was made on.
+fn machines(s: &Schedule) -> Option<&'static str> {
+    match s.runs_on {
+        RunsOn::This => None,
+        RunsOn::One { .. } => Some("on one of your machines at a time"),
+        RunsOn::Every => Some("on each of your machines"),
+    }
 }
 
 /// What a schedule's panel shows of its ask, answered with no or not at all (`Item::asks`).
@@ -317,7 +329,7 @@ fn card(s: &Schedule, board: &Board) -> api::ScheduleAsk {
         To::Command => None,
         _ => Some(super::does_words(s, board)),
     };
-    api::ScheduleAsk { id: s.id.clone(), name: s.name.trim().to_string(), when: when(s), does, cwd, commands: commands(s).into_iter().map(|(what, c)| api::ScheduleCommand { says: what.says().into(), command: c.to_string() }).collect() }
+    api::ScheduleAsk { id: s.id.clone(), name: s.name.trim().to_string(), when: when(s), does, cwd, machines: machines(s).map(Into::into), commands: commands(s).into_iter().map(|(what, c)| api::ScheduleCommand { says: what.says().into(), command: c.to_string() }).collect() }
 }
 
 /// When a schedule runs, for its card, which has a watch's command under it.
@@ -422,6 +434,19 @@ mod tests {
         assert!(renamed.command_ask.is_none());
         let plain = save(&d, Schedule { name: "Plain".into(), ..check("") }, Some(AGENT), 75).unwrap();
         assert!(save(&d, in_folder(&plain, "/tmp/elsewhere"), Some(AGENT), 76).unwrap().command_ask.is_none());
+        // On your other machines too is somewhere else, and its card says so; from one of them to
+        // each isn't, nor is back to this one.
+        let on = |s: &Schedule, runs_on: RunsOn| Schedule { runs_on, ..s.clone() };
+        let shared = save(&d, on(&renamed, RunsOn::One { prefer: String::new() }), Some(AGENT), 77).unwrap();
+        assert!(shared.command_ask.is_some());
+        assert_eq!(card(&shared, &Board::default()).machines.as_deref(), Some("on one of your machines at a time"));
+        let allowed = answer_in(&d, &shared.command_ask.unwrap().id, true, 78).unwrap();
+        let every = save(&d, on(&allowed, RunsOn::Every), Some(AGENT), 79).unwrap();
+        assert!(every.command_ask.is_none() && label(&every, "~").ends_with(", in ~ on each of your machines"));
+        let renamed = save(&d, on(&every, RunsOn::This), Some(AGENT), 79).unwrap();
+        assert!(renamed.command_ask.is_none() && card(&renamed, &Board::default()).machines.is_none());
+        assert!(save(&d, on(&renamed, RunsOn::Every), None, 79).unwrap().command_ask.is_none(), "yours");
+        let renamed = save(&d, renamed, None, 79).unwrap();
         // Another command asks, and one more beside the one you allowed.
         let other = save(&d, Schedule { run: Run { command: "sh tidy.sh --all".into(), ..renamed.run.clone() }, ..renamed.clone() }, Some(AGENT), 80).unwrap();
         let asked = other.command_ask.clone().unwrap();

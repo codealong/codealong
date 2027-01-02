@@ -1152,6 +1152,10 @@ pub struct ScheduleAsk {
     pub does: Option<String>,
     /// The folder its commands run in, as the windows show a path (`~/…`).
     pub cwd: String,
+    /// Which machines run them, where that's not only the one it was made on: "on each of your
+    /// machines".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machines: Option<String>,
     /// Each command, in the order they run.
     pub commands: Vec<ScheduleCommand>,
 }
