@@ -147,7 +147,7 @@ fn is_fetch_head(rel: &Path) -> bool {
     }
 }
 
-impl Engine {
+impl GitRuns {
     /// The watcher dropped events under `roots`, the folders it watches, so what changed there
     /// isn't known; FSEvents says so for every folder of the stream at once. Git runs as often as
     /// `Drops` allows in the worktrees each holds and those of the checkout it is, whose index
@@ -155,24 +155,24 @@ impl Engine {
     /// folder) is handed back, to be taken as a change as it always was, and so is a worktree
     /// that's gone, deleted while its own events were dropped: a path of its in the batch reads
     /// the repos again (`classify_repo_path`).
-    pub(super) fn on_dropped(&mut self, roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    pub(super) fn on_dropped(&mut self, seeds: &[LaneSeed], published: &RwLock<Published>, roots: Vec<PathBuf>) -> Vec<PathBuf> {
         if roots.is_empty() {
             return roots;
         }
         let roots: BTreeSet<PathBuf> = roots.into_iter().collect();
-        let targets = self.git_targets();
+        let targets = self.git_targets(seeds);
         let mut lanes = BTreeSet::new();
         let mut rest = Vec::new();
         for root in &roots {
-            lanes.extend(targets.iter().filter(|p| p.starts_with(root) || self.git.lane_checkout.get(*p) == Some(root)).cloned());
-            if !targets.contains(root) && !self.git.checkouts.iter().any(|(_, c)| &c.root == root) {
+            lanes.extend(targets.iter().filter(|p| p.starts_with(root) || self.lane_checkout.get(*p) == Some(root)).cloned());
+            if !targets.contains(root) && !self.checkouts.iter().any(|(_, c)| &c.root == root) {
                 rest.push(root.clone());
             }
         }
         let (lanes, gone): (BTreeSet<PathBuf>, BTreeSet<PathBuf>) = lanes.into_iter().partition(|p| p.exists());
         rest.extend(gone);
-        let idle = self.idle_worktrees();
-        let run = self.git.drops.on_dropped(lanes.iter().cloned(), |p| idle.contains(p), Instant::now());
+        let idle = gitkept::idle_worktrees(published);
+        let run = self.drops.on_dropped(lanes.iter().cloned(), |p| idle.contains(p), Instant::now());
         if perf::enabled() {
             perf::log(&format!("watcher dropped events in {} folders: git now in {} of their {} worktrees", roots.len(), run.len(), lanes.len()));
         }
@@ -181,7 +181,9 @@ impl Engine {
         }
         rest
     }
+}
 
+impl Engine {
     fn classify_repo_path(&self, p: &Path, batch: &mut FsBatch) -> RepoEvent {
         for (_, c) in &self.git.checkouts {
             if let Ok(rel) = p.strip_prefix(&c.git_dir) {
@@ -307,25 +309,28 @@ impl Engine {
             // in the same batch: `git pack-refs --all` deletes every loose ref alongside writing
             // `packed-refs`, so diffing one snapshot handles both with zero spurious runs.
             if changes.iter().any(|c| matches!(c, RefChange::Snapshot)) {
-                self.request_checkout_git(root, CheckoutAsk { snapshot_diff: true, ..CheckoutAsk::default() });
+                self.git.request_checkout_git(&self.seeds, root, CheckoutAsk { snapshot_diff: true, ..CheckoutAsk::default() });
                 continue;
             }
-            if self.prefixes_need_snapshot(&root, &changes) {
-                self.request_checkout_git(root, CheckoutAsk { snapshot_diff: true, ..CheckoutAsk::default() });
+            if self.git.prefixes_need_snapshot(&self.seeds, &root, &changes) {
+                self.git.request_checkout_git(&self.seeds, root, CheckoutAsk { snapshot_diff: true, ..CheckoutAsk::default() });
                 continue;
             }
-            let resolved = self.resolve_loose_ref_changes(&root, &git_dir, &changes);
+            let resolved = self.git.resolve_loose_ref_changes(&root, &git_dir, &changes);
             if !resolved.is_empty() {
                 let ask = self.apply_resolved_refs(&root, resolved, lanes, reload_repos, reload_git_all);
-                self.request_checkout_git(root, ask);
+                self.git.request_checkout_git(&self.seeds, root, ask);
             }
         }
     }
+}
 
+/// What a batch's moved refs come to, by what git is known to have said of them before.
+impl GitRuns {
     /// Whether a directory-prefix event in `changes` arrived without a child ref in the same
     /// batch (e.g. folded FSEvents) and could affect a worktree of `root`.
-    fn prefixes_need_snapshot(&self, root: &Path, changes: &[RefChange]) -> bool {
-        let default_full = self.git.default_branch.get(root).and_then(|b| b.as_deref()).map(full_base_ref);
+    fn prefixes_need_snapshot(&self, seeds: &[LaneSeed], root: &Path, changes: &[RefChange]) -> bool {
+        let default_full = self.default_branch.get(root).and_then(|b| b.as_deref()).map(full_base_ref);
         let local_names: Vec<&str> = changes
             .iter()
             .filter_map(|c| match c {
@@ -348,24 +353,24 @@ impl Engine {
         for c in changes {
             match c {
                 RefChange::RemotePrefix(p) if !has_child_ref(&remote_fulls, p) => return true,
-                RefChange::LocalPrefix(p) if !has_child_ref(&local_names, p) && self.checkout_has_branch_under(root, p) => return true,
+                RefChange::LocalPrefix(p) if !has_child_ref(&local_names, p) && self.checkout_has_branch_under(seeds, root, p) => return true,
                 _ => {}
             }
         }
         false
     }
 
-    fn checkout_has_branch_under(&self, root: &Path, prefix: &str) -> bool {
+    fn checkout_has_branch_under(&self, seeds: &[LaneSeed], root: &Path, prefix: &str) -> bool {
         let slash = format!("{prefix}/");
-        self.checkout_worktrees(root).into_iter().any(|wt| {
-            matches!(self.git.checkout_refs.branch_of(&wt), BranchState::Unknown)
-                || matches!(self.git.checkout_refs.branch_of(&wt), BranchState::Named(b) if b.starts_with(&slash))
-                || self.git.info.get(&wt).and_then(|g| g.upstream.as_deref()).is_some_and(|u| u.starts_with(&slash))
+        self.checkout_worktrees(seeds, root).into_iter().any(|wt| {
+            matches!(self.checkout_refs.branch_of(&wt), BranchState::Unknown)
+                || matches!(self.checkout_refs.branch_of(&wt), BranchState::Named(b) if b.starts_with(&slash))
+                || self.info.get(&wt).and_then(|g| g.upstream.as_deref()).is_some_and(|u| u.starts_with(&slash))
         })
     }
 
     fn resolve_loose_ref_changes(&mut self, root: &Path, git_dir: &Path, changes: &[RefChange]) -> Vec<ResolvedRef> {
-        let default_branch = self.git.default_branch.get(root).cloned().flatten();
+        let default_branch = self.default_branch.get(root).cloned().flatten();
         let default_full = default_branch.as_deref().map(full_base_ref);
         let local_names: Vec<&str> = changes
             .iter()
@@ -398,7 +403,7 @@ impl Engine {
                         continue;
                     }
                     let oid = repos::read_ref_oid(git_dir, &format!("refs/heads/{branch}"));
-                    if self.git.checkout_refs.record_local(root, branch, oid.clone()) {
+                    if self.checkout_refs.record_local(root, branch, oid.clone()) {
                         out.push(ResolvedRef::LocalBranch { branch: branch.clone(), oid });
                     }
                 }
@@ -415,7 +420,7 @@ impl Engine {
                         continue;
                     }
                     let oid = repos::read_ref_oid(git_dir, full);
-                    if self.git.checkout_refs.record_remote(root, full, oid.clone()) {
+                    if self.checkout_refs.record_remote(root, full, oid.clone()) {
                         out.push(ResolvedRef::RemoteBranch(MovedRemote {
                             short: format!("{remote}/{branch}"),
                             remote: remote.clone(),
@@ -430,7 +435,9 @@ impl Engine {
         }
         out
     }
+}
 
+impl Engine {
     /// When FSEvents drops or coalesces events on `config::support_dir()` (as `on_dropped` hands
     /// back on macOS stream overflow), re-check the files watched directly inside it so edits to
     /// `config.toml`, `todos.json`, `reviews.json`, or a mended `state.json` aren't silently
@@ -604,7 +611,7 @@ impl Engine {
             self.place_sessions();
         }
         for l in lanes {
-            self.queue_git(l);
+            self.git.queue_git(l);
         }
     }
 
@@ -986,7 +993,7 @@ mod tests {
 
         // A busy worktree runs git right away on a drop; quiet worktrees defer to `Drops::due`.
         engine.git.drops.on_change(nested.clone(), Instant::now());
-        let rest = engine.on_dropped(vec![root.clone(), PathBuf::from("/records"), root.clone()]);
+        let rest = engine.git.on_dropped(&engine.seeds, &engine.published, vec![root.clone(), PathBuf::from("/records"), root.clone()]);
         assert_eq!(rest, vec![PathBuf::from("/records"), gone.clone()], "a harness's folder and a worktree that's gone are handed back");
         let running: BTreeSet<&PathBuf> = [&root, &nested, &gone, &linked, &other].into_iter().filter(|p| engine.git.queue.request((*p).clone(), Instant::now()) == Verdict::Running).collect();
         assert_eq!(running, [&nested].into(), "only the busy worktree runs immediately");
@@ -994,7 +1001,7 @@ mod tests {
 
         // A build overflows the watcher again: nothing more yet; busy owes at 30 s, quiet at 10 min.
         engine.git.queue = GitQueue::default();
-        assert_eq!(engine.on_dropped(vec![root.clone()]), vec![gone]);
+        assert_eq!(engine.git.on_dropped(&engine.seeds, &engine.published, vec![root.clone()]), vec![gone]);
         assert_eq!(engine.git.queue.running(), 0);
         let due_busy: BTreeSet<PathBuf> = engine.git.drops.due(Instant::now() + throttle::DROPPED_BUSY_EVERY).into_iter().collect();
         assert_eq!(due_busy, [nested].into(), "busy worktree's owed run fires at 30 s");
@@ -1012,7 +1019,7 @@ mod tests {
         let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let gone = PathBuf::from("/nowhere/codealong-gone-worktree");
         engine.seeds = vec![LaneSeed { origin: Origin::Main, ..folder_seed(gone.clone(), "P", "repo", false) }];
-        let rest = engine.on_dropped(vec![gone.clone()]);
+        let rest = engine.git.on_dropped(&engine.seeds, &engine.published, vec![gone.clone()]);
         assert_eq!(rest, vec![gone.clone()]);
         let mut batch = FsBatch::new(&engine.seeds);
         assert!(matches!(engine.classify_repo_path(&gone, &mut batch), RepoEvent::Worktrees));
@@ -1059,14 +1066,14 @@ mod tests {
         engine.dirty = false;
 
         // Steady-state dropped event on support_dir when nothing changed must not dirty the board.
-        let rest = engine.on_dropped(vec![support.clone()]);
+        let rest = engine.git.on_dropped(&engine.seeds, &engine.published, vec![support.clone()]);
         assert_eq!(rest, vec![support.clone()]);
         engine.apply_fs(rest);
         assert!(!engine.dirty, "unchanged config.toml should not mark engine dirty on dropped events");
 
         // Edit config.toml while FSEvents drops events -> handing support_dir to apply_fs reloads it.
         std::fs::write(config::config_path(), "[appearance]\nzoom = 125\n").unwrap();
-        let rest = engine.on_dropped(vec![support.clone()]);
+        let rest = engine.git.on_dropped(&engine.seeds, &engine.published, vec![support.clone()]);
         engine.apply_fs(rest);
         assert_eq!(engine.cfg.appearance.zoom, 125);
         assert!(engine.dirty);
@@ -1270,7 +1277,7 @@ mod tests {
             }
             let reftables = self.engine.git.checkout_refs.on_repos(&self.engine.git.checkouts, &self.engine.seeds, &self.engine.git.lane_checkout, &self.engine.git.default_branch);
             for root in reftables {
-                self.engine.request_checkout_git(root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
+                self.engine.git.request_checkout_git(&self.engine.seeds, root, CheckoutAsk { seed_snapshot: true, ..CheckoutAsk::default() });
             }
             // Run initial git::status in every worktree and drain any startup reftable seed.
             let targets = self.worktrees.clone();
@@ -1481,9 +1488,9 @@ mod tests {
         h.engine.on_checkout_git(h.root.clone(), Some(res));
         // Finishing the stale in-flight run on wt_disjoint must immediately re-queue wt_disjoint.
         assert!(h.engine.git.queue.done(&wt_disjoint, Instant::now()), "in-flight worktree must be marked pending");
-        h.engine.queue_git(wt_disjoint.clone());
+        h.engine.git.queue_git(wt_disjoint.clone());
         for due in h.engine.git.queue.due(Instant::now() + Duration::from_secs(10)) {
-            h.engine.send_git(due);
+            h.engine.git.send_git(due);
         }
         let (lanes, _) = h.drain();
         assert!(lanes.contains(&wt_disjoint), "in-flight worktree re-run after completion");

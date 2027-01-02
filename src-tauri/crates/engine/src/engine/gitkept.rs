@@ -63,32 +63,32 @@ fn same(new: &File, old: &File) -> bool {
     new.len() == old.len() && new.iter().zip(old).all(|((a, n), (b, o))| a == b && (&n.info, &n.memo, &n.base_oid) == (&o.info, &o.memo, &o.base_oid))
 }
 
-impl Engine {
-    /// The worktrees on the board nobody is at work in: no session runs in them, and none of
-    /// theirs did anything in the last hour. One that isn't on the board yet isn't known to be.
-    pub(super) fn idle_worktrees(&self) -> HashSet<PathBuf> {
-        let now = now_ms();
-        let busy = |s: &Session| s.live || now - s.last_activity < IDLE_MS;
-        let Ok(p) = self.published.read() else { return HashSet::new() };
-        // One you archived may be at work still, and one nobody has prompted yet is on no board.
-        let mut elsewhere: HashSet<&str> = p.archived.iter().filter(|(_, s)| busy(s)).map(|(l, _)| l.id.as_str()).collect();
-        elsewhere.extend(p.archived.unlisted_running().iter().filter(|(_, n)| **n > 0).map(|(id, _)| id.as_str()));
-        p.board.lanes.iter().filter(|l| !elsewhere.contains(l.id.as_str()) && !l.sessions.iter().any(busy)).map(|l| PathBuf::from(&l.id)).collect()
-    }
+/// The worktrees on the board nobody is at work in: no session runs in them, and none of
+/// theirs did anything in the last hour. One that isn't on the board yet isn't known to be.
+pub(super) fn idle_worktrees(published: &RwLock<Published>) -> HashSet<PathBuf> {
+    let now = now_ms();
+    let busy = |s: &Session| s.live || now - s.last_activity < IDLE_MS;
+    let Ok(p) = published.read() else { return HashSet::new() };
+    // One you archived may be at work still, and one nobody has prompted yet is on no board.
+    let mut elsewhere: HashSet<&str> = p.archived.iter().filter(|(_, s)| busy(s)).map(|(l, _)| l.id.as_str()).collect();
+    elsewhere.extend(p.archived.unlisted_running().iter().filter(|(_, n)| **n > 0).map(|(id, _)| id.as_str()));
+    p.board.lanes.iter().filter(|l| !elsewhere.contains(l.id.as_str()) && !l.sessions.iter().any(busy)).map(|l| PathBuf::from(&l.id)).collect()
+}
 
+impl GitRuns {
     fn base_oid_for(&self, path: &Path) -> Option<String> {
-        self.git.lane_checkout.get(path).and_then(|root| self.git.checkout_refs.base_oid(root)).map(String::from)
+        self.lane_checkout.get(path).and_then(|root| self.checkout_refs.base_oid(root)).map(String::from)
     }
 
     /// Git in every worktree as the server starts, but for the idle ones the server before this
     /// one left word of.
-    pub(super) fn queue_git_at_launch(&mut self) {
-        let mut kept = self.git.kept.read();
-        let idle = if kept.is_empty() { HashSet::new() } else { self.idle_worktrees() };
+    pub(super) fn queue_git_at_launch(&mut self, seeds: &[LaneSeed], published: &RwLock<Published>) {
+        let mut kept = self.kept.read();
+        let idle = if kept.is_empty() { HashSet::new() } else { idle_worktrees(published) };
         let (now, at) = (now_ms(), Instant::now());
-        let places: HashMap<PathBuf, (Option<String>, Option<String>)> = self.seeds.iter().map(|s| (s.path.clone(), (s.head.clone(), s.branch.clone()))).collect();
+        let places: HashMap<PathBuf, (Option<String>, Option<String>)> = seeds.iter().map(|s| (s.path.clone(), (s.head.clone(), s.branch.clone()))).collect();
         let (mut ran, mut taken) = (0usize, 0usize);
-        for path in self.git_targets_by_activity() {
+        for path in self.git_targets_by_activity(seeds, published) {
             let known = kept.remove(&path).filter(|k| {
                 let Some((Some(head), branch)) = places.get(&path) else { return false };
                 let (base, base_oid) = (self.base_for(&path), self.base_oid_for(&path));
@@ -98,10 +98,10 @@ impl Engine {
             });
             match known {
                 Some(k) => {
-                    self.git.drops.known_good(path.clone(), Duration::from_millis((now - k.at) as u64), at);
+                    self.drops.known_good(path.clone(), Duration::from_millis((now - k.at) as u64), at);
                     git::take_back(&path, k.memo);
-                    self.git.info.insert(path, k.info);
-                    self.git.dirty = true;
+                    self.info.insert(path, k.info);
+                    self.dirty = true;
                     taken += 1;
                 }
                 None => {
@@ -117,28 +117,28 @@ impl Engine {
 
     /// Writes down what git said of the idle worktrees, when it's due and says something new, or
     /// has gone long enough unwritten. Off the engine's thread: a disk can stall.
-    pub(super) fn keep_git(&mut self) {
-        let Some(file) = self.git.kept.file.clone() else { return };
+    pub(super) fn keep_git(&mut self, published: &RwLock<Published>) {
+        let Some(file) = self.kept.file.clone() else { return };
         let (now, at) = (Instant::now(), now_ms());
-        if self.git.kept.looked.is_some_and(|t| now.saturating_duration_since(t) < LOOK_EVERY) {
+        if self.kept.looked.is_some_and(|t| now.saturating_duration_since(t) < LOOK_EVERY) {
             return;
         }
-        self.git.kept.looked = Some(now);
-        let idle = self.idle_worktrees();
+        self.kept.looked = Some(now);
+        let idle = idle_worktrees(published);
         let fresh: File = idle
             .into_iter()
-            .filter(|p| !self.git.queue.is_running(p))
+            .filter(|p| !self.queue.is_running(p))
             .filter_map(|p| {
-                let (info, memo) = (self.git.info.get(&p)?.clone(), git::memo_of(&p)?);
-                let good = self.git.drops.doubted_since(&p).map_or(at, |since| at - now.saturating_duration_since(since).as_millis() as i64);
+                let (info, memo) = (self.info.get(&p)?.clone(), git::memo_of(&p)?);
+                let good = self.drops.doubted_since(&p).map_or(at, |since| at - now.saturating_duration_since(since).as_millis() as i64);
                 let base_oid = self.base_oid_for(&p);
                 Some((p, Kept { at: good, info, memo, base_oid }))
             })
             .collect();
-        if self.git.kept.written.as_ref().is_some_and(|(t, old)| now.saturating_duration_since(*t) < WRITE_EVERY && same(&fresh, old)) {
+        if self.kept.written.as_ref().is_some_and(|(t, old)| now.saturating_duration_since(*t) < WRITE_EVERY && same(&fresh, old)) {
             return;
         }
-        self.git.kept.written = Some((now, fresh.clone()));
+        self.kept.written = Some((now, fresh.clone()));
         // Readable only by you: it names branches and commits. One that fails is a launch that runs
         // git everywhere, as before there was a file.
         throttle::background("codealong-git-kept", move || crate::store::write_private(&file, serde_json::to_vec(&fresh)?), |_| {});
@@ -189,14 +189,14 @@ mod tests {
 
         // Nothing kept: git runs everywhere.
         let (mut first, _jobs) = engine(&file, &paths, live);
-        first.queue_git_at_launch();
+        first.git.queue_git_at_launch(&first.seeds, &first.published);
         assert_eq!(running(&first, &paths), [true, true, true]);
 
         let twenty_minutes = 20 * 60_000;
         crate::store::save(&file, &kept(now_ms() - twenty_minutes)).unwrap();
         let (mut next, _jobs) = engine(&file, &paths, live);
         next.seeds[1].head = Some("c2".into());
-        next.queue_git_at_launch();
+        next.git.queue_git_at_launch(&next.seeds, &next.published);
         assert_eq!(running(&next, &paths), [false, true, true], "only the idle one that's where it was waits");
         assert_eq!(next.git.info.get(&paths[0]).map(|g| g.dirty), Some(3), "and shows what was known of it");
         let due = next.git.drops.next_due().expect("git runs there in its turn").saturating_duration_since(Instant::now());
@@ -205,7 +205,7 @@ mod tests {
         // The default branch has moved since: how far each is from it is another answer.
         let (mut moved, _jobs) = engine(&file, &paths, live);
         moved.git.checkout_refs.set_base_oid(&file, "origin/main", "m2".into());
-        moved.queue_git_at_launch();
+        moved.git.queue_git_at_launch(&moved.seeds, &moved.published);
         assert_eq!(running(&moved, &paths), [true, true, true]);
 
         // Nor does either server know where it was.
@@ -213,13 +213,13 @@ mod tests {
         crate::store::save(&file, &unknown).unwrap();
         let (mut blind, _jobs) = engine(&file, &paths, live);
         blind.git.checkout_refs.clear_base(&file);
-        blind.queue_git_at_launch();
+        blind.git.queue_git_at_launch(&blind.seeds, &blind.published);
         assert_eq!(running(&blind, &paths), [true, true, true]);
 
         // Known good too long ago: git runs.
         crate::store::save(&file, &kept(now_ms() - IDLE_MS)).unwrap();
         let (mut late, _jobs) = engine(&file, &paths, live);
-        late.queue_git_at_launch();
+        late.git.queue_git_at_launch(&late.seeds, &late.published);
         assert_eq!(running(&late, &paths), [true, true, true]);
     }
 
@@ -242,7 +242,7 @@ mod tests {
             let info = git::status(p, None);
             e.git.info.insert(p.clone(), info);
         }
-        e.keep_git();
+        e.git.keep_git(&e.published);
         let start = Instant::now();
         while e.git.kept.read().is_empty() && start.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(10));
@@ -265,13 +265,13 @@ mod tests {
     fn a_worktree_is_not_idle_while_a_session_off_the_board_runs_in_it() {
         let paths: Vec<PathBuf> = ["/w/idle", "/w/archived", "/w/unprompted"].iter().map(PathBuf::from).collect();
         let (e, _jobs) = engine(Path::new("/w"), &paths, |_| Vec::new());
-        assert_eq!(e.idle_worktrees().len(), 3);
+        assert_eq!(idle_worktrees(&e.published).len(), 3);
         let at_work = Session { archived: true, live: true, ..crate::fixtures::session("claude:claude:a") };
         let mut board = Board { lanes: vec![crate::fixtures::lane("/w/archived", vec![at_work])], ..Board::default() };
         let mut archived = crate::archived::ArchivedIndex::extract(&mut board);
         archived.set_unlisted_running([("/w/unprompted".to_string(), 1)].into());
         e.published.write().unwrap().archived = Arc::new(archived);
-        assert_eq!(e.idle_worktrees(), [paths[0].clone()].into());
+        assert_eq!(idle_worktrees(&e.published), [paths[0].clone()].into());
     }
 
     /// A detached HEAD is written down as one, not as a branch nobody knows.

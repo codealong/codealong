@@ -67,7 +67,7 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     let _ = e.account_defaults.due(&e.cfg.accounts, Instant::now());
     e.account_defaults.on_read(Some(crate::account_defaults::read_all(&e.cfg, &enabled, &crate::util::home(), &ran_refs)));
     lap("1st paint", &t);
-    let jobs: Vec<(PathBuf, Option<String>)> = e.git_targets().into_iter().map(|p| (p.clone(), e.base_for(&p))).collect();
+    let jobs: Vec<(PathBuf, Option<String>)> = e.git.git_targets(&e.seeds).into_iter().map(|p| (p.clone(), e.git.base_for(&p))).collect();
     for (p, info) in parallel_map(jobs, |(p, base)| Some((p.clone(), git::status(&p, base.as_deref())))) {
         e.git.info.insert(p, info);
     }
