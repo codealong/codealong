@@ -35,10 +35,11 @@ impl crate::accountpoll::Reading for AccountDefaults {
 pub fn read_one(cfg: &Config, account: &AccountCfg, home: &Path, ran_models: &[&str]) -> AccountDefaults {
     let h = crate::harness::of(account);
     let mode_info = h.map(|h| h.default_mode_info(account, home)).unwrap_or_default();
-    let mode_skips = mode_info
-        .current
-        .as_deref()
-        .is_some_and(|id| mode_info.options.iter().any(|m| m.id == id && m.kind == ModeKind::Skips));
+    let mode_skips = mode_info.skips
+        || mode_info
+            .current
+            .as_deref()
+            .is_some_and(|id| mode_info.options.iter().any(|m| m.id == id && m.kind == ModeKind::Skips));
     let mode_source = mode_info.source.as_deref().map(|p| tilde_in(p, home));
 
     let model = h.and_then(|h| h.default_model(account));

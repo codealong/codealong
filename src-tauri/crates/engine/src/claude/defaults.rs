@@ -78,7 +78,7 @@ pub(super) fn read_mode(account: &AccountCfg, home: &Path) -> DefaultModeInfo {
 pub(crate) fn read_mode_in(own_path: &Path, managed_path: &Path) -> DefaultModeInfo {
     let managed = read_json_value(managed_path).ok().flatten();
     let Ok(own) = read_json_value(own_path) else {
-        return DefaultModeInfo { current: None, options: filtered_options(None, managed.as_ref()), source: Some(own_path.to_path_buf()), secondary: None };
+        return DefaultModeInfo { current: None, options: filtered_options(None, managed.as_ref()), source: Some(own_path.to_path_buf()), ..Default::default() };
     };
     let options = filtered_options(own.as_ref(), managed.as_ref());
     let raw = managed
@@ -92,7 +92,7 @@ pub(crate) fn read_mode_in(own_path: &Path, managed_path: &Path) -> DefaultModeI
         .map(super::mode::mode_id)
         .filter(|id| options.iter().any(|m| m.id == *id))
         .map(str::to_string);
-    DefaultModeInfo { current, options, source: Some(own_path.to_path_buf()), secondary: None }
+    DefaultModeInfo { current, options, source: Some(own_path.to_path_buf()), ..Default::default() }
 }
 
 pub(super) fn set_mode(account: &AccountCfg, mode: &str) -> Result<PathBuf> {

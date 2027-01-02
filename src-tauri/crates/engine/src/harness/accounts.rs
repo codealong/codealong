@@ -14,8 +14,12 @@ use crate::model::{DefaultModeOption, SecondaryMode};
 /// What a harness reports about an account's default permission mode (`Accounts::default_mode_info`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DefaultModeInfo {
-    /// Active default mode id (matches one of `options`), or `None` when unreadable/unsupported.
+    /// Active default mode id (matches one of `options`), or `None` when unreadable/unsupported/custom.
     pub current: Option<String>,
+    /// True when the account's native config skips sandbox/permission guardrails even if its
+    /// exact fields don't match one of `options` (e.g. Codex `danger-full-access` with a custom
+    /// `approval_policy`).
+    pub skips: bool,
     /// Selectable permission modes for this account, in display order; empty when not editable.
     pub options: Vec<DefaultModeOption>,
     /// Native config file where default mode is read/written (e.g. `<home>/settings.json`).
