@@ -342,10 +342,13 @@ fn look(engine: &Handle, cfg: &Config, now: i64) {
     engine.went(Trouble::Sweep, failed.map_or(Ok(()), Err));
 }
 
-/// Looks once an hour, for as long as the server runs, and then at the background jobs that have
-/// finished (job_sweep.rs): a worktree that goes takes its job's record with it. What they removed
-/// goes in the server's log.
-pub fn spawn(engine: Handle) {
+/// A sweep that has its turn after this one on the same thread: what it sweeps, in words, and its look.
+pub type Sweep = (&'static str, fn(&Handle, &Config, i64));
+
+/// Looks once an hour, for as long as the server runs, and then has `others` look, in order, first
+/// at the background jobs that have finished (job_sweep.rs): a worktree that goes takes its job's
+/// record with it. What they removed goes in the server's log.
+pub fn spawn(engine: Handle, others: &'static [Sweep]) {
     let started = std::thread::Builder::new().name("codealong-worktree-sweep".into()).spawn(move || {
         std::thread::sleep(FIRST_LOOK);
         loop {
@@ -354,11 +357,10 @@ pub fn spawn(engine: Handle) {
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| look(&engine, &cfg, crate::util::now_ms()))).is_err() {
                     eprintln!("The sweep of worktrees Mark as done left stopped partway.");
                 }
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::job_sweep::look(&engine, &cfg, crate::util::now_ms()))).is_err() {
-                    eprintln!("The sweep of finished background jobs stopped partway.");
-                }
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::retention::look(&engine, &cfg, crate::util::now_ms()))).is_err() {
-                    eprintln!("The sweep of old conversations stopped partway.");
+                for (what, sweep) in others {
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sweep(&engine, &cfg, crate::util::now_ms()))).is_err() {
+                        eprintln!("The sweep of {what} stopped partway.");
+                    }
                 }
             }
             std::thread::sleep(LOOK_EVERY);

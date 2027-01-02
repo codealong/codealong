@@ -1608,8 +1608,8 @@ describe('the engine', { timeout: 300_000 }, () => {
       'prdiff', 'previews', 'prlinks', 'providerflags', 'prpictures', 'pulse', 'repos', 'resets', 'reusable',
       'routelog', 'rule', 'runcode', 'search', 'sentfile', 'session_env', 'setup', 'shared', 'shown', 'side',
       'signin', 'signinrun', 'skills', 'snoozewhen', 'sounds', 'stance', 'starting', 'starts', 'state',
-      'stops', 'suggestions', 'tailnet', 'teamfile', 'terminal', 'todojev', 'todos', 'traffic', 'training',
-      'turns', 'usage', 'views', 'windowfeed', 'worktree',
+      'stops', 'suggestions', 'tags', 'tailnet', 'teamfile', 'terminal', 'todojev', 'todos', 'traffic',
+      'training', 'turns', 'usage', 'views', 'windowfeed', 'worktree',
     ]);
     const gone = [...floor].filter((m) => !engineModule(m));
     expect(gone, 'These engine modules are gone: take them out of the floor’s list.').toEqual([]);
@@ -1629,7 +1629,11 @@ describe('the engine', { timeout: 300_000 }, () => {
     // of what a window asks, over nearly every feature there is: they name what they
     // run, so a feature that names one of them back is round in the loop with all of it. What it
     // wanted of them is somewhere below (`build_info::same_build`, `os::sock::hung_up`).
-    const top = ['serve', 'server', 'calls', 'snapshot', 'fixture', 'cli', 'adapters', 'acp_answers'];
+    const top = [
+      'serve', 'server', 'calls', 'snapshot', 'fixture', 'cli', 'adapters', 'acp_answers',
+      // What only those run: automations that drive the engine through its handle, and the like.
+      'asknotify', 'changes', 'hibernate', 'limits', 'newfolder', 'rerequest', 'retention', 'reviewdone', 'unread',
+    ];
     const allowed: Record<string, number> = {
       // Claude Code's hooks run in the command, which asks the server as its client, and nothing
       // in the engine names claude/ but adapters.rs.

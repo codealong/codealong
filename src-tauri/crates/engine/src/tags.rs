@@ -92,7 +92,7 @@ pub fn waits_until(words: &str, replied: i64, now: i64, zone: &dyn Zone) -> Resu
 /// An agent's read as the request gives it at `now`, checked: each field as `SessionInsight` has
 /// it, by name where it's a name, and the note trimmed and held short. None when it says nothing,
 /// which takes a tag away. An error says what doesn't read.
-pub fn read(p: &crate::actions::params::Tag, now: i64) -> Result<Option<SessionInsight>> {
+pub fn read(p: &codealong_peer::api::params::Tag, now: i64) -> Result<Option<SessionInsight>> {
     let unit = |v: Option<f64>, what: &str| -> Result<Option<f64>> {
         match v {
             Some(x) if !(0.0..=1.0).contains(&x) => bail!("{what} is 0 (no) to 1 (yes), not {x}."),

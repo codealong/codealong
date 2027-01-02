@@ -9,6 +9,8 @@
 
 use std::collections::HashSet;
 
+use codealong_core::board::would_end_work;
+
 use crate::config::WhenLimited;
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, OriginHow};
@@ -23,13 +25,6 @@ pub struct Mover {
     /// Each limit moved or tried, as its session and when it was hit: a move that failed isn't
     /// tried again, and a copy stopped at the account it went to is a limit of its own.
     tried: HashSet<(String, i64)>,
-}
-
-/// Whether a move would end a command or agents the session's turn left running, its process going
-/// with it: a move nobody asked for waits until they're done, whatever its row says meanwhile (one
-/// Codealong runs can read as stopped at its limit while they go on).
-pub(crate) fn would_end_work(s: &crate::model::Session) -> bool {
-    s.background.is_some() || !s.agents.is_empty()
 }
 
 impl Mover {

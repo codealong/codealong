@@ -279,6 +279,13 @@ pub fn started_as_orchestrator(s: &Session) -> bool {
     s.first_prompt.as_deref().is_some_and(|p| p.trim_start().starts_with(ORCHESTRATES))
 }
 
+/// Whether a move would end a command or agents the session's turn left running, its process going
+/// with it: a move nobody asked for waits until they're done, whatever its row says meanwhile (one
+/// Codealong runs can read as stopped at its limit while they go on).
+pub fn would_end_work(s: &Session) -> bool {
+    s.background.is_some() || !s.agents.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

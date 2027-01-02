@@ -166,7 +166,7 @@ pub const UNANSWERED_MS: i64 = 30 * 60_000;
 /// group, so what it says is kept where it was. None for a session kept out of automatic moves
 /// (`[sessions] block_flagged_sessions`), or with nowhere in its group like that: it's still put
 /// to you. Nor for a bot you archived meanwhile. Nor for one with a command or agents its turn left running, until they're done
-/// (`limits::would_end_work`).
+/// (`would_end_work`).
 pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[(MoveRequest, i64)], qualifies: impl Fn(&AccountCfg) -> bool) -> Vec<(String, MoveRequest)> {
     if !away {
         return Vec::new();
@@ -174,7 +174,7 @@ pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[
     asked
         .iter()
         .filter(|(req, ready_at)| req.why.is_some() && now - ready_at >= UNANSWERED_MS && !board.automation_blocked(&req.session))
-        .filter(|(req, _)| !board.session(&req.session).is_some_and(|(_, s)| crate::limits::would_end_work(s)))
+        .filter(|(req, _)| !board.session(&req.session).is_some_and(|(_, s)| codealong_core::board::would_end_work(s)))
         .filter_map(|(req, _)| {
             // The question keeps its session in view though you archived the bot, which stays put.
             let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()) && i.bot.archived_at.is_none())?;

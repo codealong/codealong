@@ -317,7 +317,8 @@ pub fn start() -> Result<Ctx, String> {
     });
     // Worktrees Mark as done left for later go once their days are up (worktree_sweep.rs), and the
     // records of background jobs that have finished (job_sweep.rs).
-    crate::worktree_sweep::spawn(engine.clone());
+    static SWEEPS: [crate::worktree_sweep::Sweep; 2] = [("finished background jobs", crate::job_sweep::look), ("old conversations", crate::retention::look)];
+    crate::worktree_sweep::spawn(engine.clone(), &SWEEPS);
     // Sessions waiting to be ended once their turn has, between the boards it publishes.
     agentdone::spawn(engine.clone());
     // Sessions waiting to move themselves or awaiting confirmation once their turn ends.
