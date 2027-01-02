@@ -336,14 +336,7 @@ impl Retired {
 /// once.
 pub fn job_folder_owner(path: &Path) -> Option<String> {
     static KNOWN: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
-    // Asked of every session's folder as the board is composed: most have no jobs folder. Its
-    // components say for sure below, whichever separator the path has.
-    if !path.to_string_lossy().contains("jobs") {
-        return None;
-    }
-    let parts: Vec<_> = path.components().collect();
-    let at = parts.windows(2).position(|w| w[0].as_os_str() == "jobs" && is_job_id(&w[1].as_os_str().to_string_lossy()))?;
-    let folder: PathBuf = parts[..at + 2].iter().collect();
+    let folder = job_folder(path)?;
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     let known = known.get_or_insert_with(HashMap::new);
     if let Some(id) = known.get(&folder) {
@@ -352,6 +345,28 @@ pub fn job_folder_owner(path: &Path) -> Option<String> {
     let (id, _) = parse_job_state(&std::fs::read(folder.join("state.json")).ok()?)?;
     known.insert(folder, id.clone());
     Some(id)
+}
+
+/// The background job's own folder `path` is in, by its shape alone, there or not.
+fn job_folder(path: &Path) -> Option<PathBuf> {
+    // Asked of every session's folder as the board is composed: most have no jobs folder. Its
+    // components say for sure below, whichever separator the path has.
+    if !path.to_string_lossy().contains("jobs") {
+        return None;
+    }
+    let parts: Vec<_> = path.components().collect();
+    let at = parts.windows(2).position(|w| w[0].as_os_str() == "jobs" && is_job_id(&w[1].as_os_str().to_string_lossy()))?;
+    Some(parts[..at + 2].iter().collect())
+}
+
+/// Whether `path` is in the own folder of the background job that runs the session `id`: by the
+/// job's record, or once `claude rm` has deleted that with the folder, by the job's ID, which the
+/// session's starts with (so in all 367 records on one Mac, 2027-01-02).
+pub fn in_job_folder(path: &Path, id: &str) -> bool {
+    match job_folder_owner(path) {
+        Some(owner) => owner == id,
+        None => job_folder(path).and_then(|f| Some(id.starts_with(f.file_name()?.to_str()?))).unwrap_or(false),
+    }
 }
 
 /// A background job's ID, as Claude Code names its folder: the first eight hex digits of the
@@ -634,6 +649,28 @@ mod tests {
         assert_eq!(job_folder_owner(&home.join("jobs/pins")), None);
         assert_eq!(job_folder_owner(&home.join("jobs/0badcafe/tmp")), None);
         assert_eq!(job_folder_owner(Path::new("/Users/me/projects/ci/jobs/build")), None);
+    }
+
+    /// A job's folder goes with its record (`claude rm`), and a script of it can run on (2027-01-02).
+    #[test]
+    fn a_path_in_a_jobs_folder_is_its_sessions_with_its_record_and_without() {
+        use crate::harness::Processes as _;
+        let in_scratch = |path: &Path, id: &str| super::super::ClaudeCode.in_scratch(path, id);
+        let home = crate::fixtures::scratch("job-scratch");
+        let (ours, other) = ("1a2b3c4d-0000-4000-8000-000000000001", "5e6f7a8b-0000-4000-8000-000000000002");
+        let script = home.join("jobs/1a2b3c4d/tmp/churn.py");
+        assert!(in_scratch(&script, ours), "deleted, with its record");
+        assert!(!in_scratch(&script, other));
+        // The record says whose it is over the folder's name.
+        let kept = home.join("jobs/9c0d1e2f");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("state.json"), format!(r#"{{"state":"stopped","sessionId":"{other}"}}"#)).unwrap();
+        assert!(in_scratch(&kept.join("tmp/churn.py"), other));
+        assert!(!in_scratch(&kept.join("tmp/churn.py"), "9c0d1e2f-0000-4000-8000-000000000003"));
+        // Nor a folder that isn't a job's, and a scratchpad only its own session's.
+        assert!(!in_scratch(&home.join("jobs/build/run.py"), "build"));
+        let pad = PathBuf::from(format!("/private/tmp/claude-501/-r/{ours}/scratchpad/poll.mjs"));
+        assert!(in_scratch(&pad, ours) && !in_scratch(&pad, other));
     }
 
     /// The engine's thread reads the registry, and every change waits on it: it doesn't wait for a

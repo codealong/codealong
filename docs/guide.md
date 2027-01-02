@@ -9354,9 +9354,14 @@ PR look new, nor a todo look removed while the app starts: what it couldn't read
 once it can. `--cursor-file` keeps the cursor in a file, so a tick is one command. `codealong hygiene` lists
 what's left running of old sessions, with the Mac's load, memory and swap: the agent process of a
 session quiet for a day (not one working or waiting on you, unless it's archived), older copies of
-a background job's attach client, a harness's background processes whose parent has gone, and dev
+a background job's attach client, a harness's background processes whose parent has gone, dev
 servers and watchers in a linked worktree no session has been active in for a day, never in a main
-checkout. A quiet session that scheduled a wakeup of its own (in Claude Code a `/loop`'s next tick,
+checkout, and what an archived session left running on its own: a script or program in that session's
+own scratch folder (a background job's folder, or Claude Code's scratchpad, deleted since or not),
+whose parent has gone and whose environment names that session, once the session has been quiet for a
+day. That last kind leaves out whatever it can't be sure of or someone may still be using: what a
+session that isn't archived or done left, a program listening on a port, an app, and, on macOS, a script that
+the system's own `zsh` or `bash` runs, whose environment macOS keeps to itself. A quiet session that scheduled a wakeup of its own (in Claude Code a `/loop`'s next tick,
 or a check asked for in two days) keeps its process until then, since only that process would fire
 it; `hygiene` lists it as kept, with when it wakes. `--kill` ends them with their child processes, each checked again first and logged, a
 background job stopped the way Close stops it; it judges nothing when the app doesn't answer.

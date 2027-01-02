@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::procs;
 use crate::util::{mtime_ms, parse_rfc3339_ms};
-use super::{wakeups, ClaudeCode};
+use super::{registry, wakeups, ClaudeCode};
 use crate::harness::Adapter as _;
 
 /// How close a finished subagent's Bash/Monitor call timestamp must be to a child shell's process
@@ -223,6 +223,10 @@ impl crate::harness::Processes for ClaudeCode {
     /// (2.1.296).
     fn leftover(&self, command: &str) -> bool {
         command.split_whitespace().any(|w| w == "--bg-spare" || w == "--bg-pty-host")
+    }
+
+    fn in_scratch(&self, path: &Path, id: &str) -> bool {
+        self.scratch_owner(path).map_or_else(|| registry::in_job_folder(path, id), |owner| owner == id)
     }
 
     /// A loop's next tick or a check it scheduled (`ScheduleWakeup`, `CronCreate`), which its

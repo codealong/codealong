@@ -21,6 +21,14 @@ pub trait Processes: Base {
         false
     }
 
+    /// Whether `path` is in the folder the harness gave its session `id` for its own temporary
+    /// files (`Adapter::scratch_owner`), the folder still there or deleted since: a process goes on
+    /// running a script of it, and naming it, after that. `codealong hygiene` asks it of what a
+    /// process runs whose environment names the session too (`session_var`).
+    fn in_scratch(&self, _path: &Path, _id: &str) -> bool {
+        false
+    }
+
     /// The next time after `now` the session wakes itself, by something it scheduled inside its
     /// own process, which started at `since` (a loop's next tick, a check at a time), that ending
     /// the process would lose: `codealong hygiene` keeps the process until then. None where

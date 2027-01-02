@@ -197,8 +197,13 @@ over all seven. Before changing one of them, read the file that names it below; 
   of its own with made-up records: `done` and `stopped` ones went without the service, in 4 s, and
   a `blocked` one was refused in 0.3 s, then went in 4 s with `claude daemon run` up; the last three
   refused here had each found the service stopped). So the sweep leaves those until it runs
-  (`teardown.rs` `NEEDS_SERVICE`). `claude agents --json --all` lists an account's jobs, finished ones
-  included, with `id`, `sessionId`, `state` and `cwd`: it and the folders agreed on all four. Each
+  (`teardown.rs` `NEEDS_SERVICE`). A script of the job's that its shell left running runs on
+  through the stop and the deletion, launchd's from then on, its command still naming the folder and
+  its environment the session (`CLAUDE_CODE_SESSION_ID`, and `CLAUDE_JOB_DIR`): one held two cores for
+  13 hours (2.1.358, 2027-01-02). With the record gone the folder's name still says whose it was, the
+  first eight digits of the session's id (all 367 records on that Mac): `registry.rs`
+  (`in_job_folder`), `hygiene.rs` (`left_by_archived`). `claude agents --json --all` lists an
+  account's jobs, finished ones included, with `id`, `sessionId`, `state` and `cwd`: it and the folders agreed on all four. Each
   account's service answers for its own jobs alone, and which one a plain `claude` asks goes by
   the `CLAUDE_CONFIG_DIR` it inherits: from a shell that had another account's, `claude rm` found
   no such job, so it's run with its account's folder named, or with none for `~/.claude`

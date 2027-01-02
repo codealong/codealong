@@ -1,7 +1,7 @@
 //! What's left running of old sessions, for `codealong hygiene`: a Mac with dozens of agents
 //! fills its memory with processes nobody will use again, and an orchestrator's loop ends them.
 //!
-//! Four kinds, all judged against the board, so this never runs without the app's (`judge`):
+//! Five kinds, all judged against the board, so this never runs without the app's (`judge`):
 //!
 //! - a session's own process (the agent, with what it runs), once the session has been quiet
 //!   for the wait and isn't working or waiting on its user, unless it's archived. Only a
@@ -16,7 +16,18 @@
 //!   session runs under it;
 //! - dev servers and watchers (`is_dev`, or anything listening on a port) in a linked worktree
 //!   none of whose sessions has been active for the wait. Never in a repo's main checkout, where
-//!   a person runs theirs.
+//!   a person runs theirs;
+//! - what an archived session left running on its own (`left_by_archived`): its parent has gone, it
+//!   runs a file in that session's own scratch folder, by its whole path (`Processes::in_scratch`),
+//!   and its environment names that session and no other (`harness::started_under`). Either alone
+//!   isn't enough (Docker's backend and gpg-agent, started from an agent's shell, name its session
+//!   for as long as they run), and a folder it only runs in, or names, says nothing. The session
+//!   has ended, is archived or done, whose scratch folder goes too (job_sweep.rs), and has been
+//!   quiet for the wait, and so has the one it goes on as, if it moved; no archived bot keeps
+//!   either, and no helper of theirs is at work. One that listens on a port stays, with any over
+//!   it, since a person or another session may be using it, and so does an app (`.app`), which may
+//!   be on the screen. macOS doesn't show the environment of its own programs, so a script
+//!   `/bin/zsh` or `/bin/bash` runs isn't known for a session's, and stays.
 //!
 //! Ending one (`end`) checks first that its pid still runs the same command, asks it and then its
 //! child processes to end (SIGTERM), kills what's still there after a while (SIGKILL), and sweeps
@@ -25,13 +36,13 @@
 //! conversation stays on disk to resume.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::util::span;
-use crate::model::{Board, Lane, Origin, Session, Status, Surface};
+use crate::model::{Board, Harness, Lane, Origin, Session, Status, Surface};
 use crate::proctable::{children_of, descendants, signal, wait_gone, Target};
 pub use codealong_sys::proctable::{processes, Proc};
 
@@ -46,6 +57,8 @@ pub enum Kind {
     Orphan,
     /// A dev server or watcher in a linked worktree with no session at work.
     Dev,
+    /// What an archived session left running on its own, out of its scratch folder.
+    Scratch,
 }
 
 /// A process to end, with its child processes.
@@ -109,6 +122,14 @@ pub struct Scene<'a> {
     /// one before wakes itself (`Adapter::wakes_at`). Asked only of a session whose process would
     /// otherwise go, since it may read the session's records.
     pub wakes: &'a dyn Fn(&Session, i64, i64) -> Option<i64>,
+    /// The sessions a process's environment says started it (`harness::started_under`). Asked only
+    /// of a process with no parent left, as it reads that process.
+    pub under: &'a dyn Fn(u32) -> Vec<(Harness, String)>,
+    /// A harness's archived sessions of an id, one for each account that has it, and those they go
+    /// on as since they moved (`Session::moved_to`). `board` has only those that still run
+    /// (`with_archived_snapshot`), so the rest are asked for, and only for a process that would
+    /// otherwise go.
+    pub archived: &'a dyn Fn(Harness, &str) -> Vec<Session>,
 }
 
 /// Everything to end, the session processes first, and the session processes kept.
@@ -118,7 +139,7 @@ pub fn judge(scene: &Scene) -> Judged {
     let kids = children_of(procs);
     let sessions: Vec<(&Session, &Lane)> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none()).map(move |s| (s, l))).collect();
     let quiet = |s: &Session| now - s.last_activity;
-    let old = |s: &Session| quiet(s) >= after_ms && (s.archived || !matches!(s.status, Status::Working | Status::Needs | Status::Error));
+    let old = |s: &Session| is_old(s, now, after_ms);
     let mut found = Vec::new();
     let mut kept = Vec::new();
 
@@ -247,6 +268,13 @@ pub fn judge(scene: &Scene) -> Judged {
         });
     }
 
+    // What archived sessions left running out of their scratch folders.
+    for f in left_by_archived(scene, &kids, &live_pids) {
+        if !found.iter().any(|o| o.pid == f.pid) {
+            found.push(f);
+        }
+    }
+
     // One found inside another's tree goes with it.
     let tops: HashSet<u32> = found.iter().map(|f| f.pid).collect();
     found.retain(|f| !ancestors(&by_pid, f.pid).iter().any(|a| tops.contains(a)));
@@ -254,6 +282,76 @@ pub fn judge(scene: &Scene) -> Judged {
         f.children = descendants(&kids, f.pid).into_iter().filter(|p| !protected.contains(p)).collect();
     }
     Judged { found, kept }
+}
+
+/// Whether a session has been quiet for `after_ms`, and isn't working or waiting on its user,
+/// unless it's archived.
+fn is_old(s: &Session, now: i64, after_ms: i64) -> bool {
+    now - s.last_activity >= after_ms && (s.archived || !matches!(s.status, Status::Working | Status::Needs | Status::Error))
+}
+
+/// What archived sessions left running on their own, out of their scratch folders. Anything in
+/// doubt stays (this file's header).
+fn left_by_archived(scene: &Scene, kids: &HashMap<u32, Vec<u32>>, live_pids: &HashSet<u32>) -> Vec<Found> {
+    let in_use = |pid: &u32| live_pids.contains(pid) || scene.listening.contains(pid) || scene.protected.contains(pid);
+    let mut found = Vec::new();
+    for p in scene.procs.iter().filter(|p| p.ppid == 1 && p.age_ms >= scene.after_ms) {
+        let files = files_run(&p.command);
+        if files.is_empty() || in_use(&p.pid) || descendants(kids, p.pid).iter().any(in_use) {
+            continue;
+        }
+        let under = (scene.under)(p.pid);
+        let [(harness, id)] = &under[..] else { continue };
+        let adapter = crate::harness::adapter(*harness);
+        if !files.iter().any(|f| adapter.in_scratch(f, id)) {
+            continue;
+        }
+        let Some((s, quiet)) = put_away(scene, *harness, id) else { continue };
+        found.push(Found {
+            pid: p.pid,
+            kind: Kind::Scratch,
+            why: format!("running on its own {}, from the scratch folder of “{}” ({}, archived), quiet {}", span(p.age_ms), s.title, word(&s.status), span(quiet)),
+            command: p.command.clone(),
+            age_ms: p.age_ms,
+            quiet_ms: quiet,
+            session: Some(s.key),
+            worktree: None,
+            job: false,
+            children: Vec::new(),
+            memory: 0,
+        });
+    }
+    found
+}
+
+/// The session `id` of `harness` and how long it has been quiet, when it has ended, is archived
+/// and quiet for the wait in every account that has it, and so is the one it goes on as. The board
+/// has no archived session but one that still runs, so any it has isn't put away.
+fn put_away(scene: &Scene, harness: Harness, id: &str) -> Option<(Session, i64)> {
+    let Scene { board, now, after_ms, .. } = *scene;
+    let here: Vec<&Session> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).collect();
+    if here.iter().any(|s| s.harness == harness && s.id == id) {
+        return None;
+    }
+    let helped = |key: &str| here.iter().any(|h| h.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(key) && (h.live || !is_old(h, now, after_ms)));
+    let all = (scene.archived)(harness, id);
+    let moved_here = |s: &Session| s.moved_to.as_ref().is_none_or(|to| all.iter().any(|o| o.key == *to));
+    let over = |s: &Session| s.archived && !s.live && moved_here(s) && is_old(s, now, after_ms) && !crate::bots::archived_bot_keeps(&board.bots, s) && !helped(&s.key);
+    if !all.iter().all(over) {
+        return None;
+    }
+    let quiet = now - all.iter().map(|s| s.last_activity).max()?;
+    let own = all.into_iter().filter(|s| s.harness == harness && s.id == id).max_by_key(|s| s.last_activity)?;
+    Some((own, quiet))
+}
+
+/// The files a process runs, each by its whole path: its program, and the script an interpreter or
+/// a shell runs (`program_at`). Not one written from the folder it was started in, which it may have
+/// left, nor an app's (`.app`): launchd starts those, and someone may have its window open.
+fn files_run(command: &str) -> Vec<&Path> {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let plain = |c: Component| !matches!(c, Component::ParentDir) && Path::new(c.as_os_str()).extension().is_none_or(|x| x != "app");
+    program_at(&tokens).into_iter().filter_map(|i| tokens.get(i)).map(|t| Path::new(*t)).filter(|p| p.has_root() && p.components().all(plain)).collect()
 }
 
 /// How long nothing has happened in a worktree, by its sessions and itself; None while a session
@@ -302,7 +400,9 @@ const TAKES_VALUE: &[&str] = &["-r", "--require", "--import", "--loader", "--exp
 /// Where a command's program is, by word: the first, and for an interpreter the script it runs.
 fn program_at(tokens: &[&str]) -> Vec<usize> {
     let mut at = vec![0];
-    let first = tokens.first().map(|t| t.rsplit('/').next().unwrap_or(t)).unwrap_or("");
+    // In small letters: macOS lists a framework build of Python as `…/Python.app/Contents/MacOS/Python`.
+    let first = tokens.first().map(|t| t.rsplit('/').next().unwrap_or(t)).unwrap_or("").to_lowercase();
+    let first = first.as_str();
     if SHELLS.contains(&first) {
         // A shell runs a script only as `sh <script>` or `sh -c <command>` (`-lc` too); any other
         // option may be an interactive shell's (`--rcfile <file> -i`), which is never a dev
@@ -580,6 +680,7 @@ fn word_kind(k: Kind) -> &'static str {
         Kind::Attach => "attach",
         Kind::Orphan => "orphan",
         Kind::Dev => "dev",
+        Kind::Scratch => "scratch",
     }
 }
 
@@ -602,7 +703,7 @@ mod tests {
     fn judged_waking(board: &Board, procs: &[Proc], cwd: &dyn Fn(u32) -> Option<String>, wakes: &dyn Fn(&Session, i64, i64) -> Option<i64>) -> Judged {
         let protected = HashSet::from([999]);
         let listening = HashSet::new();
-        judge(&Scene { board, procs, now: NOW, after_ms: 24 * H, protected: &protected, cwd, listening: &listening, linked: &|l: &str| l.contains("/wt/"), wakes })
+        judge(&Scene { board, procs, now: NOW, after_ms: 24 * H, protected: &protected, cwd, listening: &listening, linked: &|l: &str| l.contains("/wt/"), wakes, under: &|_| vec![], archived: &|_, _| vec![] })
     }
 
     fn judged(board: &Board, procs: &[Proc], cwd: &dyn Fn(u32) -> Option<String>) -> Vec<(u32, Kind)> {
@@ -721,6 +822,155 @@ mod tests {
         assert_eq!(judged(&board, &procs, &|_| None), vec![(42, Kind::Orphan)]);
     }
 
+    /// Claude Code's sessions, by the first eight digits of their ids, which name their job folders.
+    const CHURNED: &str = "1a2b3c4d-0000-4000-8000-000000000001";
+    const OTHER: &str = "5e6f7a8b-0000-4000-8000-000000000002";
+    /// The folder's gone, as `claude rm` leaves it: nothing at this path on any machine.
+    const CHURN: &str = "/Users/me/.claude/jobs/1a2b3c4d/tmp/lab/churn.py";
+
+    /// A Mac on which a job's script was left running on its own, a day and more after the job was
+    /// stopped and archived. Each test changes what it's about.
+    struct Left {
+        board: Board,
+        procs: Vec<Proc>,
+        /// What the script's environment names.
+        under: Vec<(Harness, String)>,
+        archived: Vec<Session>,
+        listening: HashSet<u32>,
+        protected: HashSet<u32>,
+    }
+
+    fn left() -> Left {
+        let job = Session { live: false, archived: true, status: Status::Stopped, last_activity: NOW - 30 * H, title: "Try the atlas importer".into(), ..Session::new(Harness::Claude, "claude", CHURNED) };
+        Left {
+            board: Board { lanes: vec![lane("/r", vec![])], ..Board::default() },
+            // As macOS lists a Python of its framework build.
+            procs: vec![proc(60, 1, 31, &format!("/opt/homebrew/Cellar/python@3.14/3.14.1/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python {CHURN} 100")), proc(61, 60, 31, "<defunct>"), proc(62, 60, 31, "<defunct>")],
+            under: vec![(Harness::Claude, CHURNED.into())],
+            archived: vec![job],
+            listening: HashSet::new(),
+            protected: HashSet::from([999]),
+        }
+    }
+
+    impl Left {
+        fn running(command: &str) -> Left {
+            Left { procs: vec![proc(60, 1, 31, command)], ..left() }
+        }
+
+        fn with(change: impl FnOnce(&mut Session)) -> Left {
+            let mut left = left();
+            change(&mut left.archived[0]);
+            left
+        }
+
+        /// The job's session moved, and goes on as `copy`, under an id of its own.
+        fn moved_to(copy: Session) -> Left {
+            let mut left = Left::with(|s| s.moved_to = Some(Session::key_for(Harness::Claude, "claude", OTHER)));
+            left.archived.push(Session { key: Session::key_for(Harness::Claude, "claude", OTHER), id: OTHER.into(), ..copy });
+            left
+        }
+
+        fn beside(sessions: Vec<Session>) -> Left {
+            Left { board: Board { lanes: vec![lane("/r", sessions)], ..Board::default() }, ..left() }
+        }
+
+        /// The script runs in its session's scratch folder throughout, which alone says nothing.
+        fn judged(&self) -> Vec<Found> {
+            judge(&Scene {
+                board: &self.board,
+                procs: &self.procs,
+                now: NOW,
+                after_ms: 24 * H,
+                protected: &self.protected,
+                cwd: &|_| Some("/Users/me/.claude/jobs/1a2b3c4d/tmp/lab".into()),
+                listening: &self.listening,
+                linked: &|_| false,
+                wakes: &|_, _, _| None,
+                under: &|pid| if pid == 60 { self.under.clone() } else { vec![] },
+                archived: &|h, id| {
+                    let own: Vec<&Session> = self.archived.iter().filter(|s| s.harness == h && s.id == id).collect();
+                    let moved = self.archived.iter().filter(|s| own.iter().any(|o| o.moved_to.as_deref() == Some(&s.key)));
+                    own.iter().copied().chain(moved).cloned().collect()
+                },
+            })
+            .found
+        }
+    }
+
+    /// 2027-01-02: a job's script had held two cores for 13 hours, its job stopped and archived and
+    /// its folder deleted, and `codealong hygiene` found nothing.
+    #[test]
+    fn what_an_archived_session_left_running_from_its_scratch_folder_goes() {
+        let found = left().judged();
+        assert_eq!(found.iter().map(|f| (f.pid, f.kind, f.session.as_deref())).collect::<Vec<_>>(), vec![(60, Kind::Scratch, Some("claude:claude:1a2b3c4d-0000-4000-8000-000000000001"))]);
+        assert_eq!(found[0].why, "running on its own 31 hours, from the scratch folder of “Try the atlas importer” (stopped, archived), quiet 30 hours");
+        assert_eq!((found[0].age_ms, found[0].quiet_ms, found[0].job), (31 * H, 30 * H, false));
+        assert_eq!(found[0].children.iter().copied().collect::<HashSet<_>>(), HashSet::from([61, 62]));
+        // One that moved, and went on as another that's over too.
+        let moved = Left::moved_to(Session { last_activity: NOW - 26 * H, ..left().archived.remove(0) }).judged();
+        assert_eq!((moved[0].session.as_deref(), moved[0].quiet_ms), (Some("claude:claude:1a2b3c4d-0000-4000-8000-000000000001"), 26 * H));
+        // A program of its own there, a script a shell runs, and its scratchpad, which names it whole.
+        for command in ["/Users/me/.claude/jobs/1a2b3c4d/tmp/target/debug/atlas --all", "/bin/bash -c /Users/me/.claude/jobs/1a2b3c4d/tmp/loop.sh", &format!("node /private/tmp/claude-501/-r/{CHURNED}/scratchpad/poll.mjs")] {
+            assert_eq!(Left::running(command).judged().len(), 1, "{command}");
+        }
+    }
+
+    #[test]
+    fn what_a_session_left_running_stays_where_anything_is_in_doubt() {
+        let stays = |what: &str, left: Left| assert_eq!(left.judged(), vec![], "{what}");
+        let script = format!("python3 {CHURN}");
+        assert_eq!(Left::running(&script).judged().len(), 1, "what each of these changes");
+
+        stays("its parent is there", Left { procs: vec![proc(60, 7, 31, &script)], ..left() });
+        stays("it's new", Left { procs: vec![proc(60, 1, 2, &script)], ..left() });
+
+        // Whose it is: its environment and the file it runs agree, or it's nobody's.
+        stays("its environment doesn't say", Left { under: vec![], ..left() });
+        stays("another session started it", Left { under: vec![(Harness::Claude, OTHER.into())], ..left() });
+        stays("a session of another harness is above it too", Left { under: vec![(Harness::Claude, CHURNED.into()), (Harness::Codex, "t1".into())], ..left() });
+        for command in [
+            "node /Users/me/projects/atlas/serve.js",
+            // What an agent's shell was the first to start, for everyone.
+            "/Applications/Docker.app/Contents/MacOS/com.docker.backend",
+            "gpg-agent --homedir /Users/me/.gnupg --daemon",
+            "python3 churn.py",
+            "python3 /Users/me/projects/atlas/run.py --config /Users/me/.claude/jobs/1a2b3c4d/tmp/atlas.toml",
+            "tail -f /Users/me/.claude/jobs/1a2b3c4d/tmp/lab/churn.out",
+            "vim /Users/me/.claude/jobs/1a2b3c4d/tmp/lab/churn.py",
+            "python3 /Users/me/.claude/jobs/1a2b3c4d/../../../projects/atlas/run.py",
+            "python3 /Users/me/.claude/jobs/5e6f7a8b/tmp/lab/churn.py",
+            "/Users/me/.claude/jobs/1a2b3c4d/tmp/Atlas.app/Contents/MacOS/Atlas",
+        ] {
+            stays(command, Left::running(command));
+        }
+
+        // Its session: over, and known to be.
+        let own = || left().archived.remove(0);
+        stays("no session of that id is listed", Left { archived: vec![], ..left() });
+        stays("it isn't archived", Left::beside(vec![Session { archived: false, ..own() }]));
+        stays("it runs, though archived", Left::beside(vec![Session { live: true, pid: Some(70), ..own() }]));
+        stays("it was active lately", Left::with(|s| s.last_activity = NOW - 2 * H));
+        stays("it goes on as one that isn't archived", Left::with(|s| s.moved_to = Some("claude:work:copy".into())));
+        stays("it goes on as one active lately", Left::moved_to(Session { last_activity: NOW - H, ..own() }));
+        stays("it goes on as one that runs", Left::moved_to(Session { live: true, ..own() }));
+        stays("another account has it too, active lately", Left { archived: vec![own(), Session { last_activity: NOW - H, ..Session { account: "work".into(), ..own() } }], ..left() });
+        let mut bot = left();
+        bot.board.bots.push(crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), archived_at: Some(NOW), ..Default::default() }, kept: Some(own().key), ..Default::default() });
+        stays("an archived bot keeps it", bot);
+        let helper = |live: bool, hours: i64| Session { live, helper: Some(crate::model::Helper { parent: Some(own().key), ..Default::default() }), last_activity: NOW - hours * H, ..session("helper") };
+        stays("a helper of its is at work", Left::beside(vec![helper(false, 1)]));
+        stays("a helper of its still runs", Left::beside(vec![helper(true, 40)]));
+        assert_eq!(Left::beside(vec![helper(false, 40)]).judged().len(), 1, "its helper is over too");
+
+        // What else may use it.
+        stays("it listens on a port", Left { listening: HashSet::from([60]), ..left() });
+        stays("what it runs listens on a port", Left { listening: HashSet::from([61]), ..left() });
+        stays("a live session runs under it", Left::beside(vec![quiet("kestrel", 61, 1, Status::Idle)]));
+        stays("it's protected", Left { protected: HashSet::from([60]), ..left() });
+        stays("one it runs is protected", Left { protected: HashSet::from([62]), ..left() });
+    }
+
     #[test]
     fn dev_commands_are_known_by_their_words() {
         assert!(is_dev("node /w/node_modules/vite/bin/vite.js --port 5173"));
@@ -737,6 +987,7 @@ mod tests {
         assert!(is_dev("node --max-old-space-size=8192 -r /w/register.js /w/node_modules/nx/dist/src/daemon/server/start.js"));
         assert!(is_dev("bash -c npm run dev"));
         assert!(is_dev("/bin/zsh -lc yarn dev"));
+        assert!(is_dev("/opt/homebrew/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /w/manage.py runserver"));
         // An interactive shell is never one, whatever it reads at start.
         assert!(!is_dev("/bin/bash --rcfile /w/scripts/dev.sh -i"));
         assert!(!is_dev("/bin/zsh -ic yarn dev"));
@@ -839,6 +1090,8 @@ mod tests {
             listening: &listening,
             linked: &|l| l.contains("/wt/"),
             wakes: &|_, _, _| None,
+            under: &|_| vec![],
+            archived: &|_, _| vec![],
         })
         .found;
         assert!(unhydrated_found.iter().any(|f| f.pid == 501 && f.kind == Kind::Dev), "precondition: extracted board misses archived PIDs: {unhydrated_found:?}");
@@ -857,6 +1110,8 @@ mod tests {
             listening: &listening,
             linked: &|l| l.contains("/wt/"),
             wakes: &|_, _, _| None,
+            under: &|_| vec![],
+            archived: &|_, _| vec![],
         })
         .found;
         assert!(found.is_empty(), "live archived session and its dev server must not be flagged: {found:?}");
@@ -899,6 +1154,8 @@ mod tests {
             listening: &listening,
             linked: &|l| l.contains("/wt/"),
             wakes: &|_, _, _| None,
+            under: &|_| vec![],
+            archived: &|_, _| vec![],
         })
         .found;
         assert!(found.is_empty(), "recent stopped archived session must keep linked worktree active for hygiene: {found:?}");
