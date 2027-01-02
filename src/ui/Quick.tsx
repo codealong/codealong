@@ -439,6 +439,7 @@ export function Quick() {
   useQuickOpen({
     projectKey: PROJECT_KEY,
     cachedOptions,
+    shownNow,
     setOptions,
     setBoard,
     setDevices,
@@ -593,6 +594,8 @@ export function Quick() {
     modelNow,
     effortNow,
     harnessMakesWorktree,
+    autoFor: box.autoFor,
+    choice: box.choice,
     newWorktree,
     models,
     onModel,

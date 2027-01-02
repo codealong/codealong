@@ -23,7 +23,7 @@ import { replyUnavailable } from '../devices';
 import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD } from '../schedules';
 import { AUTO, isAuto } from '../start';
-import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
+import { useAutoGroupIn, useAutoPicks, useStartAccounts, useStartGroups } from '../startAccounts';
 import type { Attachment, Bot, BotItem, DeviceView, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
 import { AwayFoot } from './AwayBox';
@@ -360,7 +360,7 @@ function useBotDraft(draftKey: string, box: RefObject<HTMLTextAreaElement | null
  *  box, and goes with them as its reference (`images/…`), which the engine hands its session as
  *  it hands a session's. While nothing reaches the device it's on (`away`) it keeps what's written
  *  (AwayBox.tsx). */
-function BotBox({ bot, device, away, usage, lanes, now, report, autoFocus }: { bot: BotItem; device?: DeviceView | null; away: Away | null; usage: Usage[]; lanes: Lane[]; now: number; report: Report; autoFocus?: boolean }) {
+function BotBox({ bot, device, away, usage, now, report, autoFocus }: { bot: BotItem; device?: DeviceView | null; away: Away | null; usage: Usage[]; now: number; report: Report; autoFocus?: boolean }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const field = useRef<HTMLDivElement>(null);
   const { text, attached, sending, setText, removeAttachment, mergeAttached, startSend } = useBotDraft(`${BOT_PREFIX}${bot.id}`, box);
@@ -388,7 +388,8 @@ function BotBox({ bot, device, away, usage, lanes, now, report, autoFocus }: { b
   const accounts = useStartAccounts();
   const groups = useStartGroups();
   const autoGroup = useAutoGroupIn(bot.project ?? null);
-  const auto = useMemo(() => ({ title: 'An account with room, picked again whenever a session of it starts.', groups, group: groups.find((g) => g.name === autoGroup) ?? null, lanes }), [groups, autoGroup, lanes]);
+  const autoPicks = useAutoPicks(bot.project ?? null);
+  const auto = useMemo(() => ({ title: 'An account with room, picked again whenever a session of it starts.', groups, picks: autoPicks }), [groups, autoPicks]);
   // What was picked here that the board may not show yet (`picksShown`, `botPicked`).
   const [picks, setPicks] = useState<BoxPicks>(NO_PICKS);
   const picked = picksShown(picks, bot);
@@ -498,10 +499,8 @@ export interface BotPanelProps {
   lane: Lane;
   device?: DeviceView | null;
   now: number;
-  /** The accounts' usage, for the chip its box says its account on, and the board's worktrees,
-   *  which Auto's groups pick by. */
+  /** The accounts' usage, for the chip its box says its account on. */
   usage: Usage[];
-  lanes: Lane[];
   onEdit: () => void;
   /** Its menu, as its row's (bots.ts `botMenu`), at the header's … or a right-click on it. */
   onMenu?: (at?: { x: number; y: number }) => void;
@@ -534,7 +533,7 @@ export function BotPanel(props: BotPanelProps) {
   );
 }
 
-function NoSessionPanel({ bot, session, lane, device, schedules, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, autoFocus, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
+function NoSessionPanel({ bot, session, lane, device, schedules, now, usage, onEdit, onMenu, report, queue, hotkeys, autoFocus, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
   const [allPrs, setAllPrs] = useState(false);
   if (bot.archivedAt != null) return <ArchivedBotPanel bot={bot} archivedAt={bot.archivedAt} schedules={schedules} now={now} report={report} queue={queue} hotkeys={hotkeys} onMenu={onMenu} />;
   const acts = botActions(bot, report, onEdit);
@@ -601,7 +600,7 @@ function NoSessionPanel({ bot, session, lane, device, schedules, now, usage, lan
       ) : (
         <>
           {!away && <BotAskOver bot={bot} now={now} />}
-          <BotBox bot={bot} device={device} away={away} usage={usage} lanes={lanes} now={now} report={report} autoFocus={autoFocus} />
+          <BotBox bot={bot} device={device} away={away} usage={usage} now={now} report={report} autoFocus={autoFocus} />
         </>
       )}
     </aside>

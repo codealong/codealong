@@ -29,6 +29,8 @@
         habit: { new: 0, of: 0 },
         duplicate: null,
         agents: found ? [{ account: found.other, model: null, p: 0.9 }] : [],
+        // What the engine brings that agent down to in the repo's project (route/agents.rs).
+        starts: found ? { [found.main.project]: { account: found.other } } : {},
         model: 'jev-1.14.0',
         ms: 200,
         inputTokens: 9000,

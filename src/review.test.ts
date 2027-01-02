@@ -198,7 +198,10 @@ describe('reviewPicks', () => {
   const behind = { place: 'background' as const, label: 'Background', behind: true };
   const more = [...ACCOUNTS, fx.startAccount({ name: 'opencode', harness: 'opencode', places: [ghostty, behind, { place: 'codealong', label: 'Codealong' }] })];
   it('lists Auto, then each account that can review without a terminal, then Codex’s own review page', () => {
-    expect(reviewPicks(more, [], 0, true)).toEqual([
+    const reviewers = [{ group: '', model: '', account: 'claude' }, { group: '', model: '', project: 'Kestrel', account: 'opencode' }];
+    // A project whose Auto goes by a group of its own has its own.
+    expect(reviewPicks(more, true, null, false, [], reviewers, 'Kestrel')[0].label).toBe('Auto (opencode) in Codealong');
+    expect(reviewPicks(more, true, null, false, [], reviewers, 'Atlas')).toEqual([
       { kind: 'review', label: 'Auto (claude) in the background', account: null },
       { kind: 'review', label: 'claude in the background', account: 'claude' },
       { kind: 'review', label: 'opencode in Codealong', account: 'opencode' },
@@ -207,45 +210,24 @@ describe('reviewPicks', () => {
   });
   it('names the reviewer Settings has first, and Auto for one of yours as another harness', () => {
     const reviews = { auto: false, account: 'opencode', model: 'big', own: { auto: false } };
-    expect(reviewPicks(more, [], 0, true, reviews)[0]).toEqual({ kind: 'review', label: 'opencode, big in Codealong, as Settings says', account: null });
-    expect(reviewPicks(more, [], 0, true, reviews, true)[0]).toEqual({ kind: 'review', label: 'Auto (another harness than its session’s)', account: null });
+    expect(reviewPicks(more, true, reviews)[0]).toEqual({ kind: 'review', label: 'opencode, big in Codealong, as Settings says', account: null });
+    expect(reviewPicks(more, true, reviews, true)[0]).toEqual({ kind: 'review', label: 'Auto (another harness than its session’s)', account: null });
     const ownGroup = { auto: false, own: { auto: false, account: 'reviewers', other_harness: true } };
     const groups = [{ name: 'reviewers', strategy: 'alternate-harness' as const, members: [{ account: 'opencode', model: '' }, { account: 'claude', model: '' }] }];
-    expect(reviewPicks(more, [], 0, true, ownGroup, true, groups)).toEqual([
+    // Whom it has review now is the engine's to say, by the reviews it gave before (autoreview/execute.rs
+    // `reviewers_now`), for the model Settings names with it.
+    const now = [{ group: 'reviewers', model: 'big', account: 'claude' }, { group: 'reviewers', model: '', account: 'opencode' }];
+    expect(reviewPicks(more, true, ownGroup, true, groups, now)).toEqual([
       { kind: 'review', label: 'reviewers (opencode) in Codealong, as Settings says', account: null },
       { kind: 'review', label: 'claude in the background', account: 'claude' },
       { kind: 'review', label: 'opencode in Codealong', account: 'opencode' },
       { kind: 'codex-app', label: 'The Codex app’s own review' },
     ]);
-    // Review-group tie-breakers follow PR review history (matching engine `reviews_only = true`),
-    // so an older PR review on the first unmeasured member moves a Pace group to the second.
-    const now = 1_800_000_000_000;
-    const paceGroups = [{ name: 'reviewers', strategy: 'pace' as const, members: [{ account: 'opencode', model: '' }, { account: 'claude', model: '' }] }];
-    const pastReview = [
-      fx.lane({
-        id: '/repo',
-        sessions: [
-          fx.session({
-            key: 'opencode:opencode:r1',
-            account: 'opencode',
-            harness: 'opencode',
-            live: false,
-            status: 'stopped',
-            startedAt: now - 3_600_000,
-            helper: { pr: 'owner/repo#7', parent: null, report: false, yours: false },
-          }),
-        ],
-      }),
-    ];
-    expect(reviewPicks(more, [], now, true, ownGroup, true, paceGroups, pastReview)[0]).toEqual({
-      kind: 'review',
-      label: 'reviewers (claude) in the background, as Settings says',
-      account: null,
-    });
+    expect(reviewPicks(more, true, { ...ownGroup, own: { ...ownGroup.own, model: 'big' } }, true, groups, now)[0].label).toBe('reviewers (claude) in the background, as Settings says');
   });
   it('offers no choice of one, and without a checkout only Codex’s own review page', () => {
-    expect(reviewPicks(ACCOUNTS, [], 0, true).map((p) => p.label)).toEqual(['claude in the background', 'The Codex app’s own review']);
-    expect(reviewPicks(ACCOUNTS, [], 0, false)).toEqual([{ kind: 'codex-app', label: 'The Codex app’s own review' }]);
+    expect(reviewPicks(ACCOUNTS, true).map((p) => p.label)).toEqual(['claude in the background', 'The Codex app’s own review']);
+    expect(reviewPicks(ACCOUNTS, false)).toEqual([{ kind: 'codex-app', label: 'The Codex app’s own review' }]);
   });
 });
 
@@ -292,32 +274,34 @@ describe('reviewsRunIn', () => {
   });
   it('keeps Review with… to the accounts that can start one there', () => {
     const accounts = [claude, codex, cursor];
-    expect(reviewPicks(accounts, [], 0, true, { auto: false, start: 'no-terminal' }).filter((p) => p.kind === 'review' && p.account).map((p) => p.label)).toEqual(['claude in the background', 'codex in Codealong']);
-    expect(reviewPicks(accounts, [], 0, true, { auto: false, start: 'background' }).map((p) => p.label)).toContain('cursor in a terminal behind your windows');
+    expect(reviewPicks(accounts, true, { auto: false, start: 'no-terminal' }).filter((p) => p.kind === 'review' && p.account).map((p) => p.label)).toEqual(['claude in the background', 'codex in Codealong']);
+    expect(reviewPicks(accounts, true, { auto: false, start: 'background' }).map((p) => p.label)).toContain('cursor in a terminal behind your windows');
   });
 });
 
 describe('askAccount', () => {
   const opencode = fx.startAccount({ name: 'oc', harness: 'opencode', places: [ghostty] });
   const all = [opencode, ...ACCOUNTS];
+  // Auto's, in order: one that holds no conversation of its own is passed over.
+  const auto = ['oc', 'claude', 'codex'].map((account) => ({ account, reason: 'first' as const, resetsAt: null }));
 
   it('offers the accounts whose harness holds a conversation of its own and that can start here', () => {
     expect(askAccounts(all).map((a) => a.name)).toEqual(['claude', 'codex']);
   });
 
   it('asks the account picked while it can answer, else the one Auto would start', () => {
-    expect(askAccount(all, [], 0, 'codex')).toBe('codex');
+    expect(askAccount(all, auto, 'codex')).toBe('codex');
     // One that can't answer, or can't start here, gives way.
-    expect(askAccount(all, [], 0, 'oc')).toBe('claude');
-    expect(askAccount(all, [], 0, 'claude2')).toBe('claude');
-    expect(askAccount([opencode], [], 0, null)).toBeNull();
+    expect(askAccount(all, auto, 'oc')).toBe('claude');
+    expect(askAccount(all, auto, 'claude2')).toBe('claude');
+    expect(askAccount([opencode], auto, null)).toBeNull();
   });
 
   it('asks on the model and effort picked with the account, and on the account’s own for Auto’s', () => {
-    expect(askOn(all, [], 0, { account: 'codex', model: 'gpt-6-luna', effort: 'high' })).toEqual({ account: 'codex', model: 'gpt-6-luna', effort: 'high' });
-    expect(askOn(all, [], 0, null)).toEqual({ account: 'claude', model: null, effort: null });
+    expect(askOn(all, auto, { account: 'codex', model: 'gpt-6-luna', effort: 'high' })).toEqual({ account: 'codex', model: 'gpt-6-luna', effort: 'high' });
+    expect(askOn(all, auto, null)).toEqual({ account: 'claude', model: null, effort: null });
     // An account that can't answer gives way to Auto's, without the model picked for it.
-    expect(askOn(all, [], 0, { account: 'oc', model: 'big-pickle', effort: null })).toEqual({ account: 'claude', model: null, effort: null });
-    expect(askOn([opencode], [], 0, null)).toBeNull();
+    expect(askOn(all, auto, { account: 'oc', model: 'big-pickle', effort: null })).toEqual({ account: 'claude', model: null, effort: null });
+    expect(askOn([opencode], auto, null)).toBeNull();
   });
 });

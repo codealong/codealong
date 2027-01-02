@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { deviceStartOptions } from './api';
 import { errorText } from './report';
+import { onStartMade } from './startsMade';
 import type { StartOptions } from './types';
 
 /** How long a read of where accounts can start is used without waiting for a new one. */
@@ -20,21 +21,30 @@ export interface RemoteOptions {
   error: string | null;
 }
 
-/** Where the accounts of the machine `deviceNow` (its short id; null for this one) can start,
- *  asked of it while the panel is `shown` and again once the answer is a minute old (five
- *  seconds for one that failed): `remote` is undefined until it has answered. `askAgain` forgets
+/** Where the accounts of the machine `deviceNow` (its short id; null for this one) can start, and
+ *  whom its Auto and groups would start now, asked of it while the panel is `shown` and again
+ *  each minute, as a start goes, and five seconds after it failed to say: `remote` is undefined
+ *  until it has answered. `askAgain` forgets
  *  a machine's answer, so it's asked afresh the next time it's the one chosen. */
 export function useRemoteOptions(shown: boolean, deviceNow: string | null): { remote: RemoteOptions | undefined; askAgain: (device: string) => void } {
   // Where accounts can start on your other Macs, asked of each once it's chosen.
   const [remoteOptions, setRemoteOptions] = useState<Record<string, RemoteOptions>>({});
   const remote = deviceNow ? remoteOptions[deviceNow] : undefined;
-  // Where its accounts can start is asked of it, and asked again once it's a minute old.
   useEffect(() => {
-    if (!shown || !deviceNow || (remote && Date.now() - remote.at < (remote.error ? RETRY_MS : OPTIONS_FOR_MS))) return;
+    if (!shown || !deviceNow) return;
     const d = deviceNow;
-    deviceStartOptions(d)
-      .then((o) => setRemoteOptions((r) => ({ ...r, [d]: { at: Date.now(), options: o, error: null } })))
-      .catch((e: unknown) => setRemoteOptions((r) => ({ ...r, [d]: { at: Date.now(), options: r[d]?.options ?? null, error: errorText(e) } })));
+    const ask = () =>
+      void deviceStartOptions(d)
+        .then((o) => setRemoteOptions((r) => ({ ...r, [d]: { at: Date.now(), options: o, error: null } })))
+        .catch((e: unknown) => setRemoteOptions((r) => ({ ...r, [d]: { at: Date.now(), options: r[d]?.options ?? null, error: errorText(e) } })));
+    const wait = remote ? remote.at + (remote.error ? RETRY_MS : OPTIONS_FOR_MS) - Date.now() : 0;
+    const again = wait > 0 ? setTimeout(ask, wait) : undefined;
+    if (wait <= 0) ask();
+    const off = onStartMade(ask);
+    return () => {
+      clearTimeout(again);
+      off();
+    };
   }, [shown, deviceNow, remote]);
   const askAgain = (d: string) => setRemoteOptions(({ [d]: _, ...rest }) => rest);
   return { remote, askAgain };

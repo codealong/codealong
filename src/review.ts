@@ -12,8 +12,8 @@ import { FRESH_SIDES } from './harness';
 import { commentsWord, submittedWord } from './prDraft';
 import { reviewedBefore, yourReview, yourReviewSaid } from './prStatus';
 import { errorText, type Report } from './report';
-import { autoPick, isGroup, pickFromGroup } from './start';
-import type { AutoReview, Draft, Lane, LastReview, PrItem, ReviewsCfg, ReviewStart, RoutingGroup, Since, StartAccount, StartPlace, Usage, Verdict } from './types';
+import { autoPick, isGroup } from './start';
+import type { AutoPick, AutoReview, Draft, Lane, LastReview, PrItem, ReviewerPick, ReviewsCfg, ReviewStart, RoutingGroup, Since, StartAccount, StartOptions, StartPlace, Verdict } from './types';
 
 /** One entry of the Review with menu: a round on `account`, or on the reviewer Settings names for
  *  none; or Codex's own review page. */
@@ -54,7 +54,7 @@ function listed(names: string[]): string {
 /** What a routing group named as the reviewer reviews with, as Settings says it (`where`, how
  *  `start` reads): it picks among its accounts that can start a review there (`reviewsRunIn`),
  *  passing over the rest without a word, so the ones that can't are named, and the ones left. A
- *  group that lists no members has every account that can start (start.ts `pickFromGroup`). */
+ *  group that lists no members has every account that can start. */
 export function groupReviewWords(group: RoutingGroup, accounts: StartAccount[], start: ReviewStart, where: string): string {
   const members = group.members.length ? group.members.map((m) => m.account) : accounts.filter((a) => a.places.length > 0).map((a) => a.name);
   const names = [...new Set(members)];
@@ -89,12 +89,13 @@ function settingsReviewer(reviews: ReviewsCfg | null | undefined, mine: boolean)
 
 /**
  * The menu's entries, each a round of Codealong's own reviews (`review_pr_now`): first the
- * reviewer Settings names, else Auto's (the quick panel's pick among the accounts that can review,
- * another harness than its primary session's for a PR of yours), when there's a choice; then each account
- * that can start one where Settings says reviews start (`reviewsRunIn`). They need a checkout of
- * the repo (`hasLane`); Codex's own review page, last, doesn't.
+ * reviewer Settings names, else Auto's (another harness than its primary session's for a PR of
+ * yours), when there's a choice, with whom a group or Auto has review it now (`reviewers`, the
+ * engine's); then each account that can start one where Settings says reviews start
+ * (`reviewsRunIn`). They need a checkout of the repo (`hasLane`); Codex's own review page, last,
+ * doesn't.
  */
-export function reviewPicks(accounts: StartAccount[], usage: Usage[], now: number, hasLane: boolean, reviews?: ReviewsCfg | null, mine = false, groups: RoutingGroup[] = [], lanes: Lane[] = []): ReviewPick[] {
+export function reviewPicks(accounts: StartAccount[], hasLane: boolean, reviews?: ReviewsCfg | null, mine = false, groups: RoutingGroup[] = [], reviewers: readonly ReviewerPick[] = [], project = ''): ReviewPick[] {
   const start = reviews?.start ?? 'no-terminal';
   const runsIn = (a: StartAccount) => reviewsRunIn(a, start);
   const can = hasLane ? accounts.filter((a) => runsIn(a)) : [];
@@ -102,10 +103,14 @@ export function reviewPicks(accounts: StartAccount[], usage: Usage[], now: numbe
   const named = settingsReviewer(reviews, mine);
   const set = named.account ? can.find((a) => a.name === named.account) : undefined;
   const group = named.account ? isGroup(named.account, groups) : undefined;
-  const groupPick = group ? pickFromGroup(group, can, usage, now, named.model || null, null, lanes, true) : null;
-  const groupAccount = groupPick ? can.find((a) => a.name === groupPick.account) : undefined;
-  const pick = named.account || named.avoids ? null : autoPick(can, usage, now, null, null, lanes);
-  const picked = pick ? can.find((a) => a.name === pick.account) : undefined;
+  // Auto goes by the PR's project's own group where it has one.
+  const now = (by: string) => {
+    const asked = reviewers.filter((r) => r.group === by && r.model === named.model);
+    const pick = asked.find((r) => (r.project ?? '') === project) ?? asked.find((r) => !r.project);
+    return can.find((a) => a.name === pick?.account);
+  };
+  const groupAccount = group ? now(group.name) : undefined;
+  const picked = named.account || named.avoids ? undefined : now('');
   const first: ReviewPick | null = set
     ? { kind: 'review', label: `${set.name}${named.model ? `, ${named.model}` : ''} ${runsIn(set)}, as Settings says`, account: null }
     : group && groupAccount
@@ -128,9 +133,9 @@ export function reviewPicks(accounts: StartAccount[], usage: Usage[], now: numbe
  * way through `report.busy`, where the window shows one), and `started` hears that the review is
  * under way, where the window goes on to the next thing that waits on you.
  */
-export function reviewItems(pr: Pick<PrItem, 'number' | 'url' | 'repoSlug' | 'lanes'> & Partial<Pick<PrItem, 'key' | 'mine'>>, lanes: Lane[], accounts: StartAccount[], usage: Usage[], report: Report, started?: () => void, now = Date.now(), reviews?: ReviewsCfg | null, groups: RoutingGroup[] = []): MenuAction[] {
+export function reviewItems(pr: Pick<PrItem, 'number' | 'url' | 'repoSlug' | 'lanes'> & Partial<Pick<PrItem, 'key' | 'mine' | 'project'>>, lanes: Lane[], options: Pick<StartOptions, 'accounts' | 'groups' | 'reviewers'> | null, report: Report, started?: () => void, reviews?: ReviewsCfg | null): MenuAction[] {
   const key = pr.key;
-  const picks = reviewPicks(accounts, usage, now, !!key && !!reviewLane(pr, lanes), reviews, !!pr.mine, groups, lanes);
+  const picks = reviewPicks(options?.accounts ?? [], !!key && !!reviewLane(pr, lanes), reviews, !!pr.mine, options?.groups, options?.reviewers, pr.project);
   return picks.map((pick) => ({
     label: pick.label,
     run: () => {
@@ -195,18 +200,18 @@ export function askAccounts(accounts: StartAccount[]): StartAccount[] {
 }
 
 /** The account a question about a PR goes to: `chosen` while it can answer, else the one Auto
- *  would start among those that can (start.ts `autoPick`), else the first. Null when none can. */
-export function askAccount(accounts: StartAccount[], usage: Usage[], now: number, chosen: string | null): string | null {
+ *  would start among those that can (`autoPicks`, its own), else the first. Null when none can. */
+export function askAccount(accounts: StartAccount[], autoPicks: readonly AutoPick[], chosen: string | null): string | null {
   const can = askAccounts(accounts);
   if (chosen && can.some((a) => a.name === chosen)) return chosen;
-  return autoPick(can, usage, now)?.account ?? can[0]?.name ?? null;
+  return autoPick(can, autoPicks)?.account ?? can[0]?.name ?? null;
 }
 
 /** Who answers a question about a PR, as the agent menu beside Ask picked it (`chosen`, Auto's
  *  for none): the account `askAccount` says, on the model and effort picked with it, or the
  *  account's own when it's Auto's or the one picked can't answer. Null when none can. */
-export function askOn(accounts: StartAccount[], usage: Usage[], now: number, chosen: { account: string; model: string | null; effort: string | null } | null): { account: string; model: string | null; effort: string | null } | null {
-  const account = askAccount(accounts, usage, now, chosen?.account ?? null);
+export function askOn(accounts: StartAccount[], autoPicks: readonly AutoPick[], chosen: { account: string; model: string | null; effort: string | null } | null): { account: string; model: string | null; effort: string | null } | null {
+  const account = askAccount(accounts, autoPicks, chosen?.account ?? null);
   if (!account) return null;
   return account === chosen?.account ? { account, model: chosen.model, effort: chosen.effort } : { account, model: null, effort: null };
 }

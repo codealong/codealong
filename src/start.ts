@@ -1,8 +1,7 @@
-// The rules for starting a session from the quick panel: the account and model Auto starts,
-// what the agent menu offers (every account on every model it can start on), and where each
-// choice can open. Auto chooses among every account that can start a session, those of the
-// first account's harness first (or from `[routing] auto` when set), so it keeps to one agent
-// while its accounts have room. start.rs's `auto_pick` has the same rule for `codealong start`.
+// The rules for starting a session from the quick panel: what the agent menu offers (Auto, the
+// routing groups, and every account on every model it can start on), and where each choice can
+// open. Whom Auto and a group start is the engine's to say (start/groups.rs), for a window as for
+// `codealong start`: start/auto.ts reads its answer.
 
 import { resetsPhrase } from './format';
 import { HARNESS_WORD } from './harness';
@@ -11,10 +10,10 @@ import { opensNothing } from './newSession';
 import { failedNotice } from './notices';
 import { errorText } from './report';
 import { readStored, writeStored, type Codec } from './stored';
-import { AUTO, autoModel, isAuto, isGroup, modelFamily, offersModel, pickFromGroup, preferredNames, startable, type AutoPick, type Choice } from './start/auto';
-import type { Harness, Lane, Meter, Notice, ResumeIn, ResumeModes, RoutingGroup, Session, SessionMode, StartAccount, StartOptions, StartPlace, Usage } from './types';
+import { AUTO, isAuto, isGroup, modelFamily, offersModel, pickFromGroup, startable, type Choice } from './start/auto';
+import type { AutoPick, Harness, Lane, Notice, ResumeIn, ResumeModes, RoutingGroup, Session, SessionMode, StartAccount, StartOptions, StartPlace, Usage } from './types';
 
-export { AUTO, autoGroupIn, autoModel, autoPick, BUFFER, capOf, isAuto, isGroup, metersFor, modelFamily, modelMeter, pickFromGroup, preferredNames, refusedAccounts, withGroupRenamed, type AutoPick, type Choice } from './start/auto';
+export { AUTO, autoGroupIn, autoPick, autoPicksIn, BUFFER, isAuto, isGroup, metersFor, modelFamily, pickFromGroup, withGroupRenamed, type Choice } from './start/auto';
 
 /** The notice while where each account can start a session can't be read (the main window's
  *  Review with and the quick panel ask), which ends once it's read. */
@@ -40,24 +39,24 @@ function offersAuto(accounts: StartAccount[], pick: AutoPick | null): boolean {
 }
 
 /** Where a choice can open. Auto or a routing group opens where the account it picks can. */
-export function placesFor(choice: Choice | null, accounts: StartAccount[], pick: AutoPick | null, groups: RoutingGroup[] = [], usage: Usage[] = [], now = 0, lanes: Lane[] = []): StartAccount['places'] {
-  const name = accountFor(choice, pick, groups, accounts, usage, now, lanes);
+export function placesFor(choice: Choice | null, accounts: StartAccount[], pick: AutoPick | null, groups: RoutingGroup[] = []): StartAccount['places'] {
+  const name = accountFor(choice, pick, groups, accounts);
   return accounts.find((a) => a.name === name)?.places ?? [];
 }
 
 /** The account a choice starts right now. */
-export function accountFor(choice: Choice | null, pick: AutoPick | null, groups: RoutingGroup[] = [], accounts: StartAccount[] = [], usage: Usage[] = [], now = 0, lanes: Lane[] = []): string | null {
+export function accountFor(choice: Choice | null, pick: AutoPick | null, groups: RoutingGroup[] = [], accounts: StartAccount[] = []): string | null {
   if (!choice) return null;
   if (isAuto(choice)) return pick?.account ?? null;
   const g = isGroup(choice, groups);
-  if (g) return pickFromGroup(g, accounts, usage, now, null, null, lanes)?.account ?? null;
+  if (g) return pickFromGroup(g, accounts)?.account ?? null;
   return choice;
 }
 
 /** The choice the panel opens with: `wanted` (what a failed start had) while it's still
  *  offered, else the first on the list that can start a session, which is Auto where there's one. */
-export function initialChoice(accounts: StartAccount[], pick: AutoPick | null, wanted: Choice | undefined, groups: RoutingGroup[] = [], usage: Usage[] = [], now = 0, lanes: Lane[] = []): Choice | null {
-  const offered = choices(accounts, pick, groups).filter((c) => placesFor(c, accounts, pick, groups, usage, now, lanes).length > 0);
+export function initialChoice(accounts: StartAccount[], pick: AutoPick | null, wanted: Choice | undefined, groups: RoutingGroup[] = []): Choice | null {
+  const offered = choices(accounts, pick, groups).filter((c) => placesFor(c, accounts, pick, groups).length > 0);
   return wanted && offered.includes(wanted) ? wanted : (offered[0] ?? null);
 }
 
@@ -112,10 +111,10 @@ export function takesModel(a: StartAccount | undefined): boolean {
 /** What the agent menu lists: Auto when it's offered, any routing groups that can start here,
  *  then every account, on its own default and, where Codealong can ask for one, on each of its
  *  models (`models` for an account that came without its own list). */
-export function agentOptions(accounts: StartAccount[], models: ModelOption[], pick: AutoPick | null, groups: RoutingGroup[] = [], usage: Usage[] = [], now = 0, lanes: Lane[] = []): AgentOption[] {
+export function agentOptions(accounts: StartAccount[], models: ModelOption[], pick: AutoPick | null, groups: RoutingGroup[] = []): AgentOption[] {
   const out: AgentOption[] = offersAuto(accounts, pick) ? [{ id: AUTO, choice: AUTO, model: null }] : [];
   for (const g of groups) {
-    if (pickFromGroup(g, accounts, usage, now, null, null, lanes)) out.push({ id: g.name, choice: g.name, model: null });
+    if (pickFromGroup(g, accounts)) out.push({ id: g.name, choice: g.name, model: null });
   }
   for (const a of accounts) {
     out.push({ id: agentId(a.name, null), choice: a.name, model: null });
@@ -212,19 +211,20 @@ export function modelName(model: string, models: ModelOption[]): string {
 }
 
 /** The place an account's `start` setting names; for Auto or a routing group, the one the account it picks names. */
-export function settledPlace(choice: Choice | null, accounts: StartAccount[], pick: AutoPick | null, groups: RoutingGroup[] = [], usage: Usage[] = [], now = 0, lanes: Lane[] = []): StartPlace | null {
-  const name = accountFor(choice, pick, groups, accounts, usage, now, lanes);
+export function settledPlace(choice: Choice | null, accounts: StartAccount[], pick: AutoPick | null, groups: RoutingGroup[] = []): StartPlace | null {
+  const name = accountFor(choice, pick, groups, accounts);
   return accounts.find((a) => a.name === name)?.chosen ?? null;
 }
 
 /** The accounts a start in `place` keeps it for as their `start` (start.rs `keep_place`): the
- *  account chosen, or for Auto or a routing group every account it picks among that can start
- *  there, so whichever it picks next, and `codealong start` on auto, opens there too. */
-export function keepPlaceFor(choice: Choice | null, accounts: StartAccount[], place: StartPlace, groups: RoutingGroup[] = [], autoGroup?: string): string[] {
+ *  account chosen, or for Auto (`autoPicks`, where it starts) or a routing group every account it
+ *  picks among that can start there, so whichever it picks next, and `codealong start` on auto,
+ *  opens there too. An account only left once those are out of room (`AutoPick::fallback`) isn't
+ *  one of them. */
+export function keepPlaceFor(choice: Choice | null, accounts: StartAccount[], place: StartPlace, groups: RoutingGroup[] = [], autoPicks: readonly AutoPick[] = []): string[] {
   if (!choice) return [];
-  const gName = isAuto(choice) ? autoGroup : choice;
-  const g = gName ? groups.find((x) => x.name === gName) : undefined;
-  const names = g ? (g.members.length > 0 ? g.members.map((m) => m.account) : preferredNames(accounts)) : isAuto(choice) ? preferredNames(accounts) : [choice];
+  const picks = isAuto(choice) ? autoPicks : isGroup(choice, groups)?.picks;
+  const names = picks || isGroup(choice, groups) ? (picks ?? []).filter((p) => !p.fallback).map((p) => p.account) : [choice];
   return names.filter((n) => accounts.find((a) => a.name === n)?.places.some((p) => p.place === place));
 }
 
@@ -275,6 +275,12 @@ export function placeNote(place: StartPlace, behind = false, resuming = false): 
     default:
       return placeTakesModel(place, resuming) ? 'A new thread there, on the model picked' : 'On the app’s own model';
   }
+}
+
+/** What a start names as having picked its account (`StartSpec::picked_by`), so the engine can see
+ *  it may still go there: Auto or a routing group, and nothing for an account you picked. */
+export function pickedBy(c: Pick<ChosenStart, 'autoFor' | 'choice'>): string | undefined {
+  return (c.autoFor && c.choice) || undefined;
 }
 
 /** The effort row's Default, picked: the account's own level, over the one a routing group's
@@ -367,45 +373,39 @@ export function startChoice(
   accounts: StartAccount[],
   models: ModelOption[],
   efforts: { id: string; label: string }[],
-  usage: Usage[],
   pick: AutoPick | null,
   agents: AgentOption[],
   first: Choice | null,
   picks: StartPicks,
   lastPlace: (choice: Choice) => StartPlace | undefined,
   groups: RoutingGroup[] = [],
-  now = 0,
-  lanes: Lane[] = [],
 ): ChosenStart {
   const { agent, effort, place, resuming = false, sessionModel = null } = picks;
   const agentNow = agent && isAcceptedAgent(agent, agents, accounts) ? agent : first ? agentId(first, null, groups) : null;
   const { choice, model: chosenModel } = agentNow ? parseAgent(agentNow) : { choice: null, model: null };
   const group = isGroup(choice, groups);
   const autoFor = isAuto(choice) || !!group;
-  const activePick = isAuto(choice) ? pick : group ? pickFromGroup(group, accounts, usage, now, null, null, lanes) : null;
-  const account = activePick ? activePick.account : accountFor(choice, pick, groups, accounts, usage, now, lanes);
+  const activePick = isAuto(choice) ? pick : group ? pickFromGroup(group, accounts) : null;
+  const account = activePick ? activePick.account : accountFor(choice, pick, groups, accounts);
   const accountInfo = accounts.find((a) => a.name === account);
   const harness = accountInfo?.harness ?? null;
-  const autoModelPick = autoFor
-    ? activePick?.model
-      ? { model: activePick.model, spent: null }
-      : autoModel(accountInfo?.defaultModel ?? null, usage.find((u) => u.account === account), accountInfo?.usageCap)
-    : null;
-  const allPlaces = placesFor(choice, accounts, pick, groups, usage, now, lanes);
+  const autoModel = activePick?.model ?? null;
+  const allPlaces = placesFor(choice, accounts, pick, groups);
   const tunedPlaces = allPlaces.filter((p) => placeTakesModel(p.place, resuming));
-  const fallbackPlace = () => (choice ? (settledPlace(choice, accounts, pick, groups, usage, now, lanes) ?? lastPlace(choice)) : undefined);
+  const fallbackPlace = () => (choice ? (settledPlace(choice, accounts, pick, groups) ?? lastPlace(choice)) : undefined);
   const accountLevels = accountInfo?.efforts?.length ? accountInfo.efforts : efforts;
   const takesEffort = (accountInfo?.efforts?.length ?? 0) > 0;
   const explicitEffort = effort === OWN_EFFORT ? null : effort;
   const groupEffort = effort == null && autoFor ? (activePick?.effort ?? null) : null;
-  const hasModel = !!chosenModel || !!activePick?.model;
+  // One a group's member names, not one fallen back to, which gives way to a place that takes none.
+  const hasModel = !!chosenModel || (!!autoModel && !activePick?.spent);
   const candidateTuned = (hasModel || (!!(explicitEffort ?? groupEffort) && takesEffort)) && tunedPlaces.length > 0;
   const candidatePlace = pickPlace(candidateTuned ? tunedPlaces : allPlaces, place, fallbackPlace);
   const defaultModel = accountInfo?.defaultModel ?? null;
   // A Codealong resume with no explicit model continues on the session's own model (`start.rs`
   // `runs_on`), whereas a terminal resume uses the account's default.
   const implicitModel = resuming && candidatePlace === 'codealong' ? (sessionModel ?? defaultModel) : defaultModel;
-  const effortModel = (autoFor ? autoModelPick?.model : chosenModel) ?? implicitModel;
+  const effortModel = (autoFor ? autoModel : chosenModel) ?? implicitModel;
   // The levels its account takes (Codex's go past Claude Code's), narrowed to the chosen model's
   // own supported levels where the harness lists them (`ModelOption.efforts`).
   const levels = effortsForModel(accountLevels, ownModels(accountInfo, models), effortModel);
@@ -420,7 +420,7 @@ export function startChoice(
   // A harness whose command line takes a model; Codealong hands it to an adapter the same way.
   const placeTakes = picks.inApp || (!!placeNow && placeTakesModel(placeNow, resuming));
   const takesAModel = placeTakes && ((accountInfo?.models?.length ?? 0) > 0 || (!!chosenModel && !!accountInfo && offersModel(accountInfo, chosenModel)));
-  const modelNow = takesAModel ? (autoFor ? (autoModelPick?.model ?? null) : chosenModel) : null;
+  const modelNow = takesAModel ? (autoFor ? autoModel : chosenModel) : null;
   const startsOn = takesAModel ? (modelNow ?? defaultModel) : null;
   // A Mac whose Codealong doesn't know effort yet lists no levels. An account that lists no
   // models still takes one (a Codex account Codex hasn't run in has no list yet).
@@ -591,15 +591,12 @@ export function agentChipWords(c: { auto: boolean; group?: string | null; accoun
   return { label, detail, effort: c.effortWord ? effortPhrase(c.effortWord) : '' };
 }
 
-/** Why Auto starts the account and model it does. `fallback`: it isn't one of the preferred
- *  accounts, which are all near a limit. */
-export function autoWhy(p: AutoPick, spent: Meter | null, fallback: boolean, now: number): string {
-  if (p.reason === 'pace') {
-    if (spent) return `${spent.label}’s week is ${Math.round(spent.percent)}% used`;
-    return p.resetsAt ? `paced · resets ${resetsPhrase(p.resetsAt, now)}` : 'paced';
-  }
-  if (fallback) return 'preferred accounts are near their limits';
-  if (spent) return `${spent.label}’s week is ${Math.round(spent.percent)}% used`;
+/** Why Auto starts the account and model it does (`AutoPick::reason`). */
+export function autoWhy(p: AutoPick, now: number): string {
+  const spent = p.spent ? `${p.spent.label}’s week is ${Math.round(p.spent.percent)}% used` : '';
+  if (p.reason === 'pace') return spent || (p.resetsAt ? `paced · resets ${resetsPhrase(p.resetsAt, now)}` : 'paced');
+  if (p.fallback) return 'preferred accounts are near their limits';
+  if (spent) return spent;
   if (p.reason === 'reset' && p.resetsAt) return `week resets ${resetsPhrase(p.resetsAt, now)}`;
   return p.reason === 'room' ? 'most room' : '';
 }
@@ -613,29 +610,27 @@ export interface RoutedWords {
   why: string;
 }
 
-function routedWords(name: string, pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], why: (spent: Meter | null) => string): RoutedWords {
+function routedWords(name: string, pick: AutoPick, accounts: StartAccount[], models: ModelOption[], why: string): RoutedWords {
   const a = accounts.find((x) => x.name === pick.account);
-  const m = pick.model ? { model: pick.model, spent: null } : autoModel(a?.defaultModel ?? null, usage.find((u) => u.account === pick.account), a?.usageCap);
-  const model = m.model ?? a?.defaultModel ?? null;
+  const model = pick.model ?? a?.defaultModel ?? null;
   const said = model ? modelName(model, ownModels(a, models)) : null;
   return {
     text: name,
     also: [pick.account, a ? HARNESS_WORD[a.harness] : null, model, said].filter(Boolean).join(' '),
     detail: [pick.account, said].filter(Boolean).join(' · '),
-    why: why(m.spent),
+    why,
   };
 }
 
 /** The agent menu's Auto line. */
-export function autoOptionWords(pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], now: number): RoutedWords {
-  return routedWords('auto', pick, accounts, usage, models, (spent) => autoWhy(pick, spent, !preferredNames(accounts).includes(pick.account), now));
+export function autoOptionWords(pick: AutoPick, accounts: StartAccount[], models: ModelOption[], now: number): RoutedWords {
+  return routedWords('auto', pick, accounts, models, autoWhy(pick, now));
 }
 
 /** A routing group's line in the agent menu. */
-export function groupOptionWords(group: RoutingGroup, pick: AutoPick, accounts: StartAccount[], usage: Usage[], models: ModelOption[], now: number): RoutedWords {
-  const why = (spent: Meter | null) =>
-    group.strategy === 'alternate-harness' ? 'alternates harnesses' : group.strategy === 'round-robin' ? 'round robin' : autoWhy(pick, spent, false, now) || (group.strategy === 'pace' ? 'paced' : '');
-  return routedWords(group.name, pick, accounts, usage, models, why);
+export function groupOptionWords(group: RoutingGroup, pick: AutoPick, accounts: StartAccount[], models: ModelOption[], now: number): RoutedWords {
+  const why = group.strategy === 'alternate-harness' ? 'alternates harnesses' : group.strategy === 'round-robin' ? 'round robin' : autoWhy(pick, now) || (group.strategy === 'pace' ? 'paced' : '');
+  return routedWords(group.name, pick, accounts, models, why);
 }
 
 /** An account's heading in the agent menu: its agent and plan, and what shows when its
@@ -782,7 +777,7 @@ export function resumeChoice(
   const a = resumeAccount(account);
   const listed = a.models ?? models;
   const fallback: StartPlace = a.places.some((p) => p.place === 'codealong') ? 'codealong' : 'terminal';
-  return startChoice([a], listed, a.efforts ?? [], [], null, agentOptions([a], listed, null), a.name, { ...picks, newWorktree: false, resuming: true, sessionModel }, () => last ?? fallback);
+  return startChoice([a], listed, a.efforts ?? [], null, agentOptions([a], listed, null), a.name, { ...picks, newWorktree: false, resuming: true, sessionModel }, () => last ?? fallback);
 }
 
 /** The picks with `place` picked, from the box's place chip or its agent menu's Runs in row: a

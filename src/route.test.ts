@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agoPhrase } from './format';
-import { alreadyOnWords, duplicateOf, rankedBy, resolveSuggestedAgent, routeChoice, routeDone, sameStart, startAgentOf, suggestedChoice, suggestions, suggestionWords, sureness, todoLaneFor, todoTitle, toSessionSuggestion, worthRouting, type Suggestion, type SuggestionContext } from './route';
-import { agentOptions, autoPick, startHappens, startTitleWords, startWhereWords } from './start';
+import { alreadyOnWords, duplicateOf, rankedBy, routeChoice, routeDone, sameStart, startAgentOf, suggestions, suggestionWords, sureness, todoLaneFor, todoTitle, toSessionSuggestion, worthRouting, type Suggestion, type SuggestionContext } from './route';
+import { startHappens, startTitleWords, startWhereWords } from './start';
 import { joinsWork } from './reusable';
 import * as fx from './testing/fixtures';
 import type { Board, Lane, Route, Session, TeammatePick } from './types';
@@ -619,76 +619,20 @@ describe('alreadyOnWords', () => {
   });
 });
 
-describe('resolveSuggestedAgent', () => {
-  const ghostty = { place: 'terminal' as const, label: 'Ghostty' };
-  const claudeApp = { place: 'claude-app' as const, label: 'Claude app' };
-  const models = [
-    { id: 'opus', label: 'Opus' },
-    { id: 'sonnet', label: 'Sonnet' },
-    { id: 'gpt-5', label: 'GPT-5' },
-  ];
-  const efforts = [{ id: 'high', label: 'High' }];
-  const accounts = [
-    fx.startAccount({ name: 'claude', places: [claudeApp, ghostty], models: [{ id: 'opus', label: 'Opus' }], efforts, worktree: true }),
-    fx.startAccount({ name: 'claude2', places: [ghostty], models: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }], efforts, worktree: true }),
-    fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty], models: [{ id: 'gpt-5', label: 'GPT-5' }], efforts: [], worktree: false }),
-  ];
-
-  it('attaches Jev’s top agent pick to start suggestions and resolves it to an account with room', () => {
-    const r = route({
-      action: 'start',
-      actions: [['start', 1]],
-      lanes: [{ id: '/api', p: 1 }],
-      agents: [{ account: 'claude', model: 'opus', p: 0.8 }],
-    });
-    expect(suggest(r, b)[0]).toMatchObject({ kind: 'start', agent: 'claude:opus' });
+describe('the agent a suggested start goes on', () => {
+  it('starts what Jev suggests on the account and model the engine brought its agent down to', () => {
+    // route/agents.rs holds who that is; here it's only read, by the project the start is in.
+    const asked = { action: 'start' as const, actions: [['start', 1]] as [['start', number]], lanes: [{ id: '/api', p: 1 }] };
+    const r = route({ ...asked, agents: [{ account: 'claude', model: 'opus', p: 0.8 }], starts: { P: { account: 'claude2', model: 'opus' } } });
+    expect(suggest(r, b)[0]).toMatchObject({ kind: 'start', agent: 'claude2|opus' });
     // The panel asks for the same agent, for where its place starts (Quick.tsx `isolatedFor`).
-    expect(startAgentOf(r)).toEqual({ agent: 'claude:opus' });
-    expect(startAgentOf(route({}))).toEqual({});
-    // claude is near its limit, so resolveSuggestedAgent picks claude2 on opus.
-    const u = [fx.usage({ account: 'claude', meters: [fx.meter({ key: 'week', percent: 95, severity: 'critical' })] }), fx.usage({ account: 'claude2', meters: [fx.meter({ key: 'week', percent: 20 })] })];
-    expect(resolveSuggestedAgent('claude:opus', accounts, [], u, fx.NOW)).toEqual({ account: 'claude2', model: 'opus' });
-    // A routing group without a model resolves through pickFromGroup.
-    const rGroup = route({
-      action: 'start',
-      actions: [['start', 1]],
-      lanes: [{ id: '/api', p: 1 }],
-      agents: [{ account: 'fast', model: null, p: 0.9 }],
-    });
-    expect(suggest(rGroup, b)[0]).toMatchObject({ kind: 'start', agent: 'fast' });
-    const groups = [{ name: 'fast', strategy: 'usage' as const, members: [{ account: 'claude2', model: 'sonnet' }] }];
-    expect(resolveSuggestedAgent('fast', accounts, groups, u, fx.NOW)).toEqual({ account: 'claude2', model: 'sonnet' });
-
-    // Work that needs a service only some accounts reach starts on one of them: without an agent
-    // pick, the one Auto picked of them; with one whose harness has none, the one of them with room.
-    const needing = route({ action: 'start', actions: [['start', 1]], lanes: [{ id: '/api', p: 1 }], needs: { name: 'Gmail', accounts: ['claude2', 'codex'], p: 0.9 } });
-    expect(suggest(needing, b)[0]).toMatchObject({ kind: 'start', agent: 'claude2', needs: { name: 'Gmail', accounts: ['claude2', 'codex'] } });
-    expect(startAgentOf(needing)).toEqual({ agent: 'claude2', needs: { name: 'Gmail', accounts: ['claude2', 'codex'] } });
-    expect(resolveSuggestedAgent('claude2', accounts, [], u, fx.NOW, [], ['claude2', 'codex'])).toEqual({ account: 'claude2', model: null });
-    // The engine's pick by Auto's rules stands, its model too, though another of them has more room.
-    const autoOnSonnet = route({ action: 'start', actions: [['start', 1]], lanes: [{ id: '/api', p: 1 }], needs: { name: 'Gmail', accounts: ['claude', 'claude2'], model: 'sonnet', p: 0.9 } });
-    expect(suggest(autoOnSonnet, b)[0]).toMatchObject({ agent: 'claude:sonnet' });
-    expect(resolveSuggestedAgent('claude:sonnet', accounts, [], u, fx.NOW, [], ['claude', 'claude2'])).toEqual({ account: 'claude', model: 'sonnet' });
-    expect(resolveSuggestedAgent('claude:opus', accounts, [], u, fx.NOW, [], ['codex'])).toEqual({ account: 'codex', model: null });
-    expect(resolveSuggestedAgent('fast', accounts, groups, u, fx.NOW, [], ['codex'])).toEqual({ account: 'codex', model: null });
-    // Without it, a harness with room elsewhere is still found as before.
-    expect(resolveSuggestedAgent('claude:opus', accounts, [], u, fx.NOW)).toEqual({ account: 'claude2', model: 'opus' });
-
-    // With the picker on Claude app + high effort + newWorktree, Jev selecting Codex resolves a
-    // start choice that drops Claude-only place, effort, and worktree capabilities.
-    const pick = autoPick(accounts, [], fx.NOW);
-    const opts = agentOptions(accounts, models, pick);
-    const c = suggestedChoice('codex:gpt-5', accounts, models, efforts, [], pick, opts, 'claude', { agent: 'claude|', effort: 'high', place: 'claude-app', newWorktree: true });
-    expect(c).toMatchObject({
-      account: 'codex',
-      placeNow: 'terminal',
-      modelNow: 'gpt-5',
-      startsOn: 'gpt-5',
-      effortNow: null,
-      effortWord: null,
-      makesWorktree: false,
-      inNewWorktree: false,
-    });
+    expect(startAgentOf(r, 'P')).toEqual({ agent: 'claude2|opus' });
+    expect(startAgentOf(route({}), 'P')).toEqual({});
+    // One nothing can take now, or a Mac that doesn't say, leaves the start to the box's own.
+    expect(startAgentOf(route({ ...asked, agents: [{ account: 'claude', model: 'opus', p: 0.8 }] }), 'P')).toEqual({});
+    // Work that needs a service says which, and who reaches it.
+    const needing = route({ ...asked, needs: { name: 'Gmail', accounts: ['claude2', 'codex'], p: 0.9 }, starts: { P: { account: 'claude2' } } });
+    expect(suggest(needing, b)[0]).toMatchObject({ kind: 'start', agent: 'claude2|', needs: { name: 'Gmail', accounts: ['claude2', 'codex'] } });
   });
 
   it('uses per-project agent picks only for that project’s suggested starts', () => {
@@ -710,25 +654,14 @@ describe('resolveSuggestedAgent', () => {
         { id: 'Other/web', p: 0.3 },
       ],
       projectAgents: { Acme: [{ account: 'authorized', model: null, p: 0.92 }] },
+      starts: { Acme: { account: 'team' } },
     });
     const rows = suggest(r, multiBoard);
-    expect(rows[0]).toMatchObject({ kind: 'start', lane: { project: 'Acme' }, agent: 'authorized' });
+    expect(rows[0]).toMatchObject({ kind: 'start', lane: { project: 'Acme' }, agent: 'team|' });
     expect(rows[1]).toMatchObject({ kind: 'start', lane: { project: 'Other' } });
     expect(rows[1].kind === 'start' ? rows[1].agent : null).toBeUndefined();
 
-    // An empty projectAgents entry means that project picked `default`, overriding a global pick.
-    const overrideDefault = route({
-      action: 'start',
-      actions: [['start', 1]],
-      agents: [{ account: 'codex', model: null, p: 0.85 }],
-      projectAgents: { Acme: [] },
-    });
-    expect(startAgentOf(overrideDefault, 'Acme')).toEqual({});
-    expect(startAgentOf(overrideDefault, 'Other')).toEqual({ agent: 'codex' });
-    expect(startAgentOf(overrideDefault)).toEqual({ agent: 'codex' });
-
-    // In a scoped panel with a project-only rule, the repo row uses `projectAgents` while a
-    // general chat row uses only the global `agents` choice (not the project rule).
+    // A chat is in no project, so it starts on what the rules for all of them picked.
     const withChat = fx.board({
       lanes: [
         fx.lane({ id: '/acme/api', project: 'Acme', repo: 'api', callsign: 'api', reuse: 'free' }),
@@ -741,28 +674,11 @@ describe('resolveSuggestedAgent', () => {
       lanes: [{ id: '/acme/api', p: 0.35 }],
       repos: [{ id: 'Acme/api', p: 0.35 }],
       noRepo: 0.65,
-      agents: [{ account: 'personal', model: null, p: 0.8 }],
-      projectAgents: { Acme: [{ account: 'authorized', model: null, p: 0.95 }] },
+      starts: { '': { account: 'solo' }, Acme: { account: 'team' } },
     });
     const scopedRows = suggest(scopedChat, withChat);
-    expect(scopedRows[0]).toMatchObject({ kind: 'start', lane: { id: '/chats' }, agent: 'personal' });
-    expect(scopedRows[1]).toMatchObject({ kind: 'start', lane: { id: '/acme/api' }, agent: 'authorized' });
-  });
-
-  it('keeps a harness/model pick inside the project’s Auto group instead of jumping to another account of that harness', () => {
-    const work = fx.startAccount({ name: 'work', harness: 'claude', places: [ghostty], models, efforts });
-    const personal = fx.startAccount({ name: 'personal', harness: 'claude', places: [ghostty], models, efforts });
-    const codex = fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty], models: [{ id: 'gpt-5', label: 'GPT-5' }], efforts: [], worktree: false });
-    const workGroup = { name: 'work-group', strategy: 'usage' as const, members: [{ account: 'work' }] };
-    const personalGroup = { name: 'personal-group', strategy: 'usage' as const, members: [{ account: 'personal' }] };
-    // personal has far more usage room than work, yet work:opus must stay in workGroup.
-    const u = [
-      fx.usage({ account: 'work', meters: [fx.meter({ key: 'week', percent: 70 })] }),
-      fx.usage({ account: 'personal', meters: [fx.meter({ key: 'week', percent: 5 })] }),
-    ];
-    expect(resolveSuggestedAgent('work:opus', [work, personal, codex], [workGroup, personalGroup], u, fx.NOW, [], null, workGroup)).toEqual({ account: 'work', model: 'opus' });
-    // An explicit cross-harness pick whose harness isn't in workGroup still resolves.
-    expect(resolveSuggestedAgent('codex:gpt-5', [work, personal, codex], [workGroup, personalGroup], u, fx.NOW, [], null, workGroup)).toEqual({ account: 'codex', model: 'gpt-5' });
+    expect(scopedRows[0]).toMatchObject({ kind: 'start', lane: { id: '/chats' }, agent: 'solo|' });
+    expect(scopedRows[1]).toMatchObject({ kind: 'start', lane: { id: '/acme/api' }, agent: 'team|' });
   });
 
   it('resolves checkout isolation per suggested repo rather than sharing the top repo’s', () => {

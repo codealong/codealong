@@ -297,7 +297,7 @@ describe('the session header’s place', () => {
     // BotPanel (bot with no session): its panel's head has them the same way, and its face opens its settings.
     act(() =>
       root.render(
-        <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
+        <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
       ),
     );
     expect(el.querySelector('.ca-panelhead-name + .ca-panelhead-under > .ca-botconv-status')?.textContent).toBe('2 at work · 1 asks you');
@@ -339,7 +339,7 @@ describe('the session header’s place', () => {
     // The panel of the bot while it has no session has them too.
     act(() =>
       root.render(
-        <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
+        <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
       ),
     );
     expect(chips().map((c) => c.textContent)).toEqual(['Obligations dashboard', 'Release dashboard']);

@@ -23,7 +23,7 @@ import { asksYou } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { reviewItems } from '../review';
 import { AUTO_SNOOZE_CHORD, autoPrSnooze, autoSnoozeIn, reviewSnoozeMenu } from '../snooze';
-import type { Lane, PrItem, ReviewsCfg, Usage, Verdict } from '../types';
+import type { Lane, PrItem, ReviewsCfg, Verdict } from '../types';
 import { dialogUp } from './focusTrap';
 import type { PrBox } from './PrBox';
 import type { PanelBackTo } from './primitives';
@@ -34,9 +34,8 @@ import { QueueStrip, snoozeKeys, type Hotkeys, type Notice, type Queue } from '.
 /** What a PR's actions need of the window that shows it. */
 export interface PrActionsHost {
   report: Report;
-  /** The board's worktrees and plan usage, for where a review starts and on which account. */
+  /** The board's worktrees, for where a review starts. */
   lanes: Lane[];
-  usage: Usage[];
   /** The board's `[reviews]` for the PR's repo, for whom Review with… starts on by default. */
   reviews?: ReviewsCfg | null;
   now: number;
@@ -50,9 +49,9 @@ export const LEFT: Record<Verdict, menus.Left> = { approve: 'approved', comment:
 
 /** What's commonly done to a PR shown with its box, by name: what its head, its keys and its
  *  menu run. A verdict goes with what's written on Review. */
-export function prActions(pr: PrItem, box: PrBox, { report, lanes, usage, reviews, now, leave }: PrActionsHost): menus.PrActions {
+export function prActions(pr: PrItem, box: PrBox, { report, lanes, reviews, now, leave }: PrActionsHost): menus.PrActions {
   const { reviewable, review } = box;
-  const reviewWith = reviewItems(box.unlisted ? { ...pr, key: undefined } : pr, lanes, box.accounts, usage, report, () => leave?.('review started'), now, reviews, box.groups);
+  const reviewWith = reviewItems(box.unlisted ? { ...pr, key: undefined } : pr, lanes, box.options, report, () => leave?.('review started'), reviews);
   return {
     approve: reviewable ? { label: `Approve #${pr.number}`, run: () => review('approve') } : undefined,
     // A comment still goes to a PR that's closed, as from the box.

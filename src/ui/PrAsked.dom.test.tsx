@@ -37,7 +37,7 @@ async function card(over: Partial<PrItem>) {
     now.box = box;
     return (
       <>
-        <PrStrip pr={pr} actions={prActions(pr, box, { report, lanes: [], usage: [], now: fx.NOW })} hotkeys={{}} asksFirst={box.asked.first} head={{ mark: null, name: pr.title }} />
+        <PrStrip pr={pr} actions={prActions(pr, box, { report, lanes: [], now: fx.NOW })} hotkeys={{}} asksFirst={box.asked.first} head={{ mark: null, name: pr.title }} />
         <PrBoxView pr={pr} box={box} keys={{ approve: '⌘⏎', comment: '⌥⌘⏎' }} onShow={() => {}} />
       </>
     );

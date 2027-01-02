@@ -29,12 +29,14 @@
         }
         return a;
       });
+      // Each group's members in order, as the engine ranks a fallback group with room in them all.
+      var inOrder = function (g) { return Object.assign({}, g, { picks: g.members.map(function (m) { return { account: m.account, reason: 'first', resetsAt: null }; }) }); };
       var groups = first
         ? [
             { name: 'personal', strategy: 'fallback', members: [{ account: first.name }].concat(second && second.name !== first.name ? [{ account: second.name }] : []) },
             { name: 'authorized-claude', strategy: 'fallback', members: [{ account: (second || first).name }] },
             { name: 'authorized-very-long-routing-group', strategy: 'fallback', members: [{ account: first.name }] },
-          ]
+          ].map(inOrder)
         : o.groups;
       return Object.assign({}, o, { accounts: accounts, groups: groups, autoGroup: first ? 'personal' : o.autoGroup });
     });

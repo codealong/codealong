@@ -21,7 +21,7 @@ import * as menus from '../menus';
 import { cmd, keysSaid } from '../platform';
 import { errorText, type Report } from '../report';
 import { todoSnoozeMenu } from '../snooze';
-import { AUTO, agentId, autoGroupIn } from '../start';
+import { AUTO, agentId, pickedBy } from '../start';
 import { useStartOptions } from '../startAccounts';
 import { primaryHolds, todoItem, todosPrompt, type TodoOp } from '../todos';
 import type { Label, Lane, Session, Todo, Usage } from '../types';
@@ -143,7 +143,7 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
   const asleep = (todo.snoozedUntil ?? 0) > now;
   const snooze = todoSnoozeMenu(todo, now, (act) => (asleep ? woken(act) : leaving('snoozed', act.then(() => null))), true);
   const due = menus.dueItem([todo], edit);
-  const starting = useStartHere(item.lane, todo, homes, usage, now, lanes, report, sending, () => leaving('started', Promise.resolve(null)));
+  const starting = useStartHere(item.lane, todo, homes, usage, now, report, sending, () => leaving('started', Promise.resolve(null)));
   // Start, from the head and ⌘⏎: from the box in its worktree, else the quick panel.
   const start = () => (item.lane ? starting.start() : void showQuick({ todo: todo.id, project: todo.project || null }).catch((e: unknown) => report.error(errorText(e))));
 
@@ -208,12 +208,10 @@ export function TodoCard({ todo, todos, labels, run, lanes, usage, projects, now
  *  card goes on (`onStarted`) once the start went; one that fails says why and keeps what's
  *  written. What the start says you're to do next (send the prompt the Claude app holds) is said
  *  on the bar. */
-function useStartHere(lane: Lane | null, todo: Todo, homes: ReturnType<typeof sessionHomes>, usage: Usage[], now: number, lanes: Lane[], report: Report, sending: boolean, onStarted: () => void) {
+function useStartHere(lane: Lane | null, todo: Todo, homes: ReturnType<typeof sessionHomes>, usage: Usage[], now: number, report: Report, sending: boolean, onStarted: () => void) {
   const options = useStartOptions(!!lane);
   const picks = useStartPicks();
-  const chosen = useStartChoice(picks, options, usage, now, lanes, lane?.project ?? null);
-  const autoName = autoGroupIn(options, lane?.project ?? null);
-  const autoGroup = chosen.groups.find((g) => g.name === autoName) ?? null;
+  const chosen = useStartChoice(picks, options, lane?.project ?? null);
   const [written, setWritten] = useState('');
   const start = () => {
     if (!lane || launching.has(todo.id)) return;
@@ -225,7 +223,7 @@ function useStartHere(lane: Lane | null, todo: Todo, homes: ReturnType<typeof se
     const prompt = [todosPrompt([todo], (t) => primaryHolds(t, homes, now)), written.trim()].filter(Boolean).join('\n\n');
     const id = todo.id;
     setLaunching(id, true);
-    startSession({ laneId: lane.id, account, place: placeNow, prompt, model: chosen.modelNow, effort: chosen.effortNow ?? null, worktree: chosen.inNewWorktree, todos: [todo.id] })
+    startSession({ laneId: lane.id, account, place: placeNow, prompt, model: chosen.modelNow, effort: chosen.effortNow ?? null, worktree: chosen.inNewWorktree, todos: [todo.id], pickedBy: pickedBy(chosen) })
       .then(
         (started) => {
           if (started?.message) report.info(started.message);
@@ -239,7 +237,7 @@ function useStartHere(lane: Lane | null, todo: Todo, homes: ReturnType<typeof se
     picks.setAgent(agentId(p.account, p.model, chosen.groups));
     picks.setEffort(p.effort);
   };
-  return { chosen, effort: picks.effort, autoGroup, written, setWritten, sending, start, pick, ready: !!options, usage, now, lanes };
+  return { chosen, effort: picks.effort, written, setWritten, sending, start, pick, ready: !!options, usage, now };
 }
 
 /** The box at the card's foot: what's added to the todo's prompt, and the agent menu. ⌘⏎ starts. */
@@ -265,7 +263,7 @@ function TodoStartBox({ boxRef, lane, starting: s }: { boxRef: RefObject<HTMLTex
             usage={s.usage}
             now={s.now}
             value={{ account: chosen.choice ?? AUTO, model: chosen.chosenModel, effort: s.effort }}
-            auto={{ title: 'The account Auto picks, as the quick panel does', groups: chosen.groups, group: s.autoGroup, lanes: s.lanes }}
+            auto={{ title: 'The account Auto picks, as the quick panel does', groups: chosen.groups, picks: chosen.autoPicks }}
             title="Which account it starts on, on which model and at which effort"
             disabled={!s.ready || chosen.accounts.length === 0}
             onPick={(p) => s.pick({ account: p.account, model: p.model ?? null, effort: p.effort ?? null })}

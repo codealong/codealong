@@ -55,10 +55,10 @@ import { errorText, type Report } from '../report';
 import { againFor, againTitle, approvedWords, askAccounts, askOn, reAskedWords, reviewLineWords, sinceWords, suggestWords, tryAgain, type ReviewLineWords } from '../review';
 import { showSince, useSince } from '../since';
 import { askedSide, beingRead, notAsked, showSides, startingSide, useClosing, useKept, useSide, useSideView, type SideView } from '../side';
-import { useStartAccounts, useStartGroups } from '../startAccounts';
+import { useStartAccounts, useStartOptions } from '../startAccounts';
 import { AUTO, effortPhrase, isAuto, modelName, ownModels } from '../start';
 import { asText, readStored, writeStored } from '../stored';
-import type { Draft, PrItem, RoutingGroup, Side, SideKept, StartAccount, TeamAsk, Usage, Verdict } from '../types';
+import type { Draft, PrItem, Side, SideKept, StartAccount, StartOptions, TeamAsk, Usage, Verdict } from '../types';
 import { AgentMenu, type AgentPick } from './AgentMenu';
 import { prIsOpen } from './PrsView';
 import { BoxText, Button, cx, Icon, Seg } from './primitives';
@@ -167,7 +167,8 @@ export interface PrBox {
   /** The bot's draft of a reply Comment posts, with nothing of yours to say. */
   reply: TeamAsk | null;
   accounts: StartAccount[];
-  groups: RoutingGroup[];
+  /** Where each account starts sessions, with whom Auto and a review go to now; null until read. */
+  options: StartOptions | null;
   /** The accounts' usage, for the agent menu beside Ask. */
   usage: Usage[];
   now: number;
@@ -199,7 +200,8 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const accounts = useStartAccounts();
-  const groups = useStartGroups();
+  // Whom Auto and the reviewer Settings names come to now.
+  const options = useStartOptions();
   const reviewable = mayApprove(pr);
   const stillOpen = prIsOpen(pr);
   const draft = useYourReview(pr, stillOpen)?.review?.draft ?? null;
@@ -223,7 +225,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
   const kept = useKept(pr.key);
   const closing = useClosing();
   const [asker, setAsker] = useState<AgentPick>(readAsker);
-  const asks = askOn(accounts, usage, now, isAuto(asker.account) ? null : asker);
+  const asks = askOn(accounts, options?.autoPicks ?? [], isAuto(asker.account) ? null : asker);
   const read = shown?.kind === 'past' ? shown.id : null;
   // One answering that this window hasn't heard from yet is answering by what's kept, which
   // doesn't say on what.
@@ -333,7 +335,7 @@ export function usePrBox(pr: PrItem, { report, usage, now, onSent, onFailed, onA
     writeStored(ASK_EFFORT, asText, auto ? '' : (pick.effort ?? ''));
   };
 
-  return { unlisted, side, asking, reviewText, setReviewText, askText, setAskText, note, setNote, box, draft, reviewable, stillOpen, conversation, shown, kept, answerer, bound, asker, starting, sending, agents, teamAsks, asked, saying, report, reply, accounts, groups, usage, now, switchTo, review, ask, pickAnswerer, tryAgain: () => tryAgain(pr, report) };
+  return { unlisted, side, asking, reviewText, setReviewText, askText, setAskText, note, setNote, box, draft, reviewable, stillOpen, conversation, shown, kept, answerer, bound, asker, starting, sending, agents, teamAsks, asked, saying, report, reply, accounts, options, usage, now, switchTo, review, ask, pickAnswerer, tryAgain: () => tryAgain(pr, report) };
 }
 
 /** The model and effort an open conversation about a PR answers on, as its chip says them; null
@@ -649,7 +651,7 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
                   usage={b.usage}
                   now={b.now}
                   value={b.asker}
-                  auto={{ title: ASK_AUTO }}
+                  auto={{ title: ASK_AUTO, picks: b.options?.autoPicks ?? [] }}
                   title="Who answers: Auto’s account, or one you pick with its model and effort"
                   disabled={askAccounts(b.accounts).length === 0}
                   onPick={b.pickAnswerer}

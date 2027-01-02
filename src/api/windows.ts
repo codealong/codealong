@@ -1,5 +1,6 @@
 // App windows: project/session windows, bar, notch, desktop pins, peek, kept, quick, and waiting.
 
+import { startMade } from '../startsMade';
 import { emitTo } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { PrTab } from '../agentReview';
@@ -603,7 +604,9 @@ export async function startInApp(request: AppStart): Promise<void> {
 /** Starts a session from the quick panel and brings the app it started in forward. */
 export async function startFromQuick(spec: StartSpec): Promise<Started | null> {
   if (!inTauri) throw new Error('Starting a session needs the app.');
-  return serverCall('start_from_quick', { spec });
+  const started = await serverCall('start_from_quick', { spec });
+  startMade();
+  return started;
 }
 
 /** A start from the quick panel, as the window that asked for it hears about it: when it

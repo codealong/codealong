@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startMade } from './startsMade';
 import { act, engine, mountHook, settle } from './testing/dom';
 import * as fx from './testing/fixtures';
 import type { StartOptions } from './types';
@@ -91,13 +92,24 @@ describe('where another machine’s accounts can start, as the quick panel asks'
 
   it('uses an answer for a minute, and asks again the next time the panel opens after that', async () => {
     const p = await panel(true, MINI);
-    now += OPTIONS_FOR_MS - 1;
+    now += OPTIONS_FOR_MS - 1000;
     await p.reopen();
     expect(asked()).toEqual([MINI]);
-    now += 1;
+    now += 1000;
     await p.reopen();
     expect(asked()).toEqual([MINI, MINI]);
     expect(p.remote?.at).toBe(fx.NOW + OPTIONS_FOR_MS);
+  });
+
+  it('asks again as a session is started, when whom its groups start may be another', async () => {
+    const p = await panel(true, MINI);
+    act(() => startMade());
+    await settle();
+    expect(asked()).toEqual([MINI, MINI]);
+    // Not while the panel is away, nor of a machine nothing starts on.
+    await p.choose(null);
+    act(() => startMade());
+    expect(asked()).toHaveLength(2);
   });
 
   it('says why a machine didn’t answer, keeping what it said before, and asks it again five seconds on', async () => {
@@ -109,10 +121,10 @@ describe('where another machine’s accounts can start, as the quick panel asks'
     await p.reopen();
     expect(p.remote).toEqual({ at: fx.NOW + OPTIONS_FOR_MS, options: options(MINI), error: 'Mac mini isn’t connected' });
     expect(asked()).toHaveLength(2);
-    now += RETRY_MS - 1;
+    now += RETRY_MS - 1000;
     await p.reopen();
     expect(asked()).toHaveLength(2);
-    now += 1;
+    now += 1000;
     await p.reopen();
     expect(asked()).toHaveLength(3);
   });
