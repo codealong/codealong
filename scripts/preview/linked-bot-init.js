@@ -1,6 +1,6 @@
 // Opens Bot settings for a bot on a linked machine (LinkedBot.tsx), with its settings and the
 // schedules that wake it answered as that machine would, for a screenshot of its Settings; with
-// `window.__BOT_TAB__ = 'work'` set before, Its work; with `window.__BOT_OLD__ = true`, what a
+// `window.__BOT_TAB__ = 'work'` or `'notes'` set before, Its work or its Notes; with `window.__BOT_OLD__ = true`, what a
 // machine from before linked settings answers.
 //   PREVIEW_FIXTURE=1 PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_INIT=scripts/preview/linked-bot-init.js PREVIEW_NAME=linked-bot scripts/preview.sh sessions
 (function () {
@@ -32,6 +32,9 @@
         may: { send: true, start: true, wake: false }, createdAt: 10, updatedAt: 120,
       };
     },
+    bot_notes: function () {
+      return { text: BOT_NOTES, clipped: false, at: Date.now() - 2 * 3600e3 };
+    },
     bot_schedules: function () {
       return [
         wake,
@@ -53,11 +56,11 @@
       if (!face) return;
       face.click();
       step = 2;
-      if (window.__BOT_TAB__ !== 'work') clearInterval(tick);
+      if (!window.__BOT_TAB__) clearInterval(tick);
     } else if (step === 2) {
-      var work = document.querySelector('#ca-botdlg-work-tab');
-      if (!work) return;
-      work.click();
+      var tab = document.querySelector('#ca-botdlg-' + window.__BOT_TAB__ + '-tab');
+      if (!tab) return;
+      tab.click();
       clearInterval(tick);
     }
   }, 50);

@@ -1,0 +1,30 @@
+/* A bot's notes, on their own tab of its settings (BotNotes.tsx): when they were written and the ways
+   to the file over them, and the whole of them as a document. */
+.ca-botnotes {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.ca-botnotes-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-botnotes-head > span {
+  flex: 1;
+  min-width: 0;
+}
+.ca-botnotes-doc {
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-reading);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}

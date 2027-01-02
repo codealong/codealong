@@ -216,6 +216,7 @@ mod tests {
             ("session_folder_tree", json!({ "key": GONE, "at": at, "asked": true }), in_protected.clone(), true),
             ("session_file_pull", json!({ "key": GONE, "at": at, "asked": true }), in_protected, true),
             ("bot_settings", json!({ "bot": "@a1b2c3d4e5:b-gone" }), "Change a linked bot in its Bot settings.".into(), true),
+            ("bot_notes", json!({ "bot": "@a1b2c3d4e5:b-gone" }), "Read a linked bot's notes in its Bot settings.".into(), true),
             ("bot_op", json!({ "op": { "op": "send", "id": "b-gone", "text": "hi" } }), any(api::BOT_SEND), true),
             ("bot_op", json!({ "op": { "op": "send", "id": "@a1b2c3d4e5:b-gone", "text": "hi" } }), any(api::BOT_SEND), true),
             ("bot_op", json!({ "op": { "op": "make", "bot": { "name": "Triage" }, "wakes": [], "first": "hi" } }), any(api::BOT_SEND), false),

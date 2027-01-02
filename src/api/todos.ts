@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotArchived, BotConversation, BotDraft, BotDraftAsk, BotHomeChoice, BotHomePlan, BotMerged, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, PendingMove, Profile, Schedule, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotArchived, BotConversation, BotDraft, BotDraftAsk, BotHomeChoice, BotHomePlan, BotMerged, BotNotes, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, PathKind, PendingMove, Profile, Schedule, ScheduleOp, ScheduleTimes, Sent, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -53,6 +53,11 @@ export function botSchedules(bot: string, save: Schedule | null = null): Promise
  *  change from here: bots/home.rs `edit_bot`). Answers the bot as its home has it. */
 export function botSettings(bot: string, save: Bot | null = null): Promise<Bot> {
   return serverCall('bot_settings', { bot, save });
+}
+
+/** A linked bot's notes, read from its home machine. A bot's here are its `notes` file (`fileText`). */
+export function botNotes(bot: string): Promise<BotNotes> {
+  return serverCall('bot_notes', { bot });
 }
 
 /** A change to the bots (bots/mod.rs `Op`): what it came to. The board shows it once the engine

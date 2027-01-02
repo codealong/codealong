@@ -144,6 +144,49 @@ describe('a bot on another machine', () => {
     expect(engine.sent('bot_settings').filter((a) => a.save)).toHaveLength(0);
   });
 
+  it('shows its notes as its machine has them, to read, with no file here to open', async () => {
+    engine.answer('bot_settings', home);
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    engine.answer('bot_notes', { text: '## Open\n\n- The staging deploy is stuck', clipped: false, at: Date.now() - 2 * 3600e3 });
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+    expect(engine.sent('bot_notes')).toEqual([]);
+    act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-notes-tab')!.click());
+    await settle();
+
+    expect(engine.sent('bot_notes')).toEqual([{ bot: ID }]);
+    const notes = host.querySelector<HTMLElement>('.ca-botnotes')!;
+    expect(notes.querySelector('.ca-botnotes-head')?.textContent).toBe('Written 2h ago on Kestrel');
+    expect(notes.querySelector('li')?.textContent).toBe('The staging deploy is stuck');
+    expect(button(notes, 'Show in Finder')).toBeUndefined();
+    expect(engine.sent('file_text')).toEqual([]);
+  });
+
+  it('says why its notes can’t be read, and tries again', async () => {
+    engine.answer('bot_settings', home);
+    engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });
+    let updated = false;
+    engine.answer('bot_notes', () => {
+      if (!updated) throw 'Update Codealong on Kestrel to read its bots’ notes from here.';
+      return { text: 'All quiet.', clipped: false, at: Date.now() };
+    });
+    act(() => openBotDialog(card));
+    const host = mount();
+    await settle();
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('#ca-botdlg-notes-tab')!.click());
+    await settle();
+    const notes = host.querySelector<HTMLElement>('.ca-botnotes')!;
+    expect(notes.querySelector('[role="alert"]')?.textContent).toBe('Update Codealong on Kestrel to read its bots’ notes from here.');
+    updated = true;
+    act(() => button(notes, 'Try again')!.click());
+    await settle();
+    expect(notes.querySelector('[role="alert"]')).toBeNull();
+    expect(notes.querySelector('.ca-botnotes-doc')?.textContent).toBe('All quiet.');
+  });
+
   it('shows a schedule as it was saved, and edits it again from there', async () => {
     engine.answer('bot_settings', home);
     engine.answer('device_start_options', { accounts: [], groups: [], codexProjects: [], claudeModels: [] });

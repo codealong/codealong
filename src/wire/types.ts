@@ -2296,6 +2296,16 @@ repo: string, number: number, merged: boolean, queued: boolean,
  */
 commit: string | null, };
 
+export type BotNotes = { 
+/**
+ * The first `NOTES_MAX` bytes of longer ones, `clipped`.
+ */
+text: string, clipped: boolean, 
+/**
+ * When they were last written; none when there are none yet.
+ */
+at: number | null, };
+
 export type BotOp = { "op": "save", bot: Bot, } | { "op": "adopt", bot: Bot, session: string, } | { "op": "make", bot: Bot, wakes: Array<BotWake>, 
 /**
  * Sent as soon as it's made, as yours; empty for nothing.
