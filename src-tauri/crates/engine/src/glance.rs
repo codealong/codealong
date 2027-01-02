@@ -49,11 +49,6 @@ pub fn mark_held(m: &mut crate::model::QueuedMessage) {
     }
 }
 
-/// A glance of `about` with one part, `line`, about no session.
-pub fn line(about: About, line: &str) -> Glance {
-    Glance { about, parts: vec![Part { line: cut(line), ..Part::default() }], ..Glance::default() }
-}
-
 /// What a message Codealong sent by itself (its text past the line that says so) comes to. One
 /// that resumed its session to say it starts with a line saying so, which the card leaves out.
 pub fn of(text: &str) -> Glance {
@@ -183,13 +178,9 @@ pub(crate) fn schedule(text: &str) -> Option<Glance> {
 /// codealong-core's clip.rs.
 pub use codealong_core::clip::cut;
 
-/// `text` as an item of a message's list: "- " and `text`, its further lines indented under it
-/// (blank ones left blank), so that only an item starts a line with "- ", whatever a comment or
-/// a question it quotes has in it, and its reader can tell one item from the next.
-pub fn item(text: &str) -> String {
-    let lines: Vec<String> = text.split('\n').enumerate().map(|(n, l)| if n == 0 || l.is_empty() { l.to_string() } else { format!("  {l}") }).collect();
-    format!("- {}", lines.join("\n"))
-}
+/// A card with one line, and an item of a message's list, which the modules that word and read
+/// such messages share: codealong-core's news.rs.
+pub use codealong_core::news::{item, line};
 
 #[cfg(test)]
 mod tests {
@@ -205,12 +196,6 @@ mod tests {
         let long = "word ".repeat(80);
         let line = of(&long).words();
         assert!(line.chars().count() == MOST && line.ends_with('…'), "{line}");
-    }
-
-    #[test]
-    fn an_items_further_lines_go_under_it() {
-        assert_eq!(item("ana commented: “Two:\n- one\n\n- two”"), "- ana commented: “Two:\n  - one\n\n  - two”");
-        assert_eq!(item("ken approved it."), "- ken approved it.");
     }
 
     /// Codealong resuming a stopped session to tell it something says so first (send.rs

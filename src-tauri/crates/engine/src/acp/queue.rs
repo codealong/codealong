@@ -9,7 +9,7 @@
 //! - A newer Codealong message that is the latest word on something supersedes an older queued
 //!   one about the same thing in place (`supersede_key`): an own-PR review (`glance::of_single`
 //!   with `About::Review` and a PR URL) one for that same PR, and Codealong's news of one helper
-//!   (helpers.rs `words`) the news of that helper.
+//!   (codealong-core's news/helpers.rs `words`) the news of that helper.
 //! - When draining, consecutive Codealong messages coalesce (up to `MAX_BATCH_ITEMS` /
 //!   `MAX_BATCH_BYTES`) into a single turn instead of running N separate turns, while staying
 //!   individual items in `Session::queued` until popped so Edit / Remove still work per card.
@@ -40,6 +40,7 @@ use super::{notify, release, state, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
+use codealong_core::news::reviews;
 
 pub mod unread;
 use unread::Ended;
@@ -186,7 +187,7 @@ fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
         return None;
     }
     let body = crate::send::from_codealong(&entry.text)?;
-    if parse_batch_items(body).is_some() || super::slot::above().is_held_notice(body) {
+    if parse_batch_items(body).is_some() || reviews::is_held_notice(body) {
         return None;
     }
     let g = super::slot::above().glance(body);
@@ -196,9 +197,10 @@ fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
     g.pr?.url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty())
 }
 
-/// The session key of the one helper `entry` is Codealong's news of (helpers.rs `words`, "Your
-/// helper …"). None for anything else: news of several helpers at once, a start that never made
-/// its session, a helper's own message to its session (an agent's), a batch.
+/// The session key of the one helper `entry` is Codealong's news of (codealong-core's
+/// news/helpers.rs `words`, "Your helper …"). None for anything else: news of several helpers at
+/// once, a start that never made its session, a helper's own message to its session (an agent's),
+/// a batch.
 fn helper_news_key(entry: &HeldPrompt) -> Option<String> {
     if !is_codealong(entry) {
         return None;
@@ -238,13 +240,13 @@ pub(super) fn review_pr_head(entry: &HeldPrompt) -> Option<(String, String)> {
     let body = crate::send::from_codealong(&entry.text)?;
     let body = body.trim();
     let body = body.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(body, str::trim_start);
-    if parse_batch_items(body).is_some() || super::slot::above().is_held_notice(body) {
+    if parse_batch_items(body).is_some() || reviews::is_held_notice(body) {
         return None;
     }
     if super::slot::above().glance(body).about != crate::glance::About::Review {
         return None;
     }
-    super::slot::above().review_ref(body)
+    reviews::review_ref(body)
 }
 
 /// Builds a new queued prompt with a unique id across turns and restarts (`author: None`).
@@ -2024,7 +2026,7 @@ mod tests {
     }
 
     fn review_msg(repo: &str, num: u64, sha: &str, extra: &str) -> String {
-        let base = crate::autoreview::back_message(&sample_pr(repo, num), sha, "Codex, gpt-6.2-astra", "gwen", &format!("[review-{num}-{sha}.md](files/ab/review-{num}-{sha}.md)"), 2);
+        let base = reviews::back_message(&sample_pr(repo, num), sha, "Codex, gpt-6.2-astra", "gwen", &format!("[review-{num}-{sha}.md](files/ab/review-{num}-{sha}.md)"), 2);
         let body = if extra.is_empty() { base } else { format!("{base}\n\n{extra}") };
         crate::acp::by_codealong(&body)
     }
@@ -2111,7 +2113,7 @@ mod tests {
         let nudge_same_pr = enqueue(&mut h, crate::acp::by_codealong("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented."), Some(QueueAuthor::Codealong));
 
         // A PR nudge whose comment quotes a real `autoreview::back_message` must NOT supersede r1.
-        let quoted_back = crate::autoreview::back_message(&sample_pr("codealong/codealong", 305), "9999999", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/ab/r.md)", 1);
+        let quoted_back = reviews::back_message(&sample_pr("codealong/codealong", 305), "9999999", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/ab/r.md)", 1);
         let nudge_quoting_review = enqueue(
             &mut h,
             crate::acp::by_codealong(&format!("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented: “{quoted_back}”")),
@@ -2139,7 +2141,7 @@ mod tests {
         assert_eq!(h.queue[1].id, r1_v2.id);
 
         // A held-review notice for the same PR must NOT replace an earlier queued review.
-        let held = crate::acp::by_codealong(&crate::autoreview::held_message(&sample_pr("codealong/codealong", 305), "eeeeeee", "gwen", 6));
+        let held = crate::acp::by_codealong(&reviews::held_message(&sample_pr("codealong/codealong", 305), "eeeeeee", "gwen", 6));
         let held_entry = enqueue(&mut h, held, Some(QueueAuthor::Codealong));
         assert_eq!(h.queue.len(), 7);
         assert_eq!(h.queue[1].id, r1_v2.id, "queued review must survive a later held-review notice");
@@ -2152,7 +2154,7 @@ mod tests {
     /// several at once, and a helper's own message to its session stay.
     #[test]
     fn newer_news_of_a_helper_replaces_its_older_queued_news_only() {
-        use crate::helpers::{words, News, Note};
+        use codealong_core::news::helpers::{words, News, Note};
         let (a, b) = ("codex:codex:helper-a", "codex:codex:helper-b");
         let note = |helper: &str, news: News| Note { helper: helper.into(), title: "Check staging".into(), news };
         let asks = || News::OnUser(Some("Asks you · Which color?".into()));
@@ -2186,7 +2188,7 @@ mod tests {
     /// never have waited long enough to go into the turn.
     #[test]
     fn news_that_takes_older_news_place_keeps_when_that_was_queued() {
-        use crate::helpers::{words, News, Note};
+        use codealong_core::news::helpers::{words, News, Note};
         let note = |news: News| Note { helper: "codex:codex:helper-a".into(), title: "Check staging".into(), news };
         let queued = |news: News, at: i64| HeldPrompt { at, ..make_as(crate::acp::by_codealong(&words(&[note(news)])), Some(QueueAuthor::Codealong)) };
         let asks = || News::OnUser(Some("Asks you · Which color?".into()));
@@ -4597,7 +4599,7 @@ done
     #[test]
     fn review_pr_head_extracts_codealong_own_reviews_and_ignores_user_edited_held_and_batches() {
         let pr = sample_pr("northwind/atlas", 639);
-        let back = crate::autoreview::back_message(&pr, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1);
+        let back = reviews::back_message(&pr, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1);
         let entry = make_as(crate::acp::by_codealong(&back), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&entry), Some((pr.url.clone(), "88fe6ad".into())));
 
@@ -4612,7 +4614,7 @@ done
         // Agent message, held notice, and coalesced batch return None.
         let agent = make_as(crate::acp::by_codealong(&back), Some(QueueAuthor::Agent));
         assert_eq!(review_pr_head(&agent), None);
-        let held = make_as(crate::acp::by_codealong(&crate::autoreview::held_message(&pr, "88fe6ad", "gwen", 6)), Some(QueueAuthor::Codealong));
+        let held = make_as(crate::acp::by_codealong(&reviews::held_message(&pr, "88fe6ad", "gwen", 6)), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&held), None);
         let batch = make_as(format_batch(&[&back, "Another notice."]), Some(QueueAuthor::Codealong));
         assert_eq!(review_pr_head(&batch), None);
@@ -4628,9 +4630,9 @@ done
         let pr_stale = sample_pr("northwind/atlas", 639);
         let pr_fresh = sample_pr("northwind/atlas", 640);
         let pr_steer = sample_pr("northwind/atlas", 641);
-        let stale_body = crate::autoreview::back_message(&pr_stale, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r639.md](files/a/r639.md)", 1);
-        let fresh_body = crate::autoreview::back_message(&pr_fresh, "15ba3e61111111", "Codex, gpt-6.2-astra", "gwen", "[r640.md](files/a/r640.md)", 1);
-        let steer_body = crate::autoreview::back_message(&pr_steer, "deadbee1111111", "Codex, gpt-6.2-astra", "gwen", "[r641.md](files/a/r641.md)", 1);
+        let stale_body = reviews::back_message(&pr_stale, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r639.md](files/a/r639.md)", 1);
+        let fresh_body = reviews::back_message(&pr_fresh, "15ba3e61111111", "Codex, gpt-6.2-astra", "gwen", "[r640.md](files/a/r640.md)", 1);
+        let steer_body = reviews::back_message(&pr_steer, "deadbee1111111", "Codex, gpt-6.2-astra", "gwen", "[r641.md](files/a/r641.md)", 1);
 
         let user_msg = make_as("Please check this next.".into(), Some(QueueAuthor::User));
         let stale_q = make_as(crate::acp::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
@@ -4718,7 +4720,7 @@ done"#,
         );
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         let pr = sample_pr("northwind/atlas", 638);
-        let review_text = crate::acp::by_codealong(&crate::autoreview::back_message(&pr, "15ba3e6", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1));
+        let review_text = crate::acp::by_codealong(&reviews::back_message(&pr, "15ba3e6", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1));
         let queued = make_as(review_text, Some(QueueAuthor::Codealong));
 
         {

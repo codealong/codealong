@@ -749,94 +749,6 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     Ok(Plan { wanted, on, stands, since, posted: None, goes_on, start })
 }
 
-/// Parses `back_message` into `(agent, number, title, url, short_head, rest)`.
-fn parse_back_message(text: &str) -> Option<(&str, &str, &str, Option<&str>, &str, &str)> {
-    let (agent, rest) = text.split_once(" reviewed your pull request #")?;
-    let (number, rest) = rest.split_once(' ')?;
-    // “title” (address) at the commit, a title holding quotes, parentheses and " at " of its own:
-    // the commit is a short hash before a period (a comma before 2026-12-05), after what reads as
-    // the title and its address, or the title alone in one written before the address went in.
-    let at_commit = || {
-        rest.match_indices(" at ").filter_map(|(at, m)| {
-            let after = &rest[at + m.len()..];
-            let sha = after.split([',', '.']).next()?;
-            (!sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| (rest[..at].strip_prefix('“'), sha, after))
-        })
-    };
-    let (title, url, sha, rest) = at_commit()
-        .find_map(|(named, sha, after)| named?.strip_suffix(')')?.rsplit_once("” (").map(|(title, url)| (title, Some(url), sha, after)))
-        .or_else(|| at_commit().find_map(|(named, sha, after)| Some((named?.strip_suffix('”')?, None, sha, after))))?;
-    Some((agent, number, title, url, sha, rest))
-}
-
-/// Returns `(pr_url, short_head)` when `text` is an own-PR review handback (`own::back_message`)
-/// carrying a PR URL and commit SHA, or `None` for held notices, other messages, or URL-less
-/// legacy messages.
-pub(crate) fn review_ref(text: &str) -> Option<(String, String)> {
-    if glance_held(text).is_some() {
-        return None;
-    }
-    let (_, _, _, url, sha, _) = parse_back_message(text)?;
-    let url = url?.trim();
-    (!url.is_empty()).then(|| (url.to_string(), sha.to_string()))
-}
-
-/// What a review handed back (`back_message`) or held at the handback backstop (`held_message`)
-/// comes to on its card in the conversation (glance.rs): the PR, and either who reviewed it (with
-/// how many comments on lines) or that its review is held after N handbacks.
-pub fn glance(text: &str) -> Option<crate::glance::Glance> {
-    if let Some(g) = glance_held(text) {
-        return Some(g);
-    }
-    let (agent, number, title, url, _, rest) = parse_back_message(text)?;
-    // `back_message` says how many comments are on lines after the review's file.
-    let lines = rest
-        .split_once("Its review is in ")
-        .and_then(|(_, r)| r.split_once(". "))
-        .and_then(|(r, _)| r.split_once(", with "))
-        .map(|(_, n)| match n {
-            "a comment on a line" => " · 1 comment".to_string(),
-            other => match other.strip_suffix(" comments on lines") {
-                Some(count) => format!(" · {count} comments"),
-                None => format!(" · {other}"),
-            },
-        })
-        .unwrap_or_default();
-    Some(crate::glance::Glance {
-        pr: Some(crate::glance::Pr { number: number.parse().ok()?, title: title.trim().to_string(), url: url.map(String::from) }),
-        ..crate::glance::line(crate::glance::About::Review, &format!("{} reviewed it{lines}", agent.trim()))
-    })
-}
-
-/// Whether `text` is a Codealong held-review notice (`own::held_message`), which should not
-/// replace a queued review handback in `acp::queue`.
-pub fn is_held_notice(text: &str) -> bool {
-    glance_held(text).is_some()
-}
-
-/// Reads back a held-review notice (`own::held_message`) into its conversation card glance.
-fn glance_held(text: &str) -> Option<crate::glance::Glance> {
-    let rest = text.strip_prefix("The review of your pull request #")?;
-    let (number, rest) = rest.split_once(' ')?;
-    let (title, url, after) = rest.match_indices(" at ").find_map(|(at, m)| {
-        let after_at = &rest[at + m.len()..];
-        let (sha, tail) = after_at.split_once(" is held for ")?;
-        if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-            return None;
-        }
-        let named = rest[..at].strip_prefix('“')?.strip_suffix(')')?;
-        let (title, url) = named.rsplit_once("” (")?;
-        Some((title, url, tail))
-    })?;
-    let (_, after_after) = after.rsplit_once(" after ")?;
-    let count = after_after.split_once(" automatic review handback")?.0.parse::<usize>().ok()?;
-    let label = if count == 1 { "review held after 1 handback".to_string() } else { format!("review held after {count} handbacks") };
-    Some(crate::glance::Glance {
-        pr: Some(crate::glance::Pr { number: number.parse().ok()?, title: title.trim().to_string(), url: Some(url.to_string()) }),
-        ..crate::glance::line(crate::glance::About::Review, &label)
-    })
-}
-
 /// Submits a review of a PR as you for a round's review of `head` (`[reviews] submit`), as
 /// `verdict`: your draft review, its text and comments, else `text` (`without_draft`). Only while
 /// the PR still waits on your review at that commit, and not when your draft holds words of yours.
@@ -995,7 +907,7 @@ pub(super) fn send_held(engine: &Handle, pr: &PrItem, head: &str, session: &str,
         return Went::Later;
     }
     let login = board.github_login.as_deref().unwrap_or("your user");
-    let text = own::held_message(pr, head, login, handbacks);
+    let text = held_message(pr, head, login, handbacks);
     match crate::send::tell(engine, session, &text) {
         Ok(_) => Went::Sent(session.to_string()),
         Err(e) => Went::PostFailed(format!("{e:#}")),

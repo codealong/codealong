@@ -784,12 +784,8 @@ fn excerpt(body: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// What an open PR's message ends with: the news is no go-ahead to merge (asked 2026-10-09), said
-/// in each message as well as in the skill, since it's what must never be misread. What else a
-/// session does with Codealong's news (take the PR on, weigh an agent's findings, and end a turn it
-/// changes nothing for with `session seen`, so it isn't left for you to read: 2026-11-23) is said
-/// once, in the skill's *Messages from Codealong* and `whoami --context`.
-pub const NOT_A_MERGE: &str = "Not a go-ahead to merge.";
+/// What an open PR's message ends with, as a review handed back does: codealong-core's news.rs.
+pub use codealong_core::news::NOT_A_MERGE;
 
 /// What a merged or closed PR's news ends with: what someone wrote on it once it ended (alone,
 /// where the session knew of the merge) isn't work to take on, though the skill says a PR's news

@@ -1724,13 +1724,11 @@ describe('the engine', { timeout: 300_000 }, () => {
     const allowedInTests: Record<string, number> = {
       'acp -> actions': 1,
       'acp -> antigravity': 2,
-      'acp -> autoreview': 9,
       'acp -> claude': 10,
       'acp -> codex': 15,
       'acp -> engine': 6,
       'acp -> handoff': 2,
       'acp -> harness': 10,
-      'acp -> helpers': 6,
       'acp -> idle': 10,
       'acp -> origins': 1,
       'acp -> outbox': 5,

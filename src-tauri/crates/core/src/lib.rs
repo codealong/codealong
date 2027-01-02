@@ -4,14 +4,16 @@
 //! API prices (`prices`), the timing log (`perf`), the global shortcut (`shortcut`), the editors a
 //! folder opens in (`editors`), files handed to agents (`attachments`) and boundary groups'
 //! routing (`boundary`). With them, the words a session is sent in: the lines that say who a
-//! message is from, written and read (`marks`), and what a send comes to (`sent`); how much of a
-//! long text its conversation shows (`clip`), who asks for what's done to a session (`from`), which limits a session spends (`spending`), what a running session is switched to (`switch`),
-//! and the board's rules that need nothing above them (`board`). Nothing here names the engine:
-//! what a save's check or a terminal's show needs of it, the engine hands in (`config::parse_with`,
-//! `launch::show_own_terminals_by`). The engine's lib.rs re-exports each
+//! message is from, written and read (`marks`), what Codealong tells it of its helpers and of its
+//! pull request's review, written and read too (`news`), and what a send comes to (`sent`); how
+//! much of a long text its conversation shows (`clip`), who asks for what's done to a session
+//! (`from`), which limits a session spends (`spending`), what a running session is switched to
+//! (`switch`), and the board's rules that need nothing above them (`board`). Nothing here names
+//! the engine: what a save's check or a terminal's show needs of it, the engine hands in
+//! (`config::parse_with`, `launch::show_own_terminals_by`). The engine's lib.rs re-exports each
 //! settings module under its own name, so its `crate::config` is this one, and the engine's
 //! modules that had what the others hold re-export it where it was (send.rs, glance.rs,
-//! transcript.rs, harness.rs, start.rs, board.rs).
+//! helpers.rs, autoreview.rs, transcript.rs, harness.rs, start.rs, board.rs).
 
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
@@ -39,6 +41,7 @@ pub mod editors;
 pub mod from;
 pub mod launch;
 pub mod marks;
+pub mod news;
 pub mod perf;
 pub mod prices;
 pub mod sent;
