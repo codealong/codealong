@@ -5,6 +5,8 @@
 //! out so far in `FsBatch`), or the repos read again. And what's done when the watcher dropped
 //! events (`on_dropped`).
 
+use std::time::SystemTime;
+
 use super::*;
 
 /// What one batch from the file watcher has found out so far (`Engine::apply_fs`). A build or an
@@ -606,66 +608,141 @@ impl Engine {
         }
     }
 
+    /// Watches the folders there are now: each stream that watches what it should already goes on,
+    /// and the rest are started before the ones they replace are stopped.
     pub(super) fn watch(&mut self) {
-        let tx = self.tx.clone();
-        let handler = move |res: notify::Result<notify::Event>| {
-            if let Ok(ev) = res {
-                if matches!(ev.kind, EventKind::Access(_)) {
-                    return;
-                }
-                // notify says why FSEvents asks for a look again in the event's info: events
-                // dropped (`rescan: user dropped`, `rescan: kernel dropped`), which it says for
-                // every folder watched, or events folded into their folder, which say where.
-                let dropped = ev.need_rescan() && ev.info().is_some_and(|i| i.ends_with("dropped"));
-                let paths: Vec<PathBuf> = ev.paths.into_iter().filter(|p| !is_noise(p)).collect();
-                if !paths.is_empty() {
-                    // A conversation a window reads is told of as it grows, not in the batch.
-                    crate::reading::changed(&paths);
-                    let _ = tx.send(if dropped { Msg::Dropped(paths) } else { Msg::Fs(paths) });
-                }
-            }
-        };
-        let mut watcher = match notify::recommended_watcher(handler) {
-            Ok(w) => w,
-            Err(e) => {
-                self.set_trouble(Trouble::Watch, Some(format!("Live updates are off: {e}")));
-                return;
-            }
-        };
-        let mut paths: Vec<(PathBuf, RecursiveMode)> = Vec::new();
+        let mut records: Vec<Watched> = Vec::new();
         self.missing_homes = self.cfg.accounts.iter().map(|a| a.home_path()).filter(|h| !h.exists()).collect();
         let _ = std::fs::create_dir_all(config::support_dir());
-        paths.push((config::support_dir(), RecursiveMode::NonRecursive));
+        records.push((config::support_dir(), RecursiveMode::NonRecursive));
         // The bots' folders, for what they say (`bots::voice::is_said`).
         let bots = crate::bots::folders_in(&config::support_dir());
         let _ = std::fs::create_dir_all(&bots);
-        paths.push((bots, RecursiveMode::Recursive));
+        records.push((bots, RecursiveMode::Recursive));
         for r in &self.readers {
             for a in harness::accounts_of(&self.cfg, r.harness()) {
-                paths.extend(r.watch(&a).into_iter().map(|(p, deep)| (p, if deep { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })));
+                records.extend(r.watch(&a).into_iter().map(|(p, deep)| (p, if deep { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })));
             }
         }
         let roots: Vec<PathBuf> = self.checkouts.iter().map(|(_, c)| c.root.clone()).collect();
-        for r in &roots {
-            paths.push((r.clone(), RecursiveMode::Recursive));
-        }
-        for s in &self.seeds {
-            if !s.elsewhere && s.origin != Origin::Folder && !roots.iter().any(|r| s.path.starts_with(r)) {
-                paths.push((s.path.clone(), RecursiveMode::Recursive));
+        let apart = self.seeds.iter().filter(|s| !s.elsewhere && s.origin != Origin::Folder && !roots.iter().any(|r| s.path.starts_with(r))).map(|s| s.path.clone());
+        let repos: Vec<Watched> = roots.iter().cloned().chain(apart).map(|p| (p, RecursiveMode::Recursive)).collect();
+        let there = |folders: Vec<Watched>| -> Vec<Watched> { folders.into_iter().filter(|(p, _)| p.exists()).collect() };
+
+        let mut before = std::mem::take(&mut self.streams);
+        let (mut kept, mut wanted) = (Vec::new(), Vec::new());
+        for (i, folders) in streams_for(there(records), there(repos)).into_iter().enumerate() {
+            let made = made_at(&folders);
+            match before.iter().position(|s| s.goes_on(&folders, &made)) {
+                Some(at) => kept.push(before.swap_remove(at)),
+                None => wanted.push((i == 0, folders, made)),
             }
         }
-        // Added together and started once: on macOS each `watch` stops the watcher's stream and
-        // starts it again with every path so far, a thread and a stream for each path.
-        let existing: Vec<(PathBuf, RecursiveMode)> = paths.into_iter().filter(|(p, _)| p.exists()).collect();
-        let (failed, start_err) = watch_paths(&mut watcher, existing);
-        let trouble = if let Some(e) = start_err {
-            Some(format!("Live updates are off: {e}"))
-        } else {
-            (failed > 0).then(|| format!("Couldn't watch {failed} folders; their lanes update every 10 seconds."))
+        // Side by side: at a load of 500, 62 of them took 1.2 s one after another (2027-01-01).
+        let tx = self.tx.clone();
+        let started = crate::util::parallel_map(wanted, |(first, folders, made)| Some((first, folders.len(), WatchStream::start(folders, made, heard(tx.clone())))));
+        let (mut off, mut failed) = (None, 0);
+        for (first, folders, stream) in started {
+            match stream {
+                Ok((stream, 0)) => kept.push(stream),
+                // Not kept as it is, so the next look tries again what it couldn't watch.
+                Ok((stream, missed)) => {
+                    failed += missed;
+                    kept.push(WatchStream { made: Vec::new(), ..stream });
+                }
+                // The first has the records and the settings: without it nothing is live.
+                Err(e) if first => off = Some(e),
+                Err(_) => failed += folders,
+            }
+        }
+        if off.is_some() {
+            // What was watched before is still better than nothing.
+            kept.append(&mut before);
+        }
+        let trouble = match off {
+            Some(e) => Some(format!("Live updates are off: {e}")),
+            None => (failed > 0).then(|| format!("Couldn't watch {failed} folders; their lanes update every 10 seconds.")),
         };
         self.set_trouble(Trouble::Watch, trouble);
-        self.watcher = Some(watcher);
+        self.streams = kept;
     }
+}
+
+/// A folder to watch, with all that's in it or only what's right inside.
+type Watched = (PathBuf, RecursiveMode);
+
+/// What a stream does with what it hears.
+fn heard(tx: Sender<Msg>) -> impl Fn(notify::Result<notify::Event>) {
+    move |res| {
+        let Ok(ev) = res else { return };
+        if matches!(ev.kind, EventKind::Access(_)) {
+            return;
+        }
+        // notify says why FSEvents asks for a look again in the event's info: events dropped
+        // (`rescan: user dropped`, `rescan: kernel dropped`), which it says for every folder of the
+        // stream, or events folded into their folder, which say where.
+        let dropped = ev.need_rescan() && ev.info().is_some_and(|i| i.ends_with("dropped"));
+        let paths: Vec<PathBuf> = ev.paths.into_iter().filter(|p| !is_noise(p)).collect();
+        if !paths.is_empty() {
+            // A conversation a window reads is told of as it grows, not in the batch.
+            crate::reading::changed(&paths);
+            let _ = tx.send(if dropped { Msg::Dropped(paths) } else { Msg::Fs(paths) });
+        }
+    }
+}
+
+/// One stream of the file watcher.
+pub(super) struct WatchStream {
+    folders: Vec<Watched>,
+    /// When each folder was made (`made_at`).
+    made: Vec<Option<SystemTime>>,
+    /// Watches until it's let go of.
+    _watcher: RecommendedWatcher,
+}
+
+impl WatchStream {
+    /// A stream over `folders`, and how many of them it couldn't watch.
+    fn start(folders: Vec<Watched>, made: Vec<Option<SystemTime>>, heard: impl Fn(notify::Result<notify::Event>) + Send + 'static) -> std::result::Result<(WatchStream, usize), notify::Error> {
+        let mut watcher = notify::recommended_watcher(heard)?;
+        match watch_paths(&mut watcher, folders.clone()) {
+            (_, Some(e)) => Err(e),
+            (missed, None) => Ok((WatchStream { folders, made, _watcher: watcher }, missed)),
+        }
+    }
+
+    fn goes_on(&self, folders: &[Watched], made: &[Option<SystemTime>]) -> bool {
+        goes_on((&self.folders, &self.made), (folders, made))
+    }
+}
+
+/// Whether a stream over the folders `had` names, made when it says, does for the ones `now`
+/// names: the same, none made anew at its path since, which a stream may not follow. Only on
+/// macOS, where starting one costs more than the look: elsewhere the folders are added again each
+/// time, as a folder whose watch was lost is then watched again.
+fn goes_on(had: (&[Watched], &[Option<SystemTime>]), now: (&[Watched], &[Option<SystemTime>])) -> bool {
+    crate::os::current() == crate::os::Os::MacOs && had == now && now.1.iter().all(Option::is_some)
+}
+
+/// When each of `folders` was made, where the disk says.
+fn made_at(folders: &[Watched]) -> Vec<Option<SystemTime>> {
+    folders.iter().map(|(p, _)| std::fs::metadata(p).and_then(|m| m.created()).ok()).collect()
+}
+
+/// Which folders each stream watches, the harnesses' records and Codealong's own files in the
+/// first.
+///
+/// On macOS each repo has one of its own. FSEvents queues what a stream is to hear, and when a
+/// build overflows that it says so of every folder of the stream: with all of them in one, a build
+/// in one repo had git run in the worktrees of all, and the records read again. Side by side for
+/// 15 minutes at a load of 500 to 670 over the same 62 folders (2027-01-01), one stream was told
+/// 145,948 times that a folder's events were dropped, and one a folder 2,277 times. A longer
+/// latency (250 ms) and a raised thread for the callback, each tried on the one stream, changed
+/// nothing. Elsewhere one does for all: Linux gives a user 128 in all (inotify's instances).
+fn streams_for(records: Vec<Watched>, repos: Vec<Watched>) -> Vec<Vec<Watched>> {
+    if crate::os::current() != crate::os::Os::MacOs {
+        return vec![records.into_iter().chain(repos).collect()];
+    }
+    std::iter::once(records).chain(repos.into_iter().map(|r| vec![r])).collect()
 }
 
 fn has_child_ref(names: &[&str], prefix: &str) -> bool {
@@ -673,7 +750,7 @@ fn has_child_ref(names: &[&str], prefix: &str) -> bool {
 }
 
 /// Adds `paths` to `watcher` in one batch (`update_paths`, so macOS starts its FSEvents stream
-/// once). When one path fails, counts it and keeps adding `remaining` so one unreadable or
+/// once, where adding each stops it and starts it again with every path so far). When one path fails, counts it and keeps adding `remaining` so one unreadable or
 /// vanished folder doesn't leave the rest unwatched; returns the backend error if starting the
 /// watcher itself fails (`origin: None`).
 fn watch_paths<W: Watcher>(watcher: &mut W, paths: Vec<(PathBuf, RecursiveMode)>) -> (usize, Option<notify::Error>) {
@@ -994,6 +1071,37 @@ mod tests {
         assert_eq!(engine.cfg.appearance.zoom, 125);
         assert!(engine.dirty);
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// A build in one repo overflows its own stream on macOS, not the others' nor the records'.
+    #[test]
+    fn each_repo_has_a_stream_of_its_own_where_one_drops_events_for_all_it_watches() {
+        use super::*;
+        use crate::os::{as_if, Os};
+        let deep = |p: &str| (PathBuf::from(p), RecursiveMode::Recursive);
+        let (records, repos) = (vec![deep("/h/.claude/projects"), deep("/h/.codex/sessions")], vec![deep("/p/atlas"), deep("/p/kestrel")]);
+        let groups = |os| as_if(os, || streams_for(records.clone(), repos.clone()));
+        assert_eq!(groups(Os::MacOs), vec![records.clone(), vec![repos[0].clone()], vec![repos[1].clone()]]);
+        assert_eq!(groups(Os::Linux), vec![[records.clone(), repos.clone()].concat()]);
+    }
+
+    /// A rescan leaves the streams alone whose folders are as they were, and starts one afresh for
+    /// a folder deleted and made again.
+    #[test]
+    fn a_stream_goes_on_while_its_folders_are_the_ones_it_was_started_for() {
+        use super::*;
+        use crate::os::{as_if, Os};
+        let folder = |p: &str| vec![(PathBuf::from(p), RecursiveMode::Recursive)];
+        let at = |s: u64| vec![Some(SystemTime::UNIX_EPOCH + Duration::from_secs(s))];
+        let (atlas, kestrel) = (folder("/p/atlas"), folder("/p/kestrel"));
+        as_if(Os::MacOs, || {
+            assert!(goes_on((&atlas, &at(1)), (&atlas, &at(1))));
+            assert!(!goes_on((&atlas, &at(1)), (&kestrel, &at(1))));
+            assert!(!goes_on((&atlas, &at(1)), (&atlas, &at(2))), "made again");
+            assert!(!goes_on((&atlas, &[None]), (&atlas, &[None])), "not known to be the same");
+            assert!(!goes_on((&atlas, &[]), (&atlas, &at(1))), "one that missed a folder");
+        });
+        assert!(!as_if(Os::Linux, || goes_on((&atlas, &at(1)), (&atlas, &at(1)))));
     }
 
     #[test]

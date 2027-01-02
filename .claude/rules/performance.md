@@ -205,10 +205,13 @@ paths:
   (session changes still go out at once); `procs.rs` runs git at nice 10
   (`run_background`) and puts the git threads in the utility QoS class (`utility_thread`). At
   launch, worktrees with the latest activity go first.
-- The file watcher is one FSEvents stream for every folder it watches, and when a build's burst
-  overflows macOS's queue for it, FSEvents marks every one of them to be looked at again
-  ("rescan: user dropped"), idle repos too: 6,298 such events in five minutes on 47 folders
-  (2026-10-28, a watcher of notify 8.2's beside the app). Those run git only as throttle.rs
+- The file watcher has an FSEvents stream for the records and Codealong's own files, and one for
+  each repo (`watch.rs` `streams_for`). When a build's burst overflows macOS's queue for a stream,
+  FSEvents marks every folder it watches to be looked at again ("rescan: user dropped"). Until
+  2027-01-01 one stream had them all, idle repos too: 6,298 such events in five minutes on 47
+  folders (2026-10-28), and 145,948 in 15 minutes on 62, where a stream each was told 2,277 times
+  and each time of its own folder (a trial of four setups side by side, load 500 to 670; a 250 ms
+  latency or a raised callback thread changed nothing). Those run git only as throttle.rs
   `Drops` allows, and the log says `watcher dropped events in N folders`. Busy worktrees
   (changed within 2 min) run git at once and at most every 30 s; quiet worktrees defer until
   10 min after their first unserviced drop (changed 2026-12-26: in a week's log, overflows came
